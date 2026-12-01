@@ -5,6 +5,7 @@
 
 #include "../dsp/EpTuning.h"
 #include "ConfirmOverlay.h"
+#include "HeldSliderAttachment.h"
 #include "../dsp/MultiSample.h"
 
 #include <array>
@@ -813,7 +814,7 @@ public:
                                 safeThis->processorRef.performEdit (safeThis->editName(), [&]
                                 {
                                     if (auto* parameter = safeThis->processorRef.apvts.getParameter (paramId))
-                                        parameter->setValueNotifyingHost (parameter->convertTo0to1 ((float) result));
+                                        HandEdit::set (*parameter, parameter->convertTo0to1 ((float) result));
 
                                     safeThis->switchToSampleMode();
                                 });
@@ -1485,7 +1486,7 @@ private:
         if (modeParam == juce::String (OscillatorIds::prefixes[(size_t) juce::jlimit (0, OscillatorIds::count - 1, osc)]) + "_mode")
             processor.setOscillatorMode (osc, OscMode::sample);
         else if (auto* parameter = processor.apvts.getParameter (modeParam))
-            parameter->setValueNotifyingHost (parameter->convertTo0to1 (2.0f));
+            HandEdit::set (*parameter, parameter->convertTo0to1 (2.0f));
     }
 
     // ---- Step 30: zoom, typed positions and the preview note (a plain or multi
@@ -1931,7 +1932,7 @@ private:
         const auto plotWidth = (float) juce::jmax (1, getWidth() - 20);
 
         if (auto* parameter = processorRef.apvts.getParameter (grainPositionId))
-            parameter->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, (x - 10.0f) / plotWidth));
+            HandEdit::set (*parameter, juce::jlimit (0.0f, 1.0f, (x - 10.0f) / plotWidth));
     }
 
     void drawGrainCloud (juce::Graphics& g, juce::Rectangle<float> plot, float centreY, float halfHeight) const
@@ -2573,6 +2574,7 @@ private:
         const auto data = processorRef.readModSlot (routeDragSlot);
         const auto along = (x - track.getX()) / juce::jmax (1.0f, track.getWidth()) - frame;
         const auto depth = data.polarity == Mod::Polarity::Negative ? -along : Mod::isBipolarRoute (data) ? std::abs (along) : along;
+        const ParameterEchoGuard::HandScope hand; // (a depth drag: the editor's own write, ParameterEchoGuard)
         processorRef.setModSlotValue (routeDragSlot, "amt", juce::jlimit (-1.0f, 1.0f, depth));
         repaint();
     }
@@ -2825,10 +2827,11 @@ private:
         return waterfall.table != nullptr && shownViewMode() == 1 && ! (waterfall.spectral == readSpectral());
     }
 
+    // (A held knob's value first, as FilterDisplay::readParam: the shapes follow the hand, not a host echo.)
     float readPlain (const juce::String& id) const
     {
-        if (const auto* value = processorRef.apvts.getRawParameterValue (id))
-            return value->load();
+        if (const auto* parameter = processorRef.apvts.getParameter (id))
+            return HeldSliderAttachment::displayValue (*parameter);
 
         return 0.0f;
     }
@@ -2839,7 +2842,7 @@ private:
         const auto proportion = juce::jlimit (0.0f, 1.0f, (x - 10.0f) / plotWidth);
 
         if (auto* parameter = processorRef.apvts.getParameter (frameId))
-            parameter->setValueNotifyingHost (parameter->convertTo0to1 (proportion));
+            HandEdit::set (*parameter, parameter->convertTo0to1 (proportion));
     }
 
     // Over the table's name the tip carries all of it (a long, imported name
@@ -3008,7 +3011,7 @@ private:
     float readValue (const juce::String& id) const
     {
         if (auto* param = processorRef.apvts.getParameter (id))
-            return param->getValue();
+            return param->convertTo0to1 (HeldSliderAttachment::displayValue (*param));
 
         return 0.0f;
     }
@@ -3324,7 +3327,7 @@ private:
         processorRef.performEdit ("OSC " + juce::String (oscIndex + 1) + " table", [param, choice]
         {
             param->beginChangeGesture();
-            param->setValueNotifyingHost (param->convertTo0to1 ((float) choice));
+            HandEdit::set (*param, param->convertTo0to1 ((float) choice));
             param->endChangeGesture();
         });
         repaint();
@@ -3571,7 +3574,7 @@ private:
     void setPlain (const juce::String& id, float plainValue)
     {
         if (auto* parameter = processorRef.apvts.getParameter (id))
-            parameter->setValueNotifyingHost (parameter->convertTo0to1 (plainValue));
+            HandEdit::set (*parameter, parameter->convertTo0to1 (plainValue));
     }
 
     // One cycle as the oscillator plays it: the frame through the warps.

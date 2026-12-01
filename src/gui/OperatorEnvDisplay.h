@@ -551,7 +551,7 @@ public:
         const auto set = [] (juce::RangedAudioParameter* parameter, int value)
         {
             if (parameter != nullptr && juce::roundToInt (parameter->convertFrom0to1 (parameter->getValue())) != value)
-                parameter->setValueNotifyingHost (parameter->convertTo0to1 ((float) value));
+                HandEdit::set (*parameter, parameter->convertTo0to1 ((float) value));
         };
 
         // Across: the stage's time, back through the square-root scale from
@@ -595,7 +595,7 @@ public:
                 if (parameter != nullptr)
                 {
                     parameter->beginChangeGesture();
-                    parameter->setValueNotifyingHost (parameter->getDefaultValue());
+                    HandEdit::set (*parameter, parameter->getDefaultValue());
                     parameter->endChangeGesture();
                 }
         });

@@ -50,7 +50,7 @@ void LoopKnobs::set (const char* id, float value)
     auto* parameter = state->getParameter (id);
     const auto normalised = parameter->convertTo0to1 (value);
     if (std::abs (parameter->getValue() - normalised) > 1.0e-6f)
-        parameter->setValueNotifyingHost (normalised);
+        HandEdit::set (*parameter, normalised);
 }
 
 float LoopKnobs::get (const char* id) const
@@ -1371,7 +1371,7 @@ void PatchPage::toggleBypass (int slot)
     if (slot < 0)
         return;
     if (auto* bypass = processorRef.apvts.getParameter ("fx_slot" + juce::String (slot + 1) + "_bypass"))
-        processorRef.performEdit ("Bypass effect", [bypass] { bypass->setValueNotifyingHost (bypass->getValue() > 0.5f ? 0.0f : 1.0f); });
+        processorRef.performEdit ("Bypass effect", [bypass] { HandEdit::set (*bypass, bypass->getValue() > 0.5f ? 0.0f : 1.0f); });
     refresh (true);
 }
 

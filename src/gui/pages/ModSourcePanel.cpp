@@ -215,6 +215,7 @@ void SourceRouteList::mouseDrag (const juce::MouseEvent& event)
     const auto bar = barArea (rowArea (dragRow));
     const auto scale = (event.mods.isShiftDown() ? 0.25f : 1.0f) * 2.0f / (float) juce::jmax (20, bar.getWidth());
     const auto depth = juce::jlimit (-1.0f, 1.0f, dragStartDepth + (float) event.getDistanceFromDragStartX() * scale);
+    const ParameterEchoGuard::HandScope hand; // (a depth drag: the editor's own write, ParameterEchoGuard)
     processorRef.setModSlotValue (slots[(size_t) dragRow], "amt", depth);
     repaint();
 }

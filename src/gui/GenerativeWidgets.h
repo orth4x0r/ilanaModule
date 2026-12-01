@@ -35,7 +35,7 @@ inline void write (IlanaSynthAudioProcessor& processor, const juce::String& id, 
             return;
 
         parameter->beginChangeGesture();
-        parameter->setValueNotifyingHost (normalised);
+        HandEdit::set (*parameter, normalised);
         parameter->endChangeGesture();
     }
 }
@@ -135,7 +135,7 @@ inline void applyLaneTool (IlanaSynthAudioProcessor& processor, const std::funct
             if (auto* parameter = parameters[step]; parameter != nullptr && std::abs (next[step] - units[step]) > 1.0e-6f)
             {
                 parameter->beginChangeGesture();
-                parameter->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, next[step]));
+                HandEdit::set (*parameter, juce::jlimit (0.0f, 1.0f, next[step]));
                 parameter->endChangeGesture();
             }
     });

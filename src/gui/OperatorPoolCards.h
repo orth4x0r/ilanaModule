@@ -393,7 +393,7 @@ private:
                 {
                     const auto now = parameter->convertFrom0to1 (parameter->getValue());
                     parameter->beginChangeGesture();
-                    parameter->setValueNotifyingHost (parameter->convertTo0to1 (now + (float) delta));
+                    HandEdit::set (*parameter, parameter->convertTo0to1 (now + (float) delta));
                     parameter->endChangeGesture();
                 }
             }
@@ -877,7 +877,7 @@ private:
                 if (juce::roundToInt (FmOperatorInfo::read (processorRef, FmOperatorInfo::prefixOf (osc) + "_mode")) == OscMode::wavetable)
                     processorRef.setOscillatorMode (osc, OscMode::fmOperator);
                 parameter->beginChangeGesture();
-                parameter->setValueNotifyingHost (parameter->convertTo0to1 ((float) OperatorEg::envelopeChoice));
+                HandEdit::set (*parameter, parameter->convertTo0to1 ((float) OperatorEg::envelopeChoice));
                 parameter->endChangeGesture();
             });
         selectOperator (osc);

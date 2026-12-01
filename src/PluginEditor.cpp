@@ -3636,7 +3636,7 @@ void IlanaSynthAudioProcessorEditor::randomizeGroup (int group)
     const auto setValue = [this] (const char* id, float value)
     {
         if (auto* parameter = processorRef.apvts.getParameter (id))
-            parameter->setValueNotifyingHost (parameter->convertTo0to1 (value));
+            HandEdit::set (*parameter, parameter->convertTo0to1 (value));
     };
 
     const auto randomRange = [&random] (float minimum, float maximum)
@@ -3748,7 +3748,7 @@ void IlanaSynthAudioProcessorEditor::mutate (float amount)
             continue;
 
         const auto offset = ((random.nextFloat() + random.nextFloat() + random.nextFloat()) / 1.5f - 1.0f) * amount;
-        floatParameter->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, current + offset));
+        HandEdit::set (*floatParameter, juce::jlimit (0.0f, 1.0f, current + offset));
     }
 }
 

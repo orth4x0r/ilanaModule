@@ -438,7 +438,7 @@ void IlanaSynthAudioProcessorEditor::resetPresetLevel()
     {
         processorRef.beginEdit ("Reset preset level");
         trim->beginChangeGesture();
-        trim->setValueNotifyingHost (trim->getDefaultValue());
+        HandEdit::set (*trim, trim->getDefaultValue());
         trim->endChangeGesture();
         processorRef.endEdit();
         updateMasterTooltip();
@@ -672,7 +672,7 @@ void IlanaSynthAudioProcessorEditor::showSettingsMenu (bool tuningOnly)
                                 if (auto* multiCore = safeThis->processorRef.apvts.getParameter ("multi_core"))
                                 {
                                     multiCore->beginChangeGesture();
-                                    multiCore->setValueNotifyingHost (multiCore->getValue() > 0.5f ? 0.0f : 1.0f);
+                                    HandEdit::set (*multiCore, multiCore->getValue() > 0.5f ? 0.0f : 1.0f);
                                     multiCore->endChangeGesture();
                                 }
                             }
@@ -681,7 +681,7 @@ void IlanaSynthAudioProcessorEditor::showSettingsMenu (bool tuningOnly)
                                 if (auto* repeatable = safeThis->processorRef.apvts.getParameter ("repeat_random"))
                                 {
                                     repeatable->beginChangeGesture();
-                                    repeatable->setValueNotifyingHost (repeatable->getValue() > 0.5f ? 0.0f : 1.0f);
+                                    HandEdit::set (*repeatable, repeatable->getValue() > 0.5f ? 0.0f : 1.0f);
                                     repeatable->endChangeGesture();
                                 }
                             }
@@ -690,7 +690,7 @@ void IlanaSynthAudioProcessorEditor::showSettingsMenu (bool tuningOnly)
                                 if (auto* mpe = safeThis->processorRef.apvts.getParameter ("mpe_mode"))
                                 {
                                     mpe->beginChangeGesture();
-                                    mpe->setValueNotifyingHost (mpe->getValue() > 0.5f ? 0.0f : 1.0f);
+                                    HandEdit::set (*mpe, mpe->getValue() > 0.5f ? 0.0f : 1.0f);
                                     mpe->endChangeGesture();
                                 }
                             }
@@ -701,7 +701,7 @@ void IlanaSynthAudioProcessorEditor::showSettingsMenu (bool tuningOnly)
                                     if (auto* parameter = safeThis->processorRef.apvts.getParameter (id))
                                     {
                                         parameter->beginChangeGesture();
-                                        parameter->setValueNotifyingHost (parameter->convertTo0to1 (value));
+                                        HandEdit::set (*parameter, parameter->convertTo0to1 (value));
                                         parameter->endChangeGesture();
                                     }
                                 };
@@ -730,7 +730,7 @@ void IlanaSynthAudioProcessorEditor::showSettingsMenu (bool tuningOnly)
                                 if (auto* on = safeThis->processorRef.apvts.getParameter ("tuning_on"))
                                 {
                                     on->beginChangeGesture();
-                                    on->setValueNotifyingHost (on->getValue() > 0.5f ? 0.0f : 1.0f);
+                                    HandEdit::set (*on, on->getValue() > 0.5f ? 0.0f : 1.0f);
                                     on->endChangeGesture();
                                 }
                             }

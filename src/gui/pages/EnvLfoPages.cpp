@@ -558,7 +558,7 @@ LfoSection::~LfoSection ()
         // won't run once this is gone, and FIRE only acts on a press).
         if (auto* fireParameter = processorRef.apvts.getParameter ("lfo" + juce::String (lfo) + "_fire"))
             if (fireParameter->getValue() > 0.5f)
-                fireParameter->setValueNotifyingHost (0.0f);
+                HandEdit::set (*fireParameter, 0.0f);
     }
     cancelPendingUpdate();
 }
@@ -1010,7 +1010,7 @@ void LfoSection::shapePicked (int lfo)
             if (auto* parameter = processorRef.apvts.getParameter ("lfo" + juce::String (lfo + 1) + "_p" + juce::String (param + 1)))
             {
                 parameter->beginChangeGesture();
-                parameter->setValueNotifyingHost (info.params[(size_t) param].defaultValue);
+                HandEdit::set (*parameter, info.params[(size_t) param].defaultValue);
                 parameter->endChangeGesture();
             }
     });
@@ -1021,7 +1021,7 @@ void LfoSection::fire (int lfo)
     if (auto* parameter = processorRef.apvts.getParameter ("lfo" + juce::String (lfo + 1) + "_fire"))
     {
         parameter->beginChangeGesture();
-        parameter->setValueNotifyingHost (1.0f);
+        HandEdit::set (*parameter, 1.0f);
         parameter->endChangeGesture();
         // Through a SafePointer: closing the plugin within the 60 ms would
         // otherwise leave this writing to a deleted parameter.
@@ -1031,7 +1031,7 @@ void LfoSection::fire (int lfo)
             if (safeThis != nullptr)
             {
                 parameter->beginChangeGesture();
-                parameter->setValueNotifyingHost (0.0f);
+                HandEdit::set (*parameter, 0.0f);
                 parameter->endChangeGesture();
             }
         });

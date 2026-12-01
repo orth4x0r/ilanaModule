@@ -782,7 +782,7 @@ OscPage::OscPage (IlanaSynthAudioProcessor& p)
                     processorRef.performEdit ("OSC " + juce::String (i + 1) + " filter route", [parameter, segment]
                     {
                         parameter->beginChangeGesture();
-                        parameter->setValueNotifyingHost (parameter->convertTo0to1 ((float) segmentToRoute (segment)));
+                        HandEdit::set (*parameter, parameter->convertTo0to1 ((float) segmentToRoute (segment)));
                         parameter->endChangeGesture();
                     });
             };
@@ -3436,7 +3436,7 @@ void OscPage::showOscMenu (int band, juce::Component* target)
                                 p.performEdit (name + (on ? " off" : " on"), [parameter, on]
                                 {
                                     parameter->beginChangeGesture();
-                                    parameter->setValueNotifyingHost (on ? 0.0f : 1.0f);
+                                    HandEdit::set (*parameter, on ? 0.0f : 1.0f);
                                     parameter->endChangeGesture();
                                 });
 
@@ -3545,7 +3545,7 @@ void OscPage::loadTableFile (const juce::String& tableId, int tableChoiceOffset,
     if (processorRef.loadUserWavetable (slot, file, mode))
     {
         if (auto* parameter = processorRef.apvts.getParameter (tableId))
-            parameter->setValueNotifyingHost (parameter->convertTo0to1 ((float) (tableChoiceOffset + factoryCount + slot)));
+            HandEdit::set (*parameter, parameter->convertTo0to1 ((float) (tableChoiceOffset + factoryCount + slot)));
     }
     else
     {
@@ -4236,7 +4236,7 @@ void OscPage::stepOctave (int index, int direction)
         processorRef.performEdit ("OSC " + juce::String (index + 1) + (direction > 0 ? " octave up" : " octave down"), [parameter, target]
         {
             parameter->beginChangeGesture();
-            parameter->setValueNotifyingHost (parameter->convertTo0to1 (target));
+            HandEdit::set (*parameter, parameter->convertTo0to1 (target));
             parameter->endChangeGesture();
         });
     }
@@ -4264,7 +4264,7 @@ void OscPage::stepTable (int index, int step)
             processorRef.performEdit ("OSC " + juce::String (index + 1) + " table", [choice, next]
             {
                 choice->beginChangeGesture();
-                choice->setValueNotifyingHost (choice->convertTo0to1 ((float) next));
+                HandEdit::set (*choice, choice->convertTo0to1 ((float) next));
                 choice->endChangeGesture();
             });
     }
@@ -4298,7 +4298,7 @@ void OscPage::openTableEditor (int index)
         if (auto* parameter = processorRef.apvts.getParameter (id))
         {
             parameter->beginChangeGesture();
-            parameter->setValueNotifyingHost (parameter->convertTo0to1 ((float) (factoryCount + slot)));
+            HandEdit::set (*parameter, parameter->convertTo0to1 ((float) (factoryCount + slot)));
             parameter->endChangeGesture();
         }
         processorRef.endEdit();

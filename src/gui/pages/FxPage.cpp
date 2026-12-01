@@ -462,7 +462,7 @@ FxPage::FxPage (IlanaSynthAudioProcessor& p)
         p.performEdit ("Gate length", [length]
         {
             length->beginChangeGesture();
-            length->setValueNotifyingHost (length->convertTo0to1 (0.5f));
+            HandEdit::set (*length, length->convertTo0to1 (0.5f));
             length->endChangeGesture();
         });
     });
@@ -1288,7 +1288,7 @@ void FxPage::typeMenuResult (int slot, int result)
         if (auto* parameter = page.processorRef.apvts.getParameter (slotPrefix + (result == 1001 ? "_bypass" : "_solo")))
             page.processorRef.performEdit (result == 1001 ? "Bypass effect" : "Solo effect", [parameter]
             {
-                parameter->setValueNotifyingHost (parameter->getValue() > 0.5f ? 0.0f : 1.0f);
+                HandEdit::set (*parameter, parameter->getValue() > 0.5f ? 0.0f : 1.0f);
             });
     }
     else if (result >= 1100 && result < 1110)
@@ -1296,7 +1296,7 @@ void FxPage::typeMenuResult (int slot, int result)
         if (auto* parameter = page.processorRef.apvts.getParameter (slotPrefix + "_band"))
             page.processorRef.performEdit ("Effect band", [parameter, result]
             {
-                parameter->setValueNotifyingHost (parameter->convertTo0to1 ((float) (result - 1100)));
+                HandEdit::set (*parameter, parameter->convertTo0to1 ((float) (result - 1100)));
             });
     }
     else if (result == 1201 || result == 1202)
@@ -1387,7 +1387,7 @@ void FxPage::applySettings (int slot, const juce::String& name, const std::vecto
             }
             if (auto* parameter = processorRef.apvts.getParameter (id))
                 if (const auto normalised = parameter->convertTo0to1 (value); parameter->getValue() != normalised)
-                    parameter->setValueNotifyingHost (normalised);
+                    HandEdit::set (*parameter, normalised);
         }
     });
     updateVisibility();
@@ -3133,7 +3133,7 @@ void FxPage::chooseAirwindows (int algorithm)
         if (auto* parameter = processorRef.apvts.getParameter (id))
         {
             parameter->beginChangeGesture();
-            parameter->setValueNotifyingHost (parameter->convertTo0to1 (value));
+            HandEdit::set (*parameter, parameter->convertTo0to1 (value));
             parameter->endChangeGesture();
         }
     };
@@ -3216,7 +3216,7 @@ void FxPage::showFilterTypeMenu ()
                             safeThis->processorRef.performEdit ("Filter FX type", [parameter, result]
                             {
                                 parameter->beginChangeGesture();
-                                parameter->setValueNotifyingHost (parameter->convertTo0to1 ((float) (result - 1)));
+                                HandEdit::set (*parameter, parameter->convertTo0to1 ((float) (result - 1)));
                                 parameter->endChangeGesture();
                             });
                         });
@@ -3253,7 +3253,7 @@ void FxPage::chooseCategoryEffect (int c, int choice)
         if (auto* parameter = processorRef.apvts.getParameter (id))
         {
             parameter->beginChangeGesture();
-            parameter->setValueNotifyingHost (parameter->convertTo0to1 (value));
+            HandEdit::set (*parameter, parameter->convertTo0to1 (value));
             parameter->endChangeGesture();
         }
     };

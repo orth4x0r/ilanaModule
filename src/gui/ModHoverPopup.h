@@ -128,7 +128,7 @@ public:
                                           processorRef.clearModSlot (slot);
                                       else
                                           withGesture (slot, "byp", [&] (juce::RangedAudioParameter& p)
-                                                       { p.setValueNotifyingHost (p.convertTo0to1 (bypassed ? 0.0f : 1.0f)); });
+                                                       { HandEdit::set (p, p.convertTo0to1 (bypassed ? 0.0f : 1.0f)); });
                                   });
 
         refresh();
@@ -204,7 +204,7 @@ public:
         processorRef.performEdit ("Zero " + ModNames::source (rows[(size_t) row].source) + " depth", [&]
         {
             withGesture (rows[(size_t) row].slot, "amt", [] (juce::RangedAudioParameter& p)
-                         { p.setValueNotifyingHost (p.convertTo0to1 (0.0f)); });
+                         { HandEdit::set (p, p.convertTo0to1 (0.0f)); });
         });
         refresh();
     }
@@ -665,7 +665,7 @@ private:
     {
         depth = juce::jlimit (-1.0f, 1.0f, depth);
         const auto negative = juce::isPositiveAndBelow (dragRow, getNumRows()) && rows[(size_t) dragRow].negative;
-        dragParameter->setValueNotifyingHost (dragParameter->convertTo0to1 (negative ? -depth : depth));
+        HandEdit::set (*dragParameter, dragParameter->convertTo0to1 (negative ? -depth : depth));
 
         if (juce::isPositiveAndBelow (dragRow, getNumRows()))
             rows[(size_t) dragRow].depth = depth;

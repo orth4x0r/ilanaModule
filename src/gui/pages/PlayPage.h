@@ -391,6 +391,7 @@ public:
             attachment.endGesture();
             dragging = false;
         }
+        const ParameterEchoGuard::HandScope hand; // (the editor's own write: ParameterEchoGuard)
         attachment.setValueAsCompleteGesture (parameter.convertFrom0to1 (parameter.getDefaultValue()));
     }
 

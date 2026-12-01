@@ -825,7 +825,7 @@ void SeqPage::useSteps (int row)
         processorRef.performEdit ("LFO " + juce::String (lfo + 1) + " shape", [shape]
         {
             shape->beginChangeGesture();
-            shape->setValueNotifyingHost (shape->convertTo0to1 ((float) LfoShapes::Steps));
+            HandEdit::set (*shape, shape->convertTo0to1 ((float) LfoShapes::Steps));
             shape->endChangeGesture();
         });
 
@@ -1009,7 +1009,7 @@ void SeqPage::toggleEngine (int engine)
         processorRef.performEdit (juce::String (names[engine]) + (on ? " on" : " off"), [parameter, on]
         {
             parameter->beginChangeGesture();
-            parameter->setValueNotifyingHost (on ? 1.0f : 0.0f);
+            HandEdit::set (*parameter, on ? 1.0f : 0.0f);
             parameter->endChangeGesture();
         });
     }

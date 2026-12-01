@@ -126,7 +126,7 @@ public:
                 {
                     const auto normalised = entry.parameter->convertTo0to1 (value);
                     if (std::abs (entry.parameter->getValue() - normalised) > 1.0e-6f)
-                        entry.parameter->setValueNotifyingHost (normalised);
+                        HandEdit::set (*entry.parameter, normalised);
                     break;
                 }
     }
