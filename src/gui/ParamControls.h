@@ -4085,7 +4085,8 @@ public:
 
     juce::TextButton& getButton() { return button; }
 
-    // The switch in an owner's colour (an oscillator's) instead of the accent.
+    // The owner's colour (an oscillator's), kept on the button; a lit switch
+    // draws in the accent regardless (IlanaLookAndFeel, 2026-12-01).
     void setSwitchColour (juce::Colour colour)
     {
         button.getProperties().set ("switchColour", (int) colour.getARGB());
