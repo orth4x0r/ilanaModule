@@ -1855,11 +1855,11 @@ public:
                 return;
             }
 
-            // Centred in its space, under its name when it has one; in the
-            // owner's colour when it has one (an oscillator's).
-            const auto colour = button.getProperties().contains ("switchColour")
-                                    ? juce::Colour ((juce::uint32) (int) button.getProperties()["switchColour"])
-                                    : accent();
+            // Centred in its space, under its name when it has one. Lit in
+            // the accent on every page (Leo's RC feedback, ilana 2026-12-01: a
+            // switch lit in its card's pale colour, SUB / NOISE's near-white,
+            // read as disabled); the owner's "switchColour" no longer tints it.
+            const auto colour = accent();
             // On but doing nothing (NOISE at level 0): the switch is lit in a dim, greyed colour.
             const auto silent = (bool) button.getProperties().getWithDefault ("silentOn", false);
             paintSwitch (g, bounds, amount, silent ? colour.interpolatedWith (Ui::text3, 0.6f) : colour, hover);

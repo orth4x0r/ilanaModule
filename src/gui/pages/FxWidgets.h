@@ -485,7 +485,8 @@ public:
         // Slides and fades as every switch does (the shared animator).
         IlanaTheme::paintSwitch (g, (bare ? getLocalBounds() : getLocalBounds().withTrimmedTop (13)).toFloat(),
                                  IlanaTheme::fade (*this, 0, isOn() ? 1.0f : 0.0f),
-                                 colour, IlanaTheme::fade (*this, 1, isMouseOver() ? 1.0f : 0.0f, IlanaTheme::FadeRate::hover));
+                                 IlanaTheme::accent(), // (lit in the accent like every switch; the family colour stays on the card)
+                                 IlanaTheme::fade (*this, 1, isMouseOver() ? 1.0f : 0.0f, IlanaTheme::FadeRate::hover));
     }
 
     void mouseDown (const juce::MouseEvent&) override

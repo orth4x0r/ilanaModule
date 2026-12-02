@@ -141,7 +141,7 @@ public:
             {
                 // A switch, not a light: it is the engine's power.
                 const auto overSwitch = isMouseOver() && switchBounds (i).expanded (2.0f).contains (mouse);
-                IlanaTheme::paintSwitch (g, switchBounds (i), IlanaTheme::fade (*this, 2000 + i, isTabOn (i) ? 1.0f : 0.0f), colour,
+                IlanaTheme::paintSwitch (g, switchBounds (i), IlanaTheme::fade (*this, 2000 + i, isTabOn (i) ? 1.0f : 0.0f), IlanaTheme::accent(), // (every switch lit in the accent)
                                          IlanaTheme::fade (*this, 3000 + i, overSwitch ? 1.0f : 0.0f, IlanaTheme::FadeRate::hover));
                 continue;
             }
