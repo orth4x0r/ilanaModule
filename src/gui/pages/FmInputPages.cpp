@@ -821,7 +821,7 @@ juce::TextButton& FmPage::removeButtonFor (const Route& route)
             {
                 processorRef.getUndoManager().beginNewTransaction ("Remove FM route");
                 parameter->beginChangeGesture();
-                parameter->setValueNotifyingHost (0.0f);
+                HandEdit::set (*parameter, 0.0f);
                 parameter->endChangeGesture();
             }
         };
@@ -843,7 +843,7 @@ void FmPage::showAddRouteMenu ()
         {
             safeThis->processorRef.getUndoManager().beginNewTransaction ("Add FM route");
             parameter->beginChangeGesture();
-            parameter->setValueNotifyingHost (0.5f);
+            HandEdit::set (*parameter, 0.5f);
             parameter->endChangeGesture();
         }
     };

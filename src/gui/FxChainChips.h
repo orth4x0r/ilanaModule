@@ -66,7 +66,7 @@ public:
             processorRef.performEdit ((wasBypassed ? "Turn on " : "Bypass ") + fxTypeName (typeOf (slot)), [bypass, wasBypassed]
             {
                 bypass->beginChangeGesture();
-                bypass->setValueNotifyingHost (wasBypassed ? 0.0f : 1.0f);
+                HandEdit::set (*bypass, wasBypassed ? 0.0f : 1.0f);
                 bypass->endChangeGesture();
             });
             refresh();

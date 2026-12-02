@@ -137,10 +137,10 @@ public:
         const auto gain = yToDb (juce::jlimit (plotArea().getY(), plotArea().getBottom(), fineMouse.y));
 
         if (parameters[0] != nullptr)
-            parameters[0]->setValueNotifyingHost (parameters[0]->convertTo0to1 (frequency));
+            HandEdit::set (*parameters[0], parameters[0]->convertTo0to1 (frequency));
 
         if (parameters[1] != nullptr)
-            parameters[1]->setValueNotifyingHost (parameters[1]->convertTo0to1 (gain));
+            HandEdit::set (*parameters[1], parameters[1]->convertTo0to1 (gain));
 
         repaint();
     }
@@ -165,7 +165,7 @@ public:
         if (band >= 0)
             if (auto* gain = bandParameters (band)[1])
                 processorRef.performEdit ("Reset EQ band " + juce::String (band + 1) + " gain",
-                                          [gain] { gain->setValueNotifyingHost (gain->convertTo0to1 (0.0f)); });
+                                          [gain] { HandEdit::set (*gain, gain->convertTo0to1 (0.0f)); });
     }
 
 private:

@@ -213,9 +213,9 @@ private:
         const auto frequency = juce::jlimit (20.0, 20000.0, 20.0 * std::pow (1000.0, proportion) * std::exp2 (-0.5 * spread));
         const auto reso = juce::jlimit (0.0f, 1.0f, dragStartReso + (dragStartY - mouse.y) / juce::jmax (40.0f, plot.getHeight() * 0.8f));
         if (auto* parameter = parameterFor ("fx_filter_cutoff"))
-            parameter->setValueNotifyingHost (parameter->convertTo0to1 ((float) frequency));
+            HandEdit::set (*parameter, parameter->convertTo0to1 ((float) frequency));
         if (auto* parameter = parameterFor ("fx_filter_reso"))
-            parameter->setValueNotifyingHost (parameter->convertTo0to1 (reso));
+            HandEdit::set (*parameter, parameter->convertTo0to1 (reso));
         repaint();
     }
 

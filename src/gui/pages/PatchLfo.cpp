@@ -110,7 +110,7 @@ void FxLfoControls::set (const char* paramId, float value)
     auto* parameter = state->getParameter (paramId);
     const auto normalised = parameter->convertTo0to1 (value);
     if (std::abs (parameter->getValue() - normalised) > 1.0e-6f)
-        parameter->setValueNotifyingHost (normalised);
+        HandEdit::set (*parameter, normalised);
 }
 
 float FxLfoControls::get (const char* paramId) const
@@ -409,7 +409,7 @@ void FxLfoAmounts::show (int lfo, int slot, const std::vector<std::pair<juce::St
             auto* parameter = state->getParameter ("amt" + juce::String (k));
             const auto normalised = parameter->convertTo0to1 (route.amount * 100.0f);
             if (std::abs (parameter->getValue() - normalised) > 1.0e-6f)
-                parameter->setValueNotifyingHost (normalised);
+                HandEdit::set (*parameter, normalised);
         }
 }
 

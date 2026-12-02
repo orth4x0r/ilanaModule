@@ -1351,6 +1351,45 @@ void uiGroup_ECHO_GRAPH (UiCtx& ctx)
         parameter->setValueNotifyingHost (original);
         settle ((int) ParameterEchoGuard::holdMs + 50);
     }
+    // With the host's transport stopped, JUCE's VST3 wrapper puts Live's echo
+    // on the parameter from the UI thread (2026-12-01, ilana: the warp knobs
+    // and many others still stuttered). The editor marks its own writes, so
+    // an unmarked earlier value inside the hand's burst is an echo too.
+    {
+        settle ((int) ParameterEchoGuard::holdMs + 50);
+        auto* parameter = processor.apvts.getParameter ("osc1_warp_amt");
+        const auto original = parameter->getValue();
+        const auto blockedBefore = processor.echoGuard.getEchoesBlocked();
+
+        parameter->beginChangeGesture();
+        for (const auto step : { 0.30f, 0.32f, 0.34f, 0.36f })
+            HandEdit::set (*parameter, step); // drag steps, marked as the editor's
+        parameter->setValueNotifyingHost (0.32f); // the host's echo on the UI thread (unmarked)
+        expect (std::abs (parameter->getValue() - 0.36f) < 1.0e-4f, "ui-thread echo: an unmarked earlier drag step on the UI thread doesn't move the parameter back");
+        expect (processor.echoGuard.getEchoesBlocked() == blockedBefore + 1, "ui-thread echo: the echo was counted");
+        parameter->setValueNotifyingHost (0.36f); // the echo of the latest step
+        expect (std::abs (parameter->getValue() - 0.36f) < 1.0e-4f, "ui-thread echo: the latest step's echo is harmless");
+        HandEdit::set (*parameter, 0.32f); // the hand drags back over an earlier value
+        expect (std::abs (parameter->getValue() - 0.32f) < 1.0e-4f, "ui-thread echo: the hand going back to an earlier value is not an echo");
+        parameter->setValueNotifyingHost (0.47f); // a value nobody set (a preset, undo) still lands
+        expect (std::abs (parameter->getValue() - 0.47f) < 1.0e-4f, "ui-thread echo: an unmarked new value still lands mid-drag");
+        parameter->endChangeGesture();
+        parameter->setValueNotifyingHost (0.36f); // an undo right after letting go brings back an earlier value
+        expect (std::abs (parameter->getValue() - 0.36f) < 1.0e-4f, "ui-thread echo: once the hand is off, an earlier value (an undo) lands at once");
+        settle ((int) ParameterEchoGuard::holdMs + 100);
+        parameter->setValueNotifyingHost (0.34f); // after the hold an old value from the host lands
+        expect (std::abs (parameter->getValue() - 0.34f) < 1.0e-4f, "ui-thread echo: once the user let go, any value lands");
+
+        // Unmarked writes (a ComboBox or button attachment clicked fast) never
+        // count as the hand's burst: clicking back to an earlier value lands.
+        settle ((int) ParameterEchoGuard::holdMs + 50);
+        for (const auto step : { 0.2f, 0.8f, 0.2f })
+            parameter->setValueNotifyingHost (step);
+        expect (std::abs (parameter->getValue() - 0.2f) < 1.0e-4f, "ui-thread echo: unmarked clicks back to an earlier value land");
+
+        parameter->setValueNotifyingHost (original);
+        settle ((int) ParameterEchoGuard::holdMs + 50);
+    }
 }
 
 void uiGroup_HELD_GRAPH (UiCtx& ctx)
@@ -1374,7 +1413,7 @@ void uiGroup_HELD_GRAPH (UiCtx& ctx)
             const auto stepOneX = graph.getMarkerCentres()[0].x;
             slider.setValue (plain (0.65f), juce::sendNotificationSync);
             const auto stepTwoX = graph.getMarkerCentres()[0].x;
-            parameter->setValueNotifyingHost (0.60f); // a late echo the guard lets through (message thread)
+            parameter->setValueNotifyingHost (0.60f); // an echo the guard lets through (no gesture open)
             expect (std::abs (graph.getMarkerCentres()[0].x - stepTwoX) < 0.01f && stepTwoX > stepOneX + 1.0f,
                     "graph echo: while the knob is held the graph draws the knob, not an echo on the parameter");
             settle ((int) HeldSliderAttachment::holdMs + 100);

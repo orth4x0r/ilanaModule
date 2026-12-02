@@ -1033,7 +1033,7 @@ private:
         if (auto* parameter = processorRef.apvts.getParameter (id))
         {
             const auto normalised = parameter->convertTo0to1 (plainValue);
-            parameter->setValueNotifyingHost (normalised);
+            HandEdit::set (*parameter, normalised);
             // (What the drag set, as the curve draws it: the parameter's own snapping.)
             const auto shown = parameter->convertFrom0to1 (normalised);
             for (auto& [dragId, value] : dragValues)

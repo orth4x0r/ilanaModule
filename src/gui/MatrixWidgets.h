@@ -381,6 +381,7 @@ public:
 
         const auto perPixel = event.mods.isShiftDown() ? 0.002f : 0.01f;   // shift = fine
         const auto value = juce::jlimit (-1.0f, 1.0f, dragStart - (float) event.getDistanceFromDragStartY() * perPixel);
+        const ParameterEchoGuard::HandScope hand; // (the editor's own write: ParameterEchoGuard)
         attachment.setValueAsPartOfGesture (value);
     }
 
@@ -408,6 +409,7 @@ public:
     void mouseDoubleClick (const juce::MouseEvent&) override
     {
         doubleClicked = true;
+        const ParameterEchoGuard::HandScope hand; // (the editor's own write: ParameterEchoGuard)
         attachment.setValueAsCompleteGesture (0.0f);
     }
 
@@ -518,13 +520,14 @@ public:
     int getChoice() const { return choice; }
 
     // Sets the polarity (0 auto, 1 positive, 2 bipolar, 3 negative) as one undo step.
-    void setChoice (int wanted) { attachment.setValueAsCompleteGesture ((float) wanted); }
+    void setChoice (int wanted) { const ParameterEchoGuard::HandScope hand; attachment.setValueAsCompleteGesture ((float) wanted); }
     bool isEffectivelyBipolar() const { return choice == 2 || (choice == 0 && autoBipolar); }
 
     // Clicking a segment (0 +, 1 -, 2 +/-); public for the tests.
     void clickSegment (int segment)
     {
         const auto wanted = segment == 0 ? 1 : segment == 1 ? 3 : 2;
+        const ParameterEchoGuard::HandScope hand; // (the editor's own write: ParameterEchoGuard)
         attachment.setValueAsCompleteGesture ((float) (choice == wanted ? 0 : wanted));
     }
 
@@ -594,7 +597,7 @@ public:
         clickSegment (juce::jlimit (0, 2, (int) (event.position.x / (float) juce::jmax (1, getWidth()) * 3.0f)));
     }
 
-    void mouseDoubleClick (const juce::MouseEvent&) override { attachment.setValueAsCompleteGesture (0.0f); }
+    void mouseDoubleClick (const juce::MouseEvent&) override { const ParameterEchoGuard::HandScope hand; attachment.setValueAsCompleteGesture (0.0f); }
 
 private:
     juce::Rectangle<float> segmentBounds (int segment) const
@@ -1077,7 +1080,7 @@ private:
               attachment (parameterIn, [this] (float value) { button.setToggleState (value < 0.5f, juce::dontSendNotification); },
                           nullptr)
         {
-            button.onClick = [this] { attachment.setValueAsCompleteGesture (button.getToggleState() ? 0.0f : 1.0f); };
+            button.onClick = [this] { const ParameterEchoGuard::HandScope hand; attachment.setValueAsCompleteGesture (button.getToggleState() ? 0.0f : 1.0f); };
             attachment.sendInitialUpdate();
         }
 

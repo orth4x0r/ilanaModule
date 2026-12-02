@@ -495,7 +495,7 @@ public:
             return;
 
         parameter->beginChangeGesture();
-        parameter->setValueNotifyingHost (isOn() ? 1.0f : 0.0f);
+        HandEdit::set (*parameter, isOn() ? 1.0f : 0.0f);
         parameter->endChangeGesture();
         repaint();
     }
