@@ -697,7 +697,7 @@ private:
         if (choice >= builtInBase())
             BuiltInTables::build (choice - builtInBase()); // ready before the note
 
-        parameter->setValueNotifyingHost (parameter->convertTo0to1 ((float) value));
+        HandEdit::set (*parameter, parameter->convertTo0to1 ((float) value));
         const auto gen = ++previewGen;
         previewNoteActive = true;
         processorRef.triggerPreviewNote (60, true, 0.7f);
@@ -734,7 +734,7 @@ private:
         previewed = -1;
 
         if (auto* parameter = processorRef.apvts.getParameter (parameterId))
-            parameter->setValueNotifyingHost (parameter->convertTo0to1 ((float) originalChoice));
+            HandEdit::set (*parameter, parameter->convertTo0to1 ((float) originalChoice));
     }
 
     void pickAt (juce::Point<int> position)
@@ -772,7 +772,7 @@ private:
             processorRef.performEdit (parameter->getName (64), [parameter, choice]
             {
                 parameter->beginChangeGesture();
-                parameter->setValueNotifyingHost (parameter->convertTo0to1 ((float) choice));
+                HandEdit::set (*parameter, parameter->convertTo0to1 ((float) choice));
                 parameter->endChangeGesture();
             });
         }

@@ -468,7 +468,7 @@ public:
         if (auto* parameter = processorRef.apvts.getParameter ("lfo" + juce::String (index + 1) + "_shape"))
         {
             parameter->beginChangeGesture();
-            parameter->setValueNotifyingHost (parameter->convertTo0to1 ((float) shape));
+            HandEdit::set (*parameter, parameter->convertTo0to1 ((float) shape));
             parameter->endChangeGesture();
         }
     }
@@ -616,7 +616,7 @@ private:
         {
             for (int i = 0; i < (int) drawBackup.size(); ++i)
                 if (auto* parameter = processorRef.apvts.getParameter ("lfo" + juce::String (index + 1) + "_step" + juce::String (i + 1)))
-                    parameter->setValueNotifyingHost (parameter->convertTo0to1 (drawBackup[(size_t) i]));
+                    HandEdit::set (*parameter, parameter->convertTo0to1 (drawBackup[(size_t) i]));
             repaint();
         }
         else
@@ -1417,7 +1417,7 @@ private:
                     gestureParameter->beginChangeGesture();
                 }
 
-                parameter->setValueNotifyingHost (parameter->convertTo0to1 (v));
+                HandEdit::set (*parameter, parameter->convertTo0to1 (v));
             }
         });
         lastDrawStep = step;

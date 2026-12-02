@@ -147,7 +147,7 @@ void VectorPage::writePathShape (int shapeIndex)
                 if (auto* parameter = processorRef.apvts.getParameter (id))
                 {
                     parameter->beginChangeGesture();
-                    parameter->setValueNotifyingHost (parameter->convertTo0to1 (value));
+                    HandEdit::set (*parameter, parameter->convertTo0to1 (value));
                     parameter->endChangeGesture();
                 }
     });
@@ -385,7 +385,7 @@ void VectorPage::fitShapeToPatch ()
             if (auto* parameter = processorRef.apvts.getParameter (id))
             {
                 parameter->beginChangeGesture();
-                parameter->setValueNotifyingHost (parameter->convertTo0to1 (value));
+                HandEdit::set (*parameter, parameter->convertTo0to1 (value));
                 parameter->endChangeGesture();
             }
         };

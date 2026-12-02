@@ -1115,6 +1115,7 @@ public:
 
         dotStrip.onDepthChange = [this] (int slot, float depth)
         {
+            const ParameterEchoGuard::HandScope hand; // (a depth drag: the editor's own write, ParameterEchoGuard)
             if (processorRef != nullptr)
                 processorRef->setModSlotValue (slot, "amt", Mod::storedDepth (processorRef->readModSlot (slot), depth));
         };
@@ -1231,6 +1232,7 @@ public:
         const auto fine = event.mods.isShiftDown() ? 0.2f : 1.0f;
         const auto travel = (float) (event.getDistanceFromDragStartX() - event.getDistanceFromDragStartY());
         const auto depth = juce::jlimit (-1.0f, 1.0f, travel * 0.006f * fine);
+        const ParameterEchoGuard::HandScope hand; // (a depth drag: the editor's own write, ParameterEchoGuard)
         processorRef->setModSlotValue (altDragSlot, "amt", Mod::storedDepth (processorRef->readModSlot (altDragSlot), depth));
         refreshRoutings();
         repaint();
@@ -2948,7 +2950,7 @@ private:
                                     if (result == 2000 && safeThis->parameter != nullptr)
                                     {
                                         safeThis->parameter->beginChangeGesture();
-                                        safeThis->parameter->setValueNotifyingHost (safeThis->parameter->getDefaultValue());
+                                        HandEdit::set (*safeThis->parameter, safeThis->parameter->getDefaultValue());
                                         safeThis->parameter->endChangeGesture();
                                     }
                                     else if (result == 3001)
@@ -2989,7 +2991,7 @@ private:
                                     if (safeThis->parameter != nullptr)
                                     {
                                         safeThis->parameter->beginChangeGesture();
-                                        safeThis->parameter->setValueNotifyingHost (safeThis->parameter->getDefaultValue());
+                                        HandEdit::set (*safeThis->parameter, safeThis->parameter->getDefaultValue());
                                         safeThis->parameter->endChangeGesture();
                                     }
                                 }
@@ -4422,7 +4424,7 @@ inline void showTypedValue (juce::Slider& slider, juce::RangedAudioParameter* pa
         {
             const auto value = parameter->getValueForText (safe->getText());
             parameter->beginChangeGesture();
-            parameter->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, value));
+            HandEdit::set (*parameter, juce::jlimit (0.0f, 1.0f, value));
             parameter->endChangeGesture();
         }
         juce::MessageManager::callAsync ([safe] { delete safe.getComponent(); });
@@ -4471,7 +4473,7 @@ inline void show (juce::Slider& slider, juce::AudioProcessorValueTreeState& stat
             processor->beginEdit (result == 2000 ? "Reset " + parameter->getName (32) : "Paste " + parameter->getName (32));
         parameter->beginChangeGesture();
         if (result == 2000)
-            parameter->setValueNotifyingHost (parameter->getDefaultValue());
+            HandEdit::set (*parameter, parameter->getDefaultValue());
         else if (result == 3001)
             safe->setValue (knobClipboard().getDoubleValue(), juce::sendNotificationSync);
         parameter->endChangeGesture();

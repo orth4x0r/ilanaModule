@@ -3,6 +3,8 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include "../ParameterEchoGuard.h"
+
 #include <map>
 #include <optional>
 
@@ -106,6 +108,16 @@ public:
         return std::nullopt;
     }
 
+    // A parameter as a picture should draw it (plain units): a held knob's
+    // value, else the parameter's. Message thread only.
+    static float displayValue (const juce::RangedAudioParameter& param)
+    {
+        if (const auto held = heldValue (param))
+            return *held;
+
+        return param.convertFrom0to1 (param.getValue());
+    }
+
     // True while the user holds the slider or moved it within holdMs.
     bool isHeld() const
     {
@@ -150,6 +162,7 @@ private:
             return;
 
         lastUserMove = juce::Time::getMillisecondCounterHiRes();
+        const ParameterEchoGuard::HandScope hand; // (the editor's own write: ParameterEchoGuard)
         attachment.setValueAsPartOfGesture ((float) slider.getValue());
     }
 

@@ -944,10 +944,10 @@ private:
         if (key.getKeyCode() != juce::KeyPress::escapeKey || dragParameter == nullptr || cancelled)
             return false;
 
-        dragParameter->setValueNotifyingHost (startNormalised);
+        HandEdit::set (*dragParameter, startNormalised);
 
         if (sustainGesture != nullptr)
-            sustainGesture->setValueNotifyingHost (startSustain);
+            HandEdit::set (*sustainGesture, startSustain);
 
         cancelled = true;
         readout.clear();
@@ -973,13 +973,13 @@ private:
         const auto setSeconds = [] (juce::RangedAudioParameter& parameter, float seconds)
         {
             const auto range = parameter.getNormalisableRange();
-            parameter.setValueNotifyingHost (parameter.convertTo0to1 (juce::jlimit (range.start, range.end, seconds)));
+            HandEdit::set (parameter, parameter.convertTo0to1 (juce::jlimit (range.start, range.end, seconds)));
         };
 
         const auto setSustainFromY = [this, &geo] (float y)
         {
             if (auto* sustainParameter = parameterFor ("sustain"))
-                sustainParameter->setValueNotifyingHost (
+                HandEdit::set (*sustainParameter, 
                     juce::jlimit (0.0f, 1.0f, (geo.yBottom - y) / juce::jmax (1.0f, geo.plot.getHeight())));
         };
 
@@ -1030,7 +1030,7 @@ private:
                     dragNormalised = juce::jlimit (0.0f, 1.0f, dragNormalised - delta * 0.004f);
                 }
 
-                dragParameter->setValueNotifyingHost (dragNormalised);
+                HandEdit::set (*dragParameter, dragNormalised);
                 break;
             }
         }
@@ -1055,7 +1055,7 @@ private:
             processorRef.performEdit ("Reset " + parameter->getName (64), [parameter]
             {
                 parameter->beginChangeGesture();
-                parameter->setValueNotifyingHost (parameter->getDefaultValue());
+                HandEdit::set (*parameter, parameter->getDefaultValue());
                 parameter->endChangeGesture();
             });
         }

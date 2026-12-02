@@ -785,7 +785,7 @@ void ParamPicture::set (juce::RangedAudioParameter* parameter, float normalised)
     // (Snapped to the parameter's own steps, as its knob is.)
     const auto snapped = parameter->convertTo0to1 (parameter->convertFrom0to1 (juce::jlimit (0.0f, 1.0f, normalised)));
     if (! juce::approximatelyEqual (snapped, parameter->getValue()))
-        parameter->setValueNotifyingHost (snapped);
+        HandEdit::set (*parameter, snapped);
     repaint();
 }
 
@@ -1197,6 +1197,7 @@ void BalanceSlider::mouseDown (const juce::MouseEvent& event)
 void BalanceSlider::dragTo (float x)
 {
     const auto track = trackArea();
+    const ParameterEchoGuard::HandScope hand; // (the editor's own write: ParameterEchoGuard)
     attachment.setValueAsPartOfGesture (parameter.convertFrom0to1 (juce::jlimit (0.0f, 1.0f, (x - track.getX()) / track.getWidth())));
 }
 
@@ -2038,7 +2039,7 @@ void PlayPage::toggleFilter2 ()
     const auto set = [] (juce::RangedAudioParameter* parameter, float value)
     {
         parameter->beginChangeGesture();
-        parameter->setValueNotifyingHost (parameter->convertTo0to1 (value));
+        HandEdit::set (*parameter, parameter->convertTo0to1 (value));
         parameter->endChangeGesture();
     };
     const auto shownOn = ! FilterDisplay::isPassThrough (processorRef, 1, operatorFilterOff);
@@ -2580,7 +2581,7 @@ void PlayPage::showFilterTypeMenu (juce::ComboBox& combo, const juce::String& id
                             safe->processorRef.performEdit ("Filter " + juce::String (filterIndex + 1) + " type", [parameter, result]
                             {
                                 parameter->beginChangeGesture();
-                                parameter->setValueNotifyingHost (parameter->convertTo0to1 ((float) (result - 1)));
+                                HandEdit::set (*parameter, parameter->convertTo0to1 ((float) (result - 1)));
                                 parameter->endChangeGesture();
                             });
                         });

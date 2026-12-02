@@ -465,7 +465,7 @@ public:
             if (parameter != nullptr && (parameter->getValue() > 0.001f || receivesFm (processorRef, target)))
             {
                 parameter->beginChangeGesture();
-                parameter->setValueNotifyingHost (parameter->getValue() > 0.001f ? 0.0f : 0.5f);
+                HandEdit::set (*parameter, parameter->getValue() > 0.001f ? 0.0f : 0.5f);
                 parameter->endChangeGesture();
             }
         }
@@ -1289,7 +1289,7 @@ private:
         if (auto* parameter = processorRef.apvts.getParameter (id))
         {
             parameter->beginChangeGesture();
-            parameter->setValueNotifyingHost (parameter->getValue() > 0.5f ? 0.0f : 1.0f);
+            HandEdit::set (*parameter, parameter->getValue() > 0.5f ? 0.0f : 1.0f);
             parameter->endChangeGesture();
         }
     }

@@ -524,7 +524,7 @@ public:
                 processorRef.performEdit ("Vector on", [parameter]
                 {
                     parameter->beginChangeGesture();
-                    parameter->setValueNotifyingHost (1.0f);
+                    HandEdit::set (*parameter, 1.0f);
                     parameter->endChangeGesture();
                 });
                 hoverOn = false;

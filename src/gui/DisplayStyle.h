@@ -3,6 +3,8 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include "../ParameterEchoGuard.h"
+
 #include <cmath>
 #include <vector>
 
@@ -78,7 +80,7 @@ public:
             return;
 
         open (parameter);
-        parameter->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, normalised));
+        HandEdit::set (*parameter, juce::jlimit (0.0f, 1.0f, normalised));
     }
 
     // Escape: every touched parameter back to its value at the drag's start.
@@ -86,7 +88,7 @@ public:
     void cancel()
     {
         for (const auto& item : touched)
-            item.parameter->setValueNotifyingHost (item.start);
+            HandEdit::set (*item.parameter, item.start);
 
         wasCancelled = true;
     }

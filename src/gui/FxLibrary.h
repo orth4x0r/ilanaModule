@@ -890,7 +890,7 @@ public:
         auto frequency = frequencyAt ((float) event.x);
         // The low crossover stays under the high one (and the other way).
         frequency = dragging == 1 ? juce::jmin (frequency, frequencyOf (true) / 1.25f) : juce::jmax (frequency, frequencyOf (false) * 1.25f);
-        parameter->setValueNotifyingHost (parameter->convertTo0to1 (frequency));
+        HandEdit::set (*parameter, parameter->convertTo0to1 (frequency));
         repaint();
     }
 
@@ -902,7 +902,7 @@ public:
         if (auto* parameter = draggedParameter())
         {
             parameter->beginChangeGesture();
-            parameter->setValueNotifyingHost (parameter->getDefaultValue());
+            HandEdit::set (*parameter, parameter->getDefaultValue());
         }
         endDrag();
     }
