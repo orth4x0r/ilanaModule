@@ -232,6 +232,7 @@ IlanaSynthAudioProcessor::IlanaSynthAudioProcessor()
             electricParamIds[(size_t) i] = { prefix + "_ep_distance", prefix + "_ep_position" };
             feedbackParamIds[(size_t) i] = { prefix + "_fb_gain", prefix + "_fb_distance" };
             modalShapeIds[(size_t) i] = { prefix + "_modal_size", prefix + "_modal_scale" };
+            modalEngineIds[(size_t) i] = { prefix + "_me_exciter", prefix + "_me_string", prefix + "_me_body" };
             grainLiveIds[(size_t) i] = prefix + "_grain_live";
             sampleParamIds[(size_t) i] = { prefix + "_sample_tuned", prefix + "_sample_loop",
                                            prefix + "_sample_reverse", prefix + "_sample_start",
@@ -2053,6 +2054,13 @@ void IlanaSynthAudioProcessor::processChunk (juce::AudioBuffer<float>& buffer, j
         {
             osc.modalSize = getParam (modalShapeIds[(size_t) oscIndex][0]);
             osc.modalScale = getParam (modalShapeIds[(size_t) oscIndex][1]);
+        }
+        if (osc.stringExcite == 14)
+        {
+            const auto& parts = modalEngineIds[(size_t) oscIndex];
+            osc.meExciter = (int) getParam (parts[0]);
+            osc.meString = (int) getParam (parts[1]);
+            osc.meBody = (int) getParam (parts[2]);
         }
         if (osc.stringExcite == 10)
         {

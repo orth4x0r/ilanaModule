@@ -15,6 +15,7 @@
 #include "DamperTaper.h"
 #include "ElectricPiano.h"
 #include "ModalBowed.h"
+#include "ModalEngine.h"
 #include "ModalPiano.h"
 #include "PianoString.h"
 #include "FeedbackGuitar.h"
@@ -47,14 +48,16 @@ public:
         Feedback, // M8.5: a pluck, then an amp and speaker in the loop (FeedbackLoop)
         ModalPiano, // a grand rebuilt from its measured partials (ModalPiano)
         ModalGuitar, // a nylon-string guitar rebuilt the same way (ModalPiano, the guitar's table)
-        ModalBowed   // a bowed string's modes in a violin-family body (ModalBowed)
+        ModalBowed,  // a bowed string's modes in a violin-family body (ModalBowed)
+        ModalEngine  // K1: exciter, string, body and room from menus of parts (ModalEngine)
     };
 
-    static constexpr int numExcites = 14;
+    static constexpr int numExcites = 15;
     bool isElectric() const { return excite == Excite::Tine || excite == Excite::Reed; }
     bool isPiano() const { return excite == Excite::Piano; }
     bool isModal() const { return excite == Excite::ModalPiano || excite == Excite::ModalGuitar; }
     bool isBowedModal() const { return excite == Excite::ModalBowed; }
+    bool isModalEngine() const { return excite == Excite::ModalEngine; }
     // (Modal Bowed, chords) The share of its noise a bowed voice plays and
     // how much it counts toward the chord's (ModalBowed::setNoiseShare).
     void setBowedNoiseShare (float share) noexcept { bowedModal.setNoiseShare (share); }
@@ -110,6 +113,7 @@ public:
         }
         modal.prepare (sampleRate);
         bowedModal.prepare (sampleRate);
+        modalEngine.prepare (sampleRate);
         feedbackLoop.prepare (sampleRate);
         reset();
     }
@@ -135,6 +139,7 @@ public:
         piano.reset();
         modal.reset();
         bowedModal.reset();
+        modalEngine.reset();
         feedbackLoop.reset();
     }
 
@@ -147,6 +152,7 @@ public:
         piano.setNote (hz, midiNote);
         modal.setNote (hz, midiNote);
         bowedModal.setNote (hz);
+        modalEngine.setNote (hz);
         updateHammerFeedback();
         updatePianoDispersion();
     }
@@ -222,7 +228,7 @@ public:
         buzz = juce::jlimit (0.0f, 1.0f, bridgeBuzz);
         rattle = juce::jlimit (0.0f, 1.0f, fretRattle);
         updatePairShape();
-        if (isBowedModal())
+        if (isBowedModal() || isModalEngine())
             updatePiano();
     }
 
@@ -231,6 +237,13 @@ public:
     {
         modal.setShape (size, scale);
         bowedModal.setShape (size, scale);
+        modalEngine.setShape (size, scale);
+    }
+
+    // The Modal Engine's parts by their choice indices (oscN_me_exciter, _me_string, _me_body).
+    void setModalEngineParts (int exciterIndex, int stringIndex, int bodyIndex)
+    {
+        modalEngine.setParts (exciterIndex, stringIndex, bodyIndex);
     }
 
     // The second vibration direction of a plucked string (0 = off, the plain
@@ -275,7 +288,7 @@ public:
             electric.addForce (value * 0.02f);
         else if (isPiano())
             piano.addBridgeInput (value * 0.1f);
-        else if (isModal() || isBowedModal())
+        else if (isModal() || isBowedModal() || isModalEngine())
             return;
         else
             bridgeInput += value * 0.1f;
@@ -290,7 +303,7 @@ public:
     {
         if (isPiano())
             piano.addBridgeInput (value * (float) juce::jmin (1.0, 130.81 / frequency));
-        else if (isModal() || isBowedModal())
+        else if (isModal() || isBowedModal() || isModalEngine())
             return;
         else
             bridgeInput += value * (float) juce::jmin (1.0, 130.81 / frequency);
@@ -348,6 +361,13 @@ public:
         {
             strikeVelocity = level;
             bowedModal.trigger (level, random.nextFloat());
+            return;
+        }
+
+        if (isModalEngine())
+        {
+            strikeVelocity = level;
+            modalEngine.trigger (level, random.nextFloat());
             return;
         }
 
@@ -488,6 +508,9 @@ public:
 
         if (isBowedModal())
             return bowedModal.process (expression, noteHeld);
+
+        if (isModalEngine())
+            return modalEngine.process (expression, noteHeld);
 
         if (excite == Excite::Bow)
             return processBowed (expression, noteHeld);
@@ -1687,6 +1710,8 @@ private:
         }
         else if (isBowedModal())
             bowedModal.setParams (decay, damping, stiffness, excitationPosition, bowPressure, bowSpeed, damper, slap, eco, hammerHardness, buzz); // (BUZZ is its WOLF)
+        else if (isModalEngine())
+            modalEngine.setParams (decay, damping, stiffness, excitationPosition, bowPressure, bowSpeed, damper, hammerHardness, buzz, eco);
     }
 
 public:
@@ -1824,6 +1849,7 @@ private:
     PianoString piano;
     ModalPiano modal;
     ModalBowed bowedModal;
+    ModalEngine modalEngine;
     FeedbackLoop feedbackLoop;
     bool eco = false;
 };

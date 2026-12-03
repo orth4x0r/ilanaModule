@@ -136,6 +136,7 @@ set(ILANA_PROCESSOR_SOURCES
     src/processor/Dx7.cpp
     src/dsp/BuiltInTables.cpp
     src/dsp/ModalPianoTable.cpp
+    src/dsp/ModalEngineParts.cpp
 )
 
 # The whole engine (processor, voices, tables, FX), one list for every target

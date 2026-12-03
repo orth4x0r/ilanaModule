@@ -227,6 +227,8 @@ struct VoiceParams
         float fbGain = 0.5f, fbDistance = 0.5f;     // M8.5 feedback amp
         // The modal exciters' SIZE (body) and SCALE (string length) as factors, 1 as recorded.
         float modalSize = 1.0f, modalScale = 1.0f;
+        // The Modal Engine's parts (ModalEngineParts.h): exciter, string, body choices.
+        int meExciter = 0, meString = 0, meBody = 0;
         // Stereo routes into the string knobs (Mod::StereoString): the left
         // strings get + these and the right ones minus; one string plays as a
         // left / right twin while any such route is set.
@@ -646,6 +648,7 @@ public:
             case 11: return 10.0f;  // Modal Piano, +20 dB (the table is in Piano V's dBFS; level with Piano and a wavetable osc at C4)
             case 12: return 6.3f;   // Modal Guitar, +16 dB (round 4, 2026-11-12: 12.5 played it 5-6 dB over the Modal Piano at mf on Init, into the drive; now level with it at mf, C3-C5)
             case 13: return 1.0f;   // Modal Bowed (ModalBowed::outputGain sets it level with Piano and Bow)
+            case 14: return 1.0f;   // Modal Engine (ModalEngine::outputGain sets a default note level with Modal Bowed's)
             default: return 1.0f;
         }
     }

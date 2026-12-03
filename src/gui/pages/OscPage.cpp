@@ -1787,7 +1787,10 @@ std::vector<IconPicker::Item> OscPage::exciterIcons ()
           // (A filled violin, upright, waisted, its bow behind it: the outline with a line through read as a struck-out 8.)
           { { "M9 4.5C6.5 4.5 5.4 6 5.9 7.5C6.2 8.3 7.1 8.6 7.1 9.2C7.1 9.8 5 10.5 5 12.5C5 14.6 7 15.6 9 15.6C11 15.6 13 14.6 13 12.5"
               "C13 10.5 10.9 9.8 10.9 9.2C10.9 8.6 11.8 8.3 12.1 7.5C12.6 6 11.5 4.5 9 4.5Z", 0.0f },
-            { "M9 0.8V5", 1.7f }, { "M1 13.5L17 6.5", 1.2f } } } };
+            { "M9 0.8V5", 1.7f }, { "M1 13.5L17 6.5", 1.2f } } },
+        { "Modal Engine", "Build. An exciter, a string and a body, each picked from a list of parts.",
+          // (Three links in a row: exciter, string, body.)
+          { { "M1 6H5V10H1ZM7 6H11V10H7ZM13 6H17V10H13Z", 1.3f }, { "M5 8H7M11 8H13", 1.3f } } } };
 }
 
 std::vector<IconPicker::Item> OscPage::tintedExciterIcons ()
@@ -1797,7 +1800,7 @@ std::vector<IconPicker::Item> OscPage::tintedExciterIcons ()
     static const char* const tips[] {
         "MODAL a measured grand, partial by partial; HAMMER the waveguide piano; BRIGHT its first, harder hammer.",
         "MODAL a measured nylon guitar (SIZE the box, SCALE the neck); BURST and NOISE pluck the waveguide string.",
-        "MODAL a bowed string's modes in a body (SIZE flows violin, viola, cello); LEGACY the waveguide bow.",
+        "MODAL a bowed string's modes in a body (SIZE flows violin, viola, cello); LEGACY the waveguide bow; ENGINE builds one from parts.",
         "TINE a struck tine and its pickup; REED a struck reed and its pickup.",
         "A wave drives the string: SAW, PULSE, or OSC IN (another oscillator).",
         "The amp pushes sound back at the string." };
@@ -1832,8 +1835,9 @@ juce::String OscPage::physicalHint (int osc) const
         "The amp pushes sound back at the string.",
         "A measured grand, partial by partial.",
         "A measured nylon guitar; SIZE the box, SCALE the neck.",
-        "A bowed string's modes; SIZE flows violin, viola, cello." };
-    return hints[juce::jlimit (0, 13, juce::roundToInt (readFloat (juce::String (OscillatorIds::prefixes[(size_t) osc]) + "_excite")))];
+        "A bowed string's modes; SIZE flows violin, viola, cello.",
+        "An exciter, a string and a body, each from a list of parts." };
+    return hints[juce::jlimit (0, 14, juce::roundToInt (readFloat (juce::String (OscillatorIds::prefixes[(size_t) osc]) + "_excite")))];
 }
 
 bool OscPage::unisonShown (int osc) const

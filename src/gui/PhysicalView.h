@@ -30,7 +30,7 @@ inline const juce::StringArray& names()
 {
     static const juce::StringArray list { "Burst", "Noise", "Saw", "Pulse", "Bow", "Bright Hammer", "Osc In",
                                           "Tine", "Reed", "Piano Hammer", "Feedback", "Modal Piano",
-                                          "Modal Guitar", "Modal Bowed" };
+                                          "Modal Guitar", "Modal Bowed", "Modal Engine" };
     return list;
 }
 
@@ -39,7 +39,8 @@ inline juce::String name (int excite) { return names()[juce::jlimit (0, names().
 // The six exciter TYPES the picker shows (ilana, 2026-11-11: "5 or 6 physical types that are worth using
 // ... a multi position switch like the minilogue"): each type's engines in its switch's order, the first
 // the default a click on the icon picks (the modal engine where there is one; the older waveguide ones sit
-// under the switch). Display only: oscN_excite keeps its 14 choices, so every patch sounds as it did.
+// under the switch). Display only: oscN_excite keeps its choices, so every patch sounds as it did. The
+// Modal Engine (14, K1) sits on BOWED's switch as ENGINE until its own card comes.
 struct Type
 {
     const char* name;
@@ -52,7 +53,7 @@ inline const std::vector<Type>& types()
     static const std::vector<Type> list {
         { "PIANO", { 11, 9, 5 }, { "MODAL", "HAMMER", "BRIGHT" } },
         { "GUITAR", { 12, 0, 1 }, { "MODAL", "BURST", "NOISE" } },
-        { "BOWED", { 13, 4 }, { "MODAL", "LEGACY" } },
+        { "BOWED", { 13, 4, 14 }, { "MODAL", "LEGACY", "ENGINE" } },
         { "E-PIANO", { 7, 8 }, { "TINE", "REED" } },
         { "DRIVEN", { 2, 3, 6 }, { "SAW", "PULSE", "OSC IN" } },
         { "FEEDBACK", { 10 }, { "FEEDBACK" } }
@@ -222,13 +223,14 @@ public:
 
         // The exciter at its position.
         const auto ex = left + (right - left) * strike;
-        if (excite == 4 || excite == 13) // bow
+        const auto engineExciter = excite == 14 ? juce::roundToInt (read ("_me_exciter")) : -1; // (the Modal Engine's: 0 bow, 2 hammer, 3 mallet)
+        if (excite == 4 || excite == 13 || engineExciter == 0) // bow
         {
             const auto sway = (float) std::sin (clock * 3.0) * 10.0f;
             g.setColour (juce::Colours::white.withAlpha (0.7f));
             g.drawLine (ex - 40.0f + sway, stringY - 6.0f, ex + 40.0f + sway, stringY + 6.0f, 3.0f);
         }
-        else if (excite == 5 || excite == 9 || excite == 11) // hammers
+        else if (excite == 5 || excite == 9 || excite == 11 || engineExciter == 2 || engineExciter == 3) // hammers
         {
             const auto lift = hammerLift();
             // (Held inside the picture: on PLAY's short STRING strip the raised head went past the top, UI review 28.)
@@ -469,7 +471,7 @@ private:
         const auto excite = (int) read ("_excite");
         if (excite <= 3 || excite == 10)
             return read ("_string_pick_hardness");
-        if (excite == 5 || excite == 9 || excite == 11 || excite == 12)
+        if (excite == 5 || excite == 9 || excite == 11 || excite == 12 || excite == 14)
             return read ("_hammer_hard");
         return 0.5f;
     }
@@ -635,6 +637,14 @@ inline std::vector<std::pair<juce::String, std::vector<PhysicalSpec>>> physicalC
                  { "EXCITER", { { "_excite", "EXCITE" }, { "_string_slap", "PIZZ" }, { "_string_excite_pos", "POSITION" },
                                 { "_bow_pressure", "GRIP" }, { "_bow_speed", "SPEED" }, { "_hammer_hard", "VIBRATO" }, { "_modal_size", "SIZE" },
                                 { "_modal_scale", "SCALE" }, { "_bridge_buzz", "WOLF" } } } };
+
+    // The Modal Engine (K1): the knobs its parts read (the card's own layout comes later).
+    if (excite == 14)
+        return { { "STRING", { { "_string_decay", "DECAY" }, { "_string_damp", "DAMP" }, { "_string_stiffness", "STIFF" },
+                               { "_damper", "DAMPER" } } },
+                 { "EXCITER", { { "_excite", "EXCITE" }, { "_string_excite_pos", "POSITION" }, { "_bow_pressure", "GRIP" },
+                                { "_bow_speed", "SPEED" }, { "_hammer_hard", "HAMMER" }, { "_modal_size", "SIZE" },
+                                { "_modal_scale", "SCALE" }, { "_bridge_buzz", "BUZZ" } } } };
 
     const auto piano = excite == 9;
     std::vector<PhysicalSpec> string { { "_string_decay", "DECAY" }, { "_string_damp", "DAMP" },

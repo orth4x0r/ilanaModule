@@ -57,6 +57,8 @@ void Voice::configureString (KarplusStrong& string, const VoiceParams::OscParams
     string.setEco (params.quality == 0);
     string.setFeedbackParams (settings.fbGain, settings.fbDistance);
     string.setModalShape (settings.modalSize, settings.modalScale);
+    if (string.isModalEngine())
+        string.setModalEngineParts (settings.meExciter, settings.meString, settings.meBody);
     if (string.isElectric())
         string.setElectricParams (settings.epDistance, settings.epPosition);
 }
@@ -491,7 +493,7 @@ bool Voice::heldSleepAllowed() const
         if (! settings.stringMode || settings.liveMode || settings.granularMode || settings.sampleMode)
             return false;
         const auto excite = (E) settings.stringExcite;
-        if (excite == E::Bow || excite == E::ModalBowed || excite == E::External || excite == E::Feedback || settings.stringSustain > 0.0f)
+        if (excite == E::Bow || excite == E::ModalBowed || excite == E::ModalEngine || excite == E::External || excite == E::Feedback || settings.stringSustain > 0.0f)
             return false;
     }
     // A route into a filter or the WEST gate could push it into

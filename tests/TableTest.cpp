@@ -115,6 +115,7 @@ void timedRun (const char* name, Suite&& suite)
 #include "PatchExtrasTests.inc"
 #include "SweepTests.inc"
 #include "Round3Tests.inc"
+#include "ModalEngineTests.inc"
 #include "ParamManifestTests.inc"
 #include "DemoRender.inc"
 #include "OldStateTests.inc"
@@ -227,6 +228,7 @@ int main()
             { "clip", [] { runClipTests(); } },
             { "sweep", [] { runSweepFixTests(); } },
             { "round3", [] { runRound3FixTests(); } },
+            { "modalengine", [] { runModalEngineTests(); } },
             { "hardening", [] { runHardeningTests(); } },
             { "host", [] { runHostIntegrationTests(); runHostHardeningTests(); } },
             { "paraminfo", [] { runParamInfoTests(); } },
@@ -615,6 +617,7 @@ int main()
     timedRun ("runHardeningTests", [] { runHardeningTests(); });
     timedRun ("runSweepFixTests", [] { runSweepFixTests(); });
     timedRun ("runRound3FixTests", [] { runRound3FixTests(); });
+    timedRun ("runModalEngineTests", [] { runModalEngineTests(); });
     timedRun ("runAirwindowsFilterTests", [] { runAirwindowsFilterTests(); });
 
     // Thread-ownership checks (src/ThreadChecks.h): the audio-thread flag is

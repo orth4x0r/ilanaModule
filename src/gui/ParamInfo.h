@@ -979,6 +979,9 @@ inline const HelpRow helpRows[] {
       "Changes rebuild the table in the background (64 steps), so modulating it follows with a short lag. "
       "Routed from an envelope, velocity, key track or random, every note morphs by its own amount (32 steps, up to 16 tables shared)." },
     { ends ("_modal_size"), "Modal exciters: the body's size. Its resonances move down as it grows (x1 is the recorded instrument). On Modal Bowed it flows violin (x1), viola (x1.17), cello (x2.1) and on past them; on the guitar it is the box, on the piano the soundboard." },
+    { ends ("_me_exciter"), "Modal Engine: what sets the string moving. Bow (GRIP, SPEED), Pluck (HAMMER its brightness), Hammer and Mallet (HAMMER their hardness), Breath (GRIP its pressure)." },
+    { ends ("_me_string"), "Modal Engine: the string's modes, as ratios to the note: Gut, Stiff Steel, Piano Wire, or a Bar, Plate or Bell played as the string." },
+    { ends ("_me_body"), "Modal Engine: the body the bridge drives, a bank of fixed resonances (SIZE moves them): violin family, guitar, piano boards, bar, plate, bell, glass, shell, or None." },
     { ends ("_modal_scale"), "Modal exciters: the string's length at the same pitch. Longer strings are less stiff and ring longer (x1 is the recorded instrument): a ukulele's short neck to a baritone's long one." },
     { ends ("_scale").also (starts ("osc|sub")), "Snaps the pitch to a scale. The played note plus SEMI moves to the nearest scale note, so a chord "
       "or a held cluster always lands in key. Off leaves the pitch alone." },
