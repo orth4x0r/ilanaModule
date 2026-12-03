@@ -3,6 +3,7 @@
 #include <juce_events/juce_events.h>
 
 #include <complex>
+#include <cstdio>
 #include <functional>
 #include <iostream>
 #include <map>
