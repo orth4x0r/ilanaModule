@@ -73,7 +73,7 @@ sub_uni_warp;float;0.000000;1.000000;0.000000;
 sub_scale;choice;0.000000;15.000000;0.000000;Off|Major|Minor|Dorian|Phrygian|Lydian|Mixolydian|Locrian|Harmonic Minor|Melodic Minor|Major Pentatonic|Minor Pentatonic|Blues|Whole Tone|Hirajoshi|Phrygian Dominant
 sub_scale_root;choice;0.000000;11.000000;0.000000;C|C#|D|D#|E|F|F#|G|G#|A|A#|B
 sub_route;choice;0.000000;4.000000;0.000000;Default|Filter 1|Filter 2|No filter|Both
-sub_excite;choice;0.000000;13.000000;0.000000;Burst|Noise|Saw|Pulse|Bow|Bright Hammer|Osc In|Tine|Reed|Piano|Feedback|Modal Piano|Modal Guitar|Modal Bowed
+sub_excite;choice;0.000000;14.000000;0.000000;Burst|Noise|Saw|Pulse|Bow|Bright Hammer|Osc In|Tine|Reed|Piano|Feedback|Modal Piano|Modal Guitar|Modal Bowed|Modal Engine
 sub_string_decay;float;0.000000;1.000000;0.750000;
 sub_string_damp;float;0.000000;1.000000;0.350000;
 sub_string_sustain;float;0.000000;1.000000;0.000000;
@@ -182,7 +182,7 @@ mseg_time3;float;0.050000;1.000000;0.250000;
 mseg_level4;float;-1.000000;1.000000;-1.000000;
 mseg_time4;float;0.050000;1.000000;0.250000;
 osc1_mode;choice;0.000000;5.000000;0.000000;Wavetable|Physical|Sample|Granular|Live|FM / DX7
-osc1_excite;choice;0.000000;13.000000;0.000000;Burst|Noise|Saw|Pulse|Bow|Bright Hammer|Osc In|Tine|Reed|Piano|Feedback|Modal Piano|Modal Guitar|Modal Bowed
+osc1_excite;choice;0.000000;14.000000;0.000000;Burst|Noise|Saw|Pulse|Bow|Bright Hammer|Osc In|Tine|Reed|Piano|Feedback|Modal Piano|Modal Guitar|Modal Bowed|Modal Engine
 osc1_string_decay;float;0.000000;1.000000;0.750000;
 osc1_string_damp;float;0.000000;1.000000;0.350000;
 osc1_string_sustain;float;0.000000;1.000000;0.000000;
@@ -193,7 +193,7 @@ osc1_string_pick_hardness;float;0.000000;1.000000;1.000000;
 osc1_string_pick_pos;float;0.000000;1.000000;0.000000;
 osc1_string_slap;bool;0.000000;1.000000;0.000000;
 osc2_mode;choice;0.000000;5.000000;0.000000;Wavetable|Physical|Sample|Granular|Live|FM / DX7
-osc2_excite;choice;0.000000;13.000000;0.000000;Burst|Noise|Saw|Pulse|Bow|Bright Hammer|Osc In|Tine|Reed|Piano|Feedback|Modal Piano|Modal Guitar|Modal Bowed
+osc2_excite;choice;0.000000;14.000000;0.000000;Burst|Noise|Saw|Pulse|Bow|Bright Hammer|Osc In|Tine|Reed|Piano|Feedback|Modal Piano|Modal Guitar|Modal Bowed|Modal Engine
 osc2_string_decay;float;0.000000;1.000000;0.750000;
 osc2_string_damp;float;0.000000;1.000000;0.350000;
 osc2_string_sustain;float;0.000000;1.000000;0.000000;
@@ -1146,7 +1146,7 @@ osc4_scale;choice;0.000000;15.000000;0.000000;Off|Major|Minor|Dorian|Phrygian|Ly
 osc4_scale_root;choice;0.000000;11.000000;0.000000;C|C#|D|D#|E|F|F#|G|G#|A|A#|B
 osc4_route;choice;0.000000;4.000000;0.000000;Default|Filter 1|Filter 2|No filter|Both
 osc4_chord;choice;0.000000;6.000000;0.000000;Off|Octave|Fifth|Power|Major|Minor|Sus4
-osc4_excite;choice;0.000000;13.000000;0.000000;Burst|Noise|Saw|Pulse|Bow|Bright Hammer|Osc In|Tine|Reed|Piano|Feedback|Modal Piano|Modal Guitar|Modal Bowed
+osc4_excite;choice;0.000000;14.000000;0.000000;Burst|Noise|Saw|Pulse|Bow|Bright Hammer|Osc In|Tine|Reed|Piano|Feedback|Modal Piano|Modal Guitar|Modal Bowed|Modal Engine
 osc4_string_decay;float;0.000000;1.000000;0.750000;
 osc4_string_damp;float;0.000000;1.000000;0.350000;
 osc4_string_sustain;float;0.000000;1.000000;0.000000;
@@ -1198,7 +1198,7 @@ osc5_scale;choice;0.000000;15.000000;0.000000;Off|Major|Minor|Dorian|Phrygian|Ly
 osc5_scale_root;choice;0.000000;11.000000;0.000000;C|C#|D|D#|E|F|F#|G|G#|A|A#|B
 osc5_route;choice;0.000000;4.000000;0.000000;Default|Filter 1|Filter 2|No filter|Both
 osc5_chord;choice;0.000000;6.000000;0.000000;Off|Octave|Fifth|Power|Major|Minor|Sus4
-osc5_excite;choice;0.000000;13.000000;0.000000;Burst|Noise|Saw|Pulse|Bow|Bright Hammer|Osc In|Tine|Reed|Piano|Feedback|Modal Piano|Modal Guitar|Modal Bowed
+osc5_excite;choice;0.000000;14.000000;0.000000;Burst|Noise|Saw|Pulse|Bow|Bright Hammer|Osc In|Tine|Reed|Piano|Feedback|Modal Piano|Modal Guitar|Modal Bowed|Modal Engine
 osc5_string_decay;float;0.000000;1.000000;0.750000;
 osc5_string_damp;float;0.000000;1.000000;0.350000;
 osc5_string_sustain;float;0.000000;1.000000;0.000000;
@@ -1250,7 +1250,7 @@ osc6_scale;choice;0.000000;15.000000;0.000000;Off|Major|Minor|Dorian|Phrygian|Ly
 osc6_scale_root;choice;0.000000;11.000000;0.000000;C|C#|D|D#|E|F|F#|G|G#|A|A#|B
 osc6_route;choice;0.000000;4.000000;0.000000;Default|Filter 1|Filter 2|No filter|Both
 osc6_chord;choice;0.000000;6.000000;0.000000;Off|Octave|Fifth|Power|Major|Minor|Sus4
-osc6_excite;choice;0.000000;13.000000;0.000000;Burst|Noise|Saw|Pulse|Bow|Bright Hammer|Osc In|Tine|Reed|Piano|Feedback|Modal Piano|Modal Guitar|Modal Bowed
+osc6_excite;choice;0.000000;14.000000;0.000000;Burst|Noise|Saw|Pulse|Bow|Bright Hammer|Osc In|Tine|Reed|Piano|Feedback|Modal Piano|Modal Guitar|Modal Bowed|Modal Engine
 osc6_string_decay;float;0.000000;1.000000;0.750000;
 osc6_string_damp;float;0.000000;1.000000;0.350000;
 osc6_string_sustain;float;0.000000;1.000000;0.000000;
@@ -2686,6 +2686,24 @@ vec_sync;bool;0.000000;1.000000;0.000000;
 vec_div;choice;0.000000;10.000000;0.000000;1/1|1/2|1/4|1/8|1/16|1/32|1/4T|1/8T|1/16T|1/8D|1/16D
 body_legacy_level;bool;0.000000;1.000000;0.000000;
 f2_on;bool;0.000000;1.000000;1.000000;
+osc1_me_exciter;choice;0.000000;4.000000;0.000000;Bow|Pluck|Hammer|Mallet|Breath
+osc1_me_string;choice;0.000000;5.000000;0.000000;Gut|Stiff Steel|Piano Wire|Bar|Plate|Bell
+osc1_me_body;choice;0.000000;11.000000;0.000000;Violin|Viola|Cello|Guitar Box|Grand Board|Upright Board|Bar|Plate|Bell|Glass|Shell|None
+osc2_me_exciter;choice;0.000000;4.000000;0.000000;Bow|Pluck|Hammer|Mallet|Breath
+osc2_me_string;choice;0.000000;5.000000;0.000000;Gut|Stiff Steel|Piano Wire|Bar|Plate|Bell
+osc2_me_body;choice;0.000000;11.000000;0.000000;Violin|Viola|Cello|Guitar Box|Grand Board|Upright Board|Bar|Plate|Bell|Glass|Shell|None
+sub_me_exciter;choice;0.000000;4.000000;0.000000;Bow|Pluck|Hammer|Mallet|Breath
+sub_me_string;choice;0.000000;5.000000;0.000000;Gut|Stiff Steel|Piano Wire|Bar|Plate|Bell
+sub_me_body;choice;0.000000;11.000000;0.000000;Violin|Viola|Cello|Guitar Box|Grand Board|Upright Board|Bar|Plate|Bell|Glass|Shell|None
+osc4_me_exciter;choice;0.000000;4.000000;0.000000;Bow|Pluck|Hammer|Mallet|Breath
+osc4_me_string;choice;0.000000;5.000000;0.000000;Gut|Stiff Steel|Piano Wire|Bar|Plate|Bell
+osc4_me_body;choice;0.000000;11.000000;0.000000;Violin|Viola|Cello|Guitar Box|Grand Board|Upright Board|Bar|Plate|Bell|Glass|Shell|None
+osc5_me_exciter;choice;0.000000;4.000000;0.000000;Bow|Pluck|Hammer|Mallet|Breath
+osc5_me_string;choice;0.000000;5.000000;0.000000;Gut|Stiff Steel|Piano Wire|Bar|Plate|Bell
+osc5_me_body;choice;0.000000;11.000000;0.000000;Violin|Viola|Cello|Guitar Box|Grand Board|Upright Board|Bar|Plate|Bell|Glass|Shell|None
+osc6_me_exciter;choice;0.000000;4.000000;0.000000;Bow|Pluck|Hammer|Mallet|Breath
+osc6_me_string;choice;0.000000;5.000000;0.000000;Gut|Stiff Steel|Piano Wire|Bar|Plate|Bell
+osc6_me_body;choice;0.000000;11.000000;0.000000;Violin|Viola|Cello|Guitar Box|Grand Board|Upright Board|Bar|Plate|Bell|Glass|Shell|None
 [destinations]
 0 None
 1 Osc1 Pitch
