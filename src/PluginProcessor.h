@@ -1396,12 +1396,19 @@ private:
         ~PatchLoadGate()
         {
             owner.patchCut = true;
-            owner.patchLoading.fetch_sub (1, std::memory_order_acq_rel);
+            if (owner.patchLoading.fetch_sub (1, std::memory_order_acq_rel) == 1 && ! owner.restoringHostState)
+                owner.tellHostPatchChanged();
         }
         IlanaSynthAudioProcessor& owner;
         JUCE_DECLARE_NON_COPYABLE (PatchLoadGate)
     };
     std::shared_ptr<void> lifetime { std::make_shared<int> (0) };
+    // A patch loaded or edited here (not one the host restored) marks the
+    // host's set as changed, so the host saves, autosaves and recovers it:
+    // without it Live's crash recovery brought tracks back with the patch
+    // they had before a preset load (RC 1.0 checks, 2026-12-03).
+    bool restoringHostState = false; // (message thread: inside setStateInformation)
+    void tellHostPatchChanged();
     std::atomic<bool> shuttingDown { false };
     std::atomic<bool> bypassCut { false };    // (a bypassed block / host reset: release the notes at the next block)
     std::atomic<bool> prepared { false };     // (prepareToPlay has sized the buffers)

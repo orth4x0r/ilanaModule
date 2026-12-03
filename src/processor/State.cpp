@@ -1080,7 +1080,9 @@ void IlanaSynthAudioProcessor::setStateInformation (const void* data, int sizeIn
     const auto state = juce::ValueTree::fromXml (*xml);
     const auto newer = savedByNewerBuild (state);
     const auto savedBy = state.getProperty ("build").toString();
+    restoringHostState = true;
     applyFullState (state);
+    restoringHostState = false;
     loadedPresetFile = juce::File(); // the host's session, not a preset file
 
     setStateLoadNotice (newer ? "This track was saved by a newer ilanaSynth build"
@@ -1353,7 +1355,24 @@ void IlanaSynthAudioProcessor::endEdit()
     auto after = capturePatchData();
 
     if (! samePatchData (before, after))
+    {
         undoManager.perform (new PatchDataEdit (*this, std::move (before), std::move (after)));
+        tellHostPatchChanged();
+    }
+}
+
+void IlanaSynthAudioProcessor::tellHostPatchChanged()
+{
+    const auto tell = [this] { updateHostDisplay (ChangeDetails{}.withNonParameterStateChanged (true)); };
+
+    if (juce::MessageManager::existsAndIsCurrentThread())
+        tell();
+    else if (juce::MessageManager::getInstanceWithoutCreating() != nullptr)
+        juce::MessageManager::callAsync ([alive = std::weak_ptr<void> (lifetime), tell]
+        {
+            if (! alive.expired())
+                tell();
+        });
 }
 
 juce::int64 IlanaSynthAudioProcessor::getPatchDataHash() const

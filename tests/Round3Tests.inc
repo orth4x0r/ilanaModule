@@ -278,4 +278,32 @@ void runRound3FixTests()
         p.setStateInformation (state.getData(), (int) state.getSize());
         check (p.getReverbIrPath() == "/no/such/ir.wav", "round3 ir: the saved patch's IR file comes back");
     }
+    // A preset load or a data edit tells the host the patch changed (Live's
+    // crash recovery and autosave kept the patch from before a preset load);
+    // the host restoring its own saved state does not.
+    {
+        struct Counter : juce::AudioProcessorListener
+        {
+            int changed = 0;
+            void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override {}
+            void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails& details) override
+            {
+                if (details.nonParameterStateChanged)
+                    ++changed;
+            }
+        } counter;
+        IlanaSynthAudioProcessor p;
+        fresh (p);
+        juce::MemoryBlock state;
+        p.getStateInformation (state);
+        p.addListener (&counter);
+        p.setStateInformation (state.getData(), (int) state.getSize());
+        check (counter.changed == 0, "rc host: restoring the host's own state doesn't mark the set changed");
+        p.loadFactoryPreset (1);
+        check (counter.changed == 1, "rc host: a factory preset load marks the set changed (" + juce::String (counter.changed) + ")");
+        counter.changed = 0;
+        p.performEdit ("Name a macro", [&p] { p.setMacroName (0, "WOBBLE"); });
+        check (counter.changed == 1, "rc host: a data edit marks the set changed (" + juce::String (counter.changed) + ")");
+        p.removeListener (&counter);
+    }
 }
