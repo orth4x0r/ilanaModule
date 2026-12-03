@@ -9,7 +9,8 @@
 #   ... -Jobs 2                                                           build parallelism
 #
 # Jobs defaults to 1 (one project at a time): this PC runs out of memory
-# with more. Needs CMake and Visual Studio 2022; Python for the fingerprint
+# with more. Needs CMake and Visual Studio (2022 or later, Build Tools
+# will do: CMake picks the newest one installed); Python for the fingerprint
 # check (skipped without it). pluginval is fetched once into build\pluginval.
 param(
     [switch] $Quick,
@@ -27,7 +28,7 @@ $release = "build\{0}_artefacts\Release\{0}.exe"
 
 Step "Build"
 if (-not (Test-Path build\CMakeCache.txt)) {
-    cmake -B build -G "Visual Studio 17 2022" -A x64; Check "configure"
+    cmake -B build -A x64; Check "configure"
 }
 cmake --build build --config Release --parallel $Jobs --target ilanaSynth_VST3 ilanaSynthFX_VST3 ilanaTableTest ilanaFxTest ilanaSnapshot ilanaFingerprint; Check "build"
 
@@ -73,8 +74,13 @@ if (-not $Quick) {
         Expand-Archive -Force build\pluginval\pluginval.zip build\pluginval
     }
     foreach ($plugin in @("build\ilanaSynth_artefacts\Release\VST3\ilanaSynth.vst3", "build\ilanaSynthFX_artefacts\Release\VST3\ilanaSynth FX.vst3")) {
-        & $pv --strictness-level 10 --validate-in-process --timeout-ms 600000 $plugin *> build\pluginval.txt
-        if ($LASTEXITCODE -ne 0) { Get-Content build\pluginval.txt -Tail 30; throw "pluginval failed on $plugin" }
+        # pluginval.exe is a GUI program: PowerShell doesn't wait for one run
+        # with "&", so this step reported a pass before pluginval had a
+        # result (2026-12-03). Start-Process -Wait waits and gives the exit code.
+        $run = Start-Process -FilePath $pv -Wait -PassThru -NoNewWindow `
+            -ArgumentList @("--strictness-level", "10", "--validate-in-process", "--timeout-ms", "600000", "`"$plugin`"") `
+            -RedirectStandardOutput build\pluginval.txt -RedirectStandardError build\pluginval-err.txt
+        if ($run.ExitCode -ne 0) { Get-Content build\pluginval.txt -Tail 30; Get-Content build\pluginval-err.txt -Tail 10; throw "pluginval failed on $plugin (exit $($run.ExitCode))" }
         Write-Host "${plugin}: $(Select-String -Path build\pluginval.txt -Pattern 'SUCCESS|FAILED' | Select-Object -Last 1)"
     }
 }

@@ -170,7 +170,14 @@ inline void compareParameters (const juce::StringArray& old, const juce::StringA
             return fields;
         };
         const auto o = split (oldLine), n = split (found->second);
-        auto ok = o[1] == n[1] && o[4] == n[4];
+        // The default goes through the range's skew and back, so the C
+        // library's pow can move its last printed digit (MSVC read 30.000004
+        // where Linux reads 29.999998, 2026-12-03): a default within a
+        // millionth of the range is the same default.
+        const auto sameDefault = o[4] == n[4]
+                              || std::abs (o[4].getDoubleValue() - n[4].getDoubleValue())
+                                     <= 1.0e-6 * juce::jmax (1.0, std::abs (n[3].getDoubleValue() - n[2].getDoubleValue()));
+        auto ok = o[1] == n[1] && sameDefault;
 
         if (o[1] == "choice")
         {

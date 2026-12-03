@@ -515,6 +515,8 @@ The script also installs **ilanaSynth FX** (`C:\Program Files\Common Files\VST3\
 3. The standalone `ilanaSynth.exe` needs no DAW at all.
 
 ### macOS
+RC 1.0 is tested on Windows and Linux. The macOS build is there but may need testing.
+
 Release builds (VST3, AU, CLAP and the standalone, universal) come from the Release workflow; they are signed and notarised when the repository has the Apple signing secrets (see `.github/workflows/release.yml`). To build it yourself (about ten minutes, and internet the first time for JUCE):
 
 ```bash

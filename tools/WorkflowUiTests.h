@@ -10,6 +10,7 @@ inline void runWorkflowUiTests (IlanaSynthAudioProcessor& processor, IlanaSynthA
     const auto tempDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
                              .getChildFile ("ilanaWorkflowTest-" + juce::String::toHexString (juce::Random::getSystemRandom().nextInt64()));
     tempDir.createDirectory();
+    const auto outerPresetFolder = IlanaSynthAudioProcessor::userPresetDirectoryOverride;
     IlanaSynthAudioProcessor::userPresetDirectoryOverride = tempDir;
     const auto cutoff = [&processor] { return processor.apvts.getRawParameterValue ("f1_cutoff")->load(); };
     const auto setCutoff = [&processor] (float hz)
@@ -109,7 +110,7 @@ inline void runWorkflowUiTests (IlanaSynthAudioProcessor& processor, IlanaSynthA
                     + ", " + again.comment + ")");
     }
 
-    IlanaSynthAudioProcessor::userPresetDirectoryOverride = juce::File();
+    IlanaSynthAudioProcessor::userPresetDirectoryOverride = outerPresetFolder;
     tempDir.deleteRecursively();
     processor.loadFactoryPreset (juce::jmax (0, processor.getFactoryPresetNames().indexOf ("Init")));
     editor.showPage ("MAIN");

@@ -129,7 +129,11 @@ void runCodeHealthTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioPro
     well->loadSampleFile (second);
     well->loadSampleFile (second);
     settle (1);
-    expect (well->getLoadingName() == "second.wav", "a second drop of the same file keeps LOADING up");
+    // (A small file can finish decoding inside that settle: then LOADING is
+    // rightly gone, and the file must be the oscillator's. 1 run in 4 did, 2026-12-03.)
+    expect (well->getLoadingName() == "second.wav"
+                || (well->getLoadingName().isEmpty() && processor.getSamplePath (0) == second.getFullPathName()),
+            "a second drop of the same file keeps LOADING up until it is in");
     waitLoaded (5000);
     settle (200);
     expect (processor.getSamplePath (0) == second.getFullPathName(), "the later of two drops wins (" + processor.getSamplePath (0) + ")");

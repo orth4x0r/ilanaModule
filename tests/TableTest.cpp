@@ -122,6 +122,13 @@ void timedRun (const char* name, Suite&& suite)
 int main()
 {
     juce::ScopedJuceInitialiser_GUI juceInitialiser;
+    // An empty preset folder of its own: on a real PC the user's presets
+    // would otherwise join the preset lists the tests step through.
+    const auto presetScratch = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                                   .getChildFile ("ilanaTableTest-" + juce::String::toHexString (juce::Random::getSystemRandom().nextInt64()));
+    presetScratch.createDirectory();
+    struct RemoveScratch { juce::File folder; ~RemoveScratch() { folder.deleteRecursively(); } } removeScratch { presetScratch };
+    IlanaSynthAudioProcessor::userPresetDirectoryOverride = presetScratch;
     juce::SystemStats::setApplicationCrashHandler ([] (void*)
     {
         std::cout << "CRASH" << std::endl;
