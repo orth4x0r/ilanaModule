@@ -211,8 +211,10 @@ public:
         // (Pluck: no pulse; the modes start from the finger's triangle.)
         const auto mallet = exciterType == ModalPart::Exciter::mallet;
         const auto hard = hardness;
+        // (Shorter up the keyboard, as a piano's hammers are: x0.4 at C6, x2 at C2.)
         const auto contact = (double) exciterValues[ModalEngineParts::contactMs] * 1.0e-3
-                             * (1.3 - 0.6 * velocityLevel) * (1.6 - 1.2 * hard);
+                             * (1.3 - 0.6 * velocityLevel) * (1.6 - 1.2 * hard)
+                             * juce::jlimit (0.3, 2.0, std::pow (referenceHz / juce::jmax (20.0, frequency), 0.75));
         contactLength = juce::jmax (2, (int) (contact * sampleRate));
         contactSharp = (mallet ? 2.0f : 1.0f) + 2.0f * hard + 1.5f * velocityLevel;
         // (Its push, the pulse's sum, is set by velocity, not by how long it
@@ -220,7 +222,7 @@ public:
         // sin ^ p over the contact is about sqrt (2 / (pi (p + 0.5))).)
         const auto mean = std::sqrt (2.0f / (juce::MathConstants<float>::pi * (contactSharp + 0.5f)));
         contactForce = exciterValues[ModalEngineParts::force] * std::pow (velocityLevel, 1.0f + 0.5f * hard)
-                       * strikeNorm / ((float) juce::jmax (20.0, frequency) * (float) contactLength * mean);
+                       * strikeNorm / ((float) referenceHz * (float) contactLength * mean);
         bounceAt = mallet && exciterValues[ModalEngineParts::bounce] > 0.0f ? contactLength * 3 : -1;
         if (exciterType == ModalPart::Exciter::pluck)
             pluck();
@@ -517,7 +519,6 @@ private:
                         + (exciterType == ModalPart::Exciter::bow || exciterType == ModalPart::Exciter::breath ? liftDb : 0.0);
         const auto releaseLoss = releaseDb * 0.1151292546;
         const auto dampLoss = (double) dampLossHigh * (double) dampFactor / scale;
-        const auto nominal = juce::jlimit (1.0, (double) maxModes, (double) topHz / juce::jmax (20.0, noteHz));
         auto count = 0;
         auto shapeSum = 0.0;
         for (int n = 0; n < juce::jmin (cap, stringCount); ++n)
@@ -539,8 +540,12 @@ private:
             const auto index = (double) (n + 1);
             shape[n] = (float) std::sin (index * juce::MathConstants<double>::pi * (double) exciteAt);
             shapeSum += (double) shape[n] * shape[n];
-            // (The bridge's share: the mode's slope there, as Modal Bowed's, by the part's gain.)
-            out[n] = (float) (index / nominal) * stringGain[n];
+            // (The bridge's share: the mode's slope there, its Hz over topHz (on a
+            // harmonic string Modal Bowed's index over the mode count, without
+            // that count's cap of 64, which lifted every note under 187 Hz), by
+            // the part's gain. A struck mode's swing goes as 1 / Hz, so a
+            // strike plays about as loud on every note and every part.)
+            out[n] = (float) (hz / topHz) * stringGain[n];
             ++count;
         }
         // Modes that come in mid-note (a part swap, a bend) start still.
@@ -656,7 +661,7 @@ private:
     // near it, ModalEngineParts.cpp.)
     static constexpr float outputGain = 19600.0f;
     static constexpr float softFrom = 2.0f, softTop = 4.0f;
-    static constexpr double topHz = 12000.0, attackSeconds = 0.003, releaseSeconds = 0.3, swellSeconds = 0.2, breathAttackSeconds = 0.03;
+    static constexpr double topHz = 12000.0, referenceHz = 220.0, attackSeconds = 0.003, releaseSeconds = 0.3, swellSeconds = 0.2, breathAttackSeconds = 0.03;
     static constexpr float swellDepth = 0.7f, rosinJitter = 0.08536f;
     static constexpr double breathLowHz = 2500.0, breathHighHz = 120.0, turbulenceHz = 4.0;
     static constexpr float dampLossHigh = 2.0e-6f;   // (DAMP at its default: a mode at 5 kHz loses 50 / s)

@@ -157,8 +157,8 @@ inline void setUpPatch (IlanaSynthAudioProcessor& p, int excite, int exciter = 0
     p.setNonRealtime (true);
     p.prepareToPlay (rate, 256);
     p.loadFactoryPreset (0);
-    // (OSC 1 alone: Init also sounds a sub an octave down.)
-    for (const auto* other : { "osc2_on", "sub_on", "osc4_on", "osc5_on", "osc6_on", "noise_on" })
+    // (OSC 1 alone: Init also sounds the sub oscillator an octave down.)
+    for (const auto* other : { "osc2_on", "sub_on", "subosc_on", "osc4_on", "osc5_on", "osc6_on", "noise_on" })
         setParam (p, other, 0.0f);
     setParam (p, "osc1_mode", 1.0f);
     setParam (p, "osc1_excite", (float) excite);
@@ -228,6 +228,27 @@ void runModalEngineTests()
         dumpPianoStretch();
         return;
     }
+    // ILANA_MODAL_ENGINE_SWEEP=1: each exciter's level (RMS, dB) by string over C2..C7, through each body (mean).
+    if (juce::SystemStats::getEnvironmentVariable ("ILANA_MODAL_ENGINE_SWEEP", "").isNotEmpty())
+    {
+        ModalEngine engine;
+        engine.prepare (rate);
+        for (int e = 0; e < (int) ModalEngineParts::exciters().size(); ++e)
+            for (int s = 0; s < (int) ModalEngineParts::strings().size(); ++s)
+            {
+                juce::String line = juce::String (ModalEngineParts::exciters()[(size_t) e].name) + " / " + ModalEngineParts::strings()[(size_t) s].name + ":";
+                for (int note = 36; note <= 96; note += 12)
+                {
+                    auto sum = 0.0;
+                    const auto bodies = (int) ModalEngineParts::bodies().size();
+                    for (int b = 0; b < bodies; ++b)
+                        sum += db (renderEngine (engine, e, s, b, midiHz (note), 0.8f, 0.5, 0.25).rms) / bodies;
+                    line << " " << juce::String (sum, 1);
+                }
+                std::cout << line << std::endl;
+            }
+        return;
+    }
     if (const auto sketch = juce::SystemStats::getEnvironmentVariable ("ILANA_MODAL_ENGINE_SKETCH", ""); sketch.isNotEmpty())
     {
         renderSketches (juce::File (sketch));
@@ -285,6 +306,8 @@ void runModalEngineTests()
                                 firstFail = name + " (peak " + juce::String (take.peak, 5) + ", finite " + juce::String ((int) take.finite) + ")";
                             if (take.peak > loudest) { loudest = take.peak; loudestName = name; }
                             if (take.rms < quietest) { quietest = take.rms; quietestName = name; }
+                            if (juce::SystemStats::getEnvironmentVariable ("ILANA_MODAL_ENGINE_TABLE", "").isNotEmpty())
+                                std::cout << "TAKE " << name << " peak " << juce::String (db (take.peak), 1) << " rms " << juce::String (db (take.rms), 1) << std::endl;
                             if (note == 57 && velocity == 1.0f)
                             {
                                 exciterRms[e].first += db (take.rms);
@@ -410,39 +433,6 @@ void runModalEngineTests()
         ModalEngine engine;
         engine.prepare (rate);
         const auto take = renderEngine (engine, 0, 0, 0, 220.0, 0.79f, 2.0, 0.0);
-        {
-            const auto goertzel = [] (const std::vector<float>& x, double hz)
-            {
-                std::complex<double> sum;
-                for (size_t i = 0; i < x.size(); ++i)
-                    sum += (double) x[i] * std::polar (1.0, -juce::MathConstants<double>::twoPi * hz * (double) i / rate);
-                return db (std::abs (sum) / (double) x.size());
-            };
-            std::vector<float> raw;
-            ModalEngine probe;
-            probe.prepare (rate);
-            renderEngine (probe, 3, 3, 6, midiHz (48), 0.8f, 1.0, 0.0, {}, &raw);
-            std::cout << "DEBUG raw mallet/bar/bar C3: 65 Hz " << goertzel (raw, 65.4) << " 131 Hz " << goertzel (raw, 130.8) << std::endl;
-            for (const auto excite : { 13, 14, 0 })
-            {
-                IlanaSynthAudioProcessor p;
-                setUpPatch (p, excite, 3, 3, 6);
-                if (excite == 0)
-                    setParam (p, "osc1_on", 0.0f);
-                const auto audio = renderPatch (p, { { 0.0, { 48 } } }, 1.0);
-                std::vector<float> left (audio.getReadPointer (0), audio.getReadPointer (0) + audio.getNumSamples());
-                if (excite == 0)
-                {
-                    PhysModLab::writeWav (juce::File ("/tmp/claude-0/-home-user/34de05aa-5b0a-53d0-b121-4ea6aa5f3d6d/scratchpad/off.wav"), audio);
-                    juce::MemoryOutputStream state;
-                    for (auto* parameter : p.getParameters())
-                        if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (parameter))
-                            if (std::abs (ranged->getValue() - ranged->getDefaultValue()) > 1.0e-6f)
-                                std::cout << "DEBUG nondefault " << ranged->paramID << " " << ranged->getCurrentValueAsText() << std::endl;
-                }
-                std::cout << "DEBUG patch excite " << excite << ": 65 Hz " << goertzel (left, 65.4) << " 131 Hz " << goertzel (left, 130.8) << std::endl;
-            }
-        }
         std::cout << "INFO: raw A3: Modal Bowed rms " << juce::String (db (std::sqrt (sum / (2.0 * rate))), 1) << " peak " << juce::String (db (peak), 1)
                   << "; Modal Engine rms " << juce::String (db (take.rms), 1) << " peak " << juce::String (db (take.peak), 1) << std::endl;
     }
