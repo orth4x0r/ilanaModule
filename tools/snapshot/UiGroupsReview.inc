@@ -1549,6 +1549,7 @@ void uiGroup_REVIEW1 (UiCtx& ctx)
             const auto tempDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
                                      .getChildFile ("ilanaUiTestPresets-" + juce::String::toHexString (juce::Random::getSystemRandom().nextInt64()));
             tempDir.createDirectory();
+            const auto outerPresetFolder = IlanaSynthAudioProcessor::userPresetDirectoryOverride;
             IlanaSynthAudioProcessor::userPresetDirectoryOverride = tempDir;
             const auto countFiles = [&tempDir] { return tempDir.findChildFiles (juce::File::findFiles, true, "*.ilanapreset").size(); };
             const auto setCutoff = [&processor] (float hz)
@@ -1981,7 +1982,7 @@ void uiGroup_REVIEW1 (UiCtx& ctx)
                 }
             }
 
-            IlanaSynthAudioProcessor::userPresetDirectoryOverride = juce::File();
+            IlanaSynthAudioProcessor::userPresetDirectoryOverride = outerPresetFolder;
             tempDir.deleteRecursively();
             processor.loadFactoryPreset (neuroWobble);
             settle (200);

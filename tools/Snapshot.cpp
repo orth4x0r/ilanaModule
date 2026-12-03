@@ -490,6 +490,21 @@ int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI juceInitialiser;
 
+    // Every run works in its own temporary preset folder and settings file:
+    // the UI tests save presets ("Save and load" saves over the loaded one in
+    // place) and change settings, and on a real PC (verify.ps1, 2026-12-03)
+    // those were the user's own. ILANA_SNAPSHOT_REAL_FOLDERS=1 keeps the real
+    // ones, for a picture of the user's own browser.
+    const auto scratch = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                             .getChildFile ("ilanaSnapshot-" + juce::String::toHexString (juce::Random::getSystemRandom().nextInt64()));
+    struct RemoveScratch { juce::File folder; ~RemoveScratch() { folder.deleteRecursively(); } } removeScratch { scratch };
+    if (std::getenv ("ILANA_SNAPSHOT_REAL_FOLDERS") == nullptr)
+    {
+        scratch.getChildFile ("presets").createDirectory();
+        IlanaSynthAudioProcessor::userPresetDirectoryOverride = scratch.getChildFile ("presets");
+        IlanaSynthAudioProcessorEditor::settingsFileOverride() = scratch.getChildFile ("ilanaSynth.settings");
+    }
+
     if (argc < 2)
     {
         std::cout << "usage: ilanaSnapshot <output dir> [factory preset index]\n"

@@ -54,6 +54,9 @@ class IlanaSynthAudioProcessorEditor : public juce::AudioProcessorEditor,
                                        private juce::Timer
 {
 public:
+    // Points the editor's settings file elsewhere (the UI tests' temporary
+    // folder, so they never rewrite the user's own settings). Empty: the default.
+    static juce::File& settingsFileOverride() { static juce::File file; return file; }
     explicit IlanaSynthAudioProcessorEditor (IlanaSynthAudioProcessor&);
     ~IlanaSynthAudioProcessorEditor() override;
 

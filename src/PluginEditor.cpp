@@ -376,7 +376,8 @@ IlanaSynthAudioProcessorEditor::IlanaSynthAudioProcessorEditor (IlanaSynthAudioP
         options.applicationName = "ilanaSynth";
         options.filenameSuffix = "settings";
         options.folderName = "ilanaSynth";
-        settings = std::make_unique<juce::PropertiesFile> (options);
+        settings = settingsFileOverride() != juce::File() ? std::make_unique<juce::PropertiesFile> (settingsFileOverride(), options)
+                                                          : std::make_unique<juce::PropertiesFile> (options);
         tableBrowserSettings() = settings.get();
     }
 
