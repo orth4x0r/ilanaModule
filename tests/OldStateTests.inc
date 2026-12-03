@@ -127,9 +127,15 @@ namespace OldStates
         for (auto* parameter : processor.getParameters())
             if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (parameter))
             {
+                // Six significant digits, not the float's bits: a skewed
+                // default goes through the C library's pow, and MSVC lands an
+                // ulp away from Linux (spray_strum_time 30.000004 vs
+                // 29.999998 moved 742 of 748 hashes on Windows, 2026-12-03).
                 const auto value = processor.apvts.getRawParameterValue (ranged->paramID)->load();
+                char text[32];
+                const auto length = std::snprintf (text, sizeof (text), "%.6g", (double) value);
                 hash = fnv (hash, ranged->paramID.toRawUTF8(), (size_t) ranged->paramID.getNumBytesAsUTF8());
-                hash = fnv (hash, &value, sizeof (value));
+                hash = fnv (hash, text, (size_t) juce::jmax (0, length));
             }
         return hash;
     }
