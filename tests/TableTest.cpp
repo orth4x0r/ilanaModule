@@ -20,6 +20,7 @@
 #include "dsp/FmAlgorithms.h"
 #include "dsp/Formula.h"
 #include "SafeXml.h"
+#include "vitalimport/VitalImport.h"
 #include "processor/PatchExtras.h"
 #include "ClipState.h"
 #include "dsp/Tuning.h"
@@ -118,6 +119,7 @@ void timedRun (const char* name, Suite&& suite)
 #include "ParamManifestTests.inc"
 #include "DemoRender.inc"
 #include "OldStateTests.inc"
+#include "VitalImportTests.inc"
 
 #include "BenchTools.inc"
 int main()
@@ -208,6 +210,7 @@ int main()
         struct Group { const char* key; void (*run)(); };
         static const Group groups[] = {
             { "remap", [] { runModRemapTests(); } },
+            { "vital", [] { runVitalImportTests(); } },
             { "generative", [] { runM71GenerativeTests(); runScaleRandomReleaseTest(); runArpHostStopTests(); } },
             { "plan", [] { runPlanTests(); } },
             { "oscmode", [] { runOscModeTests(); } },
@@ -493,6 +496,7 @@ int main()
     timedRun ("runSampleLoopCrossfadeTest", [] { runSampleLoopCrossfadeTest(); });
     timedRun ("runPresetSanityTest", [] { runPresetSanityTest(); });
     timedRun ("runOldStateTests", [] { runOldStateTests(); });
+    timedRun ("runVitalImportTests", [] { runVitalImportTests(); });
     timedRun ("runOsc2Test", [] { runOsc2Test(); });
     timedRun ("runOscLevelTest", [] { runOscLevelTest(); });
     timedRun ("runPresetTuningTest", [] { runPresetTuningTest(); });

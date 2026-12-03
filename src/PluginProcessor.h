@@ -1438,6 +1438,14 @@ public:
     // DX7/<file name>/. Returns how many were imported; message says why not.
     int importDx7File (const juce::File& file, juce::String& message);
 
+    // 1.1: Vital presets (.vital, src/processor/VitalImport.cpp). Loads one
+    // as the current patch; notes lists what was approximated or left out.
+    bool loadVitalPreset (const juce::File& file, juce::StringArray& notes);
+    // Saves each file as a user preset under Vital/ (a report beside each one
+    // that needed approximations); returns how many. firstSaved: the first.
+    int importVitalFiles (const juce::Array<juce::File>& files, juce::String& message, juce::File* firstSaved = nullptr);
+    juce::StringArray lastVitalReport;
+
 private:
     float lastOutput[2] {}, declick[2] {};
     bool fxAsleep = false;
