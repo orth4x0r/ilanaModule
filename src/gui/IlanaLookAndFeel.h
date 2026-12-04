@@ -1965,7 +1965,7 @@ public:
         auto chevronX = (float) width - 9.0f;
         if (bare)
         {
-            const auto textW = juce::GlyphArrangement::getStringWidthInt (packedBox ? font (packedMenuSizeOf (box)) : getComboBoxFont (box), box.getText());
+            const auto textW = juce::GlyphArrangement::getStringWidthInt (packedBox ? font (packedMenuSizeOf (box)) : getComboBoxFont (box), comboValueText (box));
             const auto inset = packedBox ? 0 : valueInsetOf (box);
             chevronX = juce::jmin ((float) width - 5.0f, (float) (inset + prefixW + dotW + textW) + 8.0f);
         }
@@ -1989,7 +1989,7 @@ public:
                 g.setFont (font (packedNameSizeOf (box), true).withKerningFactor (0.09f));
                 g.drawText (box.getProperties()["textPrefix"].toString(), juce::Rectangle<int> (lead, 0, prefixW, height), juce::Justification::centredLeft, false);
             }
-            const auto value = box.getText();
+            const auto value = comboValueText (box);
             auto textX = lead + prefixW;
             // A value that names another oscillator wears that oscillator's dot.
             if (dotW > 0)
@@ -2015,12 +2015,19 @@ public:
     }
 
     static bool isBare (const juce::ComboBox& box) { return (bool) box.getProperties().getWithDefault ("bare", false); }
+    // A packed menu's value: its own words, or "valueText" when the page shows something the choice list
+    // does not hold (the Modal Engine's edited part, "Cello (copy)", K3).
+    static juce::String comboValueText (const juce::ComboBox& box)
+    {
+        const auto& shown = box.getProperties()["valueText"];
+        return shown.isVoid() || shown.toString().isEmpty() ? box.getText() : shown.toString();
+    }
     // A bare packed select's width with its name, value and chevron and nothing after (a header lays out from it).
     static int bareNaturalWidth (const juce::ComboBox& box)
     {
         const auto prefix = box.getProperties()["textPrefix"].toString();
         const auto prefixW = prefix.isEmpty() ? 0 : juce::GlyphArrangement::getStringWidthInt (IlanaTheme::font (packedNameSizeOf (box), true).withKerningFactor (0.09f), prefix) + 3;
-        return prefixW + juce::GlyphArrangement::getStringWidthInt (IlanaTheme::font (packedMenuSizeOf (box)), box.getText()) + 1 + 15;
+        return prefixW + juce::GlyphArrangement::getStringWidthInt (IlanaTheme::font (packedMenuSizeOf (box)), comboValueText (box)) + 1 + 15;
     }
     // Where a select's words start: on the box edge when bare, 6 px into its well otherwise.
     static int comboLead (const juce::ComboBox& box) { return isBare (box) ? 0 : 6; }
@@ -2034,7 +2041,7 @@ public:
         if (! box.getProperties().contains ("valueDot"))
             return false;
         for (const auto& start : juce::StringArray::fromTokens (box.getProperties()["valueDotPrefixes"].toString(), "|", ""))
-            if (box.getText().startsWith (start))
+            if (comboValueText (box).startsWith (start))
                 return true;
         return false;
     }
@@ -2046,7 +2053,7 @@ public:
         {
             const auto prefixW = juce::GlyphArrangement::getStringWidthInt (IlanaTheme::font (packedNameSizeOf (box), true).withKerningFactor (0.09f), prefix) + 3;
             // (The value comes first: a menu with no room for both drops its name, which the tooltip keeps.)
-            const auto valueW = juce::GlyphArrangement::getStringWidthInt (IlanaTheme::font (packedMenuSizeOf (box)), box.getText()) + 1;
+            const auto valueW = juce::GlyphArrangement::getStringWidthInt (IlanaTheme::font (packedMenuSizeOf (box)), comboValueText (box)) + 1;
             return valueW > box.getWidth() - comboLead (box) - prefixW - (isBare (box) ? 11 : 15) ? 0 : prefixW;
         }
         // (A menu too narrow for its name and a value drops the name: the 75 % zoom's.)

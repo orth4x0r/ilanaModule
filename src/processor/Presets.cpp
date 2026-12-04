@@ -1215,6 +1215,10 @@ void IlanaSynthAudioProcessor::loadFactoryPreset (int index)
     if (clipState.hasAny())
         clipState.reset();
 
+    // K3: no Modal Engine edits (every part the menus' built-in one, ADVANCED off).
+    for (int osc = 0; osc < OscillatorIds::count; ++osc)
+        setModalState (osc, nullptr);
+
     setFxPatch ({}); // no effect instances, no patcher graph
     resetFxChainBank(); // one chain, CHAIN 1 showing
 
