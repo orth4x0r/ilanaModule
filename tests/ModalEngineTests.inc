@@ -129,6 +129,7 @@ inline juce::AudioBuffer<float> renderPatch (IlanaSynthAudioProcessor& p, const 
                                              double seconds)
 {
     juce::AudioBuffer<float> out (2, (int) (seconds * rate));
+    out.clear();   // (the last part block is not rendered)
     juce::AudioBuffer<float> buffer (2, 256);
     std::vector<int> playing;
     size_t next = 0;
@@ -216,7 +217,139 @@ inline void renderSketches (const juce::File& folder)
         std::cout << "wrote " << file.getFullPathName() << " (gain " << juce::String (db (gain), 1) << " dB)" << std::endl;
     }
 }
+
+// K2: the second exciter and body and the two morphs.
+struct Morph
+{
+    int exciterB = 0;
+    float excMorph = 0.0f;
+    int bodyB = 0;
+    float bodyMorph = 0.0f;
+};
+
+// renderEngine with K2's morphs; `perBlock (sample, engine)` runs every 32
+// samples first (an LFO on a morph), when given.
+template <typename PerBlock>
+inline Take renderMorph (ModalEngine& engine, int exciter, int string, int body, const Morph& m, double hz, float velocity, double held,
+                         double release, const Knobs& k, std::vector<float>* audio, PerBlock&& perBlock)
+{
+    engine.setParts (exciter, string, body);
+    engine.setMorph (m.exciterB, m.excMorph, m.bodyB, m.bodyMorph);
+    engine.setParams (k.decay, k.damp, k.stiff, 0.5f * k.position, k.grip, k.speed, k.damper, k.hammer, k.buzz, k.eco);
+    engine.setShape (k.size, k.scale);
+    engine.setNote (hz);
+    engine.trigger (velocity, 0.37f);
+    Take take;
+    const auto heldSamples = (int) (held * rate), total = heldSamples + (int) (release * rate);
+    auto sum = 0.0;
+    for (int i = 0; i < total; ++i)
+    {
+        if (i % ModalEngine::blockSize == 0)
+            perBlock (i, engine);
+        const auto x = engine.process (0.0f, i < heldSamples);
+        take.finite = take.finite && std::isfinite (x);
+        take.peak = std::max (take.peak, (double) std::abs (x));
+        sum += (double) x * x;
+        if (audio != nullptr)
+            audio->push_back (x);
+    }
+    take.rms = std::sqrt (sum / juce::jmax (1, total));
+    return take;
+}
+
+inline Take renderMorph (ModalEngine& engine, int exciter, int string, int body, const Morph& m, double hz, float velocity, double held,
+                         double release, const Knobs& k = {}, std::vector<float>* audio = nullptr)
+{
+    return renderMorph (engine, exciter, string, body, m, hz, velocity, held, release, k, audio, [] (int, ModalEngine&) {});
+}
+
+// The largest step from one sample to the next, after `from` samples (the onset left out).
+inline double largestJump (const std::vector<float>& audio, size_t from)
+{
+    auto jump = 0.0;
+    for (size_t i = juce::jmax ((size_t) 1, from); i < audio.size(); ++i)
+        jump = std::max (jump, (double) std::abs (audio[i] - audio[i - 1]));
+    return jump;
+}
+
+inline double differenceRms (const std::vector<float>& a, const std::vector<float>& b)
+{
+    auto sum = 0.0;
+    const auto n = juce::jmin (a.size(), b.size());
+    for (size_t i = 0; i < n; ++i)
+        sum += ((double) a[i] - b[i]) * ((double) a[i] - b[i]);
+    return std::sqrt (sum / (double) juce::jmax ((size_t) 1, n));
+}
+
+inline double rmsOfVector (const std::vector<float>& a)
+{
+    return differenceRms (a, std::vector<float> (a.size(), 0.0f));
+}
+
+// ILANA_MODAL_ENGINE_SKETCH_K2=<dir>: the K2 sketches (48 kHz, 24-bit,
+// about -14 LUFS by whole-take RMS, under -1 dBFS peak), whole patches.
+inline void renderK2Sketches (const juce::File& folder)
+{
+    using Params = std::vector<std::pair<const char*, float>>;
+    const auto morphDst = (float) Mod::destinationForParamId ("osc1_me_morph");
+    const auto excDst = (float) Mod::destinationForParamId ("osc1_me_exc_morph");
+    // (LFO 1 retriggered, a rising saw, unipolar: 0 -> 1 over each period.)
+    const auto saw = [] (float destination, float hz)
+    {
+        return Params { { "lfo1_retrig", 1.0f }, { "lfo1_shape", 2.0f }, { "lfo1_rate", hz }, { "mod1_src", 1.0f }, { "mod1_dst", destination },
+                        { "mod1_amt", 1.0f }, { "mod1_pol", 1.0f } };
+    };
+    // (A sine LFO, 0 -> 1 -> 0, unipolar.)
+    const auto sine = [] (float destination, float hz)
+    {
+        return Params { { "lfo1_retrig", 1.0f }, { "lfo1_shape", 0.0f }, { "lfo1_rate", hz }, { "lfo1_phase", 0.75f }, { "mod1_src", 1.0f },
+                        { "mod1_dst", destination }, { "mod1_amt", 1.0f }, { "mod1_pol", 1.0f } };
+    };
+    const auto join = [] (Params a, const Params& b) { a.insert (a.end(), b.begin(), b.end()); return a; };
+    using Events = std::vector<std::pair<double, std::vector<int>>>;
+    struct Sketch { const char* file; int exciter, string, body, exciterB, bodyB; Params params; Events events; double seconds; };
+    const Events heldC3 { { 0.0, { 48 } }, { 5.0, {} } };
+    Events arpeggio;
+    for (int i = 0; i < 16; ++i)
+        arpeggio.push_back ({ 0.28 * i, { std::array<int, 4> { 48, 55, 60, 64 }[(size_t) (i % 4)] + (i >= 8 ? -5 : 0) } });
+    arpeggio.push_back ({ 0.28 * 16, {} });
+    const Events strikes { { 0.0, { 48 } }, { 1.2, { 55 } }, { 2.4, { 52 } }, { 3.6, { 48 } }, { 4.8, {} } };
+    const Sketch sketches[] {
+        { "01-bow-cello-to-bell-morph-sweep.wav", 0, 0, 2, 0, 8, saw (morphDst, 0.2f), heldC3, 5.6 },
+        { "02-pluck-guitar-box-to-glass-morph-half.wav", 1, 1, 3, 1, 9, { { "osc1_me_morph", 0.5f } }, arpeggio, 5.6 },
+        { "03-bow-to-hammer-exciter-morph-sweep.wav", 0, 2, 4, 2, 4, join (sine (excDst, 0.4f), { { "osc1_hammer_hard", 0.6f } }),
+          { { 0.0, { 48 } }, { 2.5, { 43 } }, { 5.0, {} } }, 5.6 },
+        { "04-mallet-to-breath-exciter-morph-half.wav", 3, 3, 6, 4, 6, { { "osc1_me_exc_morph", 0.5f }, { "osc1_bow_pressure", 0.7f } }, strikes, 5.6 },
+        { "05-howl-bow-bell-buzz-morph-sweep.wav", 0, 0, 8, 0, 9,
+          join (sine (morphDst, 0.3f), { { "osc1_bridge_buzz", 0.85f }, { "osc1_bow_pressure", 0.8f } }), heldC3, 5.6 },
+    };
+    folder.createDirectory();
+    for (const auto& sketch : sketches)
+    {
+        IlanaSynthAudioProcessor p;
+        setUpPatch (p, 14, sketch.exciter, sketch.string, sketch.body);
+        setParam (p, "osc1_me_exciter_b", (float) sketch.exciterB);
+        setParam (p, "osc1_me_body_b", (float) sketch.bodyB);
+        setParam (p, "amp_release", 0.6f);
+        for (const auto& [id, value] : sketch.params)
+            setParam (p, id, value);
+        p.runAsyncUpdateForTest();
+        auto audio = renderPatch (p, sketch.events, sketch.seconds);
+        auto power = 0.0;
+        for (int channel = 0; channel < 2; ++channel)
+            for (int i = 0; i < audio.getNumSamples(); ++i)
+                power += (double) audio.getSample (channel, i) * audio.getSample (channel, i) / (2.0 * audio.getNumSamples());
+        auto gain = std::pow (10.0, -14.0 / 20.0) / juce::jmax (1.0e-9, std::sqrt (power));
+        gain = juce::jmin (gain, 0.89 / juce::jmax (1.0e-9, (double) audio.getMagnitude (0, audio.getNumSamples())));
+        audio.applyGain ((float) gain);
+        const auto file = folder.getChildFile (sketch.file);
+        PhysModLab::writeWav (file, audio);
+        std::cout << "wrote " << file.getFullPathName() << " (gain " << juce::String (db (gain), 1) << " dB)" << std::endl;
+    }
+}
 } // namespace ModalEngineLab
+
+void runModalEngineK2Tests (bool verbose);
 
 void runModalEngineTests()
 {
@@ -252,6 +385,11 @@ void runModalEngineTests()
     if (const auto sketch = juce::SystemStats::getEnvironmentVariable ("ILANA_MODAL_ENGINE_SKETCH", ""); sketch.isNotEmpty())
     {
         renderSketches (juce::File (sketch));
+        return;
+    }
+    if (const auto sketch = juce::SystemStats::getEnvironmentVariable ("ILANA_MODAL_ENGINE_SKETCH_K2", ""); sketch.isNotEmpty())
+    {
+        renderK2Sketches (juce::File (sketch));
         return;
     }
     std::cout << "--- Modal Engine (K1) ---" << std::endl;
@@ -475,5 +613,355 @@ void runModalEngineTests()
         std::cout << "INFO: CPU one voice (of one core): Modal Bowed A3 " << percent (bowedMs) << "; Modal Engine bow/gut/violin A3 "
                   << percent (engineMs) << " (x" << juce::String (engineMs / bowedMs, 2) << "), bow/bell/bell C2 " << percent (bellMs)
                   << ", breath/plate/viola C2 " << percent (heavyMs) << ", pluck/gut/violin A3 " << percent (pluckMs) << std::endl;
+    }
+    runModalEngineK2Tests (verbose);
+}
+
+// K2: body B + MORPH, exciter B + EXC MORPH.
+void runModalEngineK2Tests (bool verbose)
+{
+    using namespace ModalEngineLab;
+    std::cout << "--- Modal Engine (K2 morphs) ---" << std::endl;
+    const auto& exciters = ModalEngineParts::exciters();
+    const auto& bodies = ModalEngineParts::bodies();
+    const auto exciterCount = (int) exciters.size(), bodyCount = (int) bodies.size();
+
+    // The parameters: the B menus list the built-in parts, everything defaults
+    // to K1's sound, and both morphs are per-voice modulation destinations.
+    {
+        IlanaSynthAudioProcessor p;
+        for (const auto* prefix : { "osc1", "osc2", "sub", "osc4", "osc5", "osc6" })
+        {
+            const juce::String osc (prefix);
+            const std::pair<juce::String, const std::vector<ModalPart>*> menus[] { { osc + "_me_body_b", &bodies }, { osc + "_me_exciter_b", &exciters } };
+            for (const auto& [id, list] : menus)
+            {
+                auto* choice = dynamic_cast<juce::AudioParameterChoice*> (p.apvts.getParameter (id));
+                auto same = choice != nullptr && choice->choices.size() == (int) list->size() && choice->getIndex() == 0;
+                for (int i = 0; same && i < choice->choices.size(); ++i)
+                    same = choice->choices[i] == juce::String ((*list)[(size_t) i].name);
+                check (same, "modal engine K2: " + id + " lists the built-in parts, first by default");
+            }
+            for (const auto* suffix : { "_me_morph", "_me_exc_morph" })
+            {
+                const auto id = osc + suffix;
+                auto* knob = dynamic_cast<juce::AudioParameterFloat*> (p.apvts.getParameter (id));
+                const auto destination = Mod::destinationForParamId (id);
+                check (knob != nullptr && knob->get() == 0.0f && knob->range.start == 0.0f && knob->range.end == 1.0f
+                           && destination >= (int) Mod::Destination::Count && voiceKnobOffsetFor (destination) >= 0,
+                       "modal engine K2: " + id + " is 0..1 at 0, an appended destination (" + juce::String (destination) + ") each voice reads");
+            }
+        }
+    }
+
+    // MORPH 0 and EXC MORPH 0 are K1, sample for sample, whatever B is.
+    {
+        auto mismatched = 0, renders = 0;
+        juce::String first;
+        for (int e = 0; e < exciterCount; ++e)
+            for (const auto s : { 0, 2, 5 })
+                for (int b = 0; b < bodyCount; ++b)
+                {
+                    ModalEngine k1, k2;
+                    k1.prepare (rate);
+                    k2.prepare (rate);
+                    std::vector<float> a, c;
+                    renderEngine (k1, e, s, b, midiHz (48), 0.8f, 0.4, 0.15, {}, &a);
+                    const Morph other { (e + 2) % exciterCount, 0.0f, (b + 5) % bodyCount, 0.0f };
+                    renderMorph (k2, e, s, b, other, midiHz (48), 0.8f, 0.4, 0.15, {}, &c);
+                    ++renders;
+                    if (a != c && mismatched++ == 0)
+                        first = juce::String (exciters[(size_t) e].name) + " / " + juce::String (s) + " / " + bodies[(size_t) b].name;
+                }
+        check (mismatched == 0, "modal engine K2: MORPH 0 and EXC MORPH 0 render K1's samples exactly (" + juce::String (mismatched) + " of "
+                                    + juce::String (renders) + " differ; first " + first + ")");
+    }
+
+    // The whole patch: B parts picked, both morphs at 0, is the default patch's output exactly.
+    {
+        juce::AudioBuffer<float> takes[2];
+        for (int which = 0; which < 2; ++which)
+        {
+            IlanaSynthAudioProcessor p;
+            setUpPatch (p, 14, 0, 0, 2);
+            if (which == 1)
+            {
+                setParam (p, "osc1_me_body_b", 8.0f);
+                setParam (p, "osc1_me_exciter_b", 2.0f);
+                p.runAsyncUpdateForTest();
+            }
+            takes[which] = renderPatch (p, { { 0.0, { 48 } }, { 0.6, { 55, 60 } }, { 1.2, {} } }, 1.6);
+        }
+        auto same = true;
+        for (int channel = 0; channel < 2; ++channel)
+            for (int i = 0; i < takes[0].getNumSamples(); ++i)
+                same = same && takes[0].getSample (channel, i) == takes[1].getSample (channel, i);
+        check (same, "modal engine K2: a patch with body B and exciter B picked and both morphs at 0 is the default patch, sample for sample");
+    }
+
+    // MORPH 1 with A = X and B = Y is K1 with body Y, for every pair, plucked
+    // and bowed. Not to the bit: the slots sum the same resonators (same
+    // coefficients) in another order, and that last-bit rounding, carried by
+    // the low high-pass and the room, ends near -80 dB under the note.
+    {
+        auto worst = 0.0;
+        juce::String worstName;
+        auto pairs = 0;
+        for (const auto e : { 1, 0 })
+            for (int x = 0; x < bodyCount; ++x)
+                for (int y = 0; y < bodyCount; ++y)
+                {
+                    if (x == y)
+                        continue;
+                    ModalEngine k1, k2;
+                    k1.prepare (rate);
+                    k2.prepare (rate);
+                    std::vector<float> a, c;
+                    renderEngine (k1, e, 0, y, midiHz (57), 0.8f, 0.4, 0.1, {}, &a);
+                    renderMorph (k2, e, 0, x, { 0, 0.0f, y, 1.0f }, midiHz (57), 0.8f, 0.4, 0.1, {}, &c);
+                    const auto relative = differenceRms (a, c) / juce::jmax (1.0e-9, rmsOfVector (a));
+                    ++pairs;
+                    if (relative > worst)
+                    {
+                        worst = relative;
+                        worstName = juce::String (exciters[(size_t) e].name) + " " + bodies[(size_t) x].name + " -> " + bodies[(size_t) y].name;
+                    }
+                }
+        if (verbose)
+            std::cout << "INFO: MORPH 1 against K1's body B: worst difference " << juce::String (db (worst), 1) << " dB under the note (" << worstName
+                      << ", " << pairs << " pairs)" << std::endl;
+        check (worst < 3.0e-4, "modal engine K2: MORPH 1 is body B's K1 sound within -70 dB (worst " + juce::String (db (worst), 1) + " dB, " + worstName + ")");
+    }
+
+    // EXC MORPH 1 with A = X and B = a strike or pluck (no noise of its own:
+    // a bow's or breath's B draws its own) is K1 with exciter B, sample for
+    // sample (A runs at no share and no longer counts as driving the string).
+    {
+        auto worst = 0.0;
+        juce::String worstName;
+        for (int x = 0; x < exciterCount; ++x)
+            for (const auto y : { 1, 2, 3 })
+            {
+                if (x == y)
+                    continue;
+                ModalEngine k1, k2;
+                k1.prepare (rate);
+                k2.prepare (rate);
+                std::vector<float> a, c;
+                renderEngine (k1, y, 0, 3, midiHz (52), 0.8f, 0.6, 0.0, {}, &a);
+                renderMorph (k2, x, 0, 3, { y, 1.0f, 0, 0.0f }, midiHz (52), 0.8f, 0.6, 0.0, {}, &c);
+                const auto relative = differenceRms (a, c) / juce::jmax (1.0e-9, rmsOfVector (a));
+                if (relative > worst)
+                {
+                    worst = relative;
+                    worstName = juce::String (exciters[(size_t) x].name) + " -> " + exciters[(size_t) y].name;
+                }
+            }
+        check (worst == 0.0, "modal engine K2: EXC MORPH 1 is exciter B's K1 sound exactly (worst " + juce::String (db (worst), 1) + " dB, " + worstName + ")");
+    }
+
+    // A MORPH LFO (and MORPH jumped 0 <-> 1) has no clicks: its largest step
+    // from one sample to the next stays within that of a still MORPH (bowed
+    // C3, Cello to Bell; Bow to Breath for EXC MORPH).
+    {
+        Knobs k;
+        const auto from = (size_t) (0.3 * rate);
+        const auto jumpOf = [&] (const Morph& m, auto&& perBlock)
+        {
+            ModalEngine engine;
+            engine.prepare (rate);
+            std::vector<float> audio;
+            const auto take = renderMorph (engine, 0, 0, 2, m, midiHz (48), 0.8f, 3.0, 0.0, k, &audio, perBlock);
+            return std::make_pair (largestJump (audio, from), take.finite);
+        };
+        const auto none = [] (int, ModalEngine&) {};
+        for (const auto exciterSide : { false, true })
+        {
+            auto still = 0.0;
+            for (const auto value : { 0.0f, 0.25f, 0.5f, 0.75f, 1.0f })
+                still = std::max (still, jumpOf (exciterSide ? Morph { 4, value, 0, 0.0f } : Morph { 0, 0.0f, 8, value }, none).first);
+            const auto set = [exciterSide] (ModalEngine& engine, float value)
+            {
+                if (exciterSide)
+                    engine.setMorph (4, value, 0, 0.0f);
+                else
+                    engine.setMorph (0, 0.0f, 8, value);
+            };
+            const auto lfo = jumpOf ({}, [&] (int i, ModalEngine& engine)
+            {
+                set (engine, 0.5f - 0.5f * std::cos (juce::MathConstants<float>::twoPi * 1.5f * (float) i / (float) rate));
+            });
+            const auto steps = jumpOf ({}, [&] (int i, ModalEngine& engine) { set (engine, (i / (int) (0.25 * rate)) % 2 == 1 ? 1.0f : 0.0f); });
+            if (verbose)
+                std::cout << "INFO: " << (exciterSide ? "EXC MORPH" : "MORPH") << " largest step: still " << juce::String (still, 4) << ", LFO "
+                          << juce::String (lfo.first, 4) << ", jumped 0/1 every 0.25 s " << juce::String (steps.first, 4) << std::endl;
+            check (lfo.second && steps.second && lfo.first <= 1.25 * still && steps.first <= 1.5 * still,
+                   juce::String ("modal engine K2: ") + (exciterSide ? "EXC MORPH" : "MORPH") + " moved has no clicks (largest step: still "
+                       + juce::String (still, 4) + ", LFO " + juce::String (lfo.first, 4) + ", jumped " + juce::String (steps.first, 4) + ")");
+        }
+    }
+
+    // Every body pair at MORPH 0.5 (bowed and plucked, low and high): finite,
+    // sounding, bounded. The slots: every A mode plus B's left over.
+    {
+        auto failed = 0, takes = 0, maxSlots = 0;
+        juce::String firstFail;
+        for (int x = 0; x < bodyCount; ++x)
+            for (int y = 0; y < bodyCount; ++y)
+                for (const auto e : { 0, 1 })
+                    for (const auto note : { 40, 76 })
+                    {
+                        ModalEngine engine;
+                        engine.prepare (rate);
+                        const auto take = renderMorph (engine, e, 0, x, { 0, 0.0f, y, 0.5f }, midiHz (note), 0.9f, 0.4, 0.1);
+                        ++takes;
+                        maxSlots = std::max (maxSlots, engine.bodyCount());
+                        const auto ok = take.finite && take.peak > 1.0e-4 && take.peak <= 4.0 && (x == y || engine.morphingBody());
+                        if (! ok && failed++ == 0)
+                            firstFail = juce::String (bodies[(size_t) x].name) + " -> " + bodies[(size_t) y].name + " note " + juce::String (note)
+                                        + " (peak " + juce::String (take.peak, 4) + ")";
+                    }
+        check (failed == 0 && maxSlots <= ModalEngine::maxSlots, "modal engine K2: every body pair at MORPH 0.5 is finite, sounding and bounded ("
+                                                                     + juce::String (failed) + " of " + juce::String (takes) + " fail; " + firstFail + ")");
+    }
+
+    // Every exciter pair at EXC MORPH 0.5 and 1: finite, sounding, bounded.
+    {
+        auto failed = 0, takes = 0;
+        juce::String firstFail;
+        for (int x = 0; x < exciterCount; ++x)
+            for (int y = 0; y < exciterCount; ++y)
+                for (const auto amount : { 0.5f, 1.0f })
+                    for (const auto body : { 0, 8 })
+                        for (const auto velocity : { 0.45f, 1.0f })
+                        {
+                            ModalEngine engine;
+                            engine.prepare (rate);
+                            const auto take = renderMorph (engine, x, 0, body, { y, amount, 0, 0.0f }, midiHz (57), velocity, 0.4, 0.2);
+                            ++takes;
+                            const auto ok = take.finite && take.peak > 1.0e-4 && take.peak <= 4.0 && (x == y || engine.playingTwoExciters());
+                            if (! ok && failed++ == 0)
+                                firstFail = juce::String (exciters[(size_t) x].name) + " -> " + exciters[(size_t) y].name + " at " + juce::String (amount, 1)
+                                            + " (peak " + juce::String (take.peak, 4) + ")";
+                        }
+        check (failed == 0, "modal engine K2: every exciter pair at EXC MORPH 0.5 and 1 is finite, sounding and bounded (" + juce::String (failed)
+                                + " of " + juce::String (takes) + " fail; " + firstFail + ")");
+    }
+
+    // Bow to Hammer at 0.5: the bow keeps bowing (a held note) and the hammer strikes once at the onset.
+    {
+        ModalEngine bowOnly, mixed;
+        bowOnly.prepare (rate);
+        mixed.prepare (rate);
+        std::vector<float> a, c;
+        renderEngine (bowOnly, 0, 0, 2, midiHz (48), 0.9f, 2.0, 0.0, {}, &a);
+        renderMorph (mixed, 0, 0, 2, { 2, 0.5f, 0, 0.0f }, midiHz (48), 0.9f, 2.0, 0.0, {}, &c);
+        const auto window = [] (const std::vector<float>& x, double from, double to)
+        {
+            auto sum = 0.0;
+            for (auto i = (size_t) (from * rate); i < (size_t) (to * rate); ++i)
+                sum += (double) x[i] * x[i];
+            return std::sqrt (sum / ((to - from) * rate));
+        };
+        const auto onset = db (window (c, 0.0, 0.03)) - db (window (a, 0.0, 0.03));
+        const auto held = db (window (c, 1.5, 2.0));
+        if (verbose)
+            std::cout << "INFO: Bow -> Hammer 0.5: onset " << juce::String (onset, 1) << " dB over the bow alone; held "
+                      << juce::String (held - db (window (a, 1.5, 2.0)), 1) << " dB against it" << std::endl;
+        check (onset > 3.0 && held > db (window (a, 1.5, 2.0)) - 12.0, "modal engine K2: Bow -> Hammer at 0.5 strikes at the onset ("
+                                                                         + juce::String (onset, 1) + " dB) and keeps bowing");
+    }
+
+    // BUZZ at its top under both morphs moving (bowed into Bell -> Glass, Bow -> Breath): finite and bounded.
+    {
+        Knobs howl;
+        howl.buzz = 1.0f;
+        howl.grip = 1.0f;
+        howl.speed = 1.0f;
+        auto worst = 0.0;
+        auto finite = true;
+        for (const auto note : { 36, 48, 60, 72 })
+            for (const auto string : { 0, 5 })
+            {
+                ModalEngine engine;
+                engine.prepare (rate);
+                const auto take = renderMorph (engine, 0, string, 8, {}, midiHz (note), 1.0f, 2.0, 0.5, howl, nullptr, [] (int i, ModalEngine& e)
+                {
+                    const auto t = (float) i / (float) rate;
+                    e.setMorph (4, 0.5f + 0.5f * std::sin (3.0f * t), 9, 0.5f - 0.5f * std::cos (4.0f * t));
+                });
+                finite = finite && take.finite;
+                worst = std::max (worst, take.peak);
+            }
+        check (finite && worst <= 4.0, "modal engine K2: BUZZ at its top under moving morphs stays finite and bounded (peak " + juce::String (worst, 3) + ")");
+    }
+
+    // A route from a per-note source (velocity) into MORPH: each voice reads its own MORPH.
+    {
+        double levels[2] {};
+        juce::AudioBuffer<float> takes[2];
+        for (int which = 0; which < 2; ++which)
+        {
+            IlanaSynthAudioProcessor p;
+            setUpPatch (p, 14, 1, 0, 2);
+            setParam (p, "osc1_me_body_b", 8.0f);
+            if (which == 1)
+            {
+                setParam (p, "mod1_src", 6.0f);   // Velocity
+                setParam (p, "mod1_dst", (float) Mod::destinationForParamId ("osc1_me_morph"));
+                setParam (p, "mod1_amt", 1.0f);
+            }
+            p.runAsyncUpdateForTest();
+            takes[which] = renderPatch (p, { { 0.0, { 57 } }, { 0.8, {} } }, 1.0);
+            levels[which] = rmsOf (takes[which], 0.0, 0.8);
+        }
+        auto difference = 0.0;
+        for (int i = 0; i < takes[0].getNumSamples(); ++i)
+            difference = std::max (difference, (double) std::abs (takes[0].getSample (0, i) - takes[1].getSample (0, i)));
+        Mod::Slot slot;
+        slot.source = Mod::Source::Velocity;
+        slot.destination = Mod::destinationForParamId ("osc1_me_morph");
+        slot.depth = 1.0f;
+        check (isVoiceKnobSlot (slot) && difference > 1.0e-3 && levels[1] > 0.0,
+               "modal engine K2: velocity into MORPH is a per-voice route that moves the body (largest change " + juce::String (difference, 4) + ")");
+    }
+
+    // CPU of one voice (printed, not failed): K1's default note against
+    // MORPH 0.5 (Violin -> Bell, still and swept by an LFO) and EXC MORPH 0.5
+    // (Bow -> Hammer), A3, 4 s held, best of 3.
+    {
+        const auto seconds = 4.0;
+        const auto time = [&] (const Morph& m, int body, bool sweep)
+        {
+            auto best = 1.0e9;
+            auto slots = 0;
+            for (int pass = 0; pass < 3; ++pass)
+            {
+                ModalEngine engine;
+                engine.prepare (rate);
+                const auto start = juce::Time::getMillisecondCounterHiRes();
+                if (sweep)
+                    renderMorph (engine, 0, 0, body, m, 220.0, 0.8f, seconds, 0.0, {}, nullptr, [&] (int i, ModalEngine& e)
+                    {
+                        e.setMorph (m.exciterB, m.excMorph, m.bodyB, 0.5f - 0.5f * std::cos (juce::MathConstants<float>::twoPi * (float) i / (float) rate));
+                    });
+                else
+                    renderMorph (engine, 0, 0, body, m, 220.0, 0.8f, seconds, 0.0);
+                best = std::min (best, juce::Time::getMillisecondCounterHiRes() - start);
+                slots = engine.bodyCount();
+            }
+            return std::make_pair (best, slots);
+        };
+        const auto k1 = time ({}, 0, false);
+        const auto still = time ({ 0, 0.0f, 8, 0.5f }, 0, false);
+        const auto swept = time ({ 0, 0.0f, 8, 0.5f }, 0, true);
+        const auto twoExciters = time ({ 2, 0.5f, 0, 0.0f }, 0, false);
+        const auto both = time ({ 2, 0.5f, 8, 0.5f }, 0, true);
+        const auto percent = [seconds] (double ms) { return juce::String (100.0 * ms / 1000.0 / seconds, 3) + " %"; };
+        const auto times = [&] (double ms) { return " (x" + juce::String (ms / k1.first, 2) + ")"; };
+        std::cout << "INFO: CPU one voice (of one core), bow/gut A3: K1 violin " << percent (k1.first) << " (" << k1.second << " body modes); MORPH 0.5 violin -> bell "
+                  << percent (still.first) << times (still.first) << " (" << still.second << " slots), swept " << percent (swept.first) << times (swept.first)
+                  << "; EXC MORPH 0.5 bow -> hammer " << percent (twoExciters.first) << times (twoExciters.first) << "; both, swept "
+                  << percent (both.first) << times (both.first) << std::endl;
     }
 }

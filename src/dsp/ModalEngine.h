@@ -626,7 +626,8 @@ private:
                 roomLow[r] = 0.0f;
         // Once nothing drives the string, its modes that have died away (under
         // -90 dB of the loudest the note has been) are skipped, from the top.
-        const auto driven = buzzOn || isDriving (excA) || (twoExciters && isDriving (excB));
+        // (Under EXC MORPH an exciter with no share no longer drives: at 1, B's K1 note.)
+        const auto driven = buzzOn || (twoExciters ? (excMixA > 0.0f && isDriving (excA)) || isDriving (excB) : isDriving (excA));
         auto loudest = 0.0f;
         for (int n = 0; n < liveModes; ++n)
             loudest = juce::jmax (loudest, modeEnergy (n));
@@ -672,7 +673,7 @@ private:
         auto releaseDb = 0.0;
         if (releasedAt >= 0)
             releaseDb = damperDb * (double) damperAmount
-                        + (excA.sustained() || (twoExciters && excB.sustained()) ? liftDb : 0.0);
+                        + ((excA.sustained() && (! twoExciters || excMixA > 0.0f)) || (twoExciters && excB.sustained()) ? liftDb : 0.0);
         const auto releaseLoss = releaseDb * 0.1151292546;
         const auto dampLoss = (double) dampLossHigh * (double) dampFactor / scale;
         auto count = 0;
@@ -907,8 +908,9 @@ private:
             double hz, ring, gain;
             if (a >= 0 && b >= 0)
             {
-                hz = std::exp (keep * lnHzA[a] + m * lnHzB[b]);
-                ring = std::exp (keep * lnRingA[a] + m * lnRingB[b]);
+                // (At 1, B's own values: K1's body B to the bit.)
+                hz = m >= 1.0 ? (bodyBFixed ? (double) bodyBHzIn[b] : (double) bodyBHzIn[b] * frequency) : std::exp (keep * lnHzA[a] + m * lnHzB[b]);
+                ring = m >= 1.0 ? (double) bodyBRingIn[b] : std::exp (keep * lnRingA[a] + m * lnRingB[b]);
                 gain = levelBoth * std::pow (10.0, (keep * (double) bodyDbIn[a] + m * (double) bodyBDbIn[b]) / 20.0);
             }
             else if (a >= 0)
