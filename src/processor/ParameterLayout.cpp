@@ -1513,5 +1513,21 @@ juce::AudioProcessorValueTreeState::ParameterLayout IlanaSynthAudioProcessor::cr
         addFloat (prefix + "_me_exc_morph", name + " Modal Exciter Morph", 0.0f, 1.0f, 0.0f);
     }
 
+    // K3b (append only): the Modal Piano's and Modal Guitar's kit edits (ModalPianoKit.h), all neutral at
+    // their defaults (the recording as it was): BODY's choice (the recording's own board, the Modal
+    // Engine's bodies, its body A and B), MORPH toward it, STRETCH, TILT, ODD/EVEN, ATTACK.
+    for (int osc = 0; osc < OscillatorIds::count; ++osc)
+    {
+        const auto prefix = juce::String (OscillatorIds::prefixes[(size_t) osc]);
+        const auto name = "Osc" + juce::String (osc + 1);
+        addChoice (prefix + "_mp_body", name + " Modal Kit Body", { "Recorded", "Violin", "Viola", "Cello", "Guitar Box", "Grand Board", "Upright Board",
+                                                                    "Bar", "Plate", "Bell", "Glass", "Shell", "None", "Engine Body A", "Engine Body B" }, 0);
+        addFloat (prefix + "_mp_morph", name + " Modal Kit Morph", 0.0f, 1.0f, 1.0f);
+        addFloat (prefix + "_mp_stretch", name + " Modal Kit Stretch", -1.0f, 1.0f, 0.0f);
+        addFloat (prefix + "_mp_tilt", name + " Modal Kit Tilt", -1.0f, 1.0f, 0.0f);
+        addFloat (prefix + "_mp_odd_even", name + " Modal Kit Odd Even", -1.0f, 1.0f, 0.0f);
+        addFloat (prefix + "_mp_attack", name + " Modal Kit Attack", 0.0f, 1.0f, 1.0f);
+    }
+
     return layout;
 }

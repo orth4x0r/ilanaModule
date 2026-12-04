@@ -235,6 +235,9 @@ struct VoiceParams
         // K3: an oscillator's edited parts (ModalParts.h), by slot (exciter A, string, body A,
         // body B, exciter B); null plays the menu's built-in part. Read only in the block they come in.
         std::array<const ModalPart*, 5> meCustom {};
+        // K3b: the Modal Piano's and Guitar's kit edits (ModalPianoKit.h): BODY (0: the recording's own), MORPH, STRETCH, TILT, ODD/EVEN, ATTACK.
+        int mpBody = 0;
+        float mpMorph = 1.0f, mpStretch = 0.0f, mpTilt = 0.0f, mpOddEven = 0.0f, mpAttack = 1.0f;
         // Stereo routes into the string knobs (Mod::StereoString): the left
         // strings get + these and the right ones minus; one string plays as a
         // left / right twin while any such route is set.
@@ -538,6 +541,8 @@ inline int voiceKnobOffsetFor (int destination)
             { "_fb_gain", &O::fbGain }, { "_fb_distance", &O::fbDistance },
             { "_modal_size", &O::modalSize }, { "_modal_scale", &O::modalScale },
             { "_me_morph", &O::meMorph }, { "_me_exc_morph", &O::meExcMorph },
+            { "_mp_morph", &O::mpMorph }, { "_mp_stretch", &O::mpStretch }, { "_mp_tilt", &O::mpTilt },
+            { "_mp_odd_even", &O::mpOddEven }, { "_mp_attack", &O::mpAttack },
             { "_grain_size", &O::grainSizeMs }, { "_grain_density", &O::grainDensity },
             { "_grain_spray", &O::grainSpray }, { "_grain_pitch", &O::grainPitch },
             { "_grain_spread", &O::grainSpread }, { "_grain_pos", &O::grainPosition },

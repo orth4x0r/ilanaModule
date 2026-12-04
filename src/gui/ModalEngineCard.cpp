@@ -1,6 +1,7 @@
 #include "ModalEngineCard.h"
 
 #include "ConfirmOverlay.h"
+#include "../dsp/ModalPiano.h"
 
 // K3: the Modal Engine card's parts (ModalEngineCard.h).
 
@@ -118,6 +119,7 @@ ModalEngineCard::ModalEngineCard (IlanaSynthAudioProcessor& p, int oscIndex, juc
       bodyBMenu (p.apvts, juce::String (OscillatorIds::prefixes[(size_t) oscIndex]) + "_me_body_b", "B"),
       excMorph (p.apvts, juce::String (OscillatorIds::prefixes[(size_t) oscIndex]) + "_me_exc_morph", "EXC MORPH"),
       bodyMorph (p.apvts, juce::String (OscillatorIds::prefixes[(size_t) oscIndex]) + "_me_morph", "MORPH"),
+      kitBodyMenu (p.apvts, juce::String (OscillatorIds::prefixes[(size_t) oscIndex]) + "_mp_body", "BODY"),
       processorRef (p),
       osc (oscIndex),
       prefix (OscillatorIds::prefixes[(size_t) oscIndex]),
@@ -294,6 +296,41 @@ ModalEngineCard::ModalEngineCard (IlanaSynthAudioProcessor& p, int oscIndex, juc
         markLocal (*exciterKnobs[(size_t) e], exciterTips[e]);
     }
 
+    // K3b: the Modal Piano's and Guitar's EDIT row: the kit's knobs on the oscillator's own parameters.
+    static const std::pair<const char*, const char*> kitSpecs[] { { "_mp_stretch", "STRETCH" }, { "_string_decay", "RING" }, { "_mp_tilt", "TILT" },
+                                                                  { "_mp_odd_even", "ODD/EVEN" }, { "_hammer_hard", "HARDNESS" }, { "_mp_attack", "ATTACK" },
+                                                                  { "_mp_morph", "MORPH" }, { "_modal_size", "SIZE" } };
+    for (int k = 0; k < numKitKnobs; ++k)
+        kitKnobs[(size_t) k] = std::make_unique<KnobControl> (p.apvts, prefix + kitSpecs[k].first, kitSpecs[k].second);
+    kitBodyMenu.setPackedMenu (true);
+    kitBodyMenu.getComboBox().getProperties().set ("bare", true);
+    kitBodyMenu.getComboBox().onChange = [this] { refresh(); };
+    kitSaveButton.onClick = [this]
+    {
+        const auto folder = ModalParts::folder (ModalPart::Kind::body);
+        folder.createDirectory();
+        const auto name = juce::File::createLegalFileName (recordedPart (true).name);
+        chooser = std::make_unique<juce::FileChooser> ("Save the recorded body as a part", folder.getChildFile (name + ".json"), "*.json");
+        chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
+                              [this, safe = juce::Component::SafePointer<juce::Component> (&owner)] (const juce::FileChooser& chosen)
+        {
+            if (safe == nullptr || chosen.getResult() == juce::File())
+                return;
+            juce::String error;
+            if (! saveRecordedBody (chosen.getResult().withFileExtension ("json"), error))
+                ConfirmOverlay::tell (&owner, "Save body", error);
+        });
+    };
+    kitResetButton.onClick = [this] { resetKit(); };
+    kitSaveButton.setTooltip ("Save the recording's board (or box) modes, as drawn, to a body part file (Documents/ilanaSynth Modal): the Modal Engine can then play it");
+    kitResetButton.setTooltip ("BODY back to Recorded and every kit knob to the recording (STRETCH, TILT, ODD/EVEN, ATTACK, MORPH)");
+    for (auto* button : { &kitSaveButton, &kitResetButton })
+    {
+        if (styleButton != nullptr)
+            styleButton (*button);
+        button->getProperties().set ("packedButton", true);
+    }
+
     for (auto* component : rowComponents())
         owner.addChildComponent (component);
     for (auto* component : editComponents())
@@ -325,7 +362,126 @@ std::vector<juce::Component*> ModalEngineCard::editComponents()
         list.push_back (knob.get());
     for (auto& knob : exciterKnobs)
         list.push_back (knob.get());
+    for (auto* component : std::initializer_list<juce::Component*> { &kitBodyMenu, &kitSaveButton, &kitResetButton })
+        list.push_back (component);
+    for (auto& knob : kitKnobs)
+        list.push_back (knob.get());
     return list;
+}
+
+// ---- K3b: the Modal Piano's and Guitar's EDIT row ---------------------------------------
+
+bool ModalEngineCard::isKit() const
+{
+    const auto excite = juce::roundToInt (readParam ("_excite"));
+    return juce::roundToInt (readParam ("_mode")) == 1 && (excite == 11 || excite == 12);
+}
+
+bool ModalEngineCard::isGuitar() const { return juce::roundToInt (readParam ("_excite")) == 12; }
+
+std::vector<juce::Component*> ModalEngineCard::kitShown()
+{
+    std::vector<juce::Component*> list { &editTitle, &kitBodyMenu, &kitSaveButton, &kitResetButton, &editor };
+    for (auto& knob : kitKnobs)
+        list.push_back (knob.get());
+    return list;
+}
+
+ModalPart ModalEngineCard::recordedPart (bool board) const
+{
+    return ModalPianoKitParts::recorded (isGuitar() ? ModalPianoTable::guitar() : ModalPianoTable::get(), kitNote(), board);
+}
+
+bool ModalEngineCard::saveRecordedBody (const juce::File& file, juce::String& error) const
+{
+    auto part = recordedPart (true);
+    part.name = file.getFileNameWithoutExtension().toStdString();
+    return ModalParts::save (part, file, error);
+}
+
+void ModalEngineCard::resetKit()
+{
+    processorRef.performEdit ("Reset kit", [this]
+    {
+        for (const auto* suffix : { "_mp_body", "_mp_morph", "_mp_stretch", "_mp_tilt", "_mp_odd_even", "_mp_attack" })
+            if (auto* parameter = processorRef.apvts.getParameter (prefix + suffix))
+            {
+                parameter->beginChangeGesture();
+                parameter->setValueNotifyingHost (parameter->getDefaultValue());
+                parameter->endChangeGesture();
+            }
+    });
+    refresh();
+}
+
+// The picture: the recording's partials at kitNote (as STIFF, STRETCH, ODD/EVEN, RING and TILT play them) in the
+// oscillator's colour, its board or box (as SIZE moves it) warm, and BODY's part dashed over them. Read-only.
+void ModalEngineCard::refreshKit()
+{
+    const auto guitar = isGuitar();
+    const auto& table = guitar ? ModalPianoTable::guitar() : ModalPianoTable::get();
+    auto strings = recordedPart (false);
+    const auto board = recordedPart (true);
+    const auto noteHz = 440.0 * std::exp2 ((kitNote() - 69) / 12.0);
+    const auto stiff = 2.0f * juce::jlimit (0.0f, 1.0f, readParam ("_string_stiffness")), scale = juce::jmax (0.1f, readParam ("_modal_scale"));
+    const auto stretch = readParam ("_mp_stretch"), tilt = readParam ("_mp_tilt"), oddEven = readParam ("_mp_odd_even");
+    const auto timeScale = std::exp2 ((juce::jlimit (0.0f, 1.0f, readParam ("_string_decay")) - 0.5f) * 3.0f);
+    const auto size = juce::jmax (0.1f, readParam ("_modal_size"));
+    const auto b = 1.0e-3f * stretch * std::abs (stretch);
+    std::vector<ModalMode> partials;
+    for (size_t i = 0; i < strings.modes.size(); ++i)
+    {
+        auto mode = strings.modes[i];
+        const auto n = (float) (i + 1);
+        auto ratio = (float) (mode.freq / noteHz);
+        ratio = n + (ratio - n) * stiff / (scale * scale * scale);
+        ratio *= b >= 0.0f ? std::sqrt ((1.0f + b * n * n) / (1.0f + b)) : std::sqrt ((1.0f - b) / (1.0f - b * n * n));
+        mode.freq = (float) (ratio * noteHz);
+        mode.db += ((i & 1) == 0 ? 6.0f : -6.0f) * oddEven;
+        mode.ring *= timeScale * scale * std::exp2 (0.8f * tilt * juce::jmin (std::log2 (n), 5.0f));
+        partials.push_back (mode);
+    }
+    std::vector<ModalMode> body;
+    for (auto mode : board.modes)
+    {
+        mode.freq /= size;
+        mode.ring *= timeScale * size;
+        body.push_back (mode);
+    }
+    std::vector<ModalModesView::Layer> layers;
+    const auto choice = juce::roundToInt (readParam ("_mp_body"));
+    const auto builtIns = (int) ModalEngineParts::bodies().size();
+    juce::String target;
+    if (choice > 0)
+    {
+        const auto& part = choice <= builtIns ? ModalEngineParts::body (choice - 1) : playing (choice == builtIns + 1 ? ModalParts::bodyA : ModalParts::bodyB);
+        target = part.name;
+        auto loudest = -200.0f;
+        for (const auto& mode : part.modes)
+            loudest = juce::jmax (loudest, mode.db);
+        auto boardLoudest = -200.0f;
+        for (const auto& mode : body)
+            boardLoudest = juce::jmax (boardLoudest, mode.db);
+        std::vector<ModalMode> ghost;
+        for (auto mode : part.modes)
+        {
+            mode.freq = (part.fixedPitch ? mode.freq : mode.freq * (float) noteHz) / size;
+            mode.db += juce::jmax (boardLoudest, -24.0f) - loudest;
+            ghost.push_back (mode);
+        }
+        layers.push_back ({ ghost, ModalViews::ghostColour, true });
+    }
+    layers.push_back ({ body, ModalViews::bodyColour, false });
+    layers.push_back ({ partials, colour, false });
+    editor.setLayers (std::move (layers), -1);
+    const auto noteName = juce::MidiMessage::getMidiNoteName (kitNote(), true, true, 4);
+    editTitle.set (guitar ? "Recorded nylon guitar" : "Recorded grand",
+                   juce::String ((int) partials.size()) + " partials" + dot + juce::String ((int) body.size()) + (guitar ? " box modes" : " board modes") + dot + "at " + noteName
+                       + dot + "read-only");
+    juce::String hint = "the recording as the knobs play it" + dot + "warm: its " + (guitar ? "box" : "board");
+    if (target.isNotEmpty())
+        hint << dot << "dashed: BODY " << target << " (MORPH " << juce::roundToInt (readParam ("_mp_morph") * 100.0f) << "%)";
+    editor.setHint (hint);
 }
 
 std::vector<KnobControl*> ModalEngineCard::knobsShown()
@@ -358,6 +514,8 @@ void ModalEngineCard::setColour (juce::Colour newColour)
     for (auto& knob : handleKnobs)
         knob->setIdentityColour (colour);
     for (auto& knob : exciterKnobs)
+        knob->setIdentityColour (colour);
+    for (auto& knob : kitKnobs)
         knob->setIdentityColour (colour);
     refresh();
 }
@@ -610,7 +768,8 @@ juce::String ModalEngineCard::stateKey() const
     juce::String key;
     key << (int) processorRef.getModalVersion() << ":" << editTab << ":" << (int) colour.getARGB();
     for (const auto* suffix : { "_me_exciter", "_me_string", "_me_body", "_me_body_b", "_me_exciter_b", "_me_exc_morph", "_modal_size",
-                                "_string_stiffness", "_modal_scale", "_hammer_hard" })
+                                "_string_stiffness", "_modal_scale", "_hammer_hard", "_excite", "_mp_body", "_mp_morph", "_mp_stretch", "_mp_tilt",
+                                "_mp_odd_even", "_string_decay" })
         key << ":" << juce::roundToInt (readParam (suffix) * 1000.0f);
     return key;
 }
@@ -712,6 +871,8 @@ void ModalEngineCard::refresh()
         editor.setHint (hint);
     }
     syncKnobs();
+    if (isKit())
+        refreshKit();
 }
 
 juce::String ModalEngineCard::editNameShort (int slot) const

@@ -62,7 +62,7 @@
  "src/gui/pages/ModSourcePanel.cpp": 24,
  "src/gui/pages/ModSourcePanel.h": 1,
  "src/gui/pages/OscPage.cpp": 48,
- "src/gui/pages/OscPagePhysical.cpp": 1,
+ "src/gui/pages/OscPagePhysical.cpp": 2,
  "src/gui/pages/PageHelpers.h": 6,
  "src/gui/pages/PatchLfo.cpp": 13,
  "src/gui/pages/PatchPage.cpp": 87,
