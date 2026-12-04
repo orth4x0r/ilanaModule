@@ -233,7 +233,9 @@ IlanaSynthAudioProcessor::IlanaSynthAudioProcessor()
             feedbackParamIds[(size_t) i] = { prefix + "_fb_gain", prefix + "_fb_distance" };
             modalShapeIds[(size_t) i] = { prefix + "_modal_size", prefix + "_modal_scale" };
             modalEngineIds[(size_t) i] = { prefix + "_me_exciter", prefix + "_me_string", prefix + "_me_body",
-                                           prefix + "_me_body_b", prefix + "_me_morph", prefix + "_me_exciter_b", prefix + "_me_exc_morph" };
+                                           prefix + "_me_body_b", prefix + "_me_morph", prefix + "_me_exciter_b", prefix + "_me_exc_morph",
+                                           prefix + "_mp_body", prefix + "_mp_morph", prefix + "_mp_stretch", prefix + "_mp_tilt",
+                                           prefix + "_mp_odd_even", prefix + "_mp_attack" };
             grainLiveIds[(size_t) i] = prefix + "_grain_live";
             sampleParamIds[(size_t) i] = { prefix + "_sample_tuned", prefix + "_sample_loop",
                                            prefix + "_sample_reverse", prefix + "_sample_start",
@@ -2056,7 +2058,7 @@ void IlanaSynthAudioProcessor::processChunk (juce::AudioBuffer<float>& buffer, j
             osc.modalSize = getParam (modalShapeIds[(size_t) oscIndex][0]);
             osc.modalScale = getParam (modalShapeIds[(size_t) oscIndex][1]);
         }
-        if (osc.stringExcite == 14)
+        if (osc.stringExcite == 14 || osc.stringExcite == 11 || osc.stringExcite == 12) // (K3b: the Modal Piano's and Guitar's BODY can be the engine's)
         {
             const auto& parts = modalEngineIds[(size_t) oscIndex];
             osc.meExciter = (int) getParam (parts[0]);
@@ -2066,6 +2068,12 @@ void IlanaSynthAudioProcessor::processChunk (juce::AudioBuffer<float>& buffer, j
             osc.meMorph = getParam (parts[4]);
             osc.meExciterB = (int) getParam (parts[5]);
             osc.meExcMorph = getParam (parts[6]);
+            osc.mpBody = (int) getParam (parts[7]);
+            osc.mpMorph = getParam (parts[8]);
+            osc.mpStretch = getParam (parts[9]);
+            osc.mpTilt = getParam (parts[10]);
+            osc.mpOddEven = getParam (parts[11]);
+            osc.mpAttack = getParam (parts[12]);
             // K3: the oscillator's edited parts, if any (kept alive until this block is over: setModalState).
             if (const auto* edits = modalAudio[(size_t) oscIndex].load (std::memory_order_acquire))
                 for (size_t slot = 0; slot < osc.meCustom.size(); ++slot)

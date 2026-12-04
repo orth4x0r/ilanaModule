@@ -57,6 +57,17 @@ void Voice::configureString (KarplusStrong& string, const VoiceParams::OscParams
     string.setEco (params.quality == 0);
     string.setFeedbackParams (settings.fbGain, settings.fbDistance);
     string.setModalShape (settings.modalSize, settings.modalScale);
+    if (string.isModal())
+    {
+        // K3b: BODY 0 is the recording's own board; then the Modal Engine's built-in bodies; then the
+        // oscillator's Modal Engine body A and B as they play (its edited copy, else the menu's).
+        const auto& custom = settings.meCustom;
+        const auto* body = settings.mpBody <= 0 ? nullptr
+                           : settings.mpBody <= (int) ModalEngineParts::bodies().size() ? &ModalEngineParts::body (settings.mpBody - 1)
+                           : settings.mpBody == (int) ModalEngineParts::bodies().size() + 1 ? (custom[2] != nullptr ? custom[2] : &ModalEngineParts::body (settings.meBody))
+                                                                                             : (custom[3] != nullptr ? custom[3] : &ModalEngineParts::body (settings.meBodyB));
+        string.setModalEdits ({ settings.mpStretch, settings.mpTilt, settings.mpOddEven, settings.mpAttack, settings.mpMorph, body });
+    }
     if (string.isModalEngine())
     {
         string.setModalEngineParts (settings.meExciter, settings.meString, settings.meBody, settings.meExciterB, settings.meExcMorph,

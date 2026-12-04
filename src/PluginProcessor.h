@@ -1298,7 +1298,7 @@ private:
     std::array<std::array<ParamRef, 2>, OscillatorIds::count> electricParamIds;
     std::array<std::array<ParamRef, 2>, OscillatorIds::count> feedbackParamIds;
     std::array<std::array<ParamRef, 2>, OscillatorIds::count> modalShapeIds; // the modal exciters' SIZE, SCALE
-    std::array<std::array<ParamRef, 7>, OscillatorIds::count> modalEngineIds; // the Modal Engine's exciter, string, body; K2's body B, MORPH, exciter B, EXC MORPH
+    std::array<std::array<ParamRef, 13>, OscillatorIds::count> modalEngineIds; // the Modal Engine's exciter, string, body; K2's body B, MORPH, exciter B, EXC MORPH; K3b's _mp_ six
     // K3: the Modal Engine edits (getModalState), and the same for the audio thread (published after the
     // shared_ptr is set; the old state waits in retireQueue).
     std::array<std::shared_ptr<const ModalParts::OscState>, OscillatorIds::count> modalStates;

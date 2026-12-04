@@ -114,9 +114,15 @@ void runSizeSweepTests()
     // cello's fast sweep (4 Hz, past the cello's size) keeps a little of the
     // engine's own 32-sample steps (5.5), at any host block size.
     struct Engine { const char* name; const char* preset; std::vector<std::pair<juce::String, float>> set; int note; double fastLimit; };
+    // K3b's kit with a body on (its slots follow SIZE mid-note: ModalPiano::kitReshape).
+    const auto cello = [] { const auto& b = ModalEngineParts::bodies(); for (size_t i = 0; i < b.size(); ++i) if (b[i].name == "Cello") return (float) i + 1.0f; return 0.0f; }();
+    check (cello > 0.0f, "size sweep: the Cello body is a kit body choice");
+    const std::vector<std::pair<juce::String, float>> kitBody { { "osc1_mp_body", cello }, { "osc1_mp_morph", 0.7f } };
     const std::vector<Engine> engines {
         { "piano", "Modal Grand", {}, 48, 3.0 },
+        { "piano+kit body", "Modal Grand", kitBody, 48, 3.0 },
         { "guitar", "Nylon Classical", {}, 52, 3.0 },
+        { "guitar+kit body", "Nylon Classical", kitBody, 52, 3.0 },
         { "violin", "Modal Violin", {}, 62, 3.0 },
         { "cello", "Modal Cello", {}, 43, 8.0 },
     };

@@ -71,6 +71,21 @@ public:
     std::array<std::unique_ptr<KnobControl>, numHandles> handleKnobs;
     std::array<std::unique_ptr<KnobControl>, 4> exciterKnobs; // FORCE, CONTACT, BOUNCE, NOISE
 
+    // K3b: the EDIT row of a card playing the Modal Piano or Modal Guitar (ADVANCED on): the title, BODY's menu,
+    // SAVE BODY..., RESET, the recording's partials and board (read-only, in the editor) and eight knobs on the
+    // oscillator's own parameters (the _mp_ kit edits, RING = DECAY, HARDNESS = HAMMER, SIZE).
+    ComboControl kitBodyMenu;
+    enum KitKnob { kitStretch = 0, kitRing, kitTilt, kitOddEven, kitHardness, kitAttack, kitMorph, kitSize, numKitKnobs };
+    std::array<std::unique_ptr<KnobControl>, numKitKnobs> kitKnobs;
+    juce::TextButton kitSaveButton { "SAVE BODY..." }, kitResetButton { "RESET" };
+    bool isKit() const; // (the oscillator plays the Modal Piano or Modal Guitar)
+    std::vector<juce::Component*> kitShown();
+    void resetKit();   // every kit knob and BODY back to the recording (one undo step)
+    bool saveRecordedBody (const juce::File& file, juce::String& error) const;
+    ModalPart recordedPart (bool board) const; // the table's at kitNote
+    int kitNote() const { return isGuitar() ? 52 : 60; }
+    bool isGuitar() const;
+
     // Every control the card has (the page hides them all, then shows what the card needs).
     std::vector<juce::Component*> rowComponents();
     std::vector<juce::Component*> editComponents();
@@ -122,6 +137,7 @@ private:
     juce::String editName (int slot) const;
     juce::String editNameShort (int slot) const; // (the legend's: an edited copy marked *)
     void syncKnobs();
+    void refreshKit();
 
     IlanaSynthAudioProcessor& processorRef;
     const int osc;
