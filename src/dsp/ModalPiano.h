@@ -102,6 +102,7 @@
 #endif
 
 #include "ModalPianoTable.h"
+#include "ModalShapeGlide.h"
 
 class ModalPiano
 {
@@ -132,6 +133,7 @@ public:
     void prepare (double newSampleRate)
     {
         sampleRate = newSampleRate;
+        shapeGlide.prepare (sampleRate, blockSize);
         useAvx(); // (its first call reads the environment: here, not on the audio thread)
         ModalPianoTable::guitar(); // (parsed here too, not on the audio thread)
         designNoiseShared();
@@ -167,11 +169,23 @@ public:
         reset();
     }
 
-    // SIZE and SCALE as factors (1: the recording).
+    // SIZE and SCALE as factors (1: the recording). Mid-note they glide
+    // there (ModalShapeGlide); a note starts on them.
     void setShape (float newSize, float newScale)
     {
-        newSize = juce::jlimit (0.1f, 10.0f, newSize);
-        newScale = juce::jlimit (0.1f, 10.0f, newScale);
+        if (shapeGlide.set (juce::jlimit (0.1f, 10.0f, newSize), juce::jlimit (0.1f, 10.0f, newScale)) && silent)
+            startShape();
+    }
+
+private:
+    void startShape()
+    {
+        shapeGlide.start();
+        applyShape (shapeGlide.size, shapeGlide.scale);
+    }
+
+    void applyShape (float newSize, float newScale)
+    {
         if (newSize == bodySize && newScale == stringScale)
             return;
         bodySize = newSize;
@@ -185,6 +199,8 @@ public:
         stretchScale = 1.0f / (newScale * newScale * newScale);
         pitchDirty = true;
     }
+
+public:
 
     void setParams (float newDecay, float newDamp, float newStiffness, float newHardness, float newDamper, bool newEco)
     {
@@ -203,6 +219,7 @@ public:
 
     void trigger (float velocity, float randomUnit)
     {
+        startShape();   // (a note starts on its SIZE and SCALE, no glide)
         const auto& table = *tableData;
         count = slots = giantStart = 0;
         washOn = false;
@@ -1268,6 +1285,8 @@ private:
     void nextBlock()
     {
         untilBlock = blockSize;
+        if (shapeGlide.advance())
+            applyShape (shapeGlide.size, shapeGlide.scale);
         if (pitchDirty)
             updatePitch();
 
@@ -1536,6 +1555,7 @@ private:
     bool eco = false, pitchDirty = true, silent = true;
     const ModalPianoTable* tableData = &ModalPianoTable::get();
     float bodySize = 1.0f, stringScale = 1.0f, stretchScale = 1.0f;
+    ModalShapeGlide shapeGlide;
     bool shapeDbDirty = false;
     // SIZE's physics (setBodyLaws; sized: SIZE isn't 1, so it's on).
     bool sized = false;

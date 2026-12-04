@@ -20,6 +20,7 @@
 #include "dsp/FmAlgorithms.h"
 #include "dsp/Formula.h"
 #include "SafeXml.h"
+#include "vitalimport/VitalImport.h"
 #include "processor/PatchExtras.h"
 #include "ClipState.h"
 #include "dsp/Tuning.h"
@@ -97,6 +98,7 @@ void timedRun (const char* name, Suite&& suite)
 #include "TensionEnvTests.inc"
 #include "PhysModTests.inc"
 #include "VoiceKnobTests.inc"
+#include "SizeSweepTests.inc"
 #include "FilterPairTests.inc"
 #include "CpuPassTests.inc"
 #include "CpuRound3Tests.inc"
@@ -115,9 +117,11 @@ void timedRun (const char* name, Suite&& suite)
 #include "PatchExtrasTests.inc"
 #include "SweepTests.inc"
 #include "Round3Tests.inc"
+#include "ModalEngineTests.inc"
 #include "ParamManifestTests.inc"
 #include "DemoRender.inc"
 #include "OldStateTests.inc"
+#include "VitalImportTests.inc"
 
 #include "BenchTools.inc"
 int main()
@@ -130,6 +134,7 @@ int main()
     presetScratch.createDirectory();
     struct RemoveScratch { juce::File folder; ~RemoveScratch() { folder.deleteRecursively(); } } removeScratch { presetScratch };
     IlanaSynthAudioProcessor::userPresetDirectoryOverride = presetScratch;
+    ModalParts::folderOverride() = presetScratch.getChildFile ("modal"); // (K3's part files, never the user's)
     juce::SystemStats::setApplicationCrashHandler ([] (void*)
     {
         std::cout << "CRASH" << std::endl;
@@ -208,6 +213,7 @@ int main()
         struct Group { const char* key; void (*run)(); };
         static const Group groups[] = {
             { "remap", [] { runModRemapTests(); } },
+            { "vital", [] { runVitalImportTests(); } },
             { "generative", [] { runM71GenerativeTests(); runScaleRandomReleaseTest(); runArpHostStopTests(); } },
             { "plan", [] { runPlanTests(); } },
             { "oscmode", [] { runOscModeTests(); } },
@@ -227,6 +233,7 @@ int main()
             { "clip", [] { runClipTests(); } },
             { "sweep", [] { runSweepFixTests(); } },
             { "round3", [] { runRound3FixTests(); } },
+            { "modalengine", [] { runModalEngineTests(); runModalPartsTests(); } },
             { "hardening", [] { runHardeningTests(); } },
             { "host", [] { runHostIntegrationTests(); runHostHardeningTests(); } },
             { "paraminfo", [] { runParamInfoTests(); } },
@@ -245,6 +252,7 @@ int main()
             { "vocoder", [] { runVocoderTests(); } },
             { "filter", [] { runFilterOverhaulTests(); } },
             { "voiceknob", [] { runVoiceKnobTests(); } },
+            { "sizesweep", [] { runSizeSweepTests(); } },
             { "oldstate", [] { runOldStateTests(); } },
             { "polish", [] { runPolishTests(); } },
             { "presetpack", [] { runM10Tests(); } },
@@ -493,6 +501,7 @@ int main()
     timedRun ("runSampleLoopCrossfadeTest", [] { runSampleLoopCrossfadeTest(); });
     timedRun ("runPresetSanityTest", [] { runPresetSanityTest(); });
     timedRun ("runOldStateTests", [] { runOldStateTests(); });
+    timedRun ("runVitalImportTests", [] { runVitalImportTests(); });
     timedRun ("runOsc2Test", [] { runOsc2Test(); });
     timedRun ("runOscLevelTest", [] { runOscLevelTest(); });
     timedRun ("runPresetTuningTest", [] { runPresetTuningTest(); });
@@ -590,6 +599,7 @@ int main()
     timedRun ("runTensionEnvTests", [] { runTensionEnvTests(); });
     timedRun ("runPhysModTests", [] { runPhysModTests(); });
     timedRun ("runVoiceKnobTests", [] { runVoiceKnobTests(); });
+    timedRun ("runSizeSweepTests", [] { runSizeSweepTests(); });
     timedRun ("runFilterPairTests", [] { runFilterPairTests(); });
     timedRun ("runCpuPassTests", [] { runCpuPassTests(); });
     timedRun ("runCpuRound3Tests", [] { runCpuRound3Tests(); });
@@ -615,6 +625,8 @@ int main()
     timedRun ("runHardeningTests", [] { runHardeningTests(); });
     timedRun ("runSweepFixTests", [] { runSweepFixTests(); });
     timedRun ("runRound3FixTests", [] { runRound3FixTests(); });
+    timedRun ("runModalEngineTests", [] { runModalEngineTests(); });
+    timedRun ("runModalPartsTests", [] { runModalPartsTests(); });
     timedRun ("runAirwindowsFilterTests", [] { runAirwindowsFilterTests(); });
 
     // Thread-ownership checks (src/ThreadChecks.h): the audio-thread flag is

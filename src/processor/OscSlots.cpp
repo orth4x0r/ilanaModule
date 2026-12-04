@@ -225,6 +225,7 @@ void IlanaSynthAudioProcessor::swapOscillators (int a, int b)
         std::swap ((*arrays)[(size_t) a], (*arrays)[(size_t) b]);
     std::swap (after.samplePaths[(size_t) a], after.samplePaths[(size_t) b]);
     std::swap (after.sampleOptions[(size_t) a], after.sampleOptions[(size_t) b]);
+    std::swap (after.modal[(size_t) a], after.modal[(size_t) b]); // (K3: the Modal Engine's edits)
     auto& shown = after.reveal[(size_t) Module::Oscillator];
     const auto bitA = (shown >> a) & 1, bitB = (shown >> b) & 1;
     shown = (shown & ~((1 << a) | (1 << b))) | (bitA << b) | (bitB << a);
@@ -326,6 +327,7 @@ int IlanaSynthAudioProcessor::duplicateOscillator (int from)
     after.liveSamples[(size_t) copy] = before.liveSamples[(size_t) from];
     after.samplePaths[(size_t) copy] = before.samplePaths[(size_t) from];
     after.sampleOptions[(size_t) copy] = before.sampleOptions[(size_t) from];
+    after.modal[(size_t) copy] = before.modal[(size_t) from];
     after.reveal[(size_t) Module::Oscillator] |= 1 << copy;
     restorePatchData (after, before);
     setSectionColour (SectionColours::oscKey (copy), getSectionColour (SectionColours::oscKey (from)));

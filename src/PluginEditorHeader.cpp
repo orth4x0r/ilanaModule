@@ -404,6 +404,7 @@ void IlanaSynthAudioProcessorEditor::showPresetMenu()
     menu.addItem (8, "Reset preset level  (" + presetLevelText() + ")", presetLevelText() != "0.0 dB");
     menu.addSeparator();
     menu.addItem (6, "Import DX7 / Dexed bank (.syx)...");
+    menu.addItem (9, "Import Vital presets (.vital)...");
 
     menu.showMenuAsync (IlanaTheme::menuOptions (&moreButton),
                         [safeThis = juce::Component::SafePointer<IlanaSynthAudioProcessorEditor> (this)] (int result)
@@ -419,6 +420,7 @@ void IlanaSynthAudioProcessorEditor::showPresetMenu()
                                 case 3: safeThis->loadPreset(); break;
                                 case 5: safeThis->exportPreset(); break;
                                 case 6: safeThis->chooseSyxFile(); break;
+                                case 9: safeThis->chooseVitalFiles(); break;
                                 case 8: safeThis->resetPresetLevel(); break;
                                 case 4:
                                 {
@@ -926,6 +928,75 @@ void IlanaSynthAudioProcessorEditor::chooseSyxFile()
                                   if (safeThis != nullptr && file.existsAsFile())
                                       safeThis->importSyxFile (file);
                               });
+}
+
+// The preset menu's Vital import: one or more .vital files.
+void IlanaSynthAudioProcessorEditor::chooseVitalFiles()
+{
+    fileChooser = std::make_unique<juce::FileChooser> ("Import Vital presets",
+                                                       juce::File::getSpecialLocation (juce::File::userDocumentsDirectory), "*.vital");
+    fileChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
+                                  | juce::FileBrowserComponent::canSelectMultipleItems,
+                              [safeThis = juce::Component::SafePointer<IlanaSynthAudioProcessorEditor> (this)] (const juce::FileChooser& chooser)
+                              {
+                                  if (safeThis != nullptr && ! chooser.getResults().isEmpty())
+                                      safeThis->importVitalFiles (chooser.getResults());
+                              });
+}
+
+// Converts and saves every file (Vital/ in the user presets), then says what
+// did not carry over exactly; "Load it" loads the first one.
+void IlanaSynthAudioProcessorEditor::importVitalFiles (const juce::Array<juce::File>& files)
+{
+    juce::String message;
+    juce::File first;
+    const auto count = processorRef.importVitalFiles (files, message, &first);
+
+    if (presetPanel != nullptr)
+        presetPanel->refresh();
+
+    juce::String body;
+    const auto& report = processorRef.lastVitalReport;
+    if (count == 0)
+        body = report.isEmpty() ? message : report.joinIntoString ("\n");
+    else if (files.size() == 1)
+    {
+        juce::StringArray lines;
+        if (first.withFileExtension ("vital-import.txt").existsAsFile())
+            first.withFileExtension ("vital-import.txt").readLines (lines);
+        lines.removeEmptyStrings();
+        body = "Saved in your presets under Vital.";
+        if (lines.isEmpty())
+            body << " Everything carried over.";
+        else
+        {
+            body << " Not exact:";
+            for (int i = 0; i < lines.size() && i < 6; ++i)
+                body << "\n- " << lines[i];
+            if (lines.size() > 6)
+                body << "\n(" << (lines.size() - 6) << " more in " << first.withFileExtension ("vital-import.txt").getFileName() << " beside the preset)";
+        }
+    }
+    else
+        body = juce::String (count) + " presets saved in your presets under Vital. " + juce::String (report.size())
+               + " needed approximations: each one has a .vital-import.txt beside it that lists them.";
+
+    ConfirmOverlay::Choices choices;
+    choices.confirmText = count > 0 ? "Load it" : "OK";
+    choices.cancelText = count > 0 ? "Close" : "Cancel";
+    choices.offerDontAsk = false;
+    if (count > 1)
+        choices.confirmText = "Load the first";
+
+    const auto title = count == 0 ? juce::String ("Nothing imported")
+                       : files.size() == 1 ? "Imported " + first.getFileNameWithoutExtension()
+                                           : "Imported " + juce::String (count) + " Vital presets";
+    confirmOverlay.ask (title, body, choices,
+                        [safeThis = juce::Component::SafePointer<IlanaSynthAudioProcessorEditor> (this), first] (bool load, bool)
+                        {
+                            if (safeThis != nullptr && load && first.existsAsFile())
+                                safeThis->loadPresetFile (first);
+                        });
 }
 
 // Imports, then says so in the theme; "Show in browser" opens the browser
