@@ -129,6 +129,8 @@ set(ILANA_PROCESSOR_SOURCES
     src/processor/Presets.cpp
     src/processor/State.cpp
     src/processor/PatchExtras.cpp
+    src/processor/ModalParts.cpp
+    src/processor/ModalState.cpp
     src/processor/Migrations.cpp
     src/processor/Bounce.cpp
     src/processor/SamplePortability.cpp
@@ -139,6 +141,7 @@ set(ILANA_PROCESSOR_SOURCES
     src/vitalimport/VitalWavetable.cpp
     src/dsp/BuiltInTables.cpp
     src/dsp/ModalPianoTable.cpp
+    src/dsp/ModalEngineParts.cpp
 )
 
 # The whole engine (processor, voices, tables, FX), one list for every target
@@ -165,6 +168,8 @@ set(ILANA_GUI_SOURCES
     src/PluginEditor.cpp
     src/PluginEditorHeader.cpp
     src/gui/pages/EnvLfoPages.cpp
+    src/gui/ModalEngineCard.cpp
+    src/gui/pages/OscPagePhysical.cpp
     src/gui/pages/VectorPage.cpp
     src/gui/pages/FmInputPages.cpp
     src/gui/pages/FxPage.cpp

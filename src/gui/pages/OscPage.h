@@ -15,6 +15,7 @@
 #include "../IlanaLookAndFeel.h"
 #include "../LfoShapeMenu.h"
 #include "../MatrixWidgets.h"
+#include "../ModalEngineCard.h"
 #include "../ModalMarks.h"
 #include "../ModuleMenu.h"
 #include "../OperatorEnvDisplay.h"
@@ -894,6 +895,8 @@ public:
 
     // The card's rectangle in the page (the UI tests).
     juce::Rectangle<int> getCardBounds (int osc) const;
+    // An oscillator's Modal Engine parts (K3; the UI tests and ilanaSnapshot).
+    ModalEngineCard* modalCard (int osc) { return juce::isPositiveAndBelow (osc, OscillatorIds::count) && aux[(size_t) osc] != nullptr ? aux[(size_t) osc]->modal.get() : nullptr; }
 
 private:
     static constexpr const char* listenedSuffixes[] { "_mode", "_on", "_excite", "_warp", "_warp2", "_spectral", "_tune", "_amp_env" };
@@ -1020,6 +1023,8 @@ private:
     static constexpr int wavetableWarpRows = 3;
     int waveContentHeight() const { return wavetableWarpRows * warpRowH() + (wavetableWarpRows - 1); }
 
+    // K3: a Modal Engine card's rows (the approved mock): its top and second rows, and the EDIT row ADVANCED adds.
+    static constexpr int meTopH = 96, meBottomH = 68, meEditH = 174;
     static constexpr int physTopH = 84, physBottomH = 57, sampleTopH = 96, sampleBottomH = 65, grainH = 111;
     // The Physical card's top row: TONE, PITCH, MIX and UNISON dials on one line, CHORD, FILTER and the unison mode on another
     // (6 px over the panel's foot, as the FILTER row was).
@@ -1114,6 +1119,8 @@ private:
 
     // A Physical card (v2 mockup): TONE, EXCITER, PITCH, MIX, UNISON on top; RESONANCE, MORE and the STRING picture under them.
     void layoutPhysicalPanels (CardGeometry& card);
+    void layoutModalEnginePanels (CardGeometry& card); // (OscPagePhysical.cpp)
+    bool isModalEngine (int osc) const; // a Physical card playing the Modal Engine
 
     // An FM / DX7 card as four panels (review 23 language): WAVE (the cycle, FEEDBACK, the
     // WAVE and FB TYPE menus), PITCH, MIX and, on the Operator EG, ENVELOPE (its graph and
@@ -1207,6 +1214,7 @@ private:
         juce::TextButton prevTable { juce::String::fromUTF8 ("\xe2\x80\xb9") }, nextTable { juce::String::fromUTF8 ("\xe2\x80\xba") };
         IconPicker exciterPills; // (the exciter types as small icons, the name on hover)
         PositionSwitch exciterSwitch; // (the type's engines: MODAL / the older waveguide ones)
+        std::unique_ptr<ModalEngineCard> modal; // K3: the Modal Engine's parts (OscPagePhysical.cpp)
         SampleNameBox sampleNameButton;
         BarSliderControl xfadeBar; // the sample's CROSSFADE, a row of the toggle list
         juce::TextButton opEnvButton, sampleLoadButton, sampleSliceButton, sampleExportButton, sampleZonesButton, sampleDetectButton;
