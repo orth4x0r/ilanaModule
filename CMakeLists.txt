@@ -136,6 +136,9 @@ set(ILANA_PROCESSOR_SOURCES
     src/processor/SamplePortability.cpp
     src/processor/Samples.cpp
     src/processor/Dx7.cpp
+    src/processor/VitalImport.cpp
+    src/vitalimport/VitalImport.cpp
+    src/vitalimport/VitalWavetable.cpp
     src/dsp/BuiltInTables.cpp
     src/dsp/ModalPianoTable.cpp
     src/dsp/ModalEngineParts.cpp
@@ -468,6 +471,7 @@ target_link_libraries(ilanaFingerprint PRIVATE ilanaEngineFp)
 ilana_engine_tool(ilanaStress      ilanaEngineFp tools/StressTest.cpp)
 ilana_engine_tool(ilanaPolishRepro ilanaEngineFp tools/PolishRepro.cpp)
 ilana_engine_tool(ilanaPresetRender ilanaEngineFp tools/PresetRender.cpp)
+ilana_engine_tool(ilanaVitalImport ilanaEngineFp tools/VitalImportTool.cpp)
 ilana_engine_tool(ilanaMidiRender  ilanaEngineFp tools/MidiRender.cpp)
 ilana_engine_tool(ilanaKnobAudit   ilanaEngineFp tools/KnobAudit.cpp)
 # Concurrency torture (tools/TortureTest.cpp): audio thread against the message
@@ -573,4 +577,4 @@ endforeach()
 # `tools/verify.sh --all` runs after the default build.
 add_custom_target(ilanaTools DEPENDS
     ilanaStress ilanaPolishRepro ilanaKnobAudit ilanaMidiRender ilanaPresetRender ilanaTorture
-    ilanaRefHost ilanaFxCpuBench)
+    ilanaRefHost ilanaFxCpuBench ilanaVitalImport)
