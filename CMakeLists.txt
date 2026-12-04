@@ -165,6 +165,8 @@ set(ILANA_GUI_SOURCES
     src/PluginEditor.cpp
     src/PluginEditorHeader.cpp
     src/gui/pages/EnvLfoPages.cpp
+    src/gui/ModalEngineCard.cpp
+    src/gui/pages/OscPagePhysical.cpp
     src/gui/pages/VectorPage.cpp
     src/gui/pages/FmInputPages.cpp
     src/gui/pages/FxPage.cpp

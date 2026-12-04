@@ -40,7 +40,7 @@ inline juce::String name (int excite) { return names()[juce::jlimit (0, names().
 // ... a multi position switch like the minilogue"): each type's engines in its switch's order, the first
 // the default a click on the icon picks (the modal engine where there is one; the older waveguide ones sit
 // under the switch). Display only: oscN_excite keeps its choices, so every patch sounds as it did. The
-// Modal Engine (14, K1) sits on BOWED's switch as ENGINE until its own card comes.
+// Modal Engine (14) is the seventh type, ENGINE, with its own card (K3; it sat on BOWED's switch in K1).
 struct Type
 {
     const char* name;
@@ -53,10 +53,11 @@ inline const std::vector<Type>& types()
     static const std::vector<Type> list {
         { "PIANO", { 11, 9, 5 }, { "MODAL", "HAMMER", "BRIGHT" } },
         { "GUITAR", { 12, 0, 1 }, { "MODAL", "BURST", "NOISE" } },
-        { "BOWED", { 13, 4, 14 }, { "MODAL", "LEGACY", "ENGINE" } },
+        { "BOWED", { 13, 4 }, { "MODAL", "LEGACY" } },
         { "E-PIANO", { 7, 8 }, { "TINE", "REED" } },
         { "DRIVEN", { 2, 3, 6 }, { "SAW", "PULSE", "OSC IN" } },
-        { "FEEDBACK", { 10 }, { "FEEDBACK" } }
+        { "FEEDBACK", { 10 }, { "FEEDBACK" } },
+        { "ENGINE", { 14 }, { "ENGINE" } }
     };
     return list;
 }

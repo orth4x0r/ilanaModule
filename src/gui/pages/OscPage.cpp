@@ -692,6 +692,10 @@ OscPage::OscPage (IlanaSynthAudioProcessor& p)
             const juce::String prefix (OscillatorIds::prefixes[(size_t) i]);
             auto& osc = *controls[(size_t) i];
             auto& card = *aux[(size_t) i];
+            // K3: the Modal Engine's parts (ADVANCED or a tab changes the card's height: lay the page out again).
+            card.modal = std::make_unique<ModalEngineCard> (p, i, *this, [this] (juce::TextButton& button) { styleHeaderButton (button); });
+            card.modal->setColour (oscColour (i));
+            card.modal->onLayoutChange = [this] { updateModeVisibility(); };
 
             // The card's grid: knobs with their name and value to the right
             // of the dial, menus 18 px high under a small name.
@@ -1188,6 +1192,8 @@ void OscPage::identityColoursChanged ()
         card.partials.setColour (colour);
         card.typeBar.setColour (colour);
         card.routeBar.setColour (colour);
+        if (card.modal != nullptr)
+            card.modal->setColour (colour);
         scrubbers[(size_t) i].setColour (colour);
     }
 
@@ -1625,9 +1631,12 @@ auto OscPage::slotsFor (int index) const
                         add (*found->second, 0, 0);
                 }
             auto& phys = *physical[(size_t) index];
-            add (phys.resAmount, 1, 0);
-            add (phys.resOn, 1, 0);
-            add (phys.resBoard, 1, 0);
+            if (! isModalEngine (index)) // (the Modal Engine's card has its own second row: OscPagePhysical.cpp)
+            {
+                add (phys.resAmount, 1, 0);
+                add (phys.resOn, 1, 0);
+                add (phys.resBoard, 1, 0);
+            }
             add (osc.level, 1, 0);
             add (osc.pan, 1, 0);
             add (osc.semi, 1, 0);
@@ -1789,21 +1798,22 @@ std::vector<IconPicker::Item> OscPage::exciterIcons ()
               "C13 10.5 10.9 9.8 10.9 9.2C10.9 8.6 11.8 8.3 12.1 7.5C12.6 6 11.5 4.5 9 4.5Z", 0.0f },
             { "M9 0.8V5", 1.7f }, { "M1 13.5L17 6.5", 1.2f } } },
         { "Modal Engine", "Build. An exciter, a string and a body, each picked from a list of parts.",
-          // (Three links in a row: exciter, string, body.)
-          { { "M1 6H5V10H1ZM7 6H11V10H7ZM13 6H17V10H13Z", 1.3f }, { "M5 8H7M11 8H13", 1.3f } } } };
+          // (The modes as bars, the approved K3 mockup's ENGINE icon.)
+          { { "M2 14.5V9.7M5 14.5V3.6M8 14.5V7.3M11 14.5V1.8M14 14.5V8.5M17 14.5V11.5", 1.8f } } } };
 }
 
 std::vector<IconPicker::Item> OscPage::tintedExciterIcons ()
 {
     const auto engines = exciterIcons();
-    static const int glyphOf[] { 9, 12, 13, 7, 2, 10 }; // piano, guitar, bowed, e-piano, driven, feedback
+    static const int glyphOf[] { 9, 12, 13, 7, 2, 10, 14 }; // piano, guitar, bowed, e-piano, driven, feedback, engine
     static const char* const tips[] {
         "MODAL a measured grand, partial by partial; HAMMER the waveguide piano; BRIGHT its first, harder hammer.",
         "MODAL a measured nylon guitar (SIZE the box, SCALE the neck); BURST and NOISE pluck the waveguide string.",
-        "MODAL a bowed string's modes in a body (SIZE flows violin, viola, cello); LEGACY the waveguide bow; ENGINE builds one from parts.",
+        "MODAL a bowed string's modes in a body (SIZE flows violin, viola, cello); LEGACY the waveguide bow.",
         "TINE a struck tine and its pickup; REED a struck reed and its pickup.",
         "A wave drives the string: SAW, PULSE, or OSC IN (another oscillator).",
-        "The amp pushes sound back at the string." };
+        "The amp pushes sound back at the string.",
+        "The Modal Engine: an exciter, a string and a body, each picked from a list of parts or drawn mode by mode." };
     std::vector<IconPicker::Item> items;
     for (int t = 0; t < (int) Exciters::types().size(); ++t)
     {
@@ -1869,6 +1879,8 @@ int OscPage::numRows (Kind kind, bool unisonRow)
 
 int OscPage::panelCardHeight (int osc) const
 {
+    if (isModalEngine (osc))
+        return 1 + cardHeaderHeight + meTopH + panelGap + meBottomH + (processorRef.isModalAdvanced (osc) ? panelGap + meEditH : 0) + cardPad + 1;
     if (kindOf (osc) == Kind::physical)
         return 1 + cardHeaderHeight + physTopH + panelGap + physBottomH + cardPad + 1;
 
@@ -2226,6 +2238,14 @@ void OscPage::layoutCardHeader (CardGeometry& card)
             button->setBounds (right.removeFromRight (width).withSizeKeepingCentre (width, 16));
             right.removeFromRight (4);
         }
+    // (K3: a Modal Engine card's ADVANCED, its name and switch, 8 px left of RESAMPLE.)
+    if (pieces.modal != nullptr && pieces.modal->advanced.isVisible())
+    {
+        right.removeFromRight (IlanaTheme::Space::s4);
+        const auto width = pieces.modal->advanced.idealWidth();
+        pieces.modal->advanced.setBounds (right.removeFromRight (width).withSizeKeepingCentre (width, IlanaTheme::Space::s16));
+        right.removeFromRight (IlanaTheme::Space::s8);
+    }
 
     // The name and the type bar.
     card.captionArea = {};
@@ -2353,191 +2373,6 @@ void OscPage::layoutWavetablePanels (CardGeometry& card)
 
     pieces.status.setBounds (card.statusArea);
 }
-
-void OscPage::layoutPhysicalPanels (CardGeometry& card)
-{
-        const auto index = card.osc;
-        auto& osc = *controls[(size_t) index];
-        auto& phys = *physical[(size_t) index];
-        auto& pieces = *aux[(size_t) index];
-        const juce::String prefix (OscillatorIds::prefixes[(size_t) index]);
-        const auto excite = juce::roundToInt (readFloat (prefix + "_excite"));
-        const auto electric = isElectric (index);
-        const auto tint = oscColour (index);
-        const auto resonance = juce::Colour (0xffe9724c), grey = juce::Colour (0xff8b8f99);
-        const auto cols = columnsFor (card.bounds.getX(), card.bounds.getWidth());
-        const auto right = cols.x[3] + cols.w[3];
-        const auto top = card.bounds.getY() + 28 - v2Top, lowY = top + physTopH + panelGap;
-
-        card.rows = 0;
-        card.well = {};
-
-        const juce::Rectangle<int> tonePanel (cols.x[0], top, 156, physTopH);
-        const juce::Rectangle<int> exciterPanel (cols.x[0] + 160, top, cols.w[0] - 160, physTopH);
-        const auto pitchPanel = juce::Rectangle<int> (cols.x[1], top, cols.w[1], physTopH);
-        const auto mixPanel = juce::Rectangle<int> (cols.x[2], top, cols.w[2], physTopH);
-        const auto unisonPanel = juce::Rectangle<int> (cols.x[3], top, cols.w[3], physTopH);
-        const juce::Rectangle<int> resPanel (cols.x[0], lowY, 156, physBottomH);
-        // Which control goes where, from the exciter in use.
-        const auto specs = physicalControlRows (excite);
-        const auto& lookup = physicalLookup[(size_t) index];
-        const auto find = [&] (const juce::String& suffix) -> juce::Component*
-        {
-            const auto found = lookup.find (suffix);
-            return found != lookup.end() && processorRef.apvts.getParameter (prefix + suffix) != nullptr ? found->second : nullptr;
-        };
-        std::vector<KnobControl*> toneKnobs, exciterKnobs, moreKnobs;
-        ToggleControl* slap = nullptr;
-        const juce::StringArray toneSuffixes { "_string_decay", "_string_damp", "_string_stiffness" };
-        for (const auto& spec : specs[0].second)
-            if (auto* knob = dynamic_cast<KnobControl*> (find (spec.suffix)))
-                (toneSuffixes.contains (spec.suffix) ? toneKnobs : moreKnobs).push_back (knob);
-        for (const auto& spec : specs[1].second)
-        {
-            if (juce::String (spec.suffix) == "_string_slap")
-                slap = dynamic_cast<ToggleControl*> (find (spec.suffix));
-            else if (auto* knob = dynamic_cast<KnobControl*> (find (spec.suffix)))
-                exciterKnobs.push_back (knob);
-        }
-        // (The mockup reads PICKUP right after the exciter's own knobs, before the amp's.)
-        if (auto pickup = std::find (exciterKnobs.begin(), exciterKnobs.end(), &phys.pickup); pickup != exciterKnobs.end())
-        {
-            exciterKnobs.erase (pickup);
-            const auto amp = std::find (exciterKnobs.begin(), exciterKnobs.end(), &phys.fbGain);
-            exciterKnobs.insert (amp, &phys.pickup);
-        }
-        // (CLICK is the pickup's: it reads right after it.)
-        if (auto click = std::find (exciterKnobs.begin(), exciterKnobs.end(), &phys.click); click != exciterKnobs.end())
-        {
-            exciterKnobs.erase (click);
-            const auto pickup = std::find (exciterKnobs.begin(), exciterKnobs.end(), &phys.pickup);
-            exciterKnobs.insert (pickup == exciterKnobs.end() ? pickup : pickup + 1, &phys.click);
-        }
-
-        // (A tine or reed, or Modal Piano, keeps only DAMPER under MORE, so MORE is one knob wide
-        // and the picture takes the rest of the row: UI review 27 found DAMPER alone in a 270 px panel.)
-        const auto narrowMore = electric || moreKnobs.size() <= 1;
-        const auto moreX = cols.x[0] + 160;
-        const juce::Rectangle<int> morePanel (moreX, lowY, narrowMore ? 62 : cols.x[1] - moreX, physBottomH);
-        const auto stringX = narrowMore ? morePanel.getRight() + panelGap : cols.x[1] + panelGap;
-        const juce::Rectangle<int> stringPanel (stringX, lowY, right - stringX, physBottomH);
-
-        card.panels.push_back ({ tonePanel, "TONE", {}, tint });
-        card.panels.push_back ({ exciterPanel, "EXCITER", {}, tint });
-        card.panels.push_back ({ pitchPanel, "PITCH", {}, tint });
-        card.panels.push_back ({ mixPanel, "MIX", {}, tint });
-        card.panels.push_back ({ unisonPanel, "UNISON", {}, tint });
-        card.panels.push_back ({ resPanel, "RESONANCE", {}, resonance });
-        card.panels.push_back ({ morePanel, "MORE", {}, grey });
-        card.panels.push_back ({ stringPanel, "STRING", {}, tint });
-
-        // TONE: RING TIME, DARKEN, STIFF in 46 px cells; the partials' strip under them, named at its left.
-        {
-            auto x = tonePanel.getX() + 7;
-            for (auto* knob : toneKnobs)
-            {
-                // (19, not 17: a modulated RING TIME's ring and live dot touched the TONE title, UI review 26.)
-                placeKnob (*knob, x, tonePanel.getY() + physDialY, 46, mainDial);
-                x += 46;
-            }
-            if (! electric)
-            {
-                pieces.partials.setCompact (true);
-                pieces.partials.setBounds (inPanel (tonePanel, 55, 67, 93, 13));
-                card.labels.push_back ({ inPanel (tonePanel, 7, 67, 46, 13), "PARTIALS" });
-            }
-            else
-            {
-                pieces.partials.setBounds ({});
-            }
-        }
-
-        // EXCITER: the chosen exciter's name by the title, SLAP at the title's right, the icons, then the knobs centred.
-        {
-            // (2026-11-11, ilana: "pack em tighter", "integrate the picker in the exciter section", then "the off center of
-            // it all is bad": the engine switch centred in the title row between EXCITER and SLAP, the six type icons packed
-            // 3 px apart and centred under it, the knobs centred below: one centre line. The lit icon names the type.)
-            syncExciterSwitch (index);
-            const auto centreX = exciterPanel.getCentreX();
-            const auto switchW = pieces.exciterSwitch.size() > 1 ? pieces.exciterSwitch.idealWidth() : 0;
-            pieces.exciterSwitch.setBounds (switchW > 0 ? juce::Rectangle<int> (centreX - switchW / 2, exciterPanel.getY() + 3, switchW, 16)
-                                                        : juce::Rectangle<int>());
-            if (slap != nullptr)
-                slap->setBounds ({ exciterPanel.getRight() - 55, exciterPanel.getY() + 5, 48, 12 });
-            const auto iconsW = pieces.exciterPills.size() * 22 + (pieces.exciterPills.size() - 1) * 3;
-            pieces.exciterPills.setBounds ({ centreX - iconsW / 2, exciterPanel.getY() + 21, iconsW, 18 });
-            const auto n = (int) exciterKnobs.size();
-            const auto cell = n > 0 ? juce::jmin (52, (exciterPanel.getWidth() - 14) / n) : 52;
-            auto x = exciterPanel.getX() + (exciterPanel.getWidth() - n * cell) / 2;
-            for (auto* knob : exciterKnobs)
-            {
-                placeKnob (*knob, x, exciterPanel.getY() + 42, cell, mainDial); // (42: clear of the icon row)
-                x += cell;
-            }
-        }
-
-        // PITCH: SEMI and FINE centred, CHORD under them on MIX's FILTER line (2026-11-17, ilana: "some stuff is off
-        // center": the dials sat 2 px under MIX's and the menu 3 px under the FILTER row, 2 px off the panel's foot).
-        placeKnob (osc.semi, pitchPanel.getCentreX() - 46, pitchPanel.getY() + physDialY, 46, mainDial);
-        placeKnob (osc.fine, pitchPanel.getCentreX(), pitchPanel.getY() + physDialY, 46, mainDial);
-        osc.chord.setBounds (inPanel (pitchPanel, 8, physMenuY, pitchPanel.getWidth() - 16, menuH));
-
-        // MIX: LEVEL, PAN and the OUT meter in one row of three cells, the FILTER route under them as on the wavetable
-        // card (UI reviews 27 and 28).
-        {
-            const auto x0 = mixPanel.getX() + (mixPanel.getWidth() - 3 * 48) / 2, y = mixPanel.getY() + physDialY;
-            placeKnob (osc.level, x0, y, 48, mainDial);
-            placeKnob (osc.pan, x0 + 48, y, 48, mainDial);
-            pieces.outBar.setBounds ({ x0 + 96, y, 48, mainDial + nameLine + 4 });
-            pieces.outBar.setCellLines ((float) (osc.level.getY() + juce::roundToInt (osc.level.getDialCentre().y) - y),
-                                        (float) (osc.level.getY() + osc.level.getPackedNameArea().getY() - y));
-        }
-        {
-            const auto labelW = filterLabelWidth(), filterY = mixPanel.getY() + physMenuY + menuH - filterH; // (bottoms on one line with CHORD and the unison mode)
-            card.labels.push_back ({ { mixPanel.getX() + 6, filterY, labelW, filterH }, "FILTER" });
-            pieces.routeBar.setBounds ({ mixPanel.getX() + 6 + labelW, filterY, mixPanel.getWidth() - 12 - labelW + 3, filterH });
-        }
-
-        // UNISON: VOICES, DETUNE, BLEND and SPREAD in 44 px cells centred in the panel, the mode menu under them across the
-        // panel's width (as CHORD sits under PITCH's dials and FILTER under MIX's).
-        {
-            auto x = unisonPanel.getX() + (unisonPanel.getWidth() - 4 * 44) / 2;
-            for (auto* knob : { &osc.unison, &osc.detune, &osc.uniBlend, &osc.spread })
-            {
-                placeKnob (*knob, x, unisonPanel.getY() + physDialY, 44, mainDial);
-                x += 44;
-            }
-            osc.uniMode.setBounds (inPanel (unisonPanel, 8, physMenuY, unisonPanel.getWidth() - 16, menuH));
-            pieces.spreadView.setBounds ({});
-        }
-
-        // RESONANCE: AMOUNT, the SYMPATHETIC switch over the BOARD menu.
-        placeKnob (phys.resAmount, resPanel.getX() + 5, resPanel.getY() + 16, 42, mainDial);
-        phys.resOn.setBounds (inPanel (resPanel, 53, 17, 95, 12));
-        phys.resBoard.setBounds (inPanel (resPanel, 53, 37, 95, menuH));
-
-        // MORE: the string's other knobs from its left edge, in up to 46 px cells.
-        {
-            const auto n = (int) moreKnobs.size();
-            const auto cell = n > 0 ? juce::jmin (46, (morePanel.getWidth() - 12) / n) : 46;
-            auto x = morePanel.getX() + 8;
-            for (auto* knob : moreKnobs)
-            {
-                placeKnob (*knob, x, morePanel.getY() + 16, cell, mainDial);
-                x += cell;
-            }
-        }
-
-        // STRING: the string (or, on a tine or reed, the table's picture) across the rest of the row.
-        {
-            const auto picture = inPanel (stringPanel, 8, 18, stringPanel.getWidth() - 16, 35);
-            pieces.stringView.setBounds (picture);
-            waveDisplay (index).setBounds (picture);
-            pieces.opEnvGraph.setBounds ({});
-        }
-
-        pieces.status.setBounds (card.statusArea);
-    }
 
 void OscPage::layoutFmPanels (CardGeometry& card)
 {
@@ -3248,7 +3083,8 @@ juce::String OscPage::layoutKey () const
         const juce::String prefix (OscillatorIds::prefixes[(size_t) osc]);
         key << osc << ":" << getMode (osc) << (OscRole::usesOperatorEg (processorRef, osc) ? "o" : "-") << OscRole::tuning (processorRef, osc)
             << (readFloat (prefix + "_unison") > 1.5f ? "u" : "-") << (isElectric (osc) ? "e" : "-")
-            << (getMode (osc) == 1 ? juce::String (juce::roundToInt (readFloat (prefix + "_excite"))) : juce::String()) << ";";
+            << (getMode (osc) == 1 ? juce::String (juce::roundToInt (readFloat (prefix + "_excite"))) : juce::String())
+            << (isModalEngine (osc) ? juce::String (processorRef.isModalAdvanced (osc) ? "A" : "a") + juce::String (aux[(size_t) osc]->modal->getEditTab()) : juce::String()) << ";";
     }
     key << (readBool ("sym_manual") ? "m" : "-") << (canAdd() ? "+" : "=");
     return key;
@@ -3378,6 +3214,8 @@ void OscPage::updateCardPictures ()
     {
         aux[(size_t) index]->spreadView.update();
         aux[(size_t) index]->partials.update();
+        if (isModalEngine (index))
+            aux[(size_t) index]->modal->refreshIfChanged();
         if (kindOf (index) == Kind::wavetable)
         {
             const auto [frame, total] = waveDisplay (index).getFramePlaying();
@@ -3593,7 +3431,7 @@ std::vector<juce::Component*> OscPage::componentsOf (int i)
     auto& osc = *controls[(size_t) i];
     auto& phys = *physical[(size_t) i];
     auto& pieces = *aux[(size_t) i];
-    return { &osc.on, &osc.sampleTuned, &osc.sampleLoop, &osc.sampleReverse, &osc.sampleLoopOwn, &osc.sampleSnap, &osc.mode, &osc.table, &osc.frameBlend,
+    std::vector<juce::Component*> list { &osc.on, &osc.sampleTuned, &osc.sampleLoop, &osc.sampleReverse, &osc.sampleLoopOwn, &osc.sampleSnap, &osc.mode, &osc.table, &osc.frameBlend,
              &osc.excite, &osc.chord, &osc.ampEnv, &osc.warp, &osc.uniMode, &osc.scale, &osc.scaleRoot, &osc.spectral,
              &osc.level, &osc.pan, &osc.semi, &osc.fine, &osc.unison, &osc.detune, &osc.spread,
              &osc.stringDecay, &osc.stringDamp, &osc.stringSustain, &osc.sampleStart, &osc.sampleEnd,
@@ -3611,6 +3449,14 @@ std::vector<juce::Component*> OscPage::componentsOf (int i)
              &pieces.removeButton, &pieces.moreButton, &pieces.octDown, &pieces.octUp, &pieces.frameTag,
              &pieces.typeBar, &pieces.routeBar, &pieces.outBar, &pieces.prevTable, &pieces.nextTable, &pieces.exciterPills, &pieces.exciterSwitch,
              &phys.resAmount, &phys.resOn, &phys.resBoard };
+    if (pieces.modal != nullptr)
+    {
+        for (auto* component : pieces.modal->rowComponents())
+            list.push_back (component);
+        for (auto* component : pieces.modal->editComponents())
+            list.push_back (component);
+    }
+    return list;
 }
 
 void OscPage::applyCardStyle (int index)
@@ -3661,6 +3507,15 @@ void OscPage::applyCardStyle (int index)
                         &osc.stringDecay, &osc.stringDamp, &osc.stringSustain })
         knob->setPackedDial (string ? (float) mainDial : 0.0f);
     phys.slap.setPackedName (string ? ToggleControl::NamePlace::leftFlush : ToggleControl::NamePlace::none);
+    if (auto* modal = aux[(size_t) index]->modal.get())
+    {
+        for (auto* knob : { &modal->excMorph, &modal->bodyMorph })
+            knob->setPackedDial ((float) mainDial);
+        for (auto& knob : modal->handleKnobs)
+            knob->setPackedDial ((float) mainDial);
+        for (auto& knob : modal->exciterKnobs)
+            knob->setPackedDial ((float) mainDial);
+    }
     // The sample card's switches: the pill with its name to the right, as the packed menus read.
     for (auto* toggle : { &osc.sampleTuned, &osc.sampleLoop, &osc.sampleReverse, &osc.sampleLoopOwn, &osc.sampleSnap, &osc.samplePingPong, &osc.sampleStartSafe,
                           &osc.grainFreeze, &osc.grainLive })
@@ -3737,7 +3592,7 @@ void OscPage::updateModeVisibility ()
             // (The modal guitar's HAMMER is its pluck; the bowed string's its vibrato, SLAP its pizzicato and BUZZ its wolf.)
             physical[(size_t) index]->hammer.setLabelText (exciteNow == 12 ? "PLUCK" : exciteNow == 13 ? "VIBRATO" : "HAMMER");
             physical[(size_t) index]->slap.setLabelText (exciteNow == 13 ? "PIZZ" : "SLAP");
-            physical[(size_t) index]->bridgeBuzz.setLabelText (exciteNow == 13 ? "WOLF" : "BUZZ");
+            physical[(size_t) index]->bridgeBuzz.setLabelText (exciteNow == 13 ? "WOLF" : exciteNow == 14 ? "HOWL" : "BUZZ");
             // (SIZE's and SCALE's rings carry the real instruments, which a drag snaps to unless Alt is held
             // (ModalMarks.h); the STRING picture and the drag's info line name them.)
             for (auto* knob : { &physical[(size_t) index]->modalSize, &physical[(size_t) index]->modalScale })
@@ -3837,6 +3692,20 @@ void OscPage::updateModeVisibility ()
             pieces.xfadeBar.setAlpha (readFloat (prefix + "_sample_loop") > 0.5f ? 1.0f : 0.45f);
             pieces.spreadView.setVisible (kind != Kind::live && kind != Kind::physical && (kind != Kind::fm || ! opEnv));
 
+            // K3: the Modal Engine's card: its own parts in place of the partials and the string's picture.
+            if (isModalEngine (index))
+            {
+                pieces.partials.setVisible (false);
+                pieces.stringView.setVisible (false);
+                pieces.exciterSwitch.setVisible (false);
+                for (auto* component : pieces.modal->rowComponents())
+                    component->setVisible (true);
+                if (processorRef.isModalAdvanced (index))
+                    for (auto* component : pieces.modal->editShown())
+                        component->setVisible (true);
+                pieces.modal->refresh();
+            }
+
         }
 
         // The strip.
@@ -3863,6 +3732,12 @@ void OscPage::updateModeVisibility ()
         if (onModeChanged != nullptr)
             onModeChanged();
     }
+
+bool OscPage::isModalEngine (int osc) const
+{
+    return kindOf (osc) == Kind::physical && juce::roundToInt (readFloat (juce::String (OscillatorIds::prefixes[(size_t) osc]) + "_excite")) == 14
+           && aux[(size_t) osc] != nullptr && aux[(size_t) osc]->modal != nullptr;
+}
 
 bool OscPage::isElectric (int index) const
 {

@@ -1054,12 +1054,28 @@ public:
     KnobControl (juce::AudioProcessorValueTreeState& state, const juce::String& parameterID,
                  const juce::String& labelText, juce::Colour accent = IlanaTheme::accent(),
                  bool followsThemeIn = true)
-        : ringConfig (modRingConfigFor (parameterID)),
+        : KnobControl (dynamic_cast<IlanaSynthAudioProcessor*> (&state.processor), *state.getParameter (parameterID), parameterID,
+                       labelText, accent, followsThemeIn)
+    {
+    }
+
+    // A knob over a value of the page's own (the Modal Engine's handle knobs, K3): a parameter object the
+    // page keeps, outside the patch's list, so no modulation and no host. The page listens to the parameter
+    // (its gestures and values) as an attachment would.
+    KnobControl (juce::RangedAudioParameter& local, const juce::String& labelText, juce::Colour accent = IlanaTheme::accent())
+        : KnobControl (nullptr, local, local.paramID, labelText, accent, false)
+    {
+    }
+
+private:
+    KnobControl (IlanaSynthAudioProcessor* processor, juce::RangedAudioParameter& parameterIn, const juce::String& parameterID,
+                 const juce::String& labelText, juce::Colour accent, bool followsThemeIn)
+        : ringConfig (processor != nullptr ? modRingConfigFor (parameterID) : ModRingConfig {}),
           parameterId (parameterID),
           knobAccent (accent),
           followsTheme (followsThemeIn)
     {
-        processorRef = dynamic_cast<IlanaSynthAudioProcessor*> (&state.processor);
+        processorRef = processor;
         modRouting.bind (processorRef, nullptr, parameterId, &ringConfig);
 
         slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 64, 14);
@@ -1168,16 +1184,16 @@ public:
         // (one inside it still turns the knob).
         addChildComponent (ringOverlay);
 
-        attachment = std::make_unique<HeldSliderAttachment> (state, parameterID, slider);
+        attachment = std::make_unique<HeldSliderAttachment> (parameterIn, slider);
 
-        parameter = state.getParameter (parameterID);
+        parameter = &parameterIn;
         modRouting.setParameter (parameter);
 
         if (parameter != nullptr)
         {
             // What a screen reader says for the dial.
             slider.setTitle (parameter->getName (64));
-            slider.setDescription (describeParameter (parameterID));
+            slider.setDescription (processor != nullptr ? describeParameter (parameterID) : juce::String());
             slider.setDoubleClickReturnValue (true, parameter->convertFrom0to1 (parameter->getDefaultValue()), juce::ModifierKeys::ctrlModifier);
             slider.onTypeValue = [this] { showTypedValueBox(); };
 
@@ -1188,6 +1204,8 @@ public:
         refreshRoutings();
         startTimerHz (30);
     }
+
+public:
 
     void lookAndFeelChanged() override
     {

@@ -303,6 +303,7 @@ void closeSourcePopover (IlanaSynthAudioProcessorEditor& editor)
 #include "BlindspotScenes.h"
 #include "snapshot/UiGroupsReview.inc"
 #include "snapshot/UiGroupsLate.inc"
+#include "snapshot/UiGroupsModal.inc"
 #include "FxBlindSpotUiTests.h"
 
 struct UiGroup
@@ -365,6 +366,7 @@ const UiGroup uiGroups[] = {
     { "ECHO_GRAPH", uiGroup_ECHO_GRAPH },
     { "HELD_GRAPH", uiGroup_HELD_GRAPH },
     { "MODAL_SNAP", uiGroup_MODAL_SNAP },
+    { "MODAL_ENGINE", uiGroup_MODAL_ENGINE },
     { "R6", uiGroup_R6 },
     { "R31C", uiGroup_R31C },
     { "DD", uiGroup_DD },
@@ -503,6 +505,7 @@ int main (int argc, char** argv)
         scratch.getChildFile ("presets").createDirectory();
         IlanaSynthAudioProcessor::userPresetDirectoryOverride = scratch.getChildFile ("presets");
         IlanaSynthAudioProcessorEditor::settingsFileOverride() = scratch.getChildFile ("ilanaSynth.settings");
+        ModalParts::folderOverride() = scratch.getChildFile ("modal"); // (the Modal Engine's part files)
     }
 
     if (argc < 2)
@@ -2787,6 +2790,11 @@ int main (int argc, char** argv)
     for (const auto& pair : juce::StringArray::fromTokens (juce::SystemStats::getEnvironmentVariable ("ILANA_SNAPSHOT_SET", ""), ",", ""))
         if (auto* parameter = processor.apvts.getParameter (pair.upToFirstOccurrenceOf ("=", false, false)))
             parameter->setValueNotifyingHost (parameter->convertTo0to1 (pair.fromFirstOccurrenceOf ("=", false, false).getFloatValue()));
+
+    // ILANA_SNAPSHOT_MODAL: the Modal Engine card's pictures (modalSnapshots, snapshot/UiGroupsModal.inc; "all" stops after them).
+    if (const auto modal = juce::SystemStats::getEnvironmentVariable ("ILANA_SNAPSHOT_MODAL", ""); modal.isNotEmpty())
+        if (modalSnapshots (processor, *pages, outDir, modal))
+            return 0;
 
     // ILANA_SNAPSHOT_SAMPLE="1": oscillator 1 holds a decaying electric-piano-like sample (as the mockups do), so a
     // Sample or Granular card shows its waveform instead of the drop zone.

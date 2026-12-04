@@ -428,7 +428,7 @@ void uiGroup_PHYSICAL (UiCtx& ctx)
                     "OSC: excite " + juce::String (excite) + ", the card shows every string and exciter control, none overlapping"
                         + (missing.isEmpty() ? juce::String() : " (missing " + missing.joinIntoString (", ") + ")"));
         }
-        // The six exciter types and their engine switch (2026-11-11): an old patch's engine shows on its type's
+        // The seven exciter types (ENGINE the seventh, K3) and their engine switch (2026-11-11): an old patch's engine shows on its type's
         // switch (Bow = BOWED on LEGACY), every engine is one type's position, and a type icon picks MODAL first.
         {
             auto everyEngineOnce = true;
@@ -439,7 +439,7 @@ void uiGroup_PHYSICAL (UiCtx& ctx)
                     seen += (int) std::count (type.engines.begin(), type.engines.end(), excite);
                 everyEngineOnce = everyEngineOnce && seen == 1;
             }
-            expect (Exciters::types().size() == 6 && everyEngineOnce, "OSC: 6 exciter types hold each of the " + juce::String (Exciters::names().size()) + " engines once");
+            expect (Exciters::types().size() == 7 && everyEngineOnce, "OSC: 7 exciter types hold each of the " + juce::String (Exciters::names().size()) + " engines once");
             const auto shown = [&] (auto*& found)
             {
                 using T = std::remove_pointer_t<std::remove_reference_t<decltype (found)>>;
@@ -450,8 +450,8 @@ void uiGroup_PHYSICAL (UiCtx& ctx)
                     if (visibleInTree (item))
                         found = item;
             };
-            for (const auto& [excite, type, position, positions] : { std::tuple<int, int, int, int> { 4, 2, 1, 3 }, { 9, 0, 1, 3 }, { 5, 0, 2, 3 },
-                                                                       { 0, 1, 1, 3 }, { 13, 2, 0, 3 }, { 14, 2, 2, 3 }, { 10, 5, 0, 1 } })
+            for (const auto& [excite, type, position, positions] : { std::tuple<int, int, int, int> { 4, 2, 1, 2 }, { 9, 0, 1, 3 }, { 5, 0, 2, 3 },
+                                                                       { 0, 1, 1, 3 }, { 13, 2, 0, 2 }, { 14, 6, 0, 1 }, { 10, 5, 0, 1 } })
             {
                 if (auto* parameter = processor.apvts.getParameter (physicalPrefix + "_excite"))
                     parameter->setValueNotifyingHost (parameter->convertTo0to1 ((float) excite));
@@ -463,7 +463,7 @@ void uiGroup_PHYSICAL (UiCtx& ctx)
                 const auto switchOk = positions == 1 ? engineSwitch == nullptr
                                                      : engineSwitch != nullptr && engineSwitch->size() == positions && engineSwitch->getChosen() == position
                                                            && engineSwitch->getWidth() >= engineSwitch->idealWidth();
-                expect (picker != nullptr && picker->size() == 6 && picker->getChosen() == type && switchOk,
+                expect (picker != nullptr && picker->size() == 7 && picker->getChosen() == type && switchOk,
                         "OSC: excite " + juce::String (excite) + " shows type " + juce::String (type) + ", switch position " + juce::String (position)
                             + " of " + juce::String (positions) + ", every label fits");
             }
