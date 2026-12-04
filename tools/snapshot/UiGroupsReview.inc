@@ -432,14 +432,14 @@ void uiGroup_PHYSICAL (UiCtx& ctx)
         // switch (Bow = BOWED on LEGACY), every engine is one type's position, and a type icon picks MODAL first.
         {
             auto everyEngineOnce = true;
-            for (int excite = 0; excite < 14; ++excite)
+            for (int excite = 0; excite < Exciters::names().size(); ++excite)
             {
                 auto seen = 0;
                 for (const auto& type : Exciters::types())
                     seen += (int) std::count (type.engines.begin(), type.engines.end(), excite);
                 everyEngineOnce = everyEngineOnce && seen == 1;
             }
-            expect (Exciters::types().size() == 6 && everyEngineOnce, "OSC: 6 exciter types hold each of the 14 engines once");
+            expect (Exciters::types().size() == 6 && everyEngineOnce, "OSC: 6 exciter types hold each of the " + juce::String (Exciters::names().size()) + " engines once");
             const auto shown = [&] (auto*& found)
             {
                 using T = std::remove_pointer_t<std::remove_reference_t<decltype (found)>>;
@@ -450,8 +450,8 @@ void uiGroup_PHYSICAL (UiCtx& ctx)
                     if (visibleInTree (item))
                         found = item;
             };
-            for (const auto& [excite, type, position, positions] : { std::tuple<int, int, int, int> { 4, 2, 1, 2 }, { 9, 0, 1, 3 }, { 5, 0, 2, 3 },
-                                                                       { 0, 1, 1, 3 }, { 13, 2, 0, 2 }, { 10, 5, 0, 1 } })
+            for (const auto& [excite, type, position, positions] : { std::tuple<int, int, int, int> { 4, 2, 1, 3 }, { 9, 0, 1, 3 }, { 5, 0, 2, 3 },
+                                                                       { 0, 1, 1, 3 }, { 13, 2, 0, 3 }, { 14, 2, 2, 3 }, { 10, 5, 0, 1 } })
             {
                 if (auto* parameter = processor.apvts.getParameter (physicalPrefix + "_excite"))
                     parameter->setValueNotifyingHost (parameter->convertTo0to1 ((float) excite));
