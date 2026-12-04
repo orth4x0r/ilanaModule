@@ -573,6 +573,9 @@ void runModalBench()
         { "guitar 4 LFO1->SIZE per voice", "Modal Grand", { { "osc1_excite", 12.0f }, { "lfo1_retrig", 1.0f }, { "mod60_src", 1.0f }, { "mod60_dst", sizeDst }, { "mod60_amt", 0.3f } }, 4, 0 },
         { "violin 4 AMP ENV->SIZE per voice", "Modal Violin", { { "mod60_src", 5.0f }, { "mod60_dst", sizeDst }, { "mod60_amt", 0.3f } }, 4, 0 },
         { "violin 4 RANDOM->SIZE per voice", "Modal Violin", { { "mod60_src", 8.0f }, { "mod60_dst", sizeDst }, { "mod60_amt", 0.3f } }, 4, 0 },
+        { "violin 4 LFO1->SIZE per voice", "Modal Violin", { { "lfo1_retrig", 1.0f }, { "mod60_src", 1.0f }, { "mod60_dst", sizeDst }, { "mod60_amt", 0.3f } }, 4, 0 },
+        { "cello 4 slow LFO1->SIZE", "Modal Cello", { { "lfo1_rate", 0.4f }, { "mod60_src", 1.0f }, { "mod60_dst", sizeDst }, { "mod60_amt", 0.5f } }, 4, 0 },
+        { "piano 4 slow LFO1->SIZE", "Modal Grand", { { "lfo1_rate", 0.4f }, { "mod60_src", 1.0f }, { "mod60_dst", sizeDst }, { "mod60_amt", 0.5f } }, 4, 0 },
     };
     const auto only = juce::SystemStats::getEnvironmentVariable ("ILANA_MODAL_BENCH_ONLY", "");
     const auto runs = juce::SystemStats::getEnvironmentVariable ("ILANA_MODAL_BENCH_RUNS", "3").getIntValue();
