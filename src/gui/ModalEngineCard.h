@@ -111,6 +111,11 @@ public:
     void copyFromPart (int slot, const ModalPart& source);
     void resetPart (int slot);
     void toggleAdvanced();
+    // K4: a body from a sound file (ModalFromSound): into the body tab the EDIT row shows (else BODY), ADVANCED on,
+    // the editor on it. Now: here and at once (the UI tests); the drop and the menu read and measure the file off the
+    // window's thread first.
+    bool bodyFromSoundNow (const juce::File& file, juce::String& error);
+    void bodyFromSound (const juce::File& file);
     // The menus' entries for a slot: its built-in parts, then the USER files (ids from 1; 0: none).
     juce::PopupMenu partMenu (int slot, bool forCopy, std::vector<std::function<void()>>& actions);
 
@@ -134,6 +139,9 @@ private:
     void showCopyMenu();
     void chooseLoad();
     void chooseSave();
+    void chooseSound();
+    int soundSlot() const { return editTab == bodyBTab ? (int) ModalParts::bodyB : (int) ModalParts::bodyA; }
+    void applySoundBody (int slot, const ModalPart& part);
     juce::String editName (int slot) const;
     juce::String editNameShort (int slot) const; // (the legend's: an edited copy marked *)
     void syncKnobs();
@@ -150,4 +158,5 @@ private:
     std::array<std::unique_ptr<juce::AudioParameterFloat>, 4> exciterParams;
     std::unique_ptr<juce::FileChooser> chooser;
     juce::String shownKey;
+    std::shared_ptr<bool> alive = std::make_shared<bool> (true); // (a sound measured off-thread lands only while the card lives)
 };

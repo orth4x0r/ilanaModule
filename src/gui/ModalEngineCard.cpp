@@ -1,6 +1,7 @@
 #include "ModalEngineCard.h"
 
 #include "ConfirmOverlay.h"
+#include "../processor/ModalFromSound.h"
 #include "../dsp/ModalPiano.h"
 
 // K3: the Modal Engine card's parts (ModalEngineCard.h).
@@ -167,7 +168,10 @@ ModalEngineCard::ModalEngineCard (IlanaSynthAudioProcessor& p, int oscIndex, juc
     copyFrom.addItem ("-", 1);
     copyFrom.setSelectedId (1, juce::dontSendNotification);
     copyFrom.ownMenu = [this] { showCopyMenu(); };
-    copyFrom.setTooltip ("Start this part again from another: a built-in one or a saved file");
+    copyFrom.setTooltip ("Start this part again from another: a built-in one or a saved file (a body: or the modes ringing in a sound file)");
+    // K4: a sound dropped on the MODES picture or the editor becomes a body.
+    for (auto* view : { &modesPicture, &editor })
+        view->onSoundDropped = [this] (const juce::File& file) { bodyFromSound (file); };
     loadButton.onClick = [this] { chooseLoad(); };
     saveButton.onClick = [this] { chooseSave(); };
     resetButton.onClick = [this] { resetPart (slotOf (editTab)); };
@@ -339,6 +343,7 @@ ModalEngineCard::ModalEngineCard (IlanaSynthAudioProcessor& p, int oscIndex, juc
 
 ModalEngineCard::~ModalEngineCard()
 {
+    *alive = false;
     for (auto& parameter : handleParams)
         parameter->removeListener (this);
     for (auto& parameter : exciterParams)
@@ -696,6 +701,12 @@ juce::PopupMenu ModalEngineCard::partMenu (int slot, bool forCopy, std::vector<s
     }
     if (files.isEmpty())
         menu.addItem (-2, "No saved " + ModalParts::kindWord (kind) + " parts yet (ADVANCED, SAVE...)", false, false);
+    if (forCopy && kind == ModalPart::Kind::body)
+    {
+        menu.addSectionHeader ("FROM A SOUND");
+        actions.push_back ([this] { chooseSound(); });
+        menu.addItem ((int) actions.size(), "Sound file... (or drop one on the modes)");
+    }
     return menu;
 }
 
@@ -758,6 +769,64 @@ void ModalEngineCard::chooseSave()
         juce::String error;
         if (! savePartFile (slot, chosen.getResult().withFileExtension ("json"), error))
             ConfirmOverlay::tell (&owner, "Save part", error);
+    });
+}
+
+// ---- K4: a body from a sound ----------------------------------------------------------
+
+void ModalEngineCard::applySoundBody (int slot, const ModalPart& part)
+{
+    const auto wasAdvanced = processorRef.isModalAdvanced (osc);
+    processorRef.performEdit ("Body from sound", [&]
+    {
+        processorRef.setModalPart (osc, slot, ModalParts::makePart (part, {}, false));
+        if (! wasAdvanced)
+            processorRef.setModalAdvanced (osc, true);
+    });
+    setEditTab (slot == ModalParts::bodyB ? bodyBTab : bodyATab);
+    refresh();
+    if (! wasAdvanced && onLayoutChange != nullptr)
+        onLayoutChange(); // (the EDIT row opens: the card grows)
+}
+
+bool ModalEngineCard::bodyFromSoundNow (const juce::File& file, juce::String& error)
+{
+    const auto part = ModalFromSound::fromFile (file, error);
+    if (! part.has_value())
+        return false;
+    applySoundBody (soundSlot(), *part);
+    return true;
+}
+
+void ModalEngineCard::bodyFromSound (const juce::File& file)
+{
+    // (read and measured on its own thread: a long file takes a moment)
+    const auto slot = soundSlot();
+    juce::Thread::launch ([this, file, slot, alive = alive]
+    {
+        auto error = std::make_shared<juce::String>();
+        auto part = std::make_shared<std::optional<ModalPart>> (ModalFromSound::fromFile (file, *error));
+        juce::MessageManager::callAsync ([this, slot, alive, error, part]
+        {
+            if (! *alive)
+                return;
+            if (part->has_value())
+                applySoundBody (slot, **part);
+            else
+                ConfirmOverlay::tell (&owner, "Body from sound", *error);
+        });
+    });
+}
+
+void ModalEngineCard::chooseSound()
+{
+    chooser = std::make_unique<juce::FileChooser> ("A body from the modes ringing in a sound", juce::File::getSpecialLocation (juce::File::userMusicDirectory),
+                                                   "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [this, safe = juce::Component::SafePointer<juce::Component> (&owner)] (const juce::FileChooser& chosen)
+    {
+        if (safe != nullptr && chosen.getResult() != juce::File())
+            bodyFromSound (chosen.getResult());
     });
 }
 

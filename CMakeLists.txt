@@ -130,6 +130,7 @@ set(ILANA_PROCESSOR_SOURCES
     src/processor/State.cpp
     src/processor/PatchExtras.cpp
     src/processor/ModalParts.cpp
+    src/processor/ModalFromSound.cpp
     src/processor/ModalState.cpp
     src/processor/Migrations.cpp
     src/processor/Bounce.cpp
