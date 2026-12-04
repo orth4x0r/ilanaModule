@@ -828,6 +828,9 @@ public:
     // first, and this file was dropped). Message thread.
     enum class SampleLoadResult { loaded, failed, replaced };
     void loadUserSampleInBackground (int oscIndex, const juce::File& file, std::function<void (SampleLoadResult)> done);
+    // A preset (bank, program) of the oscillator's .sf2, likewise; one undo
+    // step. False if the oscillator plays no .sf2 (done isn't called).
+    bool selectSoundFontPresetInBackground (int oscIndex, int bank, int program, std::function<void (SampleLoadResult)> done);
     // A patch or preset load: whatever is still decoding in the background is dropped.
     void cancelBackgroundSampleLoads();
 
@@ -1183,6 +1186,10 @@ private:
     static DecodedSample decodeUserFile (const juce::File& file, int bank, int program);
     juce::ValueTree startSampleLoad (int oscIndex, const juce::File& file, bool fromUser);
     bool finishSampleLoad (int oscIndex, const juce::File& file, DecodedSample decoded, const juce::ValueTree& options, bool fromUser);
+    // Their background half: decodes, then `land`s on the message thread unless a newer
+    // load, a patch, a preset or a factory SOURCE pick took the oscillator (done: replaced).
+    void decodeInBackground (int oscIndex, const juce::File& file, int bank, int program,
+                             std::function<bool (DecodedSample&)> land, std::function<void (SampleLoadResult)> done);
     static juce::ValueTree encodeSample (const SampleData& data);
     static std::shared_ptr<SampleData> decodeSample (const juce::ValueTree& tree, int depth = 0);
 

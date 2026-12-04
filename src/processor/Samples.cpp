@@ -274,10 +274,52 @@ bool IlanaSynthAudioProcessor::loadUserSample (int oscIndex, const juce::File& f
 void IlanaSynthAudioProcessor::loadUserSampleInBackground (int oscIndex, const juce::File& file,
                                                            std::function<void (SampleLoadResult)> done)
 {
+    decodeInBackground (oscIndex, file, -1, -1, [this, oscIndex, file] (DecodedSample& decoded)
+    {
+        const auto options = startSampleLoad (oscIndex, file, true);
+        return finishSampleLoad (oscIndex, file, std::move (decoded), options, true);
+    }, std::move (done));
+}
+
+bool IlanaSynthAudioProcessor::selectSoundFontPresetInBackground (int oscIndex, int bank, int program,
+                                                                  std::function<void (SampleLoadResult)> done)
+{
+    ILANA_ASSERT_MESSAGE_THREAD();
+    const juce::File file (getSamplePath (oscIndex));
+    if (oscIndex < 0 || oscIndex >= numSampleOscs || ! file.hasFileExtension ("sf2"))
+        return false;
+    decodeInBackground (oscIndex, file, bank, program, [this, oscIndex, file, bank, program] (DecodedSample& decoded)
+    {
+        // As selectSoundFontPreset, in one undo step: a new preset starts
+        // with its own zones (an edited map belonged to the old one).
+        auto loaded = false;
+        performEdit ("SoundFont Preset", [&]
+        {
+            juce::ValueTree options ("SampleOptions");
+            options.setProperty ("path", file.getFullPathName(), nullptr);
+            options.setProperty ("bank", bank, nullptr);
+            options.setProperty ("program", program, nullptr);
+            const auto previous = getSampleOptions (oscIndex);
+            setSampleOptions (oscIndex, options.toXmlString());
+            const auto start = startSampleLoad (oscIndex, file, false);
+            loaded = finishSampleLoad (oscIndex, file, std::move (decoded), start, false);
+            if (! loaded)
+                setSampleOptions (oscIndex, previous);
+        });
+        return loaded;
+    }, std::move (done));
+    return true;
+}
+
+void IlanaSynthAudioProcessor::decodeInBackground (int oscIndex, const juce::File& file, int bank, int program,
+                                                   std::function<bool (DecodedSample&)> land,
+                                                   std::function<void (SampleLoadResult)> done)
+{
     ILANA_ASSERT_MESSAGE_THREAD();
     // (Shared: a thread that can't be started destroys the job, and the
     // fallback below still has to answer.)
     auto finished = std::make_shared<std::function<void (SampleLoadResult)>> (std::move (done));
+    auto landing = std::make_shared<std::function<bool (DecodedSample&)>> (std::move (land));
     if (oscIndex < 0 || oscIndex >= numSampleOscs)
     {
         if (*finished != nullptr)
@@ -286,7 +328,10 @@ void IlanaSynthAudioProcessor::loadUserSampleInBackground (int oscIndex, const j
     }
 
     const auto request = ++sampleRequests[(size_t) oscIndex];
-    auto job = [this, life = getLifetime(), oscIndex, file, request, done = finished]
+    // A factory SOURCE picked while the file decodes wins over it (it would
+    // otherwise be set back to the loaded sample when the file lands).
+    const auto factoryAtRequest = (int) getRawParam (sampleFactoryIds[(size_t) oscIndex]);
+    auto job = [this, life = getLifetime(), oscIndex, file, bank, program, request, factoryAtRequest, done = finished, landing]
     {
         // (Held until the result is posted: the destructor waits for it.)
         const auto alive = life.lock();
@@ -296,7 +341,7 @@ void IlanaSynthAudioProcessor::loadUserSampleInBackground (int oscIndex, const j
         auto decoded = std::make_shared<DecodedSample>();
         if (sampleRequests[(size_t) oscIndex].load() == request)
         {
-            *decoded = decodeUserFile (file, -1, -1);
+            *decoded = decodeUserFile (file, bank, program);
             // (The attacks a random start can land on, found here rather
             // than on the message thread: setUserSample skips found ones.)
             if (decoded->data != nullptr)
@@ -310,22 +355,22 @@ void IlanaSynthAudioProcessor::loadUserSampleInBackground (int oscIndex, const j
 
         if (isShuttingDown()) // (a long decode outlived the plug-in's window)
             return;
-        juce::MessageManager::callAsync ([this, life, oscIndex, file, request, decoded, done]
+        juce::MessageManager::callAsync ([this, life, oscIndex, request, factoryAtRequest, decoded, done, landing]
         {
             const auto stillAlive = life.lock();
             if (stillAlive == nullptr || isShuttingDown())
                 return;
 
-            // A newer load, a patch or a preset took the oscillator meanwhile.
-            if (sampleRequests[(size_t) oscIndex].load() != request)
+            // A newer load, a patch, a preset or a factory pick took the oscillator meanwhile.
+            const auto factoryNow = (int) getRawParam (sampleFactoryIds[(size_t) oscIndex]);
+            if (sampleRequests[(size_t) oscIndex].load() != request || (factoryNow != 0 && factoryNow != factoryAtRequest))
             {
                 if (*done != nullptr)
                     (*done) (SampleLoadResult::replaced);
                 return;
             }
 
-            const auto options = startSampleLoad (oscIndex, file, true);
-            const auto loaded = finishSampleLoad (oscIndex, file, std::move (*decoded), options, true);
+            const auto loaded = (*landing) (*decoded);
             if (*done != nullptr)
                 (*done) (loaded ? SampleLoadResult::loaded : SampleLoadResult::failed);
         });
@@ -333,8 +378,9 @@ void IlanaSynthAudioProcessor::loadUserSampleInBackground (int oscIndex, const j
 
     if (! juce::Thread::launch (std::move (job)))
     {
-        // (No thread to be had: load here, as before.)
-        const auto loaded = loadUserSample (oscIndex, file, true);
+        // (No thread to be had: decode here, as before.)
+        auto decoded = decodeUserFile (file, bank, program);
+        const auto loaded = (*landing) (decoded);
         if (*finished != nullptr)
             (*finished) (loaded ? SampleLoadResult::loaded : SampleLoadResult::failed);
     }
