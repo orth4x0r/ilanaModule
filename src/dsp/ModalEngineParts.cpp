@@ -5,6 +5,7 @@
 #include <complex>
 
 #include "ModalBowedBodies.h"
+#include "ModalEngineFitted.h"
 
 // The Modal Engine's built-in parts (ModalEngineParts.h). Every list is a
 // copy: the fitted engines' data is read here once, when the lists are
@@ -15,7 +16,7 @@ namespace
 using Kind = ModalPart::Kind;
 using Exciter = ModalPart::Exciter;
 
-ModalPart exciterPart (const char* name, Exciter type, std::array<float, 4> values, const char* from)
+ModalPart exciterPart (const char* name, Exciter type, std::array<float, ModalPart::exciterValues> values, const char* from)
 {
     ModalPart part;
     part.kind = Kind::exciter;
@@ -146,7 +147,25 @@ std::vector<ModalPart> makeExciters()
         exciterPart ("Hammer", Exciter::hammer, { 1.7f, 2.5f, 0.0f, 0.0f }, "a felt hammer's contact"),
         exciterPart ("Mallet", Exciter::mallet, { 0.95f, 0.7f, 0.3f, 0.0f }, "a hard mallet's contact and bounce"),
         exciterPart ("Breath", Exciter::breath, { 0.52f, 0.0f, 0.0f, 0.5f }, "band-limited noise with turbulence"),
+        // K6 (appended): fitted to the tables (ModalEngineFitted.h).
+        exciterPart ("Hammer (Grand)", Exciter::hammer, ModalEngineFitted::grandExciter,
+                     "K6: the Modal Piano table's hammer (its contact and velocity range fitted)"),
+        exciterPart ("Pluck (Nylon)", Exciter::pluck, ModalEngineFitted::nylonExciter,
+                     "K6: the Modal Guitar table's pluck (its velocity range fitted)"),
     };
+}
+
+// K6: a fitted string: its modes and register anchors as the fit wrote them (ModalEngineFitted.h).
+template <size_t modes, size_t registers>
+ModalPart fittedString (const char* name, const char* from, const ModalMode (&modeList)[modes], const ModalRegister (&registerList)[registers])
+{
+    ModalPart part;
+    part.kind = Kind::string;
+    part.name = name;
+    part.from = from;
+    part.modes.assign (std::begin (modeList), std::end (modeList));
+    part.registers.assign (std::begin (registerList), std::end (registerList));
+    return part;
 }
 
 std::vector<ModalPart> makeStrings()
@@ -171,6 +190,11 @@ std::vector<ModalPart> makeStrings()
         stringPart ("Bell", "a minor-third bell's partials (hum 0.5, prime, tierce 1.183 ...)", bell,
                     [] (int, double ratio) { return 8.0 * std::pow (1.0 / ratio, 0.7) / std::pow (2.0, 0.7); },
                     [] (int n, double) { return bellDb[n]; }),
+        // K6 (appended): fitted to the tables, with register anchors (B, ring, DAMP, tilt and level along the keyboard).
+        fittedString ("Grand String", "K6: the Modal Piano table's partials (B, ring and level by register), fitted in a closed loop",
+                      ModalEngineFitted::grandString, ModalEngineFitted::grandRegisters),
+        fittedString ("Nylon String", "K6: the Modal Guitar table's partials (B, ring and level by register), fitted in a closed loop",
+                      ModalEngineFitted::nylonString, ModalEngineFitted::nylonRegisters),
     };
 }
 
@@ -247,6 +271,11 @@ std::vector<ModalPart> makeBodies()
         none.fixedPitch = true;
         list.push_back (none);
     }
+    // K6 (appended): the tables' board and box modes merged over their notes and fitted (ModalEngineFitted.h).
+    list.push_back (bodyPart ("Grand Board (Fitted)", "K6: the Modal Piano table's board modes, clustered over its 88 notes, fitted",
+                              { std::begin (ModalEngineFitted::grandBody), std::end (ModalEngineFitted::grandBody) }));
+    list.push_back (bodyPart ("Guitar Box (Fitted)", "K6: the Modal Guitar table's box modes, clustered over its notes, fitted",
+                              { std::begin (ModalEngineFitted::nylonBody), std::end (ModalEngineFitted::nylonBody) }));
     return list;
 }
 

@@ -984,8 +984,8 @@ inline const HelpRow helpRows[] {
       "Changes rebuild the table in the background (64 steps), so modulating it follows with a short lag. "
       "Routed from an envelope, velocity, key track or random, every note morphs by its own amount (32 steps, up to 16 tables shared)." },
     { ends ("_modal_size"), "Modal exciters: the body's size. Its resonances move down as it grows (x1 is the recorded instrument). On Modal Bowed it flows violin (x1), viola (x1.17), cello (x2.1) and on past them; on the guitar it is the box, on the piano the soundboard." },
-    { ends ("_me_exciter"), "Modal Engine: what sets the string moving. Bow (GRIP, SPEED), Pluck (HAMMER its brightness), Hammer and Mallet (HAMMER their hardness), Breath (GRIP its pressure)." },
-    { ends ("_me_string"), "Modal Engine: the string's modes, as ratios to the note: Gut, Stiff Steel, Piano Wire, or a Bar, Plate or Bell played as the string." },
+    { ends ("_me_exciter"), "Modal Engine: what sets the string moving. Bow (GRIP, SPEED), Pluck (HAMMER its brightness), Hammer and Mallet (HAMMER their hardness), Breath (GRIP its pressure); Hammer (Grand) and Pluck (Nylon) are fitted to the Modal Piano's and Modal Guitar's recordings." },
+    { ends ("_me_string"), "Modal Engine: the string's modes, as ratios to the note: Gut, Stiff Steel, Piano Wire, or a Bar, Plate or Bell played as the string; Grand String and Nylon String are fitted to the Modal Piano's and Modal Guitar's recordings, register by register." },
     { ends ("_mp_body"), "Modal Piano and Modal Guitar: the body under the recording. Recorded is the instrument's own board or box; a Modal Engine body (or the Modal Engine's body A or B as it plays, edited copy and all) takes its place, as far as MORPH says." },
     { ends ("_mp_morph"), "Modal Piano and Modal Guitar: from the recorded body (0) to the BODY chosen (1). Each recorded resonance glides to the nearest of the new body's, the rest fade, and the partials take on the new body's colour." },
     { ends ("_mp_stretch"), "Modal Piano and Modal Guitar: inharmonicity on top of the recording. Up spreads the upper partials sharp, as a stiffer string; down pulls them in flat. 0 is the recording." },
@@ -996,7 +996,7 @@ inline const HelpRow helpRows[] {
     { ends ("_me_morph"), "Modal Engine: from the first body (0) to the second (1). Paired resonances glide in pitch, level and ring; the rest fade out or in." },
     { ends ("_me_exciter_b"), "Modal Engine: the second exciter EXC MORPH blends in, played beside the first." },
     { ends ("_me_exc_morph"), "Modal Engine: from the first exciter (0) to the second (1): both push the string, their forces crossfaded (a bow keeps bowing while a hammer strikes once)." },
-    { ends ("_me_body"), "Modal Engine: the body the bridge drives, a bank of fixed resonances (SIZE moves them): violin family, guitar, piano boards, bar, plate, bell, glass, shell, or None." },
+    { ends ("_me_body"), "Modal Engine: the body the bridge drives, a bank of fixed resonances (SIZE moves them): violin family, guitar, piano boards, bar, plate, bell, glass, shell, None, or the boards fitted to the Modal Piano and Modal Guitar (Grand Board and Guitar Box, Fitted)." },
     { ends ("_modal_scale"), "Modal exciters: the string's length at the same pitch. Longer strings are less stiff and ring longer (x1 is the recorded instrument): a ukulele's short neck to a baritone's long one." },
     { ends ("_scale").also (starts ("osc|sub")), "Snaps the pitch to a scale. The played note plus SEMI moves to the nearest scale note, so a chord "
       "or a held cluster always lands in key. Off leaves the pitch alone." },

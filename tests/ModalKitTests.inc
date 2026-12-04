@@ -149,13 +149,14 @@ inline double largestStep (const std::vector<float>& x, double from)
     return step;
 }
 
-// The _mp_body choice of a Modal Engine body (its index in ModalEngineParts::bodies, +1).
+// The _mp_body choice of a Modal Engine body (its index in ModalEngineParts::bodies, +1; K6's appended
+// ones come after Engine Body A and B: ModalEngineParts::kitBody).
 inline int bodyChoice (const char* name)
 {
     const auto& bodies = ModalEngineParts::bodies();
     for (size_t i = 0; i < bodies.size(); ++i)
         if (bodies[i].name == name)
-            return (int) i + 1;
+            return (int) i + ((int) i < ModalEngineParts::kitFirstBodies ? 1 : 3);
     return 0;
 }
 
@@ -540,7 +541,7 @@ void runModalKitTests()
     // A patch: Modal Piano with BODY Engine Body A plays the Modal Engine's body A (its menu's), and differs from Recorded.
     {
         std::vector<juce::AudioBuffer<float>> takes;
-        for (const auto choice : { 0, (int) ModalEngineParts::bodies().size() + 1, bodyChoice ("Cello") })
+        for (const auto choice : { 0, ModalEngineParts::kitFirstBodies + 1, bodyChoice ("Cello") })
         {
             IlanaSynthAudioProcessor p;
             ModalEngineLab::setUpPatch (p, 11, 0, 0, 2); // (the engine's body A: Cello)

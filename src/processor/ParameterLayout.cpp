@@ -1494,10 +1494,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout IlanaSynthAudioProcessor::cr
     {
         const auto prefix = juce::String (OscillatorIds::prefixes[(size_t) osc]);
         const auto name = "Osc" + juce::String (osc + 1);
-        addChoice (prefix + "_me_exciter", name + " Modal Exciter", { "Bow", "Pluck", "Hammer", "Mallet", "Breath" }, 0);
-        addChoice (prefix + "_me_string", name + " Modal String", { "Gut", "Stiff Steel", "Piano Wire", "Bar", "Plate", "Bell" }, 0);
+        // (K6 appended the parts fitted to the Modal Piano's and Modal Guitar's tables.)
+        addChoice (prefix + "_me_exciter", name + " Modal Exciter", { "Bow", "Pluck", "Hammer", "Mallet", "Breath", "Hammer (Grand)", "Pluck (Nylon)" }, 0);
+        addChoice (prefix + "_me_string", name + " Modal String", { "Gut", "Stiff Steel", "Piano Wire", "Bar", "Plate", "Bell", "Grand String", "Nylon String" }, 0);
         addChoice (prefix + "_me_body", name + " Modal Body", { "Violin", "Viola", "Cello", "Guitar Box", "Grand Board", "Upright Board",
-                                                                "Bar", "Plate", "Bell", "Glass", "Shell", "None" }, 0);
+                                                                "Bar", "Plate", "Bell", "Glass", "Shell", "None", "Grand Board (Fitted)", "Guitar Box (Fitted)" }, 0);
     }
 
     // K2 (append only): the Modal Engine's second body and exciter and the
@@ -1507,9 +1508,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout IlanaSynthAudioProcessor::cr
         const auto prefix = juce::String (OscillatorIds::prefixes[(size_t) osc]);
         const auto name = "Osc" + juce::String (osc + 1);
         addChoice (prefix + "_me_body_b", name + " Modal Body B", { "Violin", "Viola", "Cello", "Guitar Box", "Grand Board", "Upright Board",
-                                                                    "Bar", "Plate", "Bell", "Glass", "Shell", "None" }, 0);
+                                                                    "Bar", "Plate", "Bell", "Glass", "Shell", "None", "Grand Board (Fitted)", "Guitar Box (Fitted)" }, 0);
         addFloat (prefix + "_me_morph", name + " Modal Morph", 0.0f, 1.0f, 0.0f);
-        addChoice (prefix + "_me_exciter_b", name + " Modal Exciter B", { "Bow", "Pluck", "Hammer", "Mallet", "Breath" }, 0);
+        addChoice (prefix + "_me_exciter_b", name + " Modal Exciter B", { "Bow", "Pluck", "Hammer", "Mallet", "Breath", "Hammer (Grand)", "Pluck (Nylon)" }, 0);
         addFloat (prefix + "_me_exc_morph", name + " Modal Exciter Morph", 0.0f, 1.0f, 0.0f);
     }
 
@@ -1521,7 +1522,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout IlanaSynthAudioProcessor::cr
         const auto prefix = juce::String (OscillatorIds::prefixes[(size_t) osc]);
         const auto name = "Osc" + juce::String (osc + 1);
         addChoice (prefix + "_mp_body", name + " Modal Kit Body", { "Recorded", "Violin", "Viola", "Cello", "Guitar Box", "Grand Board", "Upright Board",
-                                                                    "Bar", "Plate", "Bell", "Glass", "Shell", "None", "Engine Body A", "Engine Body B" }, 0);
+                                                                    "Bar", "Plate", "Bell", "Glass", "Shell", "None", "Engine Body A", "Engine Body B",
+                                                                    "Grand Board (Fitted)", "Guitar Box (Fitted)" }, 0);
         addFloat (prefix + "_mp_morph", name + " Modal Kit Morph", 0.0f, 1.0f, 1.0f);
         addFloat (prefix + "_mp_stretch", name + " Modal Kit Stretch", -1.0f, 1.0f, 0.0f);
         addFloat (prefix + "_mp_tilt", name + " Modal Kit Tilt", -1.0f, 1.0f, 0.0f);

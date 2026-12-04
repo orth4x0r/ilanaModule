@@ -25,19 +25,36 @@ struct ModalMode
     float pan = 0.0f;   // -1 left .. 1 right (kept for later; the engine plays mono)
 };
 
+// K6: a string's register anchor. A string part may carry a few (fitted
+// ones: the piano's B and loss change along the keyboard); between them the
+// engine interpolates in log Hz by the note's pitch, held past the ends.
+// None: the part plays as before, bit for bit.
+struct ModalRegister
+{
+    float hz = 261.63f;     // the anchor's note pitch
+    float b = 0.0f;         // its stiffness B (on top of STIFF's): f_n = r_n f0 sqrt ((1 + B r_n^2) / (1 + B))
+    float ringScale = 1.0f; // its ring times' factor
+    float damp = 1.0f;      // its factor on DAMP's loss (the upper modes' extra loss, a string's material)
+    float tilt = 0.0f;      // dB per octave of mode number over the first mode (a bright or dark register)
+    float db = 0.0f;        // its level (the instrument's loudness along the keyboard)
+};
+
 struct ModalPart
 {
     enum class Kind { exciter, string, body };
     enum class Exciter { bow, pluck, hammer, mallet, breath };
     static constexpr int maxModes = 64;
+    static constexpr int maxRegisters = 16;
+    static constexpr int exciterValues = 5;
 
     Kind kind = Kind::string;
     std::string name, from;      // its name, and where its numbers came from
     bool fixedPitch = false;     // "fixed": freq is Hz; "ratio": freq is a ratio to the note
     std::vector<ModalMode> modes; // at most maxModes, sorted by freq
+    std::vector<ModalRegister> registers; // a string's (K6), at most maxRegisters, sorted by hz; empty: none
     // An exciter's: its type and values (what each means: ModalEngineParts::ExciterValue).
     Exciter type = Exciter::bow;
-    std::array<float, 4> values {};
+    std::array<float, exciterValues> values {};
     // A body's: the gain (dB) that brings its average response to unity
     // (ModalEngineParts::normaliseBody, worked out once when it is built).
     float levelDb = 0.0f;
@@ -50,9 +67,12 @@ struct ModalPart
 namespace ModalEngineParts
 {
 // An exciter part's values: its force (a factor), its contact time (ms: the
-// hammer and mallet), a bounce (the mallet's second touch, 0..1) and its
-// noise (the bow's rosin jitter, the breath's turbulence, 0..1).
-enum ExciterValue { force = 0, contactMs = 1, bounce = 2, noise = 3 };
+// hammer and mallet), a bounce (the mallet's second touch, 0..1), its
+// noise (the bow's rosin jitter, the breath's turbulence, 0..1) and (K6)
+// its dynamics: a strike's or pluck's level goes as velocity ^ dynamics on
+// top of its own law (0: as before; the fitted ones from the tables' velocity
+// layers, 0..3; no knob, a part file's "dynamics").
+enum ExciterValue { force = 0, contactMs = 1, bounce = 2, noise = 3, dynamics = 4 };
 
 // The built-in lists, in the parameters' order (built on first use: call
 // them once off the audio thread, as ModalEngine::prepare does).
@@ -72,4 +92,23 @@ void normaliseBody (ModalPart& body);
 
 // The direct path's gain under a body's modes: directDb under its loudest mode.
 constexpr float directDb = -12.0f;
+
+// The Modal Piano's and Modal Guitar's kit BODY choice (oscN_mp_body, K3b): 0 the recording's own board;
+// 1..12 the first twelve built-in bodies; 13 and 14 the oscillator's Modal Engine body A and B as they
+// play; from 15 (K6, appended) the built-in bodies after the first twelve, in order.
+struct KitBody
+{
+    enum Kind { recorded, builtIn, engineA, engineB };
+    Kind kind = recorded;
+    int body = 0;   // builtIn: the built-in body's index
+};
+constexpr int kitFirstBodies = 12;
+constexpr KitBody kitBody (int choice)
+{
+    return choice <= 0                    ? KitBody { KitBody::recorded, 0 }
+           : choice <= kitFirstBodies     ? KitBody { KitBody::builtIn, choice - 1 }
+           : choice == kitFirstBodies + 1 ? KitBody { KitBody::engineA, 0 }
+           : choice == kitFirstBodies + 2 ? KitBody { KitBody::engineB, 0 }
+                                          : KitBody { KitBody::builtIn, choice - 3 };
+}
 } // namespace ModalEngineParts
