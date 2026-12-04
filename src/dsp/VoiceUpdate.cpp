@@ -61,11 +61,13 @@ void Voice::configureString (KarplusStrong& string, const VoiceParams::OscParams
     {
         // K3b: BODY 0 is the recording's own board; then the Modal Engine's built-in bodies; then the
         // oscillator's Modal Engine body A and B as they play (its edited copy, else the menu's).
+        // (K6 appended more built-in bodies after body B: ModalEngineParts::kitBody.)
         const auto& custom = settings.meCustom;
-        const auto* body = settings.mpBody <= 0 ? nullptr
-                           : settings.mpBody <= (int) ModalEngineParts::bodies().size() ? &ModalEngineParts::body (settings.mpBody - 1)
-                           : settings.mpBody == (int) ModalEngineParts::bodies().size() + 1 ? (custom[2] != nullptr ? custom[2] : &ModalEngineParts::body (settings.meBody))
-                                                                                             : (custom[3] != nullptr ? custom[3] : &ModalEngineParts::body (settings.meBodyB));
+        const auto choice = ModalEngineParts::kitBody (settings.mpBody);
+        const auto* body = choice.kind == ModalEngineParts::KitBody::recorded ? nullptr
+                           : choice.kind == ModalEngineParts::KitBody::builtIn ? &ModalEngineParts::body (choice.body)
+                           : choice.kind == ModalEngineParts::KitBody::engineA ? (custom[2] != nullptr ? custom[2] : &ModalEngineParts::body (settings.meBody))
+                                                                              : (custom[3] != nullptr ? custom[3] : &ModalEngineParts::body (settings.meBodyB));
         string.setModalEdits ({ settings.mpStretch, settings.mpTilt, settings.mpOddEven, settings.mpAttack, settings.mpMorph, body });
     }
     if (string.isModalEngine())

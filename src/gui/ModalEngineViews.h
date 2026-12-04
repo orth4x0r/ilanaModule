@@ -443,7 +443,7 @@ public:
     struct Drive
     {
         ModalPart::Exciter type = ModalPart::Exciter::bow;
-        std::array<float, 4> values {};
+        std::array<float, ModalPart::exciterValues> values {};
     };
 
     void setDrives (Drive a, juce::Colour colourA, float hardnessIn, std::optional<Drive> b = std::nullopt, float mixIn = 0.0f)

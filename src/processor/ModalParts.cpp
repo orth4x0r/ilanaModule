@@ -174,6 +174,8 @@ juce::String toJson (const ModalPart& part, bool rounded)
         root->setProperty ("contactMs", part.values[ModalEngineParts::contactMs]);
         root->setProperty ("bounce", part.values[ModalEngineParts::bounce]);
         root->setProperty ("noise", part.values[ModalEngineParts::noise]);
+        if (part.values[ModalEngineParts::dynamics] != 0.0f)   // (K6: only when set, so older files read the same)
+            root->setProperty ("dynamics", part.values[ModalEngineParts::dynamics]);
     }
     else
     {
@@ -190,6 +192,23 @@ juce::String toJson (const ModalPart& part, bool rounded)
             modes.add (juce::var (entry));
         }
         root->setProperty ("modes", modes);
+        if (! part.registers.empty())
+        {
+            // K6: a fitted string's register anchors (only when it has some, so older files read the same).
+            juce::Array<juce::var> registers;
+            for (const auto& anchor : part.registers)
+            {
+                auto* entry = new juce::DynamicObject();
+                entry->setProperty ("hz", round (anchor.hz, 100.0));
+                entry->setProperty ("b", rounded ? std::round ((double) anchor.b * 1.0e8) / 1.0e8 : (double) anchor.b);
+                entry->setProperty ("ringScale", round (anchor.ringScale, 1000.0));
+                entry->setProperty ("damp", round (anchor.damp, 10000.0));
+                entry->setProperty ("tilt", round (anchor.tilt, 100.0));
+                entry->setProperty ("db", round (anchor.db, 100.0));
+                registers.add (juce::var (entry));
+            }
+            root->setProperty ("registers", registers);
+        }
     }
     return juce::JSON::toString (juce::var (root));
 }
@@ -252,6 +271,11 @@ std::optional<ModalPart> fromJson (const juce::String& text, ModalPart::Kind exp
         part.values[ModalEngineParts::contactMs] = value ("contactMs", ModalEngineParts::contactMs, 0.0, 20.0);
         part.values[ModalEngineParts::bounce] = value ("bounce", ModalEngineParts::bounce, 0.0, 1.0);
         part.values[ModalEngineParts::noise] = value ("noise", ModalEngineParts::noise, 0.0, 1.0);
+        {
+            // (K6; absent: 0, as every part before it, whatever the type's built-in has.)
+            const auto v = root["dynamics"];
+            part.values[ModalEngineParts::dynamics] = v.isInt() || v.isDouble() ? clampValue ((double) v, 0.0, 3.0, 0.0) : 0.0f;
+        }
         return part;
     }
 
@@ -292,6 +316,26 @@ std::optional<ModalPart> fromJson (const juce::String& text, ModalPart::Kind exp
     std::sort (part.modes.begin(), part.modes.end(), [] (const ModalMode& a, const ModalMode& b) { return a.freq < b.freq; });
     if ((int) part.modes.size() > maxModes)
         part.modes.resize ((size_t) maxModes);
+    // K6: a string's optional register anchors ({"hz", "b", "ringScale", "damp", "tilt", "db"}); one without a pitch is skipped.
+    if (const auto* registers = root["registers"].getArray(); registers != nullptr && expected == ModalPart::Kind::string)
+    {
+        for (const auto& entry : *registers)
+        {
+            const auto at = entry["hz"];
+            if (! entry.isObject() || ! (at.isInt() || at.isDouble()) || ! std::isfinite ((double) at) || (double) at <= 0.0)
+                continue;
+            const auto number = [&entry] (const char* name, double low, double high, double fallback)
+            {
+                const auto v = entry[name];
+                return v.isInt() || v.isDouble() ? clampValue ((double) v, low, high, fallback) : (float) fallback;
+            };
+            part.registers.push_back ({ clampValue ((double) at, 8.0, 20000.0, 261.63), number ("b", 0.0, 0.1, 0.0), number ("ringScale", 0.01, 100.0, 1.0),
+                                        number ("damp", 0.0, 10.0, 1.0), number ("tilt", -24.0, 24.0, 0.0), number ("db", -48.0, 48.0, 0.0) });
+        }
+        std::sort (part.registers.begin(), part.registers.end(), [] (const ModalRegister& a, const ModalRegister& b) { return a.hz < b.hz; });
+        if ((int) part.registers.size() > ModalPart::maxRegisters)
+            part.registers.resize ((size_t) ModalPart::maxRegisters);
+    }
     if (part.kind == ModalPart::Kind::body)
         ModalEngineParts::normaliseBody (part);
     return part;

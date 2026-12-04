@@ -120,6 +120,7 @@ void timedRun (const char* name, Suite&& suite)
 #include "ModalEngineTests.inc"
 #include "ModalKitTests.inc"
 #include "ModalFromSoundTests.inc"
+#include "ModalFitTests.inc"
 #include "ParamManifestTests.inc"
 #include "DemoRender.inc"
 #include "OldStateTests.inc"
@@ -238,6 +239,7 @@ int main()
             { "modalengine", [] { runModalEngineTests(); runModalPartsTests(); } },
             { "k3b", [] { runModalKitTests(); } },
             { "k4", [] { runModalFromSoundTests(); } },
+            { "k6", [] { runModalFitTests(); } },
             { "hardening", [] { runHardeningTests(); } },
             { "host", [] { runHostIntegrationTests(); runHostHardeningTests(); } },
             { "paraminfo", [] { runParamInfoTests(); } },
@@ -633,6 +635,7 @@ int main()
     timedRun ("runModalPartsTests", [] { runModalPartsTests(); });
     timedRun ("runModalKitTests", [] { runModalKitTests(); });
     timedRun ("runModalFromSoundTests", [] { runModalFromSoundTests(); });
+    timedRun ("runModalFitTests", [] { runModalFitTests(); });
     timedRun ("runAirwindowsFilterTests", [] { runAirwindowsFilterTests(); });
 
     // Thread-ownership checks (src/ThreadChecks.h): the audio-thread flag is

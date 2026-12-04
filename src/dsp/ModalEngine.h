@@ -146,6 +146,17 @@ public:
                 stringRing[n] = juce::jmax (1.0e-3f, mode.ring);
             }
             stringFixed = string.fixedPitch;
+            registerCount = juce::jmin (ModalPart::maxRegisters, (int) string.registers.size());
+            for (int a = 0; a < registerCount; ++a)
+            {
+                const auto& anchor = string.registers[(size_t) a];
+                registerLnHz[a] = std::log (juce::jmax (1.0, (double) anchor.hz));
+                registerB[a] = juce::jlimit (0.0, 0.1, (double) anchor.b);
+                registerLnRing[a] = std::log (juce::jlimit (0.01, 100.0, (double) anchor.ringScale));
+                registerDamp[a] = juce::jlimit (0.0, 10.0, (double) anchor.damp);
+                registerTilt[a] = juce::jlimit (-24.0, 24.0, (double) anchor.tilt);
+                registerDb[a] = juce::jlimit (-48.0, 48.0, (double) anchor.db);
+            }
             stringDirty = true;
         }
         if (&body != bodyPart || body.revision != bodyRevision)
@@ -273,7 +284,10 @@ public:
         updateBody();
         silent = false;
         untilBlock = 0;
-        peakOut = 1.0e-6f;
+        // (K6: the floor the quiet modes are skipped under is -90 dB of the note's loudest, from an
+        // energy of 1e-10 (about -104 dBFS out): it started at 1e-6, over most notes' own energy, so a
+        // soft note's partials stopped at about -64 dBFS, 20 dB into a pianissimo piano note's decay.)
+        peakOut = 1.0e-10f;
         liveModes = modes;
         startExciter (excA);
         startExciter (excB);
@@ -314,6 +328,7 @@ public:
 
     bool isSilent() const noexcept { return silent; }
     int modeCount() const noexcept { return modes; }        // (tests)
+    float modeFrequency (int n) const noexcept { return modeHz[juce::jlimit (0, maxModes - 1, n)]; }   // (tests: a string mode's Hz as played)
     int bodyCount() const noexcept { return bodyActive; }   // (tests)
     bool morphingBody() const noexcept { return bodySlots; }   // (tests: the body plays the morph's slots)
     bool playingTwoExciters() const noexcept { return twoExciters; }   // (tests)
@@ -325,7 +340,7 @@ private:
         const ModalPart* part = nullptr;   // (compared, never read after setParts: an edited part may be gone)
         std::uint32_t revision = 0;
         ModalPart::Exciter type = ModalPart::Exciter::bow;
-        std::array<float, 4> values {};
+        std::array<float, ModalPart::exciterValues> values {};
         float envelope = 0.0f, swell = 0.0f, liftSpeed = 0.0f, biteEnvelope = 1.0f;
         float breathLow = 0.0f, breathHigh = 0.0f, breathLast = 0.0f;
         float turbulence = 0.0f, turbulenceIn = 0.0f;
@@ -377,6 +392,8 @@ private:
         d.contactForce = d.values[ModalEngineParts::force] * std::pow (velocityLevel, 1.0f + 0.5f * hard)
                          * strikeNorm / ((float) referenceHz * (float) d.contactLength * mean);
         d.bounceAt = mallet && d.values[ModalEngineParts::bounce] > 0.0f ? d.contactLength * 3 : -1;
+        if (d.values[ModalEngineParts::dynamics] > 0.0f)   // (K6: the fitted hammers' wider velocity range)
+            d.contactForce *= std::pow (velocityLevel, d.values[ModalEngineParts::dynamics]);
     }
 
     // Whether the morphs play their B side (at 0 they cost nothing) and the
@@ -571,7 +588,9 @@ private:
     {
         const auto x = juce::jmax (0.08f, exciteAt * 1.6f);
         const auto corner = pluckCorner * std::exp2 ((hardness - 0.5f) * 6.0f);
-        const auto scale = d.values[ModalEngineParts::force] * pluckLevel / (juce::MathConstants<float>::twoPi * (float) juce::jmax (20.0, frequency));
+        auto scale = d.values[ModalEngineParts::force] * pluckLevel / (juce::MathConstants<float>::twoPi * (float) juce::jmax (20.0, frequency));
+        if (d.values[ModalEngineParts::dynamics] > 0.0f)   // (K6: the fitted plucks' wider velocity range)
+            scale *= std::pow (velocityLevel, d.values[ModalEngineParts::dynamics]);
         for (int n = 0; n < modes; ++n)
         {
             const auto k = (float) (n + 1);
@@ -687,17 +706,37 @@ private:
                         + ((excA.sustained() && (! twoExciters || excMixA > 0.0f)) || (twoExciters && excB.sustained()) ? liftDb : 0.0);
         const auto releaseLoss = releaseDb * 0.1151292546;
         const auto dampLoss = (double) dampLossHigh * (double) dampFactor / scale;
+        // K6: a part's registers add their B (as STIFF's, SCALE thinning it the
+        // same way; the first mode kept at pitch) and scale its ring times.
+        auto registerStretch = 0.0, registerTune = 1.0, registerRing = 1.0, registerDampLoss = dampLoss, registerTiltDb = 0.0, registerLevelDb = 0.0;
+        if (registerCount > 0)
+        {
+            const auto anchor = registerAt (std::log (frequency));
+            registerStretch = anchor.b / (scale * scale * scale);
+            registerTune = 1.0 / std::sqrt (1.0 + registerStretch);
+            registerRing = std::exp (anchor.lnRing);
+            registerDampLoss = dampLoss * anchor.damp;
+            registerTiltDb = anchor.tilt;
+            registerLevelDb = anchor.db;
+        }
         auto count = 0;
         auto shapeSum = 0.0;
         for (int n = 0; n < juce::jmin (cap, stringCount); ++n)
         {
             const auto ratio = (double) stringRatio[n];
             auto hz = stringFixed ? ratio : ratio * frequency;
-            hz *= std::sqrt (1.0 + b * ratio * ratio);
+            if (registerCount > 0)
+                hz *= std::sqrt (1.0 + (b + registerStretch) * ratio * ratio) * registerTune;
+            else
+                hz *= std::sqrt (1.0 + b * ratio * ratio);
             if (hz >= top)
                 break;
-            const auto t60 = (double) stringRing[n] * (double) ringFactor * scale;
-            const auto sigma = juce::jmin (6.907755 / t60 + dampLoss * hz * hz + releaseLoss, sampleRate);
+            auto t60 = (double) stringRing[n] * (double) ringFactor * scale;
+            auto sigma = 0.0;
+            if (registerCount > 0)
+                sigma = juce::jmin (6.907755 / (t60 * registerRing) + registerDampLoss * hz * hz + releaseLoss, sampleRate);
+            else
+                sigma = juce::jmin (6.907755 / t60 + dampLoss * hz * hz + releaseLoss, sampleRate);
             const auto decay = std::exp (-sigma * k);
             const auto w = juce::MathConstants<double>::twoPi * hz * k;
             turn[n] = (float) (2.0 * decay * std::cos (w));
@@ -714,6 +753,8 @@ private:
             // the part's gain. A struck mode's swing goes as 1 / Hz, so a
             // strike plays about as loud on every note and every part.)
             out[n] = (float) (hz / topHz) * stringGain[n];
+            if (registerCount > 0 && (registerTiltDb != 0.0 || registerLevelDb != 0.0))
+                out[n] *= (float) std::pow (10.0, (registerLevelDb + registerTiltDb * std::log2 ((double) n + 1.0)) / 20.0);
             ++count;
         }
         // Modes that come in mid-note (a part swap, a bend) start still.
@@ -752,6 +793,25 @@ private:
             hpA1 = (float) (-2.0 * cw / a0);
             hpA2 = (float) ((1.0 - alpha) / a0);
         }
+    }
+
+    // K6: the registers' B, log ring scale and DAMP factor at a log Hz (linear between anchors, held past the ends).
+    struct Register { double b = 0.0, lnRing = 0.0, damp = 1.0, tilt = 0.0, db = 0.0; };
+    Register registerAt (double lnHz) const noexcept
+    {
+        if (registerCount == 1 || lnHz <= registerLnHz[0])
+            return { registerB[0], registerLnRing[0], registerDamp[0], registerTilt[0], registerDb[0] };
+        const auto last = registerCount - 1;
+        if (lnHz >= registerLnHz[last])
+            return { registerB[last], registerLnRing[last], registerDamp[last], registerTilt[last], registerDb[last] };
+        auto i = 0;
+        while (i < last - 1 && registerLnHz[i + 1] < lnHz)
+            ++i;
+        const auto span = registerLnHz[i + 1] - registerLnHz[i];
+        const auto a = span > 1.0e-9 ? (lnHz - registerLnHz[i]) / span : 0.0;
+        const auto mix = [a] (double x, double y) { return x + a * (y - x); };
+        return { mix (registerB[i], registerB[i + 1]), mix (registerLnRing[i], registerLnRing[i + 1]), mix (registerDamp[i], registerDamp[i + 1]),
+                 mix (registerTilt[i], registerTilt[i + 1]), mix (registerDb[i], registerDb[i + 1]) };
     }
 
     void updateBody()
@@ -1002,6 +1062,10 @@ private:
 
     // The parts' values as copied in.
     float stringRatio[maxModes] {}, stringGain[maxModes] {}, stringRing[maxModes] {};
+    int registerCount = 0;   // K6: the string's register anchors (0: none, K1's string)
+    double registerLnHz[ModalPart::maxRegisters] {}, registerB[ModalPart::maxRegisters] {}, registerLnRing[ModalPart::maxRegisters] {},
+           registerDamp[ModalPart::maxRegisters] {}, registerTilt[ModalPart::maxRegisters] {},
+           registerDb[ModalPart::maxRegisters] {};
     float bodyHzIn[maxBody] {}, bodyDbIn[maxBody] {}, bodyRingIn[maxBody] {};
     // Body B (MORPH) and the pairing: slot s plays A's mode slotA[s] and B's
     // slotB[s] (-1: none); the A modes come first, in A's order, so slot j

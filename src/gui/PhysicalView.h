@@ -224,14 +224,14 @@ public:
 
         // The exciter at its position.
         const auto ex = left + (right - left) * strike;
-        const auto engineExciter = excite == 14 ? juce::roundToInt (read ("_me_exciter")) : -1; // (the Modal Engine's: 0 bow, 2 hammer, 3 mallet)
+        const auto engineExciter = excite == 14 ? juce::roundToInt (read ("_me_exciter")) : -1; // (the Modal Engine's: 0 bow, 2 hammer, 3 mallet, 5 grand hammer)
         if (excite == 4 || excite == 13 || engineExciter == 0) // bow
         {
             const auto sway = (float) std::sin (clock * 3.0) * 10.0f;
             g.setColour (juce::Colours::white.withAlpha (0.7f));
             g.drawLine (ex - 40.0f + sway, stringY - 6.0f, ex + 40.0f + sway, stringY + 6.0f, 3.0f);
         }
-        else if (excite == 5 || excite == 9 || excite == 11 || engineExciter == 2 || engineExciter == 3) // hammers
+        else if (excite == 5 || excite == 9 || excite == 11 || engineExciter == 2 || engineExciter == 3 || engineExciter == 5) // hammers
         {
             const auto lift = hammerLift();
             // (Held inside the picture: on PLAY's short STRING strip the raised head went past the top, UI review 28.)

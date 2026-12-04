@@ -454,12 +454,12 @@ void ModalEngineCard::refreshKit()
         body.push_back (mode);
     }
     std::vector<ModalModesView::Layer> layers;
-    const auto choice = juce::roundToInt (readParam ("_mp_body"));
-    const auto builtIns = (int) ModalEngineParts::bodies().size();
+    const auto choice = ModalEngineParts::kitBody (juce::roundToInt (readParam ("_mp_body")));
     juce::String target;
-    if (choice > 0)
+    if (choice.kind != ModalEngineParts::KitBody::recorded)
     {
-        const auto& part = choice <= builtIns ? ModalEngineParts::body (choice - 1) : playing (choice == builtIns + 1 ? ModalParts::bodyA : ModalParts::bodyB);
+        const auto& part = choice.kind == ModalEngineParts::KitBody::builtIn ? ModalEngineParts::body (choice.body)
+                                                                             : playing (choice.kind == ModalEngineParts::KitBody::engineA ? ModalParts::bodyA : ModalParts::bodyB);
         target = part.name;
         auto loudest = -200.0f;
         for (const auto& mode : part.modes)
