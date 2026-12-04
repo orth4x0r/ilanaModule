@@ -129,6 +129,8 @@ set(ILANA_PROCESSOR_SOURCES
     src/processor/Presets.cpp
     src/processor/State.cpp
     src/processor/PatchExtras.cpp
+    src/processor/ModalParts.cpp
+    src/processor/ModalState.cpp
     src/processor/Migrations.cpp
     src/processor/Bounce.cpp
     src/processor/SamplePortability.cpp

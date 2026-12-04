@@ -232,6 +232,9 @@ struct VoiceParams
         // K2: the second exciter and body and the two morphs (0: K1's sound).
         int meExciterB = 0, meBodyB = 0;
         float meMorph = 0.0f, meExcMorph = 0.0f;
+        // K3: an oscillator's edited parts (ModalParts.h), by slot (exciter A, string, body A,
+        // body B, exciter B); null plays the menu's built-in part. Read only in the block they come in.
+        std::array<const ModalPart*, 5> meCustom {};
         // Stereo routes into the string knobs (Mod::StereoString): the left
         // strings get + these and the right ones minus; one string plays as a
         // left / right twin while any such route is set.

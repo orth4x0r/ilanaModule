@@ -12,6 +12,8 @@
 #include "ParameterEchoGuard.h"
 #include "SectionColours.h"
 #include "RetireQueue.h"
+#include "processor/BounceRequest.h"
+#include "processor/ModalParts.h"
 
 #include <array>
 #include <deque>
@@ -787,6 +789,23 @@ public:
     }
     int getSectionColourVersion() const { return sectionColourVersion.load(); }
 
+    // K3: an oscillator's Modal Engine edits (ModalParts.h): its ADVANCED switch and its edited parts,
+    // saved with the patch. Null: none. Message thread; wrap a change in beginEdit / endEdit (or
+    // performEdit) for undo. The audio thread reads them by one atomic pointer each block.
+    std::shared_ptr<const ModalParts::OscState> getModalState (int osc) const
+    {
+        return juce::isPositiveAndBelow (osc, OscillatorIds::count) ? modalStates[(size_t) osc] : nullptr;
+    }
+    void setModalState (int osc, std::shared_ptr<const ModalParts::OscState> state);
+    // The part a slot plays now: the copy's, else the built-in one its menu picks.
+    const ModalPart& modalPartPlaying (int osc, int slot) const;
+    // One copy changed (null drops it, back to the menu's part); the rest of the state kept.
+    void setModalPart (int osc, int slot, std::shared_ptr<const ModalParts::Part> part);
+    void setModalAdvanced (int osc, bool advanced);
+    bool isModalAdvanced (int osc) const { const auto state = getModalState (osc); return state != nullptr && state->advanced; }
+    // Moves with every change (the card redraws its pictures).
+    unsigned getModalVersion() const { return modalVersion.load(); }
+
     bool loadUserWavetable (int slot, const juce::File& file,
                             Wavetable::LoadMode mode = Wavetable::LoadMode::Automatic);
 
@@ -1035,31 +1054,8 @@ public:
     // rebuilt mid-render).
     void keepAsyncUpdatesOnThisThread() { asyncOwnerThread.store (juce::Thread::getCurrentThreadId()); }
 
-    // M8.6: resample to oscillator. The patch plays one note on a copy of
-    // the processor, off the audio thread, and the result lands on an
-    // oscillator: as its sample (Sample mode) or resynthesised into a patch
-    // wavetable (Wavetable mode).
-    struct BounceRequest
-    {
-        int targetOsc = 0;
-        bool toTable = false;
-        bool withFx = true;         // false: the voice alone, every effect off
-        bool muteOthers = true;     // the other oscillators switched off after
-        int note = 60, velocity = 100;
-        double holdSeconds = 2.0, tailSeconds = 2.0;
-        // Roadmap step 41: a multisample. One render per note on the grid
-        // (noteLow, noteLow + spacing, ... up to noteHigh) and per velocity
-        // layer, each becoming a zone of one embedded multisample on the
-        // target oscillator. All the renders share one gain, so the
-        // loudness between notes and layers is what the patch played.
-        bool multi = false;
-        int noteLow = 36, noteHigh = 84, spacing = 3, velocityLayers = 1;
-
-        // The root notes of the grid and the velocities of the layers.
-        std::vector<int> multiNotes() const;
-        std::vector<int> multiVelocities() const;
-        int numCaptures() const { return (int) (multiNotes().size() * multiVelocities().size()); }
-    };
+    // M8.6: resample to oscillator (processor/BounceRequest.h).
+    using BounceRequest = ::BounceRequest;
     // Embedded multisamples stay under this many bytes of 16-bit audio (the
     // patch carries them): about 3 minutes of mono at 48 kHz.
     static constexpr juce::int64 maxMultisampleBytes = 17 * 1024 * 1024;
@@ -1127,6 +1123,7 @@ private:
         std::shared_ptr<const ClipState::Clips> clips;
         SectionColours::Table colours {}; // the sections' own colours (0: default)
         juce::String reverbIr;            // the IR reverb's file
+        std::array<std::shared_ptr<const ModalParts::OscState>, (size_t) OscillatorIds::count> modal; // K3: the Modal Engine edits
     };
     struct PatchDataEdit;
     float readNormalised (const juce::String& id) const;
@@ -1328,6 +1325,11 @@ private:
     std::array<std::array<ParamRef, 2>, OscillatorIds::count> feedbackParamIds;
     std::array<std::array<ParamRef, 2>, OscillatorIds::count> modalShapeIds; // the modal exciters' SIZE, SCALE
     std::array<std::array<ParamRef, 7>, OscillatorIds::count> modalEngineIds; // the Modal Engine's exciter, string, body; K2's body B, MORPH, exciter B, EXC MORPH
+    // K3: the Modal Engine edits (getModalState), and the same for the audio thread (published after the
+    // shared_ptr is set; the old state waits in retireQueue).
+    std::array<std::shared_ptr<const ModalParts::OscState>, OscillatorIds::count> modalStates;
+    std::array<std::atomic<const ModalParts::OscState*>, OscillatorIds::count> modalAudio {};
+    std::atomic<unsigned> modalVersion { 0 };
 
     // M7.5 audio input (ilanaSynth FX). The instrument has no input, so all
     // of this stays silent there.

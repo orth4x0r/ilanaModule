@@ -2066,6 +2066,10 @@ void IlanaSynthAudioProcessor::processChunk (juce::AudioBuffer<float>& buffer, j
             osc.meMorph = getParam (parts[4]);
             osc.meExciterB = (int) getParam (parts[5]);
             osc.meExcMorph = getParam (parts[6]);
+            // K3: the oscillator's edited parts, if any (kept alive until this block is over: setModalState).
+            if (const auto* edits = modalAudio[(size_t) oscIndex].load (std::memory_order_acquire))
+                for (size_t slot = 0; slot < osc.meCustom.size(); ++slot)
+                    osc.meCustom[slot] = edits->parts[slot] != nullptr ? &edits->parts[slot]->played : nullptr;
         }
         if (osc.stringExcite == 10)
         {

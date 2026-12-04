@@ -240,16 +240,16 @@ public:
         modalEngine.setShape (size, scale);
     }
 
-    // The Modal Engine's parts by their choice indices (oscN_me_exciter, _me_string, _me_body).
-    void setModalEngineParts (int exciterIndex, int stringIndex, int bodyIndex)
+    // The Modal Engine's parts by their choice indices (oscN_me_exciter, _me_string, _me_body), K2's second exciter
+    // and body and the two morphs (_me_exciter_b, _me_exc_morph, _me_body_b, _me_morph), and K3's edited parts
+    // (ModalParts.h) in place of the menus' where given (custom: exciter A, string, body A, body B, exciter B).
+    void setModalEngineParts (int exciterIndex, int stringIndex, int bodyIndex, int exciterBIndex, float exciterMorph,
+                              int bodyBIndex, float bodyMorph, const std::array<const ModalPart*, 5>& custom)
     {
-        modalEngine.setParts (exciterIndex, stringIndex, bodyIndex);
-    }
-
-    // K2: its second exciter and body and the two morphs (oscN_me_exciter_b, _me_exc_morph, _me_body_b, _me_morph).
-    void setModalEngineMorph (int exciterBIndex, float exciterMorph, int bodyBIndex, float bodyMorph)
-    {
-        modalEngine.setMorph (exciterBIndex, exciterMorph, bodyBIndex, bodyMorph);
+        const auto pick = [&custom] (int slot, const ModalPart& builtIn) -> const ModalPart& { return custom[(size_t) slot] != nullptr ? *custom[(size_t) slot] : builtIn; };
+        modalEngine.setParts (pick (0, ModalEngineParts::exciter (exciterIndex)), pick (1, ModalEngineParts::string (stringIndex)),
+                              pick (2, ModalEngineParts::body (bodyIndex)));
+        modalEngine.setMorph (pick (4, ModalEngineParts::exciter (exciterBIndex)), exciterMorph, pick (3, ModalEngineParts::body (bodyBIndex)), bodyMorph);
     }
 
     // The second vibration direction of a plucked string (0 = off, the plain

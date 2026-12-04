@@ -59,8 +59,8 @@ void Voice::configureString (KarplusStrong& string, const VoiceParams::OscParams
     string.setModalShape (settings.modalSize, settings.modalScale);
     if (string.isModalEngine())
     {
-        string.setModalEngineParts (settings.meExciter, settings.meString, settings.meBody);
-        string.setModalEngineMorph (settings.meExciterB, settings.meExcMorph, settings.meBodyB, settings.meMorph);
+        string.setModalEngineParts (settings.meExciter, settings.meString, settings.meBody, settings.meExciterB, settings.meExcMorph,
+                                    settings.meBodyB, settings.meMorph, settings.meCustom);
     }
     if (string.isElectric())
         string.setElectricParams (settings.epDistance, settings.epPosition);

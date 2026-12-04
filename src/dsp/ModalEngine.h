@@ -49,6 +49,10 @@
 //                hits once: Bow to Hammer at 0.5 is a bowed note with a
 //                half-force hammer onset). Each has its own state and noise.
 //
+// K3, edited parts: a part may be an oscillator's own copy (the card's EDIT
+// row, processor/ModalParts.h) instead of a built-in one; setParts and
+// setMorph copy a part in again when its address or its revision changes.
+//
 // Nothing is allocated on the audio thread: the parts are copied into fixed
 // arrays (64 modes each), the room's lines are allocated in prepare.
 
@@ -121,15 +125,17 @@ public:
     // modes). A swap mid-note keeps the string's and body's motion.
     void setParts (const ModalPart& exciter, const ModalPart& string, const ModalPart& body)
     {
-        if (&exciter != excA.part)
+        if (&exciter != excA.part || exciter.revision != excA.revision)
         {
             excA.part = &exciter;
+            excA.revision = exciter.revision;
             excA.type = exciter.type;
             excA.values = exciter.values;
         }
-        if (&string != stringPart)
+        if (&string != stringPart || string.revision != stringRevision)
         {
             stringPart = &string;
+            stringRevision = string.revision;
             stringCount = juce::jmin (maxModes, (int) string.modes.size());
             for (int n = 0; n < stringCount; ++n)
             {
@@ -141,9 +147,10 @@ public:
             stringFixed = string.fixedPitch;
             stringDirty = true;
         }
-        if (&body != bodyPart)
+        if (&body != bodyPart || body.revision != bodyRevision)
         {
             bodyPart = &body;
+            bodyRevision = body.revision;
             bodyModes = juce::jmin (maxBody, (int) body.modes.size());
             for (int j = 0; j < bodyModes; ++j)
             {
@@ -169,15 +176,17 @@ public:
 
     void setMorph (const ModalPart& exciterB, float exciterMorph, const ModalPart& bodyB, float bodyMorph)
     {
-        if (&exciterB != excB.part)
+        if (&exciterB != excB.part || exciterB.revision != excB.revision)
         {
             excB.part = &exciterB;
+            excB.revision = exciterB.revision;
             excB.type = exciterB.type;
             excB.values = exciterB.values;
         }
-        if (&bodyB != bodyBPart)
+        if (&bodyB != bodyBPart || bodyB.revision != bodyBRevision)
         {
             bodyBPart = &bodyB;
+            bodyBRevision = bodyB.revision;
             bodyBModes = juce::jmin (maxBody, (int) bodyB.modes.size());
             for (int j = 0; j < bodyBModes; ++j)
             {
@@ -312,7 +321,8 @@ private:
     // One exciter's state: K2 runs two side by side (A, and B under EXC MORPH).
     struct Drive
     {
-        const ModalPart* part = nullptr;
+        const ModalPart* part = nullptr;   // (compared, never read after setParts: an edited part may be gone)
+        std::uint32_t revision = 0;
         ModalPart::Exciter type = ModalPart::Exciter::bow;
         std::array<float, 4> values {};
         float envelope = 0.0f, swell = 0.0f, liftSpeed = 0.0f, biteEnvelope = 1.0f;
@@ -1004,8 +1014,10 @@ private:
     static constexpr double roomDb = -8.0, roomMs = 18.44, roomLowDecay = 38.88, roomHighDecay = 159.5;
 
     double sampleRate = 48000.0, frequency = 220.0, noteHz = 220.0;
+    // (The parts last copied in, by address and revision: compared, never read.)
     const ModalPart* stringPart = nullptr;
     const ModalPart* bodyPart = nullptr;
+    std::uint32_t stringRevision = 0, bodyRevision = 0, bodyBRevision = 0;
     Drive excA, excB;   // the exciter, and K2's second one (EXC MORPH)
     int stringCount = 0, bodyModes = 0, modes = 1, liveModes = 1, bodyActive = 0, untilBlock = 0;
     bool stringFixed = false, bodyFixed = true;

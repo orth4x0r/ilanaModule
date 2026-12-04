@@ -13,6 +13,7 @@
 // _me_body): append only.
 
 #include <array>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -40,6 +41,10 @@ struct ModalPart
     // A body's: the gain (dB) that brings its average response to unity
     // (ModalEngineParts::normaliseBody, worked out once when it is built).
     float levelDb = 0.0f;
+    // K3: 0 for a built-in part; an edited copy (ModalParts.h) takes a new
+    // number each time it changes, so the engine copies it in again even if
+    // it comes back at an address it saw before.
+    std::uint32_t revision = 0;
 };
 
 namespace ModalEngineParts

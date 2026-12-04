@@ -965,3 +965,5 @@ void runModalEngineK2Tests (bool verbose)
                   << percent (both.first) << times (both.first) << std::endl;
     }
 }
+
+#include "ModalPartsTests.inc"
