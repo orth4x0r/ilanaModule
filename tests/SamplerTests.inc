@@ -779,6 +779,12 @@ inline void writeTwoPresetSf2 (const juce::File& file)
     file.replaceWithData (riff.getData(), riff.getDataSize());
 }
 
+#if JUCE_LINUX || JUCE_WINDOWS
+// JUCE's own message pump (juce_MessageManager.cpp): runs the posted
+// callAsync answers without a modal loop.
+namespace juce::detail { bool dispatchNextMessageOnSystemQueue (bool returnIfNoPendingMessages); }
+#endif
+
 // Step 38: a SoundFont's presets: listed by bank and program, picked from
 // the list, and kept with the patch and the undo history.
 void runSoundFontPresetTest()
@@ -827,6 +833,31 @@ void runSoundFontPresetTest()
     // Loading the file again by hand starts from its first preset.
     check (processor.loadUserSample (0, sf2, true) && std::abs (rootOf (processor) - 57.0) < 0.01, "a fresh load starts on the first preset");
     check (! processor.selectSoundFontPreset (1, 0, 0), "an oscillator without a SoundFont has no presets");
+
+    // The preset menu's pick decodes in the background (1.1 leftovers: a big
+    // .sf2 froze the window) and lands as one undo step.
+   #if JUCE_LINUX || JUCE_WINDOWS
+    {
+        auto result = IlanaSynthAudioProcessor::SampleLoadResult::replaced;
+        auto answered = false;
+        const auto started = processor.selectSoundFontPresetInBackground (0, 1, 3, [&] (IlanaSynthAudioProcessor::SampleLoadResult r)
+        {
+            result = r;
+            answered = true;
+        });
+        for (int waited = 0; waited < 5000 && ! answered; waited += 5)
+        {
+            juce::Thread::sleep (5);
+            while (juce::detail::dispatchNextMessageOnSystemQueue (true)) {}
+        }
+        check (started && answered && result == IlanaSynthAudioProcessor::SampleLoadResult::loaded
+                   && std::abs (rootOf (processor) - 81.0) < 0.01 && processor.getSoundFontPreset (0) == std::make_pair (1, 3),
+               "a preset picked in the background loads and is remembered");
+        processor.getUndoManager().undo();
+        check (std::abs (rootOf (processor) - 57.0) < 0.01, "undo takes the background pick back");
+        check (! processor.selectSoundFontPresetInBackground (1, 0, 0, {}), "no background pick without a SoundFont");
+    }
+   #endif
     folder.deleteRecursively();
 }
 

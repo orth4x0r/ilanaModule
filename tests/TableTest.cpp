@@ -20,6 +20,7 @@
 #include "dsp/FmAlgorithms.h"
 #include "dsp/Formula.h"
 #include "SafeXml.h"
+#include "vitalimport/VitalImport.h"
 #include "processor/PatchExtras.h"
 #include "ClipState.h"
 #include "dsp/Tuning.h"
@@ -97,6 +98,7 @@ void timedRun (const char* name, Suite&& suite)
 #include "TensionEnvTests.inc"
 #include "PhysModTests.inc"
 #include "VoiceKnobTests.inc"
+#include "SizeSweepTests.inc"
 #include "FilterPairTests.inc"
 #include "CpuPassTests.inc"
 #include "CpuRound3Tests.inc"
@@ -120,6 +122,7 @@ void timedRun (const char* name, Suite&& suite)
 #include "ParamManifestTests.inc"
 #include "DemoRender.inc"
 #include "OldStateTests.inc"
+#include "VitalImportTests.inc"
 
 #include "BenchTools.inc"
 int main()
@@ -211,6 +214,7 @@ int main()
         struct Group { const char* key; void (*run)(); };
         static const Group groups[] = {
             { "remap", [] { runModRemapTests(); } },
+            { "vital", [] { runVitalImportTests(); } },
             { "generative", [] { runM71GenerativeTests(); runScaleRandomReleaseTest(); runArpHostStopTests(); } },
             { "plan", [] { runPlanTests(); } },
             { "oscmode", [] { runOscModeTests(); } },
@@ -250,6 +254,7 @@ int main()
             { "vocoder", [] { runVocoderTests(); } },
             { "filter", [] { runFilterOverhaulTests(); } },
             { "voiceknob", [] { runVoiceKnobTests(); } },
+            { "sizesweep", [] { runSizeSweepTests(); } },
             { "oldstate", [] { runOldStateTests(); } },
             { "polish", [] { runPolishTests(); } },
             { "presetpack", [] { runM10Tests(); } },
@@ -498,6 +503,7 @@ int main()
     timedRun ("runSampleLoopCrossfadeTest", [] { runSampleLoopCrossfadeTest(); });
     timedRun ("runPresetSanityTest", [] { runPresetSanityTest(); });
     timedRun ("runOldStateTests", [] { runOldStateTests(); });
+    timedRun ("runVitalImportTests", [] { runVitalImportTests(); });
     timedRun ("runOsc2Test", [] { runOsc2Test(); });
     timedRun ("runOscLevelTest", [] { runOscLevelTest(); });
     timedRun ("runPresetTuningTest", [] { runPresetTuningTest(); });
@@ -595,6 +601,7 @@ int main()
     timedRun ("runTensionEnvTests", [] { runTensionEnvTests(); });
     timedRun ("runPhysModTests", [] { runPhysModTests(); });
     timedRun ("runVoiceKnobTests", [] { runVoiceKnobTests(); });
+    timedRun ("runSizeSweepTests", [] { runSizeSweepTests(); });
     timedRun ("runFilterPairTests", [] { runFilterPairTests(); });
     timedRun ("runCpuPassTests", [] { runCpuPassTests(); });
     timedRun ("runCpuRound3Tests", [] { runCpuRound3Tests(); });

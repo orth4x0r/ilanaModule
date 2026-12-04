@@ -3,7 +3,7 @@
 // K3b: the Modal Piano's and Modal Guitar's kit edits (what each does:
 // ModalPianoKit.h), as ModalPiano's members. Included at the end of
 // ModalPiano.h; nothing here runs while every knob is neutral and no body
-// is chosen.
+// is chosen (but applyShape, SIZE and SCALE's own, which K3b's body follows).
 
 #include "ModalMorph.h"
 
@@ -207,6 +207,53 @@ inline void ModalPiano::kitGlide()
         blockTurn[k] = blockSize * (double) std::atan2 (rotSin[k], rotCos[k]); // (setLevel turns it so this block)
     }
     kitColour();
+}
+
+// SIZE and SCALE land: at a note's start, or a step of ModalShapeGlide's mid-note glide
+// (1.1 roadmap 3a). With a K3b body on, its slots follow SIZE (kitReshape).
+inline void ModalPiano::applyShape (float newSize, float newScale)
+{
+    if (newSize == bodySize && newScale == stringScale)
+        return;
+    const auto oldSize = bodySize;
+    bodySize = newSize;
+    stringScale = newScale;
+    shapeDbDirty = true;
+    sized = newSize != 1.0f;
+    if (sized)
+        setBodyLaws();
+    else
+        giant = 0.0f;
+    stretchScale = 1.0f / (newScale * newScale * newScale);
+    pitchDirty = true;
+    if (kit.bodyOn && newSize != oldSize)
+        kitReshape (oldSize); // (K3b's body slots follow a SIZE glide mid-note)
+}
+
+// SIZE moved mid-note (ModalShapeGlide, 1.1 roadmap 3a): the body slots' two ends move as
+// kitAddBody would have placed them (the table's modes as the replay moves them, the body's by
+// 1 / SIZE); their ring times stay as the note started (a level that doesn't jump). updatePitch
+// turns the rotators.
+inline void ModalPiano::kitReshape (float oldSize)
+{
+    if (modeA == nullptr)
+        return;
+    const auto toB = std::log ((double) oldSize / (double) bodySize);
+    for (int s = 0; s < kit.pairs; ++s)
+    {
+        if (const auto a = kit.slotA[s]; a >= 0 && (size_t) a < modeA->modes.size())
+        {
+            const auto from = modeA->modes[(size_t) a];
+            const auto kind = (size_t) a < modeA->modeKind.size() ? modeA->modeKind[(size_t) a] : ModalPianoTable::boardMode;
+            kit.hzA[s] = sized ? from * modeRatio (kind, from) : from / bodySize;
+            kit.lnHzA[s] = std::log ((double) kit.hzA[s]);
+        }
+        if (kit.slotB[s] >= 0)
+        {
+            kit.lnHzB[s] += toB;
+            kit.hzB[s] = (float) std::exp (kit.lnHzB[s]);
+        }
+    }
 }
 
 // A table board mode's level (dB) at segment s and u, as nextBlock reads the table's modes.
