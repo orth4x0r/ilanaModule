@@ -181,7 +181,10 @@ def measure(folder):
     m["line_dip_db"] = float(np.median(dips)) if dips else 0.0
 
     # Macros: how much each changes the held note.
-    for k in range(1, 5):
+    # (Macros 5-8 only when ilanaPresetRender wrote them: ILANA_RENDER_MACROS=8.)
+    for k in range(1, 9):
+        if k > 4 and not (folder / f"macro{k}_hi.wav").exists():
+            break
         lo_l, lo_r = read_wav(folder / f"macro{k}_lo.wav")
         hi_l, hi_r = read_wav(folder / f"macro{k}_hi.wav")
         lo, hi = 0.5 * (lo_l + lo_r), 0.5 * (hi_l + hi_r)
@@ -241,8 +244,8 @@ def judge(rows, refs):
         elif abs(off) > 3:
             issues.append((5, "a little quiet" if off < 0 else "a little loud", f"{off:+.1f} dB against its category"))
 
-        names = [row.get(f"macro{k}", "") for k in range(1, 5)]
-        dead = [f"{k} ({names[k - 1] or 'unnamed'})" for k in range(1, 5) if m[f"macro{k}_effect"] < 1.0]
+        names = [row.get(f"macro{k}", "") for k in range(1, 9)]
+        dead = [f"{k} ({names[k - 1] or 'unnamed'})" for k in range(1, 9) if f"macro{k}_effect" in m and m[f"macro{k}_effect"] < 1.0]
         if dead and category not in ("FX Input", "Init"):
             issues.append((8 * len(dead), "macros that barely change the sound", "macro " + ", ".join(dead)))
 
@@ -329,14 +332,14 @@ def main():
 
     judge(rows, refs)
 
-    keys = list(rows[0]["m"].keys())
+    keys = list(dict.fromkeys(k for row in rows for k in row["m"]))
     with open(root / "report.csv", "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
         writer.writerow(["index", "name", "category", "score", "issues"] + keys)
         for row in sorted(rows, key=lambda r: r["score"]):
             writer.writerow([row["index"], row["name"], row["category"], row["score"],
                              "; ".join(f"{cause} ({detail})" for _, cause, detail in row["issues"])]
-                            + [f"{row['m'][k]:.4f}" for k in keys])
+                            + [f"{row['m'].get(k, 0.0):.4f}" for k in keys])
 
     causes = {}
     for row in rows:
