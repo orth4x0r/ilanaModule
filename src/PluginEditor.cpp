@@ -1222,19 +1222,30 @@ void IlanaSynthAudioProcessorEditor::openSampleBrowser (int oscIndex, std::funct
 
     if (loadFile == nullptr)
     {
+        // Decoded in the background (a big file froze the window); it says
+        // why when a file can't be read, once it lands.
         loadFile = [this, oscIndex] (const juce::File& file)
         {
-            if (! processorRef.loadUserSample (oscIndex, file, true))
+            if (! file.existsAsFile())
                 return false;
-
-            // The oscillator plays the sample (Sample or Granular mode as it is).
-            const auto modeId = juce::String (OscillatorIds::prefixes[(size_t) oscIndex]) + "_mode";
-            if (auto* mode = processorRef.apvts.getRawParameterValue (modeId))
-            {
-                const auto current = (int) mode->load();
-                if (current != 2 && current != 3)
-                    processorRef.setOscillatorMode (oscIndex, OscMode::sample);
-            }
+            processorRef.loadUserSampleInBackground (oscIndex, file,
+                [safe = juce::Component::SafePointer<IlanaSynthAudioProcessorEditor> (this), &processor = processorRef, oscIndex]
+                (IlanaSynthAudioProcessor::SampleLoadResult result)
+                {
+                    if (result == IlanaSynthAudioProcessor::SampleLoadResult::loaded)
+                    {
+                        // The oscillator plays the sample (Sample or Granular mode as it is).
+                        const auto modeId = juce::String (OscillatorIds::prefixes[(size_t) oscIndex]) + "_mode";
+                        if (auto* mode = processor.apvts.getRawParameterValue (modeId))
+                        {
+                            const auto current = (int) mode->load();
+                            if (current != 2 && current != 3)
+                                processor.setOscillatorMode (oscIndex, OscMode::sample);
+                        }
+                    }
+                    else if (result == IlanaSynthAudioProcessor::SampleLoadResult::failed && safe != nullptr)
+                        ConfirmOverlay::tell (safe.getComponent(), "Load sample", processor.getLastSampleError());
+                });
             return true;
         };
     }

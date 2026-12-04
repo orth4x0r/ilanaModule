@@ -14,6 +14,7 @@
 #include "RetireQueue.h"
 #include "processor/BounceRequest.h"
 #include "processor/ModalParts.h"
+#include "processor/ParamRefs.h"
 
 #include <array>
 #include <deque>
@@ -847,6 +848,9 @@ public:
     // first, and this file was dropped). Message thread.
     enum class SampleLoadResult { loaded, failed, replaced };
     void loadUserSampleInBackground (int oscIndex, const juce::File& file, std::function<void (SampleLoadResult)> done);
+    // A preset (bank, program) of the oscillator's .sf2, likewise; one undo
+    // step. False if the oscillator plays no .sf2 (done isn't called).
+    bool selectSoundFontPresetInBackground (int oscIndex, int bank, int program, std::function<void (SampleLoadResult)> done);
     // A patch or preset load: whatever is still decoding in the background is dropped.
     void cancelBackgroundSampleLoads();
 
@@ -1180,46 +1184,16 @@ private:
     static DecodedSample decodeUserFile (const juce::File& file, int bank, int program);
     juce::ValueTree startSampleLoad (int oscIndex, const juce::File& file, bool fromUser);
     bool finishSampleLoad (int oscIndex, const juce::File& file, DecodedSample decoded, const juce::ValueTree& options, bool fromUser);
+    // Their background half: decodes, then `land`s on the message thread unless a newer
+    // load, a patch, a preset or a factory SOURCE pick took the oscillator (done: replaced).
+    void decodeInBackground (int oscIndex, const juce::File& file, int bank, int program,
+                             std::function<bool (DecodedSample&)> land, std::function<void (SampleLoadResult)> done);
     static juce::ValueTree encodeSample (const SampleData& data);
     static std::shared_ptr<SampleData> decodeSample (const juce::ValueTree& tree, int depth = 0);
 
-    struct ParamCacheEntry
-    {
-        const char* id = nullptr;
-        std::uint32_t hash = 0;
-        const std::atomic<float>* value = nullptr;
-        int index = -1;        // in paramCacheIds (an FX instance's own values are kept by it)
-        int destination = -1;
-        int parameterIndex = -1; // in getParameters() (the learned CCs' values, ccOverrides)
-        bool discrete = false; // a choice, int or bool: read back rounded
-        float fallback = 0.0f; // the default, read in place of a non-finite value
-    };
-
-    // A parameter ID that remembers where its value lives: the first read
-    // looks it up, later reads go straight to it. Assigned and passed
-    // around like the juce::String it wraps.
-    class ParamRef
-    {
-    public:
-        ParamRef() = default;
-        ParamRef (const juce::String& newId) : id (newId) {}
-        ParamRef (const char* newId) : id (newId) {}
-        ParamRef (const ParamRef& other) : id (other.id) {}
-
-        ParamRef& operator= (const ParamRef& other)
-        {
-            id = other.id;
-            entry.store (nullptr, std::memory_order_relaxed);
-            return *this;
-        }
-
-        const char* toRawUTF8() const { return id.toRawUTF8(); }
-        operator const juce::String&() const { return id; }
-        operator juce::StringRef() const { return id; }
-
-        juce::String id;
-        mutable std::atomic<const ParamCacheEntry*> entry { nullptr };
-    };
+    // (ParamCacheEntry, ParamRef and the ID groups: processor/ParamRefs.h.)
+    using ParamCacheEntry = ProcessorParams::ParamCacheEntry;
+    using ParamRef = ProcessorParams::ParamRef;
 
     float getParam (const char* id) const;
     float getParam (const ParamRef& ref) const;
@@ -1457,50 +1431,30 @@ private:
     void cutPatchTails();
     void clearPostVoiceMemory();
     std::atomic<float> inputLevelDisplay { 0.0f }, inputEnvDisplay { 0.0f };
-    struct OscCoreIds
-    {
-        ParamRef on, table, frame, level, pan, semi, fine, unison, detune, spread, spectral, spectralAmount, chord, out, frameBlend;
-    };
+    // (The ID groups: processor/ParamRefs.h.)
+    using OscCoreIds = ProcessorParams::Ids::OscCoreIds;
+    using ModSlotIds = ProcessorParams::Ids::ModSlotIds;
+    using ModSlotRaw = ProcessorParams::Ids::ModSlotRaw;
+    using LfoIds = ProcessorParams::Ids::LfoIds;
+    using OscShapeIds = ProcessorParams::Ids::OscShapeIds;
+    using OperatorIds = ProcessorParams::Ids::OperatorIds;
+    using EnvelopeExtraIds = ProcessorParams::Ids::EnvelopeExtraIds;
+    using ExtraEnvIds = ProcessorParams::Ids::ExtraEnvIds;
+    using FxSlotIds = ProcessorParams::Ids::FxSlotIds;
     std::array<OscCoreIds, OscillatorIds::count> oscCoreIds;
     VoiceParams voiceParamsShared; // this block's voice parameters, built in place (idle voices read it at note start)
 
     // Parameter IDs built once, so the audio thread never allocates strings.
-    struct ModSlotIds { ParamRef src, dst, amt, curve, polarity, aux, bypass, stereo; };
-    struct ModSlotRaw
-    {
-        std::atomic<float>* src = nullptr;
-        std::atomic<float>* dst = nullptr;
-        std::atomic<float>* amt = nullptr;
-        std::atomic<float>* curve = nullptr;
-        std::atomic<float>* polarity = nullptr;
-        std::atomic<float>* aux = nullptr;
-        std::atomic<float>* bypass = nullptr;
-        std::atomic<float>* stereo = nullptr;
-    };
     std::array<ModSlotRaw, (size_t) Mod::maxSlots> modSlotRaw;
     std::array<ModSlotIds, (size_t) Mod::maxSlots> modSlotIds;
-    struct LfoIds
-    {
-        ParamRef shape, rate, sync, div, retrig, phase, key, physA, physB, kick;
-        std::array<ParamRef, 16> steps;
-        std::array<ParamRef, LfoSimInfo::numParams> sim;
-        ParamRef smooth, axis, trigger, loop, seed, stereo, fire;
-    };
-    struct OscShapeIds { ParamRef warp, warpAmount, unisonMode, unisonBlend, route, frameSpread, warpSpread, scale, scaleRoot; };
     std::array<OscShapeIds, OscillatorIds::count> oscShapeIds;
     // M5/M6 operator and phase-distortion settings.
-    struct OperatorIds
-    {
-        ParamRef tune, ratio, snap, fixedHz, keyLevel, feedbackType, warp2, warp2Amount, pdEnv, pdEnvAmount;
-    };
     std::array<OperatorIds, OscillatorIds::count> operatorIds;
     std::array<ParamRef, OscillatorIds::count> fmNoiseIds;
     // DAHDSR extras and rate key scaling for ENV 1..16.
-    struct EnvelopeExtraIds { ParamRef delay, hold, keyRate, attackCurve, decayCurve, releaseCurve; };
     std::array<EnvelopeExtraIds, 16> envelopeExtraIds;
     std::array<ParamRef, Mseg::numPoints> msegLevelIds, msegTimeIds;
     // ENV 6..16's ADSR, curve and velocity.
-    struct ExtraEnvIds { ParamRef attack, decay, sustain, release, curve, velocity; };
     std::array<ExtraEnvIds, 11> extraEnvIds;
     // Every FM matrix cell ([source][target]), each oscillator's amp
     // envelope choice and sample source.
@@ -1516,7 +1470,6 @@ private:
     std::array<int, (size_t) numLfos> lfoPreviousShapes = [] { std::array<int, (size_t) numLfos> shapes {}; shapes.fill (-1); return shapes; }();
     // Which LFOs a mod slot uses: LFO 5-16 only render in full when routed.
     std::array<bool, (size_t) numLfos> lfoRouted {};
-    struct FxSlotIds { ParamRef type, bypass, solo, mix, band; };
     std::array<FxSlotIds, (size_t) numFxSlots> fxSlotIds;
     std::array<ParamRef, 16> tapStepIds;
     std::array<ParamRef, 16> gateStepIds;

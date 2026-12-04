@@ -775,10 +775,9 @@ public:
                                     if (auto hook = sampleBrowserHook())
                                         hook (safeThis->oscIndex, [safeThis] (const juce::File& file)
                                         {
-                                            if (safeThis == nullptr || ! safeThis->processorRef.loadUserSample (safeThis->oscIndex, file, true))
+                                            if (safeThis == nullptr || ! file.existsAsFile()) // (in the background, as a drop)
                                                 return false;
-                                            safeThis->switchToSampleMode();
-                                            safeThis->repaint();
+                                            safeThis->loadSampleFile (file);
                                             return true;
                                         });
                                     return;
@@ -787,14 +786,7 @@ public:
                                 if (result >= presetItemBase && result - presetItemBase < (int) presets.size())
                                 {
                                     const auto preset = presets[(size_t) (result - presetItemBase)];
-                                    auto& processor = safeThis->processorRef;
-                                    const auto osc = safeThis->oscIndex;
-                                    processor.performEdit ("SoundFont Preset", [&]
-                                    {
-                                        if (! processor.selectSoundFontPreset (osc, preset.bank, preset.program))
-                                            ConfirmOverlay::tell (safeThis.getComponent(), "SoundFont Preset", processor.getLastSampleError());
-                                    });
-                                    safeThis->repaint();
+                                    safeThis->loadSoundFontPreset (preset.bank, preset.program, preset.name);
                                     return;
                                 }
 
@@ -1173,28 +1165,36 @@ public:
     // Loads a chosen or dropped file; a file that can't be read says why
     // (roadmap step 43) instead of doing nothing. The file is decoded in the
     // background (a big SoundFont takes seconds): the well says "LOADING"
-    // meanwhile, and the old sound plays on until the new one is ready.
+    // meanwhile, and the old sound plays on until the new one is ready (a SoundFont preset pick too).
     void loadSampleFile (const juce::File& file)
     {
         loadingName = file.getFileName();
-        const auto request = ++loadingRequest;
+        processorRef.loadUserSampleInBackground (oscIndex, file, whenLoaded (++loadingRequest, "Load sample", true));
         repaint();
-        // (The mode switch is the processor's, so it happens even when the
-        // window was closed while the file decoded.)
-        processorRef.loadUserSampleInBackground (oscIndex, file,
-            [safeThis = juce::Component::SafePointer<WaveDisplay> (this), &processor = processorRef, osc = oscIndex, mode = modeId, request]
-            (IlanaSynthAudioProcessor::SampleLoadResult result)
-            {
-                if (result == IlanaSynthAudioProcessor::SampleLoadResult::loaded)
-                    switchToSampleMode (processor, osc, mode);
-                if (safeThis == nullptr)
-                    return;
-                if (safeThis->loadingRequest == request)
-                    safeThis->loadingName.clear();
-                if (result == IlanaSynthAudioProcessor::SampleLoadResult::failed)
-                    ConfirmOverlay::tell (safeThis.getComponent(), "Load sample", processor.getLastSampleError());
-                safeThis->repaint();
-            });
+    }
+
+    void loadSoundFontPreset (int bank, int program, const juce::String& name)
+    {
+        if (processorRef.selectSoundFontPresetInBackground (oscIndex, bank, program, whenLoaded (++loadingRequest, "SoundFont Preset", false)))
+            loadingName = name;
+        repaint();
+    }
+
+    // A background load landing (the mode switch is the processor's: it happens with the window closed too).
+    std::function<void (IlanaSynthAudioProcessor::SampleLoadResult)> whenLoaded (int request, const juce::String& title, bool toSampleMode)
+    {
+        return [safeThis = juce::Component::SafePointer<WaveDisplay> (this), &processor = processorRef, osc = oscIndex, mode = modeId, request, title, toSampleMode] (IlanaSynthAudioProcessor::SampleLoadResult result)
+        {
+            if (result == IlanaSynthAudioProcessor::SampleLoadResult::loaded && toSampleMode)
+                switchToSampleMode (processor, osc, mode);
+            if (safeThis == nullptr)
+                return;
+            if (safeThis->loadingRequest == request)
+                safeThis->loadingName.clear();
+            if (result == IlanaSynthAudioProcessor::SampleLoadResult::failed)
+                ConfirmOverlay::tell (safeThis.getComponent(), title, processor.getLastSampleError());
+            safeThis->repaint();
+        };
     }
 
     // The file still decoding (empty when none): the UI test reads it.
