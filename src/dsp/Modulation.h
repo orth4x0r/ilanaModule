@@ -695,6 +695,18 @@ inline const std::vector<ParamDestination>& getParamDestinations()
             add (prefix + "_me_morph", name + "Modal Morph");
             add (prefix + "_me_exc_morph", name + "Modal Exciter Morph");
         }
+
+        // K3b: the Modal Piano's and Guitar's kit edits (append only, 2026-12-04).
+        for (int osc = 0; osc < 6; ++osc)
+        {
+            const juce::String prefix (prefixes[osc]);
+            const auto name = "Osc" + juce::String (osc + 1) + " ";
+            add (prefix + "_mp_morph", name + "Modal Kit Morph");
+            add (prefix + "_mp_stretch", name + "Modal Kit Stretch");
+            add (prefix + "_mp_tilt", name + "Modal Kit Tilt");
+            add (prefix + "_mp_odd_even", name + "Modal Kit Odd Even");
+            add (prefix + "_mp_attack", name + "Modal Kit Attack");
+        }
         return true;
     }();
     juce::ignoreUnused (extended);

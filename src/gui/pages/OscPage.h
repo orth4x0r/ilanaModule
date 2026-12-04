@@ -1121,6 +1121,8 @@ private:
     void layoutPhysicalPanels (CardGeometry& card);
     void layoutModalEnginePanels (CardGeometry& card); // (OscPagePhysical.cpp)
     bool isModalEngine (int osc) const; // a Physical card playing the Modal Engine
+    bool isModalKit (int osc) const;    // K3b: one playing the Modal Piano or Modal Guitar (its ADVANCED adds the kit's EDIT row)
+    void layoutModalKitEdit (CardGeometry& card, int y); // (OscPagePhysical.cpp)
 
     // An FM / DX7 card as four panels (review 23 language): WAVE (the cycle, FEEDBACK, the
     // WAVE and FB TYPE menus), PITCH, MIX and, on the Operator EG, ENVELOPE (its graph and

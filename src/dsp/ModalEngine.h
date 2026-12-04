@@ -65,6 +65,7 @@
 #include <vector>
 
 #include "ModalEngineParts.h"
+#include "ModalMorph.h"
 
 class ModalEngine
 {
@@ -810,9 +811,8 @@ private:
         return std::pow (10.0, (double) levelDb / 20.0) * std::pow (10.0, (loudest + (double) ModalEngineParts::directDb) / 20.0);
     }
 
-    // MORPH's pairing: each A mode with the nearest B mode in log pitch, one
-    // to one, the closest pair first (each A mode keeps its nearest free B
-    // mode, found again only when that one is taken). The A modes are slots
+    // MORPH's pairing (ModalMorph.h): each A mode with the nearest B mode in
+    // log pitch, one to one, the closest pair first. The A modes are slots
     // 0..A-1 in order; the B modes left over follow.
     void buildPairs()
     {
@@ -829,49 +829,7 @@ private:
             lnHzB[k] = std::log (bodyBFixed ? (double) bodyBHzIn[k] : (double) bodyBHzIn[k] * frequency);
             lnRingB[k] = std::log ((double) bodyBRingIn[k]);
         }
-        bool takenB[maxBody] {};
-        int nearest[maxBody];
-        double distance[maxBody];
-        const auto findNearest = [&] (int j)
-        {
-            nearest[j] = -1;
-            distance[j] = 1.0e300;
-            for (int k = 0; k < countB; ++k)
-                if (! takenB[k] && std::abs (lnHzA[j] - lnHzB[k]) < distance[j])
-                {
-                    distance[j] = std::abs (lnHzA[j] - lnHzB[k]);
-                    nearest[j] = k;
-                }
-        };
-        for (int j = 0; j < countA; ++j)
-        {
-            slotA[j] = j;
-            slotB[j] = -1;
-            findNearest (j);
-        }
-        for (int pairs = 0; pairs < juce::jmin (countA, countB); ++pairs)
-        {
-            auto best = -1;
-            for (int j = 0; j < countA; ++j)
-                if (slotB[j] < 0 && nearest[j] >= 0 && (best < 0 || distance[j] < distance[best]))
-                    best = j;
-            if (best < 0)
-                break;
-            const auto k = nearest[best];
-            slotB[best] = k;
-            takenB[k] = true;
-            for (int j = 0; j < countA; ++j)
-                if (slotB[j] < 0 && nearest[j] == k)
-                    findNearest (j);
-        }
-        auto slot = countA;
-        for (int k = 0; k < countB; ++k)
-            if (! takenB[k])
-            {
-                slotA[slot] = -1;
-                slotB[slot] = k;
-                ++slot;
-            }
+        const auto slot = ModalMorph::pairNearest<maxBody> (lnHzA, countA, lnHzB, countB, slotA, slotB);
         // (Slots that were B's and are now another's start still.)
         for (int s = countA; s < maxSlots; ++s)
             bx1[s] = bx2[s] = by1[s] = by2[s] = 0.0f;

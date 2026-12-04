@@ -493,6 +493,11 @@ inline juce::String scanSpeed (const juce::String&, float value)
 
 // Every parameter's value text. A parameter no row covers is a plain number.
 inline const ValueRow valueRows[] {
+    { ends ("_mp_stretch"), Unit::signedPercent },
+    { ends ("_mp_tilt"), Unit::signedPercent },
+    { ends ("_mp_odd_even"), Unit::signedPercent },
+    { ends ("_mp_attack"), Unit::percent },
+    { ends ("_mp_morph"), Unit::percent },
     // The vocoder card.
     { is ("fx_voc_bands"), Unit::whole, " bands" },
     { is ("fx_voc_width"), Unit::times2 },
@@ -981,6 +986,12 @@ inline const HelpRow helpRows[] {
     { ends ("_modal_size"), "Modal exciters: the body's size. Its resonances move down as it grows (x1 is the recorded instrument). On Modal Bowed it flows violin (x1), viola (x1.17), cello (x2.1) and on past them; on the guitar it is the box, on the piano the soundboard." },
     { ends ("_me_exciter"), "Modal Engine: what sets the string moving. Bow (GRIP, SPEED), Pluck (HAMMER its brightness), Hammer and Mallet (HAMMER their hardness), Breath (GRIP its pressure)." },
     { ends ("_me_string"), "Modal Engine: the string's modes, as ratios to the note: Gut, Stiff Steel, Piano Wire, or a Bar, Plate or Bell played as the string." },
+    { ends ("_mp_body"), "Modal Piano and Modal Guitar: the body under the recording. Recorded is the instrument's own board or box; a Modal Engine body (or the Modal Engine's body A or B as it plays, edited copy and all) takes its place, as far as MORPH says." },
+    { ends ("_mp_morph"), "Modal Piano and Modal Guitar: from the recorded body (0) to the BODY chosen (1). Each recorded resonance glides to the nearest of the new body's, the rest fade, and the partials take on the new body's colour." },
+    { ends ("_mp_stretch"), "Modal Piano and Modal Guitar: inharmonicity on top of the recording. Up spreads the upper partials sharp, as a stiffer string; down pulls them in flat. 0 is the recording." },
+    { ends ("_mp_tilt"), "Modal Piano and Modal Guitar: the upper partials ring longer (up) or die sooner (down) than recorded; the fundamental stays as it was." },
+    { ends ("_mp_odd_even"), "Modal Piano and Modal Guitar: odd partials up and even ones down (up), or the other way, 6 dB each at the ends. 0 is the recording." },
+    { ends ("_mp_attack"), "Modal Piano: the level of the recorded hammer attack (the thump); Modal Guitar: of the pluck's noise. Under 100% the partials come in sooner." },
     { ends ("_me_body_b"), "Modal Engine: the second body MORPH moves toward (each of its resonances paired with the nearest of the first body's)." },
     { ends ("_me_morph"), "Modal Engine: from the first body (0) to the second (1). Paired resonances glide in pitch, level and ring; the rest fade out or in." },
     { ends ("_me_exciter_b"), "Modal Engine: the second exciter EXC MORPH blends in, played beside the first." },

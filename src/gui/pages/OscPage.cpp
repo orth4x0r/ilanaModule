@@ -1882,7 +1882,7 @@ int OscPage::panelCardHeight (int osc) const
     if (isModalEngine (osc))
         return 1 + cardHeaderHeight + meTopH + panelGap + meBottomH + (processorRef.isModalAdvanced (osc) ? panelGap + meEditH : 0) + cardPad + 1;
     if (kindOf (osc) == Kind::physical)
-        return 1 + cardHeaderHeight + physTopH + panelGap + physBottomH + cardPad + 1;
+        return 1 + cardHeaderHeight + physTopH + panelGap + physBottomH + (isModalKit (osc) && processorRef.isModalAdvanced (osc) ? panelGap + meEditH : 0) + cardPad + 1;
 
     // A sample card: the wavetable card's panel row, then a short row of RANGE, TEMPO and PLAYBACK,
     // the wave on the left over both.
@@ -3084,7 +3084,7 @@ juce::String OscPage::layoutKey () const
         key << osc << ":" << getMode (osc) << (OscRole::usesOperatorEg (processorRef, osc) ? "o" : "-") << OscRole::tuning (processorRef, osc)
             << (readFloat (prefix + "_unison") > 1.5f ? "u" : "-") << (isElectric (osc) ? "e" : "-")
             << (getMode (osc) == 1 ? juce::String (juce::roundToInt (readFloat (prefix + "_excite"))) : juce::String())
-            << (isModalEngine (osc) ? juce::String (processorRef.isModalAdvanced (osc) ? "A" : "a") + juce::String (aux[(size_t) osc]->modal->getEditTab()) : juce::String()) << ";";
+            << (isModalEngine (osc) || isModalKit (osc) ? juce::String (processorRef.isModalAdvanced (osc) ? "A" : "a") + juce::String (aux[(size_t) osc]->modal->getEditTab()) : juce::String()) << ";";
     }
     key << (readBool ("sym_manual") ? "m" : "-") << (canAdd() ? "+" : "=");
     return key;
@@ -3214,7 +3214,7 @@ void OscPage::updateCardPictures ()
     {
         aux[(size_t) index]->spreadView.update();
         aux[(size_t) index]->partials.update();
-        if (isModalEngine (index))
+        if (isModalEngine (index) || isModalKit (index))
             aux[(size_t) index]->modal->refreshIfChanged();
         if (kindOf (index) == Kind::wavetable)
         {
@@ -3515,6 +3515,8 @@ void OscPage::applyCardStyle (int index)
             knob->setPackedDial ((float) mainDial);
         for (auto& knob : modal->exciterKnobs)
             knob->setPackedDial ((float) mainDial);
+        for (auto& knob : modal->kitKnobs)
+            knob->setPackedDial ((float) mainDial);
     }
     // The sample card's switches: the pill with its name to the right, as the packed menus read.
     for (auto* toggle : { &osc.sampleTuned, &osc.sampleLoop, &osc.sampleReverse, &osc.sampleLoopOwn, &osc.sampleSnap, &osc.samplePingPong, &osc.sampleStartSafe,
@@ -3705,6 +3707,15 @@ void OscPage::updateModeVisibility ()
                         component->setVisible (true);
                 pieces.modal->refresh();
             }
+            else if (isModalKit (index))
+            {
+                // K3b: the Modal Piano's and Guitar's ADVANCED, and with it on the kit's EDIT row.
+                pieces.modal->advanced.setVisible (true);
+                if (processorRef.isModalAdvanced (index))
+                    for (auto* component : pieces.modal->kitShown())
+                        component->setVisible (true);
+                pieces.modal->refresh();
+            }
 
         }
 
@@ -3737,6 +3748,12 @@ bool OscPage::isModalEngine (int osc) const
 {
     return kindOf (osc) == Kind::physical && juce::roundToInt (readFloat (juce::String (OscillatorIds::prefixes[(size_t) osc]) + "_excite")) == 14
            && aux[(size_t) osc] != nullptr && aux[(size_t) osc]->modal != nullptr;
+}
+
+bool OscPage::isModalKit (int osc) const
+{
+    const auto excite = juce::roundToInt (readFloat (juce::String (OscillatorIds::prefixes[(size_t) osc]) + "_excite"));
+    return kindOf (osc) == Kind::physical && (excite == 11 || excite == 12) && aux[(size_t) osc] != nullptr && aux[(size_t) osc]->modal != nullptr;
 }
 
 bool OscPage::isElectric (int index) const

@@ -367,6 +367,7 @@ const UiGroup uiGroups[] = {
     { "HELD_GRAPH", uiGroup_HELD_GRAPH },
     { "MODAL_SNAP", uiGroup_MODAL_SNAP },
     { "MODAL_ENGINE", uiGroup_MODAL_ENGINE },
+    { "MODAL_KIT", uiGroup_MODAL_KIT },
     { "R6", uiGroup_R6 },
     { "R31C", uiGroup_R31C },
     { "DD", uiGroup_DD },

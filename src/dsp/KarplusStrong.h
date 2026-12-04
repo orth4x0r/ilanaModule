@@ -239,6 +239,7 @@ public:
         bowedModal.setShape (size, scale);
         modalEngine.setShape (size, scale);
     }
+    void setModalEdits (const ModalPianoKit::Knobs& knobs) { modal.setEdits (knobs); } // K3b: the Modal Piano's and Guitar's kit edits
 
     // The Modal Engine's parts by their choice indices (oscN_me_exciter, _me_string, _me_body), K2's second exciter
     // and body and the two morphs (_me_exciter_b, _me_exc_morph, _me_body_b, _me_morph), and K3's edited parts

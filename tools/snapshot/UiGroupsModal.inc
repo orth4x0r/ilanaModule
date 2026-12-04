@@ -305,3 +305,114 @@ void uiGroup_MODAL_ENGINE (UiCtx& ctx)
     folder.deleteRecursively();
     ModalParts::folderOverride() = oldFolder;
 }
+
+// K3b: a card playing the Modal Piano or Modal Guitar gains ADVANCED; on, the kit's EDIT row (the Modal Engine's EDIT
+// row's look: the title, BODY's menu, SAVE BODY..., RESET, the read-only picture, eight knobs four to a row) grows the
+// card, nothing folds; the knobs sit evenly in their column, no text is cut at 1x and 1.75x; BODY's menu and RESET
+// set the parameters (one undo step each); SAVE BODY... writes the recording's board as a body part file.
+void uiGroup_MODAL_KIT (UiCtx& ctx)
+{
+    UI_GROUP_PRELUDE
+    using namespace ModalUi;
+    const auto oldFolder = ModalParts::folderOverride();
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ilana-modal-kit-uitest-" + juce::String (juce::Random::getSystemRandom().nextInt (1 << 30)));
+    ModalParts::folderOverride() = folder;
+    for (const auto excite : { 11, 12 })
+    {
+        const juce::String name (excite == 11 ? "MODAL KIT (piano): " : "MODAL KIT (guitar): ");
+        processor.loadFactoryPreset (neuroWobble);
+        pages->showPage ("MAIN");
+        settle (300);
+        setParam ("osc1_mode", 1.0f);
+        setParam ("osc1_excite", (float) excite);
+        settle (400);
+        auto* page = shownOscPage (*editor);
+        auto* card = page != nullptr ? page->modalCard (0) : nullptr;
+        expect (card != nullptr && card->isKit(), name + "oscillator 1's card has the kit");
+        if (card == nullptr)
+            break;
+        auto kitHidden = true;
+        for (auto* component : card->kitShown())
+            kitHidden = kitHidden && ! component->isVisible();
+        expect (visibleInTree (&card->advanced) && ! card->advanced.getBounds().isEmpty() && kitHidden, name + "ADVANCED shows in the header, the EDIT row stays hidden while it is off");
+        auto engineHidden = true;
+        for (auto* component : card->rowComponents())
+            engineHidden = engineHidden && (component == &card->advanced || ! component->isVisible());
+        expect (engineHidden, name + "the Modal Engine's own sections stay hidden");
+
+        const auto before = page->getCardBounds (0), nextBefore = page->getCardBounds (1);
+        clearHistory();
+        card->toggleAdvanced();
+        settle (400);
+        const auto after = page->getCardBounds (0), nextAfter = page->getCardBounds (1);
+        auto shown = true;
+        for (auto* component : card->kitShown())
+            shown = shown && visibleInTree (component) && ! component->getBounds().isEmpty() && after.contains (component->getBounds());
+        expect (processor.isModalAdvanced (0) && shown, name + "ADVANCED shows the EDIT row inside the card");
+        expect (after.getHeight() == before.getHeight() + 178 && nextAfter.getY() == nextBefore.getY() + 178 && nextAfter.getHeight() == nextBefore.getHeight(),
+                name + "the card grows by the EDIT row (" + juce::String (before.getHeight()) + " to " + juce::String (after.getHeight()) + "), the next card moves down whole");
+        // The knobs: one 48 px pitch across and 73 px down, the column's left and right margins even, clear of the picture.
+        {
+            const auto& knobs = card->kitKnobs;
+            auto even = true;
+            for (int k = 1; k < ModalEngineCard::numKitKnobs; ++k)
+                if (k % 4 != 0)
+                    even = even && knobs[(size_t) k]->getX() - knobs[(size_t) k - 1]->getX() == 48 && knobs[(size_t) k]->getY() == knobs[(size_t) k - 1]->getY();
+            even = even && knobs[4]->getY() - knobs[0]->getY() == 73 && knobs[4]->getX() == knobs[0]->getX();
+            const auto columnLeft = knobs[0]->getX() - card->editor.getRight(), columnRight = after.getRight() - knobs[3]->getRight();
+            std::cout << name << "knob pitch 48 x 73: " << (even ? "yes" : "no") << "; picture to first knob " << columnLeft << " px, last knob to card edge "
+                      << columnRight << " px; picture " << card->editor.getWidth() << " x " << card->editor.getHeight() << std::endl;
+            expect (even && card->editor.getRight() <= knobs[0]->getX(), name + "the eight knobs sit four to a row on one 48 x 73 px grid, right of the picture");
+        }
+        // No text is cut, at 1x and ilana's 1.75x.
+        {
+            juce::StringArray cut;
+            auto& probe = IlanaTheme::textFitProbe();
+            for (const auto pixelScale : { 1.0f, 1.75f })
+            {
+                probe = {};
+                probe.armed = true;
+                page->createComponentSnapshot (after, true, pixelScale);
+                probe.armed = false;
+                for (const auto& text : probe.cutDetails)
+                    cut.addIfNotAlreadyThere (text);
+            }
+            probe = {};
+            expect (cut.isEmpty(), name + "no text is cut on the card with ADVANCED on, at 1x and 1.75x" + (cut.isEmpty() ? juce::String() : ": " + cut.joinIntoString (", ")));
+        }
+        // BODY's menu sets _mp_body; RESET puts the kit back (one undo step); the picture draws BODY dashed.
+        {
+            clearHistory();
+            auto& box = card->kitBodyMenu.getComboBox();
+            box.setSelectedItemIndex (3, juce::sendNotificationSync);
+            settle (100);
+            expect (choiceOf (processor, "osc1_mp_body") == 3, name + "BODY's menu sets the kit's body (Cello)");
+            setParam ("osc1_mp_stretch", 0.5f);
+            settle (100);
+            clearHistory();
+            card->resetKit();
+            settle (100);
+            expect (choiceOf (processor, "osc1_mp_body") == 0 && std::abs (processor.apvts.getRawParameterValue ("osc1_mp_stretch")->load()) < 1.0e-6f
+                        && undoSteps().size() == 1,
+                    name + "RESET puts BODY and the kit's knobs back, one undo step (" + undoSteps().joinIntoString (", ") + ")");
+            processor.undoManager.undo();
+            settle (100);
+            expect (choiceOf (processor, "osc1_mp_body") == 3, name + "undo brings the body back");
+        }
+        // SAVE BODY...: the recording's board as a body part file, which loads as a body.
+        {
+            const auto file = ModalParts::folder (ModalPart::Kind::body).getChildFile ("Recorded Test.json");
+            juce::String error;
+            expect (card->saveRecordedBody (file, error) && file.existsAsFile(), name + "SAVE BODY... writes the recorded board " + error);
+            const auto loaded = ModalParts::load (file, ModalPart::Kind::body, error);
+            expect (loaded.has_value() && loaded->modes.size() == card->recordedPart (true).modes.size() && ! loaded->modes.empty(),
+                    name + "the saved board loads back as a body (" + juce::String (loaded.has_value() ? (int) loaded->modes.size() : -1) + " modes)");
+        }
+        processor.setModalAdvanced (0, false);
+        settle (200);
+    }
+    processor.loadFactoryPreset (neuroWobble);
+    settle (200);
+    folder.deleteRecursively();
+    ModalParts::folderOverride() = oldFolder;
+}

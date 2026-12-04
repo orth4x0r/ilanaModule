@@ -199,6 +199,10 @@ void OscPage::layoutPhysicalPanels (CardGeometry& card)
             pieces.opEnvGraph.setBounds ({});
         }
 
+        // K3b: the Modal Piano's and Guitar's EDIT row under the card (ADVANCED on).
+        if (isModalKit (index) && processorRef.isModalAdvanced (index))
+            layoutModalKitEdit (card, lowY + physBottomH + panelGap);
+
         pieces.status.setBounds (card.statusArea);
     }
 
@@ -374,4 +378,33 @@ void OscPage::layoutModalEnginePanels (CardGeometry& card)
     }
 
     pieces.status.setBounds (card.statusArea);
+}
+
+// K3b: the Modal Piano's and Modal Guitar's EDIT row, the Modal Engine's EDIT row's look: EDIT, the title words, BODY's
+// menu, SAVE BODY..., RESET along the top; the recording's partials and board (read-only) with the knobs in a column at
+// its right, here four to a row (STRETCH, RING, TILT, ODD/EVEN over HARDNESS, ATTACK, MORPH, SIZE) on the same rows.
+void OscPage::layoutModalKitEdit (CardGeometry& card, int y)
+{
+    auto& modal = *aux[(size_t) card.osc]->modal;
+    const auto cols = columnsFor (card.bounds.getX(), card.bounds.getWidth());
+    const auto left = cols.x[0], right = cols.x[3] + cols.w[3];
+    const juce::Rectangle<int> editPanel (left, y, right - left, meEditH);
+    card.panels.push_back ({ editPanel, "EDIT", {}, oscColour (card.osc) });
+    const auto titleX = editPanel.getX() + 6 + juce::GlyphArrangement::getStringWidthInt (juce::Font (IlanaTheme::innerTitleFont()), "EDIT") + 8;
+    auto buttons = juce::Rectangle<int> (editPanel.getX(), editPanel.getY() + 4, editPanel.getWidth() - 7, 17);
+    for (auto* button : { &modal.kitResetButton, &modal.kitSaveButton })
+    {
+        const auto width = juce::jmax (43, packedButtonWidth (button->getButtonText()));
+        button->setBounds (buttons.removeFromRight (width));
+        buttons.removeFromRight (5); // off-grid (the mock's 5 px between the buttons)
+    }
+    const auto menuW = IlanaLookAndFeel::bareNaturalWidth (modal.kitBodyMenu.getComboBox());
+    modal.kitBodyMenu.setBounds ({ buttons.getRight() - menuW, editPanel.getY() + 3, menuW, menuH });
+    modal.editTitle.setBounds ({ titleX, editPanel.getY() + 4, juce::jmax (0, modal.kitBodyMenu.getX() - 8 - titleX), 17 });
+
+    constexpr int cell = 48, perRow = 4;
+    const auto column = juce::Rectangle<int> (editPanel.getRight() - 6 - (perRow * cell + 6), editPanel.getY() + 24, perRow * cell + 6, editPanel.getHeight() - 28);
+    modal.editor.setBounds ({ editPanel.getX() + 6, editPanel.getY() + 24, column.getX() - 6 - (editPanel.getX() + 6), editPanel.getHeight() - 28 });
+    for (int k = 0; k < ModalEngineCard::numKitKnobs; ++k)
+        placeKnob (*modal.kitKnobs[(size_t) k], column.getX() + 3 + (k % perRow) * cell, column.getY() + 18 + (k / perRow) * 73, cell, mainDial); // (the mock's rows)
 }
