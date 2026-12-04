@@ -143,9 +143,9 @@ std::vector<ModalPart> makeExciters()
     return {
         exciterPart ("Bow", Exciter::bow, { 1.0f, 0.0f, 0.0f, 1.0f }, "Modal Bowed's bow (the STK bow table)"),
         exciterPart ("Pluck", Exciter::pluck, { 1.0f, 0.0f, 0.0f, 0.0f }, "Modal Bowed's PIZZ (a finger's triangle)"),
-        exciterPart ("Hammer", Exciter::hammer, { 1.0f, 2.5f, 0.0f, 0.0f }, "a felt hammer's contact"),
-        exciterPart ("Mallet", Exciter::mallet, { 0.6f, 0.7f, 0.3f, 0.0f }, "a hard mallet's contact and bounce"),
-        exciterPart ("Breath", Exciter::breath, { 0.3f, 0.0f, 0.0f, 0.5f }, "band-limited noise with turbulence"),
+        exciterPart ("Hammer", Exciter::hammer, { 1.7f, 2.5f, 0.0f, 0.0f }, "a felt hammer's contact"),
+        exciterPart ("Mallet", Exciter::mallet, { 0.95f, 0.7f, 0.3f, 0.0f }, "a hard mallet's contact and bounce"),
+        exciterPart ("Breath", Exciter::breath, { 0.52f, 0.0f, 0.0f, 0.5f }, "band-limited noise with turbulence"),
     };
 }
 

@@ -288,9 +288,9 @@ private:
         switch (exciterType)
         {
             case ModalPart::Exciter::bow:    force = bowForce (pointVelocity, expression, noteHeld); break;
-            case ModalPart::Exciter::breath: force = breathForce (expression, noteHeld); break;
+            case ModalPart::Exciter::breath: force = breathForce (expression, noteHeld) * pushedGain; break;
             case ModalPart::Exciter::hammer:
-            case ModalPart::Exciter::mallet: force = strikeForce(); break;
+            case ModalPart::Exciter::mallet: force = strikeForce() * pushedGain; break;
             case ModalPart::Exciter::pluck:  break;
         }
 
@@ -560,6 +560,11 @@ private:
         const auto admittance = juce::jmax (1.0e-6, shapeSum);
         for (int n = 0; n < modes; ++n)
             push[n] = (float) (2.0 * k * (double) shape[n] / admittance);
+        // (A force that is not worked out from the string's motion (a strike,
+        // the breath) is undone from that sum: a string with fewer modes under
+        // the top (a Bell, a Bar, a high note) would otherwise take it louder,
+        // 12 dB for 16 modes against 64.)
+        pushedGain = (float) (admittance / fullAdmittance);
         attackCoefficient = (float) (1.0 - std::exp (-1.0 / (attackSeconds * juce::jlimit (1.0, 2.5, 220.0 / frequency) * sampleRate)));
         releaseCoefficient = (float) (1.0 - std::exp (-1.0 / (releaseSeconds * sampleRate)));
         swellCoefficient = (float) (1.0 - std::exp (-1.0 / (swellSeconds * sampleRate)));
@@ -668,6 +673,7 @@ private:
     static constexpr double damperDb = 80.0, liftDb = 20.0;
     static constexpr float pluckLevel = 1.0f, pluckCorner = 2000.0f, strikeNorm = 2800.0f;
     static constexpr float buzzTop = 0.02f, buzzLimit = 1.0e-3f;
+    static constexpr double fullAdmittance = 32.0;   // (sum sin^2 over 64 modes, about 64 / 2)
     static constexpr int roomLines = 4;
     static constexpr double roomDb = -8.0, roomMs = 18.44, roomLowDecay = 38.88, roomHighDecay = 159.5;
 
@@ -691,6 +697,7 @@ private:
     float turbulence = 0.0f, turbulenceIn = 0.0f, turbulencePole = 0.01f;
     int contactAt = 0, contactLength = 2, bounceAt = -1;
     float contactSharp = 2.0f, contactForce = 0.0f;
+    float pushedGain = 1.0f;
     float halfRate = 24000.0f, bodyDirect = 1.0f, bodyMotion = 0.0f, peakOut = 1.0e-6f;
     float hpB0 = 1.0f, hpA1 = 0.0f, hpA2 = 0.0f, hx1 = 0.0f, hx2 = 0.0f, hy1 = 0.0f, hy2 = 0.0f;
     std::uint32_t seed = 1u;
