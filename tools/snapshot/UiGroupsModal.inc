@@ -155,10 +155,10 @@ void uiGroup_MODAL_ENGINE (UiCtx& ctx)
         for (auto* component : card->editShown())
             editShown = editShown && visibleInTree (component) && ! component->getBounds().isEmpty();
         expect (processor.isModalAdvanced (0) && editShown, "MODAL ENGINE: ADVANCED shows the EDIT row");
-        expect (after.getHeight() == before.getHeight() + 174, "MODAL ENGINE: ADVANCED grows the card by the EDIT row (" + juce::String (before.getHeight()) + " to " + juce::String (after.getHeight()) + ")");
-        expect (nextAfter.getHeight() == nextBefore.getHeight() && nextAfter.getY() == nextBefore.getY() + 174,
+        expect (after.getHeight() == before.getHeight() + 178, "MODAL ENGINE: ADVANCED grows the card by the EDIT row (" + juce::String (before.getHeight()) + " to " + juce::String (after.getHeight()) + ")");
+        expect (nextAfter.getHeight() == nextBefore.getHeight() && nextAfter.getY() == nextBefore.getY() + 178,
                 "MODAL ENGINE: the next card moves down whole, nothing folds or shrinks");
-        expect (page->getHeight() >= pageBefore + 174 || page->getHeight() > page->getParentHeight(), "MODAL ENGINE: the page grows, so it scrolls");
+        expect (page->getHeight() >= pageBefore + 178 || page->getHeight() > page->getParentHeight(), "MODAL ENGINE: the page grows, so it scrolls");
         expect (card->editor.getRight() <= card->handleKnobs[0]->getX() && card->editor.getBottom() <= after.getBottom(),
                 "MODAL ENGINE: the editor and the knob column sit side by side inside the card");
         processor.undoManager.undo();

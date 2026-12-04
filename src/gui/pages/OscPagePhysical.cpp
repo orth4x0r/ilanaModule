@@ -336,7 +336,7 @@ void OscPage::layoutModalEnginePanels (CardGeometry& card)
     {
         const auto keyW = modal.legend.idealWidth();
         modal.legend.setBounds ({ modesPanel.getRight() - 8 - keyW, modesPanel.getY() + 4, keyW, 12 });
-        modal.modesPicture.setBounds (inPanel (modesPanel, 6, 21, modesPanel.getWidth() - 12, meBottomH - 24));
+        modal.modesPicture.setBounds (inPanel (modesPanel, 6, 20, modesPanel.getWidth() - 12, meBottomH - 22));
     }
 
     // EDIT (ADVANCED on): the part's tabs, its name and note, COPY FROM, LOAD..., SAVE..., RESET; the editor (or the
@@ -358,8 +358,8 @@ void OscPage::layoutModalEnginePanels (CardGeometry& card)
         const auto titleX = modal.editTabs.getRight() + 8;
         modal.editTitle.setBounds ({ titleX, editPanel.getY() + 4, juce::jmax (0, modal.copyFrom.getX() - 8 - titleX), 17 });
 
-        const auto column = juce::Rectangle<int> (editPanel.getRight() - 6 - 150, editPanel.getY() + 25, 150, editPanel.getHeight() - 29);
-        const auto picture = juce::Rectangle<int> (editPanel.getX() + 6, editPanel.getY() + 25, column.getX() - 6 - (editPanel.getX() + 6), editPanel.getHeight() - 29);
+        const auto column = juce::Rectangle<int> (editPanel.getRight() - 6 - 150, editPanel.getY() + 24, 150, editPanel.getHeight() - 28);
+        const auto picture = juce::Rectangle<int> (editPanel.getX() + 6, editPanel.getY() + 24, column.getX() - 6 - (editPanel.getX() + 6), editPanel.getHeight() - 28);
         modal.editor.setBounds (picture);
         modal.exciterPicture.setBounds (picture);
         const auto knobs = modal.knobsShown();
@@ -369,7 +369,7 @@ void OscPage::layoutModalEnginePanels (CardGeometry& card)
         {
             const auto row = k / perRow, colIndex = k % perRow;
             const auto x0 = column.getX() + (column.getWidth() - perRow * cell) / 2;
-            placeKnob (*knobs[(size_t) k], x0 + colIndex * cell, column.getY() + 14 + row * 71, cell, mainDial);
+            placeKnob (*knobs[(size_t) k], x0 + colIndex * cell, column.getY() + 18 + row * 73, cell, mainDial); // (the mock's rows)
         }
     }
 

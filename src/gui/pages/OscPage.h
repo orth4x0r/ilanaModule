@@ -1024,7 +1024,7 @@ private:
     int waveContentHeight() const { return wavetableWarpRows * warpRowH() + (wavetableWarpRows - 1); }
 
     // K3: a Modal Engine card's rows (the approved mock): its top and second rows, and the EDIT row ADVANCED adds.
-    static constexpr int meTopH = 96, meBottomH = 68, meEditH = 170;
+    static constexpr int meTopH = 96, meBottomH = 68, meEditH = 174;
     static constexpr int physTopH = 84, physBottomH = 57, sampleTopH = 96, sampleBottomH = 65, grainH = 111;
     // The Physical card's top row: TONE, PITCH, MIX and UNISON dials on one line, CHORD, FILTER and the unison mode on another
     // (6 px over the panel's foot, as the FILTER row was).
