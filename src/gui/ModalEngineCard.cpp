@@ -25,6 +25,14 @@ std::unique_ptr<juce::AudioParameterFloat> makeLocal (const juce::String& id, co
                           .withValueFromStringFunction ([] (const juce::String& words) { return words.retainCharacters ("-0123456789.").getFloatValue(); });
     return std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { id, 1 }, name, range, initial, attributes);
 }
+// A knob over one of the card's own values: no mod source lands on it, and its track and tooltip say so (I7-5).
+void markLocal (KnobControl& knob, const juce::String& tip)
+{
+    const auto words = tip + "\nNot modulatable.";
+    knob.getSlider().getProperties().set ("notModulatable", true);
+    knob.getSlider().setTooltip (words);
+    knob.setTooltip (words);
+}
 } // namespace
 
 // ---- ADVANCED -----------------------------------------------------------------
@@ -276,14 +284,14 @@ ModalEngineCard::ModalEngineCard (IlanaSynthAudioProcessor& p, int oscIndex, juc
         handleParams[(size_t) h]->setParameterIndex (h);
         handleParams[(size_t) h]->addListener (this);
         handleKnobs[(size_t) h] = std::make_unique<KnobControl> (*handleParams[(size_t) h], handleNames[h]);
-        handleKnobs[(size_t) h]->setTooltip (handleTips[h]);
+        markLocal (*handleKnobs[(size_t) h], handleTips[h]);
     }
     for (int e = 0; e < 4; ++e)
     {
         exciterParams[(size_t) e]->setParameterIndex (100 + e);
         exciterParams[(size_t) e]->addListener (this);
         exciterKnobs[(size_t) e] = std::make_unique<KnobControl> (*exciterParams[(size_t) e], exciterNames[e]);
-        exciterKnobs[(size_t) e]->setTooltip (exciterTips[e]);
+        markLocal (*exciterKnobs[(size_t) e], exciterTips[e]);
     }
 
     for (auto* component : rowComponents())
