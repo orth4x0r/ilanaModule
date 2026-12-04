@@ -13,6 +13,7 @@
 //   line.wav     an eight-note phrase in eighths at 120 BPM
 //   vel.wav      the home note at velocities 20, 60, 100 and 127
 //   macroN_lo/hi.wav  the home note held 1.5 s with macro N at 0 and at 1
+//                     (ILANA_RENDER_MACROS=8 also renders macros 5-8)
 // and <out>/index.csv lists index, name, category, home note and macro names.
 //
 // ILANA_RENDER_FILES=<folder> renders the .ilanapreset files in that folder
@@ -196,6 +197,8 @@ int main (int argc, char** argv)
         index << "index,name,category,home_note,macro1,macro2,macro3,macro4\n";
 
     const auto onlyCategory = juce::SystemStats::getEnvironmentVariable ("ILANA_RENDER_CATEGORY", "");
+    // ILANA_RENDER_MACROS=8 also renders macro5..8 lo/hi (the critic reads 1-4).
+    const auto extraMacros = juce::SystemStats::getEnvironmentVariable ("ILANA_RENDER_MACROS", "").getIntValue() > 4;
 
     for (int preset = first; preset < last; ++preset)
     {
@@ -239,14 +242,15 @@ int main (int argc, char** argv)
         write (out.getChildFile ("vel.wav"), render (processor, sources[(size_t) preset], velocities, 4.5));
 
         juce::StringArray macroNames;
-        for (int macro = 0; macro < 4; ++macro)
+        for (int macro = 0; macro < (extraMacros ? Mod::numMacros : 4); ++macro)
         {
             const auto id = "macro" + juce::String (macro + 1);
             for (const auto high : { false, true })
                 write (out.getChildFile ("macro" + juce::String (macro + 1) + (high ? "_hi.wav" : "_lo.wav")),
                        render (processor, sources[(size_t) preset], { { 0.0, 1.5, home, 100 } }, 2.0,
                                [&id, high] (IlanaSynthAudioProcessor& p) { setParam (p, id, high ? 1.0f : 0.0f); }));
-            macroNames.add (processor.getMacroName (macro));
+            if (macro < 4)
+                macroNames.add (processor.getMacroName (macro));
         }
 
         index << preset << "," << csvField (names[preset]).toStdString() << "," << csvField (category).toStdString() << ","

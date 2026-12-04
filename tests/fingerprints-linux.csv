@@ -747,42 +747,66 @@ index,name,rms_db,peak,centroid_hz,side_ratio
 745,"Crushed Grand Gate",-20.0763,0.738425,3755.5,0.405409
 746,"Plucked And Bowed",-22.0595,0.605508,1456.27,0.305721
 747,"Nylon Saw Pluck",-24.1047,0.74627,1806.8,0.597549
-748,"Filter model: Low Pass",-13.6276,0.811676,1087.94,0
-749,"Filter model: Band Pass",-24.915,0.476539,2809.78,0
-750,"Filter model: High Pass",-25.3912,0.580635,5821.25,0
-751,"Filter model: Notch",-13.8608,0.716116,2884.26,0
-752,"Filter model: Ladder LP",-16.1693,0.668577,1360.13,0
-753,"Filter model: Ladder HP",-27.8541,0.405562,5929.21,0
-754,"Filter model: Diode LP",-17.1628,0.541948,1567.52,0
-755,"Filter model: MS-20 LP",-15.2811,0.647802,1072.92,0
-756,"Filter model: Comb +",-13.3359,0.797624,2664.27,0
-757,"Filter model: Comb -",-17.4126,0.645527,3160.77,0
-758,"Filter model: Formant",-14.8637,0.741375,2097.36,0
-759,"Filter model: Morph",-24.8008,0.482069,2818.95,0
-760,"Filter model: Ladder BP",-16.0519,0.877686,2335.76,0
-761,"Filter model: Ladder Drive",-16.7827,0.56736,935.309,0
-762,"Filter model: SEM",-14.4234,0.657535,2999.9,0
-763,"Filter model: OTA LP",-19.3419,0.444842,891.703,0
-764,"Filter model: OTA BP",-28.0321,0.316889,2678.45,0
-765,"Filter model: MS-20 HP",-26.6724,0.437875,5336.77,0
-766,"Filter model: Steiner",-23.775,0.542175,2996.44,0
-767,"Filter model: Phaser Notch",-15.3582,0.673735,2519.89,0
-768,"Filter model: Comb Damped",-13.632,0.734123,2580.5,0
-769,"Filter model: Comb Morph",-13.7534,0.734055,2923.94,0
-770,"Filter model: Vowel",-16.0552,0.635725,690.797,0
-771,"Filter model: Talking",-19.9009,0.599792,1573.68,0
-772,"Filter model: Twin Peak",-21.8183,0.547608,2799.55,0
-773,"Filter model: 303 Acid",-17.006,0.648564,1316.47,0
-774,"Filter model: Moog Drive",-18.5504,0.56766,931.349,0
-775,"Filter model: Vowel Morph",-14.1732,0.773534,468.277,0
-776,"Filter model: Comb Body",-19.0117,0.469659,2698.71,0
-777,"Filter model: AW Z LP",-17.1418,0.522281,955.156,0
-778,"Filter model: AW Z HP",-27.7209,0.465131,7516.16,0
-779,"Filter model: AW Z BP",-27.9947,0.349301,3473.9,0
-780,"Filter model: AW Acid",-16.3508,0.524603,3595.99,0
-781,"Filter model: AW X LP",-22.054,0.298899,1289.49,0
-782,"Filter model: AW YNot LP",-13.446,0.858489,3363.43,0
-783,"Filter model: AW Holt",-13.9504,0.678279,1117.71,0
-784,"Filter model: AW Angle",-14.0376,0.741165,1040.82,0
-785,"Filter model: AW Pear",-13.8728,0.748363,1242.99,0
-786,"Filter model: Disperser",-13.9229,0.832255,2927.04,0
+748,"Collapsed Cello",-15.6176,0.495179,3963.33,0.14628
+749,"Gutted Guitar Gate",-22.431,0.490946,480.49,0.231991
+750,"Warped Violin Wail",-21.3173,0.554428,1655.58,0
+751,"Fiddle Static Bloom",-22.9103,0.702456,1301.35,0.520202
+752,"Broken Console Lead",-17.7107,0.355856,4364.73,0
+753,"Glitch Arp Wreck",-17.3187,0.621292,3502.29,0
+754,"Dead Pixel Pluck",-23.8832,0.647508,1936.27,0.077024
+755,"Rave Siren Lead",-17.2367,0.616306,4180.89,0.442895
+756,"Glass Hyperpluck",-24.4779,0.557862,4649.61,0.228703
+757,"Pitched Modal Bell",-20.4541,0.758985,847.665,0.274792
+758,"Heartbreak Chimes",-23.5133,0.507246,523.142,0.386652
+759,"Detuned Heartbreak Stack",-18.1685,0.680564,2570.24,0.690862
+760,"Autotune Tears Lead",-17.6092,0.66446,3448.24,0.522327
+761,"Supersaw Gate Pluck",-24.7621,0.783802,2428.85,0.679103
+762,"Sunrise Gated Pad",-19.4719,0.642395,1617.65,0.702738
+763,"Anthem Stab Chord",-18.0629,0.710361,1702.69,0.595592
+764,"Euphoric Build Arp",-19.5063,0.820894,3192.96,0.781718
+765,"Rinse Reese",-15.5925,0.41453,602.186,0
+766,"Neuro Teeth",-14.8557,0.665786,1472.25,0
+767,"Tearout Fold Bass",-15.6032,0.357384,2249.62,0.258526
+768,"Half Step Reese",-15.9182,0.610372,1351.33,0.226001
+769,"Violin To Glass Morph",-19.3246,0.569533,2078.58,0.435207
+770,"Bell To Board Strike",-18.0209,0.895506,1056.29,0.277578
+771,"Breath Bar Hammer",-18.4281,0.657102,3413.28,0.150889
+772,"Filter model: Low Pass",-13.6276,0.811676,1087.94,0
+773,"Filter model: Band Pass",-24.915,0.476539,2809.78,0
+774,"Filter model: High Pass",-25.3912,0.580635,5821.25,0
+775,"Filter model: Notch",-13.8608,0.716116,2884.26,0
+776,"Filter model: Ladder LP",-16.1693,0.668577,1360.13,0
+777,"Filter model: Ladder HP",-27.8541,0.405562,5929.21,0
+778,"Filter model: Diode LP",-17.1628,0.541948,1567.52,0
+779,"Filter model: MS-20 LP",-15.2811,0.647802,1072.92,0
+780,"Filter model: Comb +",-13.3359,0.797624,2664.27,0
+781,"Filter model: Comb -",-17.4126,0.645527,3160.77,0
+782,"Filter model: Formant",-14.8637,0.741375,2097.36,0
+783,"Filter model: Morph",-24.8008,0.482069,2818.95,0
+784,"Filter model: Ladder BP",-16.0519,0.877686,2335.76,0
+785,"Filter model: Ladder Drive",-16.7827,0.56736,935.309,0
+786,"Filter model: SEM",-14.4234,0.657535,2999.9,0
+787,"Filter model: OTA LP",-19.3419,0.444842,891.703,0
+788,"Filter model: OTA BP",-28.0321,0.316889,2678.45,0
+789,"Filter model: MS-20 HP",-26.6724,0.437875,5336.77,0
+790,"Filter model: Steiner",-23.775,0.542175,2996.44,0
+791,"Filter model: Phaser Notch",-15.3582,0.673735,2519.89,0
+792,"Filter model: Comb Damped",-13.632,0.734123,2580.5,0
+793,"Filter model: Comb Morph",-13.7534,0.734055,2923.94,0
+794,"Filter model: Vowel",-16.0552,0.635725,690.797,0
+795,"Filter model: Talking",-19.9009,0.599792,1573.68,0
+796,"Filter model: Twin Peak",-21.8183,0.547608,2799.55,0
+797,"Filter model: 303 Acid",-17.006,0.648564,1316.47,0
+798,"Filter model: Moog Drive",-18.5504,0.56766,931.349,0
+799,"Filter model: Vowel Morph",-14.1732,0.773534,468.277,0
+800,"Filter model: Comb Body",-19.0117,0.469659,2698.71,0
+801,"Filter model: AW Z LP",-17.1418,0.522281,955.156,0
+802,"Filter model: AW Z HP",-27.7209,0.465131,7516.16,0
+803,"Filter model: AW Z BP",-27.9947,0.349301,3473.9,0
+804,"Filter model: AW Acid",-16.3508,0.524603,3595.99,0
+805,"Filter model: AW X LP",-22.054,0.298899,1289.49,0
+806,"Filter model: AW YNot LP",-13.446,0.858489,3363.43,0
+807,"Filter model: AW Holt",-13.9504,0.678279,1117.71,0
+808,"Filter model: AW Angle",-14.0376,0.741165,1040.82,0
+809,"Filter model: AW Pear",-13.8728,0.748363,1242.99,0
+810,"Filter model: Disperser",-13.9229,0.832255,2927.04,0

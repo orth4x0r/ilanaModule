@@ -609,6 +609,7 @@ namespace Library
 #include "PresetPackIlanaOwn.h"
 #include "PresetPackModalBowed.h"
 #include "PresetPackModal.h"
+#include "PresetPack11.h"
 
 // The owner's blind A/B marked these presets bad in both their old and new
 // form (2026-09-30): rebuilt from scratch (content/analysis/rebuild-8.md).
@@ -2918,6 +2919,9 @@ inline std::vector<FactoryPreset> buildLaterPacks()
 
     // The modal pack: the Modal Guitar, Bowed and Piano, real and past real (PresetPackModal.h).
     addModalPresets (add);
+
+    // The 1.1 pack: Arca, Crystal Castles, jane remover / underscores, trance, dnb and the Modal Engine (PresetPack11.h).
+    addPack11Presets (add);
 
     return list;
 }
