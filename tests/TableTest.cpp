@@ -98,6 +98,7 @@ void timedRun (const char* name, Suite&& suite)
 #include "TensionEnvTests.inc"
 #include "PhysModTests.inc"
 #include "VoiceKnobTests.inc"
+#include "SizeSweepTests.inc"
 #include "FilterPairTests.inc"
 #include "CpuPassTests.inc"
 #include "CpuRound3Tests.inc"
@@ -251,6 +252,7 @@ int main()
             { "vocoder", [] { runVocoderTests(); } },
             { "filter", [] { runFilterOverhaulTests(); } },
             { "voiceknob", [] { runVoiceKnobTests(); } },
+            { "sizesweep", [] { runSizeSweepTests(); } },
             { "oldstate", [] { runOldStateTests(); } },
             { "polish", [] { runPolishTests(); } },
             { "presetpack", [] { runM10Tests(); } },
@@ -597,6 +599,7 @@ int main()
     timedRun ("runTensionEnvTests", [] { runTensionEnvTests(); });
     timedRun ("runPhysModTests", [] { runPhysModTests(); });
     timedRun ("runVoiceKnobTests", [] { runVoiceKnobTests(); });
+    timedRun ("runSizeSweepTests", [] { runSizeSweepTests(); });
     timedRun ("runFilterPairTests", [] { runFilterPairTests(); });
     timedRun ("runCpuPassTests", [] { runCpuPassTests(); });
     timedRun ("runCpuRound3Tests", [] { runCpuRound3Tests(); });

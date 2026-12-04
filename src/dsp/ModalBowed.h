@@ -146,6 +146,7 @@
 #include "ModalBowedNotes.h"
 #include "ModalBowedLayers.h"
 #include "ModalBowedSizeLevel.h"
+#include "ModalShapeGlide.h"
 
 class ModalBowed
 {
@@ -157,6 +158,7 @@ public:
     void prepare (double newSampleRate)
     {
         sampleRate = newSampleRate;
+        shapeGlide.prepare (sampleRate, blockSize);
         bodyDirty = modesDirty = true;
         updateRoom (true);
         // (Round 11, the violin's: the residual layers' loops at this rate,
@@ -241,11 +243,23 @@ public:
         }
     }
 
-    // SIZE and SCALE as factors (1: the violin as fitted).
+    // SIZE and SCALE as factors (1: the violin as fitted). Mid-note they
+    // glide there (ModalShapeGlide); a note starts on them.
     void setShape (float size, float scale)
     {
-        size = juce::jlimit (0.1f, 10.0f, size);
-        scale = juce::jlimit (0.1f, 10.0f, scale);
+        if (shapeGlide.set (juce::jlimit (0.1f, 10.0f, size), juce::jlimit (0.1f, 10.0f, scale)) && silent)
+            startShape();
+    }
+
+private:
+    void startShape()
+    {
+        shapeGlide.start();
+        applyShape (shapeGlide.size, shapeGlide.scale);
+    }
+
+    void applyShape (float size, float scale)
+    {
         if (size != bodySize)
         {
             bodySize = size;
@@ -258,6 +272,8 @@ public:
             modesDirty = true;
         }
     }
+
+public:
 
     // (Chords) The share of its own noise this voice plays: the bow hair's
     // noise (and so its hiss, its body and air-mode noise), the string's
@@ -274,6 +290,7 @@ public:
 
     void trigger (float velocity, float randomUnit)
     {
+        startShape();   // (a note starts on its SIZE and SCALE, no glide)
         noiseShare = noiseShareLanding = noiseShareTarget;   // (a new note starts at the chord's share, no glide)
         noiseShareStep = 0.0f;
         velocityLevel = juce::jlimit (0.0f, 1.0f, velocity);
@@ -738,6 +755,8 @@ private:
             if (noiseShareStep == 0.0f)
                 noiseShare = noiseShareTarget;
         }
+        if (shapeGlide.advance())
+            applyShape (shapeGlide.size, shapeGlide.scale);
         if (modesDirty)
             updateModes();
         if (bodyDirty)
@@ -2126,6 +2145,7 @@ private:
     float loss0 = 0.8f, loss1 = 3.0e-5f, inharmonic = 1.0e-5f, bowAt = 0.11f;
     float grip = 0.5f, bowSpeed = 0.2f, damperAmount = 0.0f, velocityLevel = 0.5f;
     float bodySize = 1.0f, stringScale = 1.0f, sizeTermsAt = 1.0f;
+    ModalShapeGlide shapeGlide;
     float envelope = 0.0f, attackCoefficient = 0.001f, releaseCoefficient = 0.001f;
     float biteEnvelope = 1.0f, biteFall = 0.999f, level = 1.0f, levelFall = 1.0f;
     float halfRate = 22050.0f, forceScale = 1.0f, pluckScale = 1.0f, peakBridge = 0.0f, peakBody = 0.0f;
