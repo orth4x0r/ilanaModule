@@ -229,6 +229,9 @@ struct VoiceParams
         float modalSize = 1.0f, modalScale = 1.0f;
         // The Modal Engine's parts (ModalEngineParts.h): exciter, string, body choices.
         int meExciter = 0, meString = 0, meBody = 0;
+        // K2: the second exciter and body and the two morphs (0: K1's sound).
+        int meExciterB = 0, meBodyB = 0;
+        float meMorph = 0.0f, meExcMorph = 0.0f;
         // Stereo routes into the string knobs (Mod::StereoString): the left
         // strings get + these and the right ones minus; one string plays as a
         // left / right twin while any such route is set.
@@ -531,6 +534,7 @@ inline int voiceKnobOffsetFor (int destination)
             { "_ep_distance", &O::epDistance }, { "_ep_position", &O::epPosition },
             { "_fb_gain", &O::fbGain }, { "_fb_distance", &O::fbDistance },
             { "_modal_size", &O::modalSize }, { "_modal_scale", &O::modalScale },
+            { "_me_morph", &O::meMorph }, { "_me_exc_morph", &O::meExcMorph },
             { "_grain_size", &O::grainSizeMs }, { "_grain_density", &O::grainDensity },
             { "_grain_spray", &O::grainSpray }, { "_grain_pitch", &O::grainPitch },
             { "_grain_spread", &O::grainSpread }, { "_grain_pos", &O::grainPosition },

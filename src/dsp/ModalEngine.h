@@ -35,6 +35,20 @@
 //                level and a reset of the voice if anything goes non-finite.
 //   Eco          half the string's modes and half the body's.
 //
+// K2, two morphs (setMorph; 0 skips each, so a note there is K1's sample
+// for sample):
+//   MORPH        body A to body B. Each A mode is paired once with the
+//                nearest B mode in log pitch (greedy, the closest pair
+//                first; worked out when a part changes); a pair moves its
+//                log Hz, dB and log ring time across MORPH, a mode left
+//                over fades out (A's) or in (B's). The coefficients follow
+//                at the block rate (32 samples) behind a short glide, so a
+//                modulated MORPH steps smoothly; SIZE scales the morphed body.
+//   EXC MORPH    exciter A to exciter B: both run side by side and their
+//                forces cross linearly (a bow keeps pushing while a strike
+//                hits once: Bow to Hammer at 0.5 is a bowed note with a
+//                half-force hammer onset). Each has its own state and noise.
+//
 // Nothing is allocated on the audio thread: the parts are copied into fixed
 // arrays (64 modes each), the room's lines are allocated in prepare.
 
@@ -53,17 +67,21 @@ class ModalEngine
 public:
     static constexpr int maxModes = ModalPart::maxModes;
     static constexpr int maxBody = ModalPart::maxModes;
+    static constexpr int maxSlots = 2 * maxBody;   // a morph's: every A mode, then the B modes left over
     static constexpr int blockSize = 32;
 
     void prepare (double newSampleRate)
     {
         sampleRate = newSampleRate;
+        morphGlide = (float) (1.0 - std::exp (-(double) blockSize / (morphGlideSeconds * sampleRate)));
         // (The built-in lists are made here, off the audio thread.)
         ModalEngineParts::exciters();
         ModalEngineParts::strings();
         ModalEngineParts::bodies();
-        if (exciterPart == nullptr)
+        if (excA.part == nullptr)
             setParts (0, 0, 0);
+        if (excB.part == nullptr)
+            setMorph (0, 0.0f, 0, 0.0f);
         prepareRoom();
         stringDirty = bodyDirty = true;
         reset();
@@ -85,6 +103,11 @@ public:
             stringDirty = true;
             if (! bodyFixed)
                 bodyDirty = true;
+            if (! bodyFixed || ! bodyBFixed)
+            {
+                bodyDirty = true;
+                pairsDirty = true;
+            }
         }
     }
 
@@ -98,11 +121,11 @@ public:
     // modes). A swap mid-note keeps the string's and body's motion.
     void setParts (const ModalPart& exciter, const ModalPart& string, const ModalPart& body)
     {
-        if (&exciter != exciterPart)
+        if (&exciter != excA.part)
         {
-            exciterPart = &exciter;
-            exciterType = exciter.type;
-            exciterValues = exciter.values;
+            excA.part = &exciter;
+            excA.type = exciter.type;
+            excA.values = exciter.values;
         }
         if (&string != stringPart)
         {
@@ -132,7 +155,45 @@ public:
             bodyFixed = body.fixedPitch;
             bodyLevelDb = body.levelDb;
             bodyDirty = true;
+            pairsDirty = true;
         }
+    }
+
+    // K2: the second exciter and body by their choice indices
+    // (oscN_me_exciter_b, _me_body_b) and the two morphs, 0..1
+    // (oscN_me_exc_morph, _me_morph). At 0 the B part is not played.
+    void setMorph (int exciterBIndex, float exciterMorph, int bodyBIndex, float bodyMorph)
+    {
+        setMorph (ModalEngineParts::exciter (exciterBIndex), exciterMorph, ModalEngineParts::body (bodyBIndex), bodyMorph);
+    }
+
+    void setMorph (const ModalPart& exciterB, float exciterMorph, const ModalPart& bodyB, float bodyMorph)
+    {
+        if (&exciterB != excB.part)
+        {
+            excB.part = &exciterB;
+            excB.type = exciterB.type;
+            excB.values = exciterB.values;
+        }
+        if (&bodyB != bodyBPart)
+        {
+            bodyBPart = &bodyB;
+            bodyBModes = juce::jmin (maxBody, (int) bodyB.modes.size());
+            for (int j = 0; j < bodyBModes; ++j)
+            {
+                const auto& mode = bodyB.modes[(size_t) j];
+                bodyBHzIn[j] = mode.freq;
+                bodyBDbIn[j] = mode.db;
+                bodyBRingIn[j] = juce::jmax (1.0e-3f, mode.ring);
+            }
+            bodyBFixed = bodyB.fixedPitch;
+            bodyBLevelDb = bodyB.levelDb;
+            pairsDirty = true;
+            if (bodyMorphNow > 0.0f)
+                bodyDirty = true;
+        }
+        excMorphTarget = std::isfinite (exciterMorph) ? juce::jlimit (0.0f, 1.0f, exciterMorph) : 0.0f;
+        bodyMorphTarget = std::isfinite (bodyMorph) ? juce::jlimit (0.0f, 1.0f, bodyMorph) : 0.0f;
     }
 
     void setParams (float decay, float damping, float stiffness, float position, float pressure, float speed,
@@ -152,7 +213,7 @@ public:
             exciteAt = at;
             damperAmount = damperNow;
             if (eco != ecoOn)
-                bodyDirty = true;
+                bodyDirty = pairsDirty = true;
             ecoOn = eco;
             stringDirty = true;
         }
@@ -187,45 +248,29 @@ public:
     void trigger (float velocity, float randomUnit)
     {
         velocityLevel = juce::jlimit (0.0f, 1.0f, velocity);
-        seed = (std::uint32_t) (randomUnit * 4294967040.0f) | 1u;
+        excA.seed = (std::uint32_t) (randomUnit * 4294967040.0f) | 1u;
+        excB.seed = (excA.seed * 2654435761u) | 1u;   // (B's own noise)
         noteHz = frequency;
         releasedAt = -1;
         elapsed = 0;
+        // (A new note starts at its own morphs, not gliding from the last one's.)
+        excMorphNow = excMorphTarget;
+        bodyMorphNow = bodyMorphTarget;
+        updateMorphState();
         clearMotion();
         stringDirty = bodyDirty = true;
         updateString();
         updateBody();
-        envelope = 0.0f;
-        swell = 0.0f;
-        liftSpeed = 0.0f;
-        biteEnvelope = 1.0f;
-        turbulence = turbulenceIn = 0.0f;
-        breathLow = breathHigh = breathLast = 0.0f;
-        contactAt = 0;
         silent = false;
         untilBlock = 0;
         peakOut = 1.0e-6f;
         liveModes = modes;
-        // The strike's pulse: a hammer's felt is slower and rounder, a
-        // mallet's short and sharp; both shorter and sharper struck harder.
-        // (Pluck: no pulse; the modes start from the finger's triangle.)
-        const auto mallet = exciterType == ModalPart::Exciter::mallet;
-        const auto hard = hardness;
-        // (Shorter up the keyboard, as a piano's hammers are: x0.4 at C6, x2 at C2.)
-        const auto contact = (double) exciterValues[ModalEngineParts::contactMs] * 1.0e-3
-                             * (1.3 - 0.6 * velocityLevel) * (1.6 - 1.2 * hard)
-                             * juce::jlimit (0.3, 2.0, std::pow (referenceHz / juce::jmax (20.0, frequency), 0.75));
-        contactLength = juce::jmax (2, (int) (contact * sampleRate));
-        contactSharp = (mallet ? 2.0f : 1.0f) + 2.0f * hard + 1.5f * velocityLevel;
-        // (Its push, the pulse's sum, is set by velocity, not by how long it
-        // lasts: a shorter contact is brighter, not louder. The mean of
-        // sin ^ p over the contact is about sqrt (2 / (pi (p + 0.5))).)
-        const auto mean = std::sqrt (2.0f / (juce::MathConstants<float>::pi * (contactSharp + 0.5f)));
-        contactForce = exciterValues[ModalEngineParts::force] * std::pow (velocityLevel, 1.0f + 0.5f * hard)
-                       * strikeNorm / ((float) referenceHz * (float) contactLength * mean);
-        bounceAt = mallet && exciterValues[ModalEngineParts::bounce] > 0.0f ? contactLength * 3 : -1;
-        if (exciterType == ModalPart::Exciter::pluck)
-            pluck();
+        startExciter (excA);
+        startExciter (excB);
+        if (excA.type == ModalPart::Exciter::pluck)
+            pluck (excA, twoExciters ? excMixA : 1.0f);
+        if (twoExciters && excB.type == ModalPart::Exciter::pluck)
+            pluck (excB, excMixB);
     }
 
     float process (float expression, bool noteHeld)
@@ -241,7 +286,8 @@ public:
             nextBlock (noteHeld);
         --untilBlock;
         ++elapsed;
-        auto sound = buzzOn ? step<true> (expression, noteHeld) : step<false> (expression, noteHeld);
+        auto sound = twoExciters ? (buzzOn ? step<true, true> (expression, noteHeld) : step<false, true> (expression, noteHeld))
+                                 : (buzzOn ? step<true, false> (expression, noteHeld) : step<false, false> (expression, noteHeld));
         if (! std::isfinite (sound))
         {
             // (A runaway past what floats hold: start the voice's motion over.)
@@ -259,9 +305,84 @@ public:
     bool isSilent() const noexcept { return silent; }
     int modeCount() const noexcept { return modes; }        // (tests)
     int bodyCount() const noexcept { return bodyActive; }   // (tests)
+    bool morphingBody() const noexcept { return bodySlots; }   // (tests: the body plays the morph's slots)
+    bool playingTwoExciters() const noexcept { return twoExciters; }   // (tests)
 
 private:
-    template <bool buzz>
+    // One exciter's state: K2 runs two side by side (A, and B under EXC MORPH).
+    struct Drive
+    {
+        const ModalPart* part = nullptr;
+        ModalPart::Exciter type = ModalPart::Exciter::bow;
+        std::array<float, 4> values {};
+        float envelope = 0.0f, swell = 0.0f, liftSpeed = 0.0f, biteEnvelope = 1.0f;
+        float breathLow = 0.0f, breathHigh = 0.0f, breathLast = 0.0f;
+        float turbulence = 0.0f, turbulenceIn = 0.0f;
+        int contactAt = 0, contactLength = 2, bounceAt = -1;
+        float contactSharp = 2.0f, contactForce = 0.0f;
+        std::uint32_t seed = 1u;
+
+        bool sustained() const noexcept { return type == ModalPart::Exciter::bow || type == ModalPart::Exciter::breath; }
+    };
+
+    // An exciter's force on the string this sample.
+    float driveForce (Drive& d, float pointVelocity, float expression, bool noteHeld)
+    {
+        switch (d.type)
+        {
+            case ModalPart::Exciter::bow:    return bowForce (d, pointVelocity, expression, noteHeld);
+            case ModalPart::Exciter::breath: return breathForce (d, expression, noteHeld) * pushedGain;
+            case ModalPart::Exciter::hammer:
+            case ModalPart::Exciter::mallet: return strikeForce (d) * pushedGain;
+            case ModalPart::Exciter::pluck:  break;
+        }
+        return 0.0f;
+    }
+
+    // The strike's pulse: a hammer's felt is slower and rounder, a mallet's
+    // short and sharp; both shorter and sharper struck harder. (Pluck: no
+    // pulse; the modes start from the finger's triangle.)
+    void startExciter (Drive& d)
+    {
+        d.envelope = 0.0f;
+        d.swell = 0.0f;
+        d.liftSpeed = 0.0f;
+        d.biteEnvelope = 1.0f;
+        d.turbulence = d.turbulenceIn = 0.0f;
+        d.breathLow = d.breathHigh = d.breathLast = 0.0f;
+        d.contactAt = 0;
+        const auto mallet = d.type == ModalPart::Exciter::mallet;
+        const auto hard = hardness;
+        // (Shorter up the keyboard, as a piano's hammers are: x0.4 at C6, x2 at C2.)
+        const auto contact = (double) d.values[ModalEngineParts::contactMs] * 1.0e-3
+                             * (1.3 - 0.6 * velocityLevel) * (1.6 - 1.2 * hard)
+                             * juce::jlimit (0.3, 2.0, std::pow (referenceHz / juce::jmax (20.0, frequency), 0.75));
+        d.contactLength = juce::jmax (2, (int) (contact * sampleRate));
+        d.contactSharp = (mallet ? 2.0f : 1.0f) + 2.0f * hard + 1.5f * velocityLevel;
+        // (Its push, the pulse's sum, is set by velocity, not by how long it
+        // lasts: a shorter contact is brighter, not louder. The mean of
+        // sin ^ p over the contact is about sqrt (2 / (pi (p + 0.5))).)
+        const auto mean = std::sqrt (2.0f / (juce::MathConstants<float>::pi * (d.contactSharp + 0.5f)));
+        d.contactForce = d.values[ModalEngineParts::force] * std::pow (velocityLevel, 1.0f + 0.5f * hard)
+                         * strikeNorm / ((float) referenceHz * (float) d.contactLength * mean);
+        d.bounceAt = mallet && d.values[ModalEngineParts::bounce] > 0.0f ? d.contactLength * 3 : -1;
+    }
+
+    // Whether the morphs play their B side (at 0 they cost nothing) and the
+    // exciters' shares.
+    void updateMorphState() noexcept
+    {
+        twoExciters = excMorphNow > 0.0f && excB.part != nullptr && excB.part != excA.part;
+        excMixA = 1.0f - excMorphNow;
+        excMixB = excMorphNow;
+    }
+
+    bool bodyMorphWanted() const noexcept
+    {
+        return bodyMorphNow > 0.0f && bodyBPart != nullptr && bodyBPart != bodyPart;
+    }
+
+    template <bool buzz, bool two>
     float step (float expression, bool noteHeld)
     {
         // The modes' next state without the exciter, and their velocity at
@@ -284,15 +405,9 @@ private:
         }
         pointVelocity *= halfRate;
 
-        auto force = 0.0f;
-        switch (exciterType)
-        {
-            case ModalPart::Exciter::bow:    force = bowForce (pointVelocity, expression, noteHeld); break;
-            case ModalPart::Exciter::breath: force = breathForce (expression, noteHeld) * pushedGain; break;
-            case ModalPart::Exciter::hammer:
-            case ModalPart::Exciter::mallet: force = strikeForce() * pushedGain; break;
-            case ModalPart::Exciter::pluck:  break;
-        }
+        auto force = driveForce (excA, pointVelocity, expression, noteHeld);
+        if constexpr (two)
+            force = force * excMixA + driveForce (excB, pointVelocity, expression, noteHeld) * excMixB;
 
         auto bridge = 0.0f;
         for (int n = 0; n < live; ++n)
@@ -351,61 +466,70 @@ private:
     // over swellSeconds; the STK bow table gives the friction from the
     // difference of the bow's speed and the string's at the bow. Let go,
     // its pressure eases while it keeps its speed (it doesn't brake the string).
-    float bowForce (float stringVelocity, float expression, bool noteHeld)
+    float bowForce (Drive& d, float stringVelocity, float expression, bool noteHeld)
     {
-        envelope += ((noteHeld ? 1.0f : 0.0f) - envelope) * (noteHeld ? attackCoefficient : releaseCoefficient);
-        swell += ((noteHeld ? 1.0f : 0.0f) - swell) * swellCoefficient;
-        biteEnvelope *= biteFall;
-        if (envelope <= 1.0e-5f)
+        d.envelope += ((noteHeld ? 1.0f : 0.0f) - d.envelope) * (noteHeld ? attackCoefficient : releaseCoefficient);
+        d.swell += ((noteHeld ? 1.0f : 0.0f) - d.swell) * swellCoefficient;
+        d.biteEnvelope *= biteFall;
+        if (d.envelope <= 1.0e-5f)
             return 0.0f;
-        const auto stroke = envelope * (1.0f - swellDepth + swellDepth * swell);
+        const auto stroke = d.envelope * (1.0f - swellDepth + swellDepth * d.swell);
         if (noteHeld)
-            liftSpeed = stroke;
-        seed = seed * 1664525u + 1013904223u;
-        const auto rosin = (float) (seed >> 8) * (2.0f / 16777216.0f) - 1.0f;
-        const auto bite = 1.0f + 0.6f * velocityLevel * biteEnvelope;
-        const auto bow = bowSpeed * liftSpeed * bite * (1.0f + rosin * rosinJitter * exciterValues[ModalEngineParts::noise]);
+            d.liftSpeed = stroke;
+        d.seed = d.seed * 1664525u + 1013904223u;
+        const auto rosin = (float) (d.seed >> 8) * (2.0f / 16777216.0f) - 1.0f;
+        const auto bite = 1.0f + 0.6f * velocityLevel * d.biteEnvelope;
+        const auto bow = bowSpeed * d.liftSpeed * bite * (1.0f + rosin * rosinJitter * d.values[ModalEngineParts::noise]);
         const auto pressure = juce::jlimit (0.0f, 1.0f, grip + expression * 0.75f);
         const auto difference = bow - stringVelocity;
         const auto slope = 5.0f - 4.0f * pressure;
         const auto x = std::abs (difference * slope) + 0.75f;
         const auto x2 = x * x;
         const auto table = juce::jmin (1.0f, 1.0f / (x2 * x2));   // ((|d s| + 0.75) ^ -4, as std::pow did)
-        return difference * table * exciterValues[ModalEngineParts::force] * envelope;
+        return difference * table * d.values[ModalEngineParts::force] * d.envelope;
     }
 
     // The breath: white noise, band-limited (one-pole low-pass at breathLowHz,
     // one-pole high-pass at breathHighHz), its level GRIP (aftertouch adds)
     // and a slow turbulence on it, while held; eased off once let go.
-    float breathForce (float expression, bool noteHeld)
+    float breathForce (Drive& d, float expression, bool noteHeld)
     {
-        envelope += ((noteHeld ? 1.0f : 0.0f) - envelope) * (noteHeld ? breathAttack : releaseCoefficient);
-        if (envelope <= 1.0e-5f)
+        d.envelope += ((noteHeld ? 1.0f : 0.0f) - d.envelope) * (noteHeld ? breathAttack : releaseCoefficient);
+        if (d.envelope <= 1.0e-5f)
             return 0.0f;
-        seed = seed * 1664525u + 1013904223u;
-        const auto white = (float) (seed >> 8) * (2.0f / 16777216.0f) - 1.0f;
-        breathLow += (white - breathLow) * breathLowCoefficient;
-        breathHigh = breathHighPole * (breathHigh + breathLow - breathLast);
-        breathLast = breathLow;
+        d.seed = d.seed * 1664525u + 1013904223u;
+        const auto white = (float) (d.seed >> 8) * (2.0f / 16777216.0f) - 1.0f;
+        d.breathLow += (white - d.breathLow) * breathLowCoefficient;
+        d.breathHigh = breathHighPole * (d.breathHigh + d.breathLow - d.breathLast);
+        d.breathLast = d.breathLow;
         const auto pressure = juce::jlimit (0.0f, 1.0f, grip + expression * 0.75f);
-        const auto level = pressure * pressure * (1.0f + turbulence) * (0.5f + 0.5f * velocityLevel);
-        return breathHigh * level * envelope * exciterValues[ModalEngineParts::force];
+        const auto level = pressure * pressure * (1.0f + d.turbulence) * (0.5f + 0.5f * velocityLevel);
+        return d.breathHigh * level * d.envelope * d.values[ModalEngineParts::force];
+    }
+
+    // The breath's turbulence: low-passed noise at the block rate.
+    void breathTurbulence (Drive& d)
+    {
+        d.seed = d.seed * 1664525u + 1013904223u;
+        const auto white = (float) (d.seed >> 8) * (2.0f / 16777216.0f) - 1.0f;
+        d.turbulenceIn += (white - d.turbulenceIn) * turbulencePole;
+        d.turbulence = juce::jlimit (-0.9f, 0.9f, d.turbulenceIn * d.values[ModalEngineParts::noise] * 6.0f);
     }
 
     // A strike: sin^sharp over the contact, and a mallet's bounce (a
     // third as long, bounce as strong) two contacts later.
-    float strikeForce()
+    float strikeForce (Drive& d)
     {
-        const auto at = contactAt++;
-        if (at < contactLength)
-            return contactForce * std::pow (std::sin (juce::MathConstants<float>::pi * (float) at / (float) contactLength), contactSharp);
-        if (bounceAt >= 0 && at >= bounceAt)
+        const auto at = d.contactAt++;
+        if (at < d.contactLength)
+            return d.contactForce * std::pow (std::sin (juce::MathConstants<float>::pi * (float) at / (float) d.contactLength), d.contactSharp);
+        if (d.bounceAt >= 0 && at >= d.bounceAt)
         {
-            const auto into = at - bounceAt;
-            const auto length = juce::jmax (2, contactLength / 3);
+            const auto into = at - d.bounceAt;
+            const auto length = juce::jmax (2, d.contactLength / 3);
             if (into < length)
-                return contactForce * exciterValues[ModalEngineParts::bounce]
-                       * std::pow (std::sin (juce::MathConstants<float>::pi * (float) into / (float) length), contactSharp);
+                return d.contactForce * d.values[ModalEngineParts::bounce]
+                       * std::pow (std::sin (juce::MathConstants<float>::pi * (float) into / (float) length), d.contactSharp);
         }
         return 0.0f;
     }
@@ -416,32 +540,68 @@ private:
         return (q[n] * q[n] + qp[n] * qp[n] - turn[n] * q[n] * qp[n]) * out[n] * out[n] * invSinSquared[n];
     }
 
-    bool strikeOver() const noexcept
+    static bool strikeOver (const Drive& d) noexcept
     {
-        return contactAt >= (bounceAt >= 0 ? bounceAt + contactLength : contactLength);
+        return d.contactAt >= (d.bounceAt >= 0 ? d.bounceAt + d.contactLength : d.contactLength);
+    }
+
+    // Whether an exciter still drives the string (a bow or breath while its
+    // envelope is up, a strike until its pulse and bounce are over).
+    static bool isDriving (const Drive& d) noexcept
+    {
+        return d.sustained() ? d.envelope > 1.0e-5f : ! strikeOver (d);
     }
 
     // A finger's pluck at the exciter's point: the triangle's modal
     // amplitudes (Modal Bowed's PIZZ), louder with velocity, darker for a
     // soft HAMMER (6 dB an octave over pluckCorner).
-    void pluck()
+    // (EXC MORPH: each plucking exciter adds its share; the motion starts at 0.)
+    void pluck (const Drive& d, float share)
     {
         const auto x = juce::jmax (0.08f, exciteAt * 1.6f);
         const auto corner = pluckCorner * std::exp2 ((hardness - 0.5f) * 6.0f);
-        const auto scale = exciterValues[ModalEngineParts::force] * pluckLevel / (juce::MathConstants<float>::twoPi * (float) juce::jmax (20.0, frequency));
+        const auto scale = d.values[ModalEngineParts::force] * pluckLevel / (juce::MathConstants<float>::twoPi * (float) juce::jmax (20.0, frequency));
         for (int n = 0; n < modes; ++n)
         {
             const auto k = (float) (n + 1);
             const auto triangle = 2.0f * std::sin (k * juce::MathConstants<float>::pi * x)
                                   / (k * k * juce::MathConstants<float>::pi * juce::MathConstants<float>::pi * x * (1.0f - x));
             const auto bright = 1.0f / std::sqrt (1.0f + modeHz[n] * modeHz[n] / (corner * corner));
-            q[n] = qp[n] = (0.4f + 0.6f * velocityLevel) * triangle * bright * scale;
+            q[n] = qp[n] = q[n] + (0.4f + 0.6f * velocityLevel) * triangle * bright * scale * share;
         }
     }
 
     void nextBlock (bool noteHeld)
     {
         untilBlock = blockSize;
+        // The morphs glide toward their targets (about morphGlideSeconds), the
+        // body's coefficients following each block while it moves.
+        if (bodyMorphNow != bodyMorphTarget)
+        {
+            bodyMorphNow += (bodyMorphTarget - bodyMorphNow) * morphGlide;
+            if (std::abs (bodyMorphTarget - bodyMorphNow) < 1.0e-4f)
+                bodyMorphNow = bodyMorphTarget;
+            if (bodyMorphWanted() || bodySlots)
+                bodyDirty = true;
+        }
+        else if (bodySlots != bodyMorphWanted())
+            bodyDirty = true;   // (a part changed under a still MORPH)
+        if (excMorphNow != excMorphTarget)
+        {
+            excMorphNow += (excMorphTarget - excMorphNow) * morphGlide;
+            if (std::abs (excMorphTarget - excMorphNow) < 1.0e-4f)
+                excMorphNow = excMorphTarget;
+        }
+        {
+            const auto wasTwo = twoExciters;
+            updateMorphState();
+            if (twoExciters != wasTwo && releasedAt >= 0)
+                stringDirty = true;   // (the lifted bow's or breath's loss)
+            // (B idle: its strike's clock keeps time, so a later EXC MORPH
+            // does not strike late.)
+            if (! twoExciters)
+                excB.contactAt = (int) juce::jmin (elapsed, (long long) (1 << 30));
+        }
         if (stringDirty)
             updateString();
         if (bodyDirty)
@@ -450,13 +610,10 @@ private:
         if (! buzzOn)
             bodyMotion = 0.0f;
         // (The breath's turbulence: low-passed noise at the block rate.)
-        if (exciterType == ModalPart::Exciter::breath)
-        {
-            seed = seed * 1664525u + 1013904223u;
-            const auto white = (float) (seed >> 8) * (2.0f / 16777216.0f) - 1.0f;
-            turbulenceIn += (white - turbulenceIn) * turbulencePole;
-            turbulence = juce::jlimit (-0.9f, 0.9f, turbulenceIn * exciterValues[ModalEngineParts::noise] * 6.0f);
-        }
+        if (excA.type == ModalPart::Exciter::breath)
+            breathTurbulence (excA);
+        if (twoExciters && excB.type == ModalPart::Exciter::breath)
+            breathTurbulence (excB);
         // Tiny states to zero (no denormals in a long tail).
         for (int n = 0; n < modes; ++n)
             if (std::abs (q[n]) < 1.0e-18f && std::abs (qp[n]) < 1.0e-18f)
@@ -469,8 +626,7 @@ private:
                 roomLow[r] = 0.0f;
         // Once nothing drives the string, its modes that have died away (under
         // -90 dB of the loudest the note has been) are skipped, from the top.
-        const auto driven = buzzOn || (exciterType == ModalPart::Exciter::bow || exciterType == ModalPart::Exciter::breath ? envelope > 1.0e-5f
-                                                                                                                         : ! strikeOver());
+        const auto driven = buzzOn || isDriving (excA) || (twoExciters && isDriving (excB));
         auto loudest = 0.0f;
         for (int n = 0; n < liveModes; ++n)
             loudest = juce::jmax (loudest, modeEnergy (n));
@@ -516,7 +672,7 @@ private:
         auto releaseDb = 0.0;
         if (releasedAt >= 0)
             releaseDb = damperDb * (double) damperAmount
-                        + (exciterType == ModalPart::Exciter::bow || exciterType == ModalPart::Exciter::breath ? liftDb : 0.0);
+                        + (excA.sustained() || (twoExciters && excB.sustained()) ? liftDb : 0.0);
         const auto releaseLoss = releaseDb * 0.1151292546;
         const auto dampLoss = (double) dampLossHigh * (double) dampFactor / scale;
         auto count = 0;
@@ -589,6 +745,14 @@ private:
     void updateBody()
     {
         bodyDirty = false;
+        if (bodyMorphWanted())
+        {
+            updateMorphedBody();
+            return;
+        }
+        // (Back from the morph's slots: each mode keeps its motion, from slot j.)
+        const auto fromSlots = bodySlots;
+        bodySlots = false;
         const auto size = (double) bodySize;
         const auto count = ecoOn ? (bodyModes + 1) / 2 : bodyModes;
         auto loudest = -200.0;
@@ -605,15 +769,175 @@ private:
             const auto width = 2.1988 / ((double) bodyRingIn[j] * size);   // (T60 to bandwidth: 6.9078 / pi)
             const auto r = std::exp (-juce::MathConstants<double>::pi * width / sampleRate);
             // (A mode that comes in mid-note starts still; one that stays keeps its motion.)
-            if (active >= bodyActive)
+            if (fromSlots)
+            {
+                bx1[active] = bx1[j];
+                bx2[active] = bx2[j];
+                by1[active] = by1[j];
+                by2[active] = by2[j];
+            }
+            else if (active >= bodyActive)
                 bx1[active] = bx2[active] = by1[active] = by2[active] = 0.0f;
             bodyB0[active] = (float) ((1.0 - r * r) * 0.5);
             bodyA1[active] = (float) (-2.0 * r * std::cos (juce::MathConstants<double>::twoPi * hz / sampleRate));
             bodyA2[active] = (float) (r * r);
             bodyGain[active] = (float) (level * std::pow (10.0, (double) bodyDbIn[j] / 20.0));
+            activeSource[active] = j;
             ++active;
         }
         bodyActive = active;
+    }
+
+    // A body's direct path under its modes (K1's: directDb under its loudest mode, by its level).
+    static double directGain (const float* db, int count, float levelDb)
+    {
+        if (count == 0)
+            return 1.0;
+        auto loudest = -200.0;
+        for (int j = 0; j < count; ++j)
+            loudest = juce::jmax (loudest, (double) db[j]);
+        return std::pow (10.0, (double) levelDb / 20.0) * std::pow (10.0, (loudest + (double) ModalEngineParts::directDb) / 20.0);
+    }
+
+    // MORPH's pairing: each A mode with the nearest B mode in log pitch, one
+    // to one, the closest pair first (each A mode keeps its nearest free B
+    // mode, found again only when that one is taken). The A modes are slots
+    // 0..A-1 in order; the B modes left over follow.
+    void buildPairs()
+    {
+        pairsDirty = false;
+        const auto countA = ecoOn ? (bodyModes + 1) / 2 : bodyModes;
+        const auto countB = ecoOn ? (bodyBModes + 1) / 2 : bodyBModes;
+        for (int j = 0; j < countA; ++j)
+        {
+            lnHzA[j] = std::log (bodyFixed ? (double) bodyHzIn[j] : (double) bodyHzIn[j] * frequency);
+            lnRingA[j] = std::log ((double) bodyRingIn[j]);
+        }
+        for (int k = 0; k < countB; ++k)
+        {
+            lnHzB[k] = std::log (bodyBFixed ? (double) bodyBHzIn[k] : (double) bodyBHzIn[k] * frequency);
+            lnRingB[k] = std::log ((double) bodyBRingIn[k]);
+        }
+        bool takenB[maxBody] {};
+        int nearest[maxBody];
+        double distance[maxBody];
+        const auto findNearest = [&] (int j)
+        {
+            nearest[j] = -1;
+            distance[j] = 1.0e300;
+            for (int k = 0; k < countB; ++k)
+                if (! takenB[k] && std::abs (lnHzA[j] - lnHzB[k]) < distance[j])
+                {
+                    distance[j] = std::abs (lnHzA[j] - lnHzB[k]);
+                    nearest[j] = k;
+                }
+        };
+        for (int j = 0; j < countA; ++j)
+        {
+            slotA[j] = j;
+            slotB[j] = -1;
+            findNearest (j);
+        }
+        for (int pairs = 0; pairs < juce::jmin (countA, countB); ++pairs)
+        {
+            auto best = -1;
+            for (int j = 0; j < countA; ++j)
+                if (slotB[j] < 0 && nearest[j] >= 0 && (best < 0 || distance[j] < distance[best]))
+                    best = j;
+            if (best < 0)
+                break;
+            const auto k = nearest[best];
+            slotB[best] = k;
+            takenB[k] = true;
+            for (int j = 0; j < countA; ++j)
+                if (slotB[j] < 0 && nearest[j] == k)
+                    findNearest (j);
+        }
+        auto slot = countA;
+        for (int k = 0; k < countB; ++k)
+            if (! takenB[k])
+            {
+                slotA[slot] = -1;
+                slotB[slot] = k;
+                ++slot;
+            }
+        // (Slots that were B's and are now another's start still.)
+        for (int s = countA; s < maxSlots; ++s)
+            bx1[s] = bx2[s] = by1[s] = by2[s] = 0.0f;
+        slotCount = slot;
+    }
+
+    // The body under MORPH: every slot's mode between A's and B's (log Hz,
+    // dB, log ring time; a lone A mode fading out, a lone B mode in), SIZE
+    // over all of it. Slots stay in place while MORPH moves (an out-of-range
+    // one rests silent), so each keeps its motion.
+    void updateMorphedBody()
+    {
+        if (! bodySlots)
+        {
+            // (Into the slots: K1's resonator a was A's mode activeSource[a], slot activeSource[a] now.)
+            float x1[maxSlots] {}, x2[maxSlots] {}, y1[maxSlots] {}, y2[maxSlots] {};
+            for (int a = 0; a < bodyActive; ++a)
+            {
+                const auto j = activeSource[a];
+                x1[j] = bx1[a];
+                x2[j] = bx2[a];
+                y1[j] = by1[a];
+                y2[j] = by2[a];
+            }
+            std::copy (std::begin (x1), std::end (x1), bx1);
+            std::copy (std::begin (x2), std::end (x2), bx2);
+            std::copy (std::begin (y1), std::end (y1), by1);
+            std::copy (std::begin (y2), std::end (y2), by2);
+            bodySlots = true;
+            pairsDirty = true;
+        }
+        if (pairsDirty)
+            buildPairs();
+        const auto m = (double) bodyMorphNow;
+        const auto keep = 1.0 - m;
+        const auto size = (double) bodySize;
+        const auto levelA = std::pow (10.0, (double) bodyLevelDb / 20.0);
+        const auto levelB = std::pow (10.0, (double) bodyBLevelDb / 20.0);
+        const auto levelBoth = std::pow (10.0, (keep * (double) bodyLevelDb + m * (double) bodyBLevelDb) / 20.0);
+        bodyDirect = (float) (keep * directGain (bodyDbIn, bodyModes, bodyLevelDb) + m * directGain (bodyBDbIn, bodyBModes, bodyBLevelDb));
+        for (int s = 0; s < slotCount; ++s)
+        {
+            const auto a = slotA[s], b = slotB[s];
+            double hz, ring, gain;
+            if (a >= 0 && b >= 0)
+            {
+                hz = std::exp (keep * lnHzA[a] + m * lnHzB[b]);
+                ring = std::exp (keep * lnRingA[a] + m * lnRingB[b]);
+                gain = levelBoth * std::pow (10.0, (keep * (double) bodyDbIn[a] + m * (double) bodyBDbIn[b]) / 20.0);
+            }
+            else if (a >= 0)
+            {
+                hz = bodyFixed ? (double) bodyHzIn[a] : (double) bodyHzIn[a] * frequency;
+                ring = (double) bodyRingIn[a];
+                gain = keep * levelA * std::pow (10.0, (double) bodyDbIn[a] / 20.0);
+            }
+            else
+            {
+                hz = bodyBFixed ? (double) bodyBHzIn[b] : (double) bodyBHzIn[b] * frequency;
+                ring = (double) bodyBRingIn[b];
+                gain = m * levelB * std::pow (10.0, (double) bodyBDbIn[b] / 20.0);
+            }
+            hz /= size;
+            if (hz >= sampleRate * 0.45 || hz < 10.0 || gain <= 0.0)
+            {
+                bodyB0[s] = bodyA1[s] = bodyA2[s] = bodyGain[s] = 0.0f;
+                bx1[s] = bx2[s] = by1[s] = by2[s] = 0.0f;
+                continue;
+            }
+            const auto width = 2.1988 / (ring * size);
+            const auto r = std::exp (-juce::MathConstants<double>::pi * width / sampleRate);
+            bodyB0[s] = (float) ((1.0 - r * r) * 0.5);
+            bodyA1[s] = (float) (-2.0 * r * std::cos (juce::MathConstants<double>::twoPi * hz / sampleRate));
+            bodyA2[s] = (float) (r * r);
+            bodyGain[s] = (float) gain;
+        }
+        bodyActive = slotCount;
     }
 
     // The room's lines (prime lengths near roomMs times the ratios), each
@@ -678,11 +1002,9 @@ private:
     static constexpr double roomDb = -8.0, roomMs = 18.44, roomLowDecay = 38.88, roomHighDecay = 159.5;
 
     double sampleRate = 48000.0, frequency = 220.0, noteHz = 220.0;
-    const ModalPart* exciterPart = nullptr;
     const ModalPart* stringPart = nullptr;
     const ModalPart* bodyPart = nullptr;
-    ModalPart::Exciter exciterType = ModalPart::Exciter::bow;
-    std::array<float, 4> exciterValues {};
+    Drive excA, excB;   // the exciter, and K2's second one (EXC MORPH)
     int stringCount = 0, bodyModes = 0, modes = 1, liveModes = 1, bodyActive = 0, untilBlock = 0;
     bool stringFixed = false, bodyFixed = true;
     float bodyLevelDb = 0.0f;
@@ -691,25 +1013,40 @@ private:
     float ringFactor = 1.0f, dampFactor = 1.0f, stretchB = 0.0f, exciteAt = 0.11f, damperAmount = 0.0f;
     float grip = 0.5f, bowSpeed = 0.2f, hardness = 0.5f, buzzAmount = 0.0f, buzzGain = 0.0f;
     float bodySize = 1.0f, stringScale = 1.0f, velocityLevel = 0.5f;
-    float envelope = 0.0f, swell = 0.0f, liftSpeed = 0.0f, biteEnvelope = 1.0f, biteFall = 0.999f;
+    float biteFall = 0.999f;
     float attackCoefficient = 0.001f, releaseCoefficient = 0.001f, swellCoefficient = 0.001f, breathAttack = 0.001f;
-    float breathLow = 0.0f, breathHigh = 0.0f, breathLast = 0.0f, breathLowCoefficient = 0.3f, breathHighPole = 0.98f;
-    float turbulence = 0.0f, turbulenceIn = 0.0f, turbulencePole = 0.01f;
-    int contactAt = 0, contactLength = 2, bounceAt = -1;
-    float contactSharp = 2.0f, contactForce = 0.0f;
+    float breathLowCoefficient = 0.3f, breathHighPole = 0.98f, turbulencePole = 0.01f;
     float pushedGain = 1.0f;
     float halfRate = 24000.0f, bodyDirect = 1.0f, bodyMotion = 0.0f, peakOut = 1.0e-6f;
     float hpB0 = 1.0f, hpA1 = 0.0f, hpA2 = 0.0f, hx1 = 0.0f, hx2 = 0.0f, hy1 = 0.0f, hy2 = 0.0f;
-    std::uint32_t seed = 1u;
 
-    // The parts' values as copied in (a body's are what a later morph will interpolate).
+    // K2's morphs: targets (setMorph), the gliding values the engine plays,
+    // the exciters' shares and whether B plays.
+    static constexpr double morphGlideSeconds = 0.015;
+    float morphGlide = 0.1f;
+    float bodyMorphTarget = 0.0f, bodyMorphNow = 0.0f, excMorphTarget = 0.0f, excMorphNow = 0.0f;
+    float excMixA = 1.0f, excMixB = 0.0f;
+    bool twoExciters = false;
+
+    // The parts' values as copied in.
     float stringRatio[maxModes] {}, stringGain[maxModes] {}, stringRing[maxModes] {};
     float bodyHzIn[maxBody] {}, bodyDbIn[maxBody] {}, bodyRingIn[maxBody] {};
+    // Body B (MORPH) and the pairing: slot s plays A's mode slotA[s] and B's
+    // slotB[s] (-1: none); the A modes come first, in A's order, so slot j
+    // is K1's mode j. bodySlots: the resonators are in that layout (else in
+    // K1's, compacted; activeSource[a] is then the A mode resonator a plays).
+    const ModalPart* bodyBPart = nullptr;
+    int bodyBModes = 0, slotCount = 0;
+    bool bodyBFixed = true, pairsDirty = true, bodySlots = false;
+    float bodyBLevelDb = 0.0f;
+    float bodyBHzIn[maxBody] {}, bodyBDbIn[maxBody] {}, bodyBRingIn[maxBody] {};
+    int slotA[maxSlots] {}, slotB[maxSlots] {}, activeSource[maxBody] {};
+    double lnHzA[maxBody] {}, lnRingA[maxBody] {}, lnHzB[maxBody] {}, lnRingB[maxBody] {};
 
     alignas (32) float q[maxModes] {}, qp[maxModes] {}, turn[maxModes] {}, fall[maxModes] {};
     alignas (32) float shape[maxModes] {}, push[maxModes] {}, out[maxModes] {}, modeHz[maxModes] {}, invSinSquared[maxModes] {};
-    alignas (32) float bodyB0[maxBody] {}, bodyA1[maxBody] {}, bodyA2[maxBody] {}, bodyGain[maxBody] {};
-    alignas (32) float bx1[maxBody] {}, bx2[maxBody] {}, by1[maxBody] {}, by2[maxBody] {};
+    alignas (32) float bodyB0[maxSlots] {}, bodyA1[maxSlots] {}, bodyA2[maxSlots] {}, bodyGain[maxSlots] {};
+    alignas (32) float bx1[maxSlots] {}, bx2[maxSlots] {}, by1[maxSlots] {}, by2[maxSlots] {};
 
     std::vector<float> roomBuffer;
     int roomLength[roomLines] {}, roomStart[roomLines] {}, roomAt[roomLines] {};

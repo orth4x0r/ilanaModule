@@ -246,6 +246,12 @@ public:
         modalEngine.setParts (exciterIndex, stringIndex, bodyIndex);
     }
 
+    // K2: its second exciter and body and the two morphs (oscN_me_exciter_b, _me_exc_morph, _me_body_b, _me_morph).
+    void setModalEngineMorph (int exciterBIndex, float exciterMorph, int bodyBIndex, float bodyMorph)
+    {
+        modalEngine.setMorph (exciterBIndex, exciterMorph, bodyBIndex, bodyMorph);
+    }
+
     // The second vibration direction of a plucked string (0 = off, the plain
     // single loop): a real string also moves sideways, a hair out of tune,
     // and the two beat against each other as the note decays.

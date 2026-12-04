@@ -1327,7 +1327,7 @@ private:
     std::array<std::array<ParamRef, 2>, OscillatorIds::count> electricParamIds;
     std::array<std::array<ParamRef, 2>, OscillatorIds::count> feedbackParamIds;
     std::array<std::array<ParamRef, 2>, OscillatorIds::count> modalShapeIds; // the modal exciters' SIZE, SCALE
-    std::array<std::array<ParamRef, 3>, OscillatorIds::count> modalEngineIds; // the Modal Engine's exciter, string, body
+    std::array<std::array<ParamRef, 7>, OscillatorIds::count> modalEngineIds; // the Modal Engine's exciter, string, body; K2's body B, MORPH, exciter B, EXC MORPH
 
     // M7.5 audio input (ilanaSynth FX). The instrument has no input, so all
     // of this stays silent there.

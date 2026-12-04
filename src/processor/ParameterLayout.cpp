@@ -1500,5 +1500,18 @@ juce::AudioProcessorValueTreeState::ParameterLayout IlanaSynthAudioProcessor::cr
                                                                 "Bar", "Plate", "Bell", "Glass", "Shell", "None" }, 0);
     }
 
+    // K2 (append only): the Modal Engine's second body and exciter and the
+    // two morphs toward them (0: K1's sound, the B part not played).
+    for (int osc = 0; osc < OscillatorIds::count; ++osc)
+    {
+        const auto prefix = juce::String (OscillatorIds::prefixes[(size_t) osc]);
+        const auto name = "Osc" + juce::String (osc + 1);
+        addChoice (prefix + "_me_body_b", name + " Modal Body B", { "Violin", "Viola", "Cello", "Guitar Box", "Grand Board", "Upright Board",
+                                                                    "Bar", "Plate", "Bell", "Glass", "Shell", "None" }, 0);
+        addFloat (prefix + "_me_morph", name + " Modal Morph", 0.0f, 1.0f, 0.0f);
+        addChoice (prefix + "_me_exciter_b", name + " Modal Exciter B", { "Bow", "Pluck", "Hammer", "Mallet", "Breath" }, 0);
+        addFloat (prefix + "_me_exc_morph", name + " Modal Exciter Morph", 0.0f, 1.0f, 0.0f);
+    }
+
     return layout;
 }
