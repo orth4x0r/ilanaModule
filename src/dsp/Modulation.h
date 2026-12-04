@@ -686,6 +686,15 @@ inline const std::vector<ParamDestination>& getParamDestinations()
 
         // Trance gate LENGTH (append only, 2026-11-17).
         add ("fx_gate_length", "Gate Length");
+
+        // The Modal Engine's K2 morphs (append only, 2026-12-04).
+        for (int osc = 0; osc < 6; ++osc)
+        {
+            const juce::String prefix (prefixes[osc]);
+            const auto name = "Osc" + juce::String (osc + 1) + " ";
+            add (prefix + "_me_morph", name + "Modal Morph");
+            add (prefix + "_me_exc_morph", name + "Modal Exciter Morph");
+        }
         return true;
     }();
     juce::ignoreUnused (extended);

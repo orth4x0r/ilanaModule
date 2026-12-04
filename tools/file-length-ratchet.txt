@@ -2,7 +2,7 @@
 # A listed file may grow 50 lines past its count; an unlisted file may not pass 3000.
 4136 src/PluginEditor.cpp
 4846 src/gui/ParamControls.h
-4420 src/gui/pages/OscPage.cpp
+4343 src/gui/pages/OscPage.cpp
 3681 src/gui/WaveDisplay.h
 3021 src/PluginProcessor.cpp
 3520 tools/Snapshot.cpp
