@@ -27,7 +27,7 @@
  "src/gui/ModHoverPopup.h": 22,
  "src/gui/ModSourceChip.h": 13,
  "src/gui/ModalEngineCard.cpp": 4,
- "src/gui/ModalEngineViews.h": 1,
+ "src/gui/ModalEngineViews.h": 3,
  "src/gui/OperatorEnvDisplay.h": 14,
  "src/gui/OperatorPoolCards.h": 49,
  "src/gui/OutputMeter.h": 3,

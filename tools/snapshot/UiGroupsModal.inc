@@ -283,6 +283,96 @@ void uiGroup_MODAL_ENGINE (UiCtx& ctx)
         expect (! card->loadPartFile (ModalParts::bodyA, bad, error) && error.isNotEmpty(), "MODAL ENGINE: a file that is not JSON is refused (" + error + ")");
     }
 
+    // K4: a sound becomes a body: the drop targets take sound files only, COPY FROM offers a sound file on a body tab,
+    // the body lands in the tab shown (ADVANCED on, the editor on it), one undo step; a dropped file lands the same way.
+    {
+        const auto writeWav = [] (const juce::File& file, std::initializer_list<std::pair<double, double>> modes)
+        {
+            constexpr double rate = 48000.0;
+            juce::AudioBuffer<float> buffer (1, (int) (rate * 1.5));
+            buffer.clear();
+            for (const auto& [hz, ring] : modes)
+                for (int i = 0; i < buffer.getNumSamples(); ++i)
+                    buffer.addSample (0, i, (float) (0.25 * std::exp (-6.9078 * i / (ring * rate)) * std::sin (6.283185307179586 * hz * i / rate)));
+            file.deleteFile();
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::OutputStream> stream (file.createOutputStream());
+            if (auto writer = std::unique_ptr<juce::AudioFormatWriter> (wav.createWriterFor (stream.get(), rate, 1, 24, {}, 0)))
+            {
+                stream.release();
+                writer->writeFromAudioSampleBuffer (buffer, 0, buffer.getNumSamples());
+            }
+        };
+        const auto knock = folder.getChildFile ("Box Knock.wav");
+        writeWav (knock, { { 180.0, 0.4 }, { 523.0, 0.9 }, { 1310.0, 0.25 } });
+        expect (card->editor.isInterestedInFileDrag ({ knock.getFullPathName() }) && card->modesPicture.isInterestedInFileDrag ({ knock.getFullPathName() })
+                    && ! card->editor.isInterestedInFileDrag ({ folder.getChildFile ("Test Body.json").getFullPathName() }),
+                "MODAL ENGINE K4: the editor and the MODES picture take a sound file, not a part file");
+        card->setEditTab (ModalEngineCard::bodyATab);
+        std::vector<std::function<void()>> actions;
+        const auto menu = card->partMenu (ModalParts::bodyA, true, actions);
+        auto offered = false;
+        for (juce::PopupMenu::MenuItemIterator item (menu); item.next();)
+            offered = offered || item.getItem().text.startsWith ("Sound file...");
+        std::vector<std::function<void()>> stringActions;
+        const auto stringMenu = card->partMenu (ModalParts::string, true, stringActions);
+        auto stringOffered = false;
+        for (juce::PopupMenu::MenuItemIterator item (stringMenu); item.next();)
+            stringOffered = stringOffered || item.getItem().text.startsWith ("Sound file...");
+        expect (offered && ! stringOffered, "MODAL ENGINE K4: COPY FROM offers a sound file for a body, not for a string");
+
+        if (processor.isModalAdvanced (0))
+            card->toggleAdvanced();
+        settle (200);
+        const auto closedHeight = page->getCardBounds (0).getHeight();
+        card->setEditTab (ModalEngineCard::bodyBTab);
+        clearHistory();
+        juce::String error;
+        expect (card->bodyFromSoundNow (knock, error), "MODAL ENGINE K4: a body from the sound (" + error + ")");
+        settle (300);
+        const auto own = customOf (processor, ModalParts::bodyB);
+        const auto& played = processor.modalPartPlaying (0, ModalParts::bodyB);
+        auto has523 = false;
+        for (const auto& mode : played.modes)
+            has523 = has523 || std::abs (mode.freq / 523.0f - 1.0f) < 0.003f;
+        expect (own != nullptr && juce::String (played.name) == "Box Knock" && played.fixedPitch && has523 && played.modes.size() >= 3,
+                "MODAL ENGINE K4: the body tab shown (BODY B) plays the sound's modes, named after the file (" + juce::String ((int) played.modes.size()) + " modes)");
+        expect (processor.isModalAdvanced (0) && card->getEditTab() == ModalEngineCard::bodyBTab && page->getCardBounds (0).getHeight() == closedHeight + 178,
+                "MODAL ENGINE K4: ADVANCED turns on and the editor opens on the new body");
+        expect (card->bodyBMenu.getComboBox().getProperties()["valueText"].toString() == "Box Knock", "MODAL ENGINE K4: BODY B's menu names it");
+        processor.undoManager.undo();
+        settle (300);
+        expect (customOf (processor, ModalParts::bodyB) == nullptr && ! processor.isModalAdvanced (0), "MODAL ENGINE K4: one undo step takes the body and ADVANCED back");
+
+        // Dropped (measured off the window's thread, then landed): BODY A this time.
+        card->setEditTab (ModalEngineCard::bodyATab);
+        const auto beforeDrop = customOf (processor, ModalParts::bodyA);
+        card->editor.filesDropped ({ knock.getFullPathName() }, 10, 10);
+        for (int i = 0; i < 40 && customOf (processor, ModalParts::bodyA) == beforeDrop; ++i)
+            settle (50);
+        expect (customOf (processor, ModalParts::bodyA) != nullptr && juce::String (processor.modalPartPlaying (0, ModalParts::bodyA).name) == "Box Knock",
+                "MODAL ENGINE K4: a dropped sound lands as BODY A");
+        const auto noise = folder.getChildFile ("Hiss.wav");
+        {
+            juce::AudioBuffer<float> buffer (1, 48000);
+            juce::Random random (5);
+            for (int i = 0; i < buffer.getNumSamples(); ++i)
+                buffer.setSample (0, i, 0.2f * (random.nextFloat() * 2.0f - 1.0f));
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::OutputStream> stream (noise.createOutputStream());
+            if (auto writer = std::unique_ptr<juce::AudioFormatWriter> (wav.createWriterFor (stream.get(), 48000.0, 1, 16, {}, 0)))
+            {
+                stream.release();
+                writer->writeFromAudioSampleBuffer (buffer, 0, buffer.getNumSamples());
+            }
+        }
+        const auto keep = customOf (processor, ModalParts::bodyA);
+        error = {};
+        const auto took = card->bodyFromSoundNow (noise, error);
+        expect (! took && error.isNotEmpty() && customOf (processor, ModalParts::bodyA) == keep,
+                "MODAL ENGINE K4: hiss (no modes) is refused with a reason, the body stays (" + error + ")");
+    }
+
     // The patch keeps the edited part and ADVANCED.
     {
         const auto before = processor.modalPartPlaying (0, ModalParts::bodyA);

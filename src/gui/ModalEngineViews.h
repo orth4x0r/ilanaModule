@@ -6,6 +6,8 @@
 //                    colour, the body's warm) and, big, the EDIT row's editor
 //                    (drag a bar: pitch across, level up and down; drag its
 //                    tail: ring time; double-click: add or delete a mode).
+//                    K4: with onSoundDropped set, a sound file dropped on it
+//                    makes a body of the modes ringing in it.
 //   ModalForceView   an exciter's force over time.
 //   ModalCountBar    the STRING section's MODES count and its bar.
 //   ModalLegend      the MODES picture's key, top right.
@@ -20,6 +22,7 @@
 #include <vector>
 
 #include "../dsp/ModalEngineParts.h"
+#include "../processor/ModalFromSound.h"
 #include "IlanaLookAndFeel.h"
 
 namespace ModalViews
@@ -52,9 +55,27 @@ inline juce::String ringText (float seconds) { return juce::String (seconds, sec
 } // namespace ModalViews
 
 class ModalModesView : public juce::Component,
-                       public juce::SettableTooltipClient
+                       public juce::SettableTooltipClient,
+                       public juce::FileDragAndDropTarget
 {
 public:
+    // K4: a sound file dropped here (null: drops pass by).
+    std::function<void (const juce::File&)> onSoundDropped;
+
+    bool isInterestedInFileDrag (const juce::StringArray& files) override
+    {
+        return onSoundDropped != nullptr && files.size() == 1 && ModalFromSound::isSoundFile (juce::File (files[0]));
+    }
+    void fileDragEnter (const juce::StringArray&, int, int) override { setDropping (true); }
+    void fileDragExit (const juce::StringArray&) override { setDropping (false); }
+    void filesDropped (const juce::StringArray& files, int, int) override
+    {
+        setDropping (false);
+        if (onSoundDropped != nullptr && ! files.isEmpty())
+            onSoundDropped (juce::File (files[0]));
+    }
+    bool isDropping() const { return dropping; }
+
     // One set of bars: the modes in Hz; ghost draws dashed outlines (the other body).
     struct Layer
     {
@@ -132,6 +153,16 @@ public:
                 paintLayer (g, layers[(size_t) l], l == editable);
             if (big)
                 paintTrend (g);
+        }
+
+        if (dropping)
+        {
+            g.setColour (ModalViews::bodyColour.withAlpha (0.14f));
+            g.fillRoundedRectangle (area.reduced (1.0f), 4.0f); // off-grid (inside the well's hairline)
+            g.setColour (ModalViews::bodyColour);
+            g.drawRoundedRectangle (area.reduced (1.0f), 4.0f, 2.0f); // off-grid (the drop outline, inside the hairline)
+            g.setFont (IlanaTheme::font (ModalViews::valueText));
+            IlanaTheme::drawFitted (g, "DROP: A BODY FROM THIS SOUND'S MODES", area.toNearestInt().reduced (IlanaTheme::Space::s8, 0), juce::Justification::centred, 1);
         }
 
         if (big)
@@ -287,6 +318,16 @@ public:
 
 private:
     enum class Drag { none, bar, tail };
+
+    void setDropping (bool on)
+    {
+        if (dropping != on)
+        {
+            dropping = on;
+            repaint();
+        }
+    }
+    bool dropping = false;
 
     const Layer* editedLayer() const { return juce::isPositiveAndBelow (editable, (int) layers.size()) ? &layers[(size_t) editable] : nullptr; }
 
