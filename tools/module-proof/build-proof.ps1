@@ -48,7 +48,8 @@ if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
     $cmake = Join-Path $vs "Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
 }
 
-& $cmake -B build-proof -G "Visual Studio 17 2022" -A x64 -DILANA_MODULE_PROOF=ON "-DILANA_FAUST_DIR=$faustDir" -DILANA_CLAP=OFF
+# No -G: CMake picks the newest Visual Studio installed (2022 or 2026), as build-and-install.cmd does.
+& $cmake -B build-proof -A x64 -DILANA_MODULE_PROOF=ON "-DILANA_FAUST_DIR=$faustDir" -DILANA_CLAP=OFF
 if ($LASTEXITCODE -ne 0) { throw "configure failed" }
 & $cmake --build build-proof --config Release --parallel --target ilanaModuleProof_VST3 ilanaModuleProof_Standalone ilanaModuleProofBench
 if ($LASTEXITCODE -ne 0) { throw "build failed" }
