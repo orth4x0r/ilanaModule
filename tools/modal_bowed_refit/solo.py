@@ -25,7 +25,7 @@ SR = 48000
 LEAD = 0.3          # the note-on in the reference files
 HELD = 3.0          # long notes
 SIZE = {"violin": 1.0, "viola": 1.17, "cello": 2.1, "bass": 3.1}
-NOTES = {"violin": range(55, 98), "viola": range(48, 89), "cello": range(36, 83), "bass": range(24, 56)}
+NOTES = {"violin": range(55, 98), "viola": range(48, 89), "cello": range(36, 83), "bass": range(24, 55)}  # (Spitfire's bass long G2 55 renders silent: the patch ends at F#2)
 LAYER = {"long": 90, "pizz": 80}
 SECONDS = {"long": 4.7, "pizz": 2.7}
 

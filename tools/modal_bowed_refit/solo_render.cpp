@@ -68,7 +68,7 @@ int main (int argc, char** argv)
                 auto m = std::make_unique<ModalBowed>();
                 m->prepare (rate);
                 m->setSizeLevel (sizeLevel);
-                m->setShape ((float) size, 1.0f);
+                m->setShape ((float) size, std::getenv ("SCALE") ? (float) std::atof (std::getenv ("SCALE")) : 1.0f);
                 m->setParams (0.75f, 0.35f, 0.0f, 0.0f, 0.5f, 0.5f, 0.0f, pizz, false, 0.5f, 0.0f);
                 m->setNote (440.0 * std::pow (2.0, (midi - 69) / 12.0));
                 m->trigger (velocity, (float) seeds[(size_t) k]);

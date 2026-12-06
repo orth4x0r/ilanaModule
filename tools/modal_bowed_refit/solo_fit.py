@@ -47,7 +47,7 @@ RS_EDGES = [(a, b) for a, b in zip(look.EDGES, look.EDGES[1:]) if ((_fs >= a) & 
 INFO = {"violin": dict(first=55, last=97, hold_below=False, fade_above=0),
         "viola": dict(first=48, last=88, hold_below=True, fade_above=4),
         "cello": dict(first=36, last=82, hold_below=True, fade_above=4),
-        "bass": dict(first=24, last=55, hold_below=True, fade_above=4)}
+        "bass": dict(first=24, last=54, hold_below=True, fade_above=4)}
 ENV = dict(rs0_att=0.25, rs0_tau=0.0, rs1_att=0.005, rs1_tau=0.25, rs2_rs=0.15, rs2_fade=40.0)
 
 
