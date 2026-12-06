@@ -30,7 +30,7 @@ inline const juce::StringArray& names()
 {
     static const juce::StringArray list { "Burst", "Noise", "Saw", "Pulse", "Bow", "Bright Hammer", "Osc In",
                                           "Tine", "Reed", "Piano Hammer", "Feedback", "Modal Piano",
-                                          "Modal Guitar", "Modal Bowed", "Modal Engine", "Modal Steel" };
+                                          "Modal Guitar", "Modal Bowed", "Modal Engine", "Modal Steel", "Modal Upright" };
     return list;
 }
 
@@ -51,7 +51,7 @@ struct Type
 inline const std::vector<Type>& types()
 {
     static const std::vector<Type> list {
-        { "PIANO", { 11, 9, 5 }, { "MODAL", "HAMMER", "BRIGHT" } },
+        { "PIANO", { 11, 16, 9, 5 }, { "GRAND", "UPRIGHT", "HAMMER", "BRIGHT" } }, // (3b: UPRIGHT the Modal Upright, appended as 16)
         { "GUITAR", { 12, 15, 0, 1 }, { "NYLON", "STEEL", "BURST", "NOISE" } }, // (3b: STEEL the Modal Steel, appended as 15)
         { "BOWED", { 13, 4 }, { "MODAL", "LEGACY" } },
         { "E-PIANO", { 7, 8 }, { "TINE", "REED" } },
@@ -231,7 +231,7 @@ public:
             g.setColour (juce::Colours::white.withAlpha (0.7f));
             g.drawLine (ex - 40.0f + sway, stringY - 6.0f, ex + 40.0f + sway, stringY + 6.0f, 3.0f);
         }
-        else if (excite == 5 || excite == 9 || excite == 11 || engineExciter == 2 || engineExciter == 3 || engineExciter == 5) // hammers
+        else if (excite == 5 || excite == 9 || excite == 11 || excite == 16 || engineExciter == 2 || engineExciter == 3 || engineExciter == 5) // hammers
         {
             const auto lift = hammerLift();
             // (Held inside the picture: on PLAY's short STRING strip the raised head went past the top, UI review 28.)
@@ -458,7 +458,7 @@ private:
     float excitePosition() const
     {
         const auto excite = (int) read ("_excite");
-        if (excite == 11 || excite == 12 || excite == 15)
+        if (excite == 11 || excite == 12 || excite == 15 || excite == 16)
             return 0.125f;
         const auto position = 0.5f * juce::jlimit (0.0f, 1.0f, juce::jmax (read ("_string_excite_pos"), read ("_string_pick_pos")));
         return position > 0.0f ? juce::jlimit (0.02f, 0.5f, position) : 0.125f;
@@ -472,7 +472,7 @@ private:
         const auto excite = (int) read ("_excite");
         if (excite <= 3 || excite == 10)
             return read ("_string_pick_hardness");
-        if (excite == 5 || excite == 9 || excite == 11 || excite == 12 || excite == 14 || excite == 15)
+        if (excite == 5 || excite == 9 || excite == 11 || excite == 12 || excite == 14 || excite == 15 || excite == 16)
             return read ("_hammer_hard");
         return 0.5f;
     }
@@ -617,7 +617,7 @@ inline std::vector<std::pair<juce::String, std::vector<PhysicalSpec>>> physicalC
 
     // The Modal Piano plays a measured grand: no string to pluck or pick up,
     // only what reshapes the recording.
-    if (excite == 11)
+    if (excite == 11 || excite == 16)
         return { { "STRING", { { "_string_decay", "DECAY" }, { "_string_damp", "DAMP" }, { "_string_stiffness", "STIFF" },
                                { "_damper", "DAMPER" } } },
                  { "EXCITER", { { "_excite", "EXCITE" }, { "_hammer_hard", "HAMMER" }, { "_modal_size", "SIZE" },

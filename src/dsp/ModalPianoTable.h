@@ -119,4 +119,5 @@ struct ModalPianoTable
     static const ModalPianoTable& get();
     static const ModalPianoTable& guitar();
     static const ModalPianoTable& steel();
+    static const ModalPianoTable& upright(); // (content/piano/modal-upright.bin, build_modal_guitar.py --notes: a modelled strike)
 };

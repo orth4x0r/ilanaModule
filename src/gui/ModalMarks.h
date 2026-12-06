@@ -43,6 +43,9 @@ inline const std::vector<Mark>& marks (int excite, bool scale)
     static const std::vector<Mark> bowedScale { { 0.94f, "3/4 VIOLIN" }, { 1.0f, "VIOLIN" }, { 1.13f, "VIOLA" }, { 2.0f, "CELLO" } };
     static const std::vector<Mark> pianoSize { { 0.55f, "UPRIGHT" }, { 0.57f, "BABY GRAND" }, { 0.77f, "MODEL B" },
                                                { 1.0f, "CONCERT GRAND" }, { 1.12f, "F308" } };
+    // (3b: the Modal Upright's upright is its 1.0; the grands by the same measure.)
+    static const std::vector<Mark> uprightSize { { 1.0f, "UPRIGHT" }, { 1.04f, "BABY GRAND" }, { 1.4f, "MODEL B" }, { 1.82f, "CONCERT GRAND" } };
+    static const std::vector<Mark> uprightScale { { 1.0f, "UPRIGHT" }, { 1.12f, "BABY GRAND" }, { 1.47f, "MODEL B" }, { 1.72f, "CONCERT GRAND" } };
     static const std::vector<Mark> pianoScale { { 0.58f, "UPRIGHT" }, { 0.65f, "BABY GRAND" }, { 0.85f, "MODEL B" },
                                                 { 1.0f, "CONCERT GRAND" }, { 1.1f, "F308" } };
     switch (excite)
@@ -51,6 +54,7 @@ inline const std::vector<Mark>& marks (int excite, bool scale)
         case 12: return scale ? guitarScale : guitarSize;
         case 13: return scale ? bowedScale : bowedSize;
         case 15: return scale ? steelScale : steelSize;
+        case 16: return scale ? uprightScale : uprightSize;
         default: return none;
     }
 }

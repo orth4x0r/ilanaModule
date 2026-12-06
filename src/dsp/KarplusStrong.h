@@ -50,13 +50,15 @@ public:
         ModalGuitar, // a nylon-string guitar rebuilt the same way (ModalPiano, the guitar's table)
         ModalBowed,  // a bowed string's modes in a violin-family body (ModalBowed)
         ModalEngine, // K1: exciter, string, body and room from menus of parts (ModalEngine)
-        ModalSteel   // 3b: a steel-string dreadnought rebuilt the same way (ModalPiano, the steel guitar's table)
+        ModalSteel,  // 3b: a steel-string dreadnought rebuilt the same way (ModalPiano, the steel guitar's table)
+        ModalUpright // 3b: an upright piano rebuilt the same way (ModalPiano, the upright's table, a modelled strike)
     };
 
-    static constexpr int numExcites = 16;
+    static constexpr int numExcites = 17;
     bool isElectric() const { return excite == Excite::Tine || excite == Excite::Reed; }
     bool isPiano() const { return excite == Excite::Piano; }
-    bool isModal() const { return excite == Excite::ModalPiano || excite == Excite::ModalGuitar || excite == Excite::ModalSteel; }
+    bool isModal() const { return excite == Excite::ModalPiano || excite == Excite::ModalGuitar || excite == Excite::ModalSteel
+                                  || excite == Excite::ModalUpright; }
     bool isBowedModal() const { return excite == Excite::ModalBowed; }
     bool isModalEngine() const { return excite == Excite::ModalEngine; }
     // (Modal Bowed, chords) The share of its noise a bowed voice plays and
@@ -1715,6 +1717,7 @@ private:
         {
             modal.setTable (excite == Excite::ModalGuitar ? ModalPianoTable::guitar()
                             : excite == Excite::ModalSteel ? ModalPianoTable::steel()
+                            : excite == Excite::ModalUpright ? ModalPianoTable::upright()
                                                            : ModalPianoTable::get());
             modal.setParams (decay, damping, stiffness, hammerHardness, damper, eco);
         }

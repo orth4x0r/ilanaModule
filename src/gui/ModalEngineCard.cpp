@@ -379,7 +379,7 @@ std::vector<juce::Component*> ModalEngineCard::editComponents()
 bool ModalEngineCard::isKit() const
 {
     const auto excite = juce::roundToInt (readParam ("_excite"));
-    return juce::roundToInt (readParam ("_mode")) == 1 && (excite == 11 || excite == 12 || excite == 15);
+    return juce::roundToInt (readParam ("_mode")) == 1 && (excite == 11 || excite == 12 || excite == 15 || excite == 16);
 }
 
 bool ModalEngineCard::isGuitar() const { return juce::roundToInt (readParam ("_excite")) == 12; }

@@ -1803,7 +1803,10 @@ std::vector<IconPicker::Item> OscPage::exciterIcons ()
         { "Modal Steel", "Pluck. A measured steel-string dreadnought, partial by partial; SIZE the box, SCALE the neck.",
           // (The Modal Guitar's guitar: the GUITAR switch's STEEL position, 3b.)
           { { "M1.3 11.2A4.1 4.1 0 1 0 9.5 11.2A4.1 4.1 0 1 0 1.3 11.2ZM6.6 7.4A3 3 0 1 0 12.6 7.4A3 3 0 1 0 6.6 7.4Z", 0.0f },
-            { "M11 6L15.6 1.9", 1.8f }, { "M14.6 0.9L16.8 3.1", 1.7f } } } };
+            { "M11 6L15.6 1.9", 1.8f }, { "M14.6 0.9L16.8 3.1", 1.7f } } },
+        { "Modal Upright", "Strike. A measured upright piano, partial by partial; its strike modelled.",
+          // (The Modal Piano's keys, upright: the PIANO switch's UPRIGHT position, 3b.)
+          { { "M3 2H15V15H3ZM7 9V15M11 9V15", 1.1f }, { "M3 9H15", 1.2f } } } };
 }
 
 std::vector<IconPicker::Item> OscPage::tintedExciterIcons ()
@@ -1811,7 +1814,7 @@ std::vector<IconPicker::Item> OscPage::tintedExciterIcons ()
     const auto engines = exciterIcons();
     static const int glyphOf[] { 9, 12, 13, 7, 2, 10, 14 }; // piano, guitar, bowed, e-piano, driven, feedback, engine
     static const char* const tips[] {
-        "MODAL a measured grand, partial by partial; HAMMER the waveguide piano; BRIGHT its first, harder hammer.",
+        "GRAND a measured grand, UPRIGHT a measured upright, partial by partial; HAMMER the waveguide piano; BRIGHT its first, harder hammer.",
         "NYLON a measured nylon guitar, STEEL a measured steel-string dreadnought (SIZE the box, SCALE the neck); BURST and NOISE pluck the waveguide string.",
         "MODAL a bowed string's modes in a body (SIZE flows violin, viola, cello); LEGACY the waveguide bow.",
         "TINE a struck tine and its pickup; REED a struck reed and its pickup.",
@@ -3757,7 +3760,7 @@ bool OscPage::isModalEngine (int osc) const
 bool OscPage::isModalKit (int osc) const
 {
     const auto excite = juce::roundToInt (readFloat (juce::String (OscillatorIds::prefixes[(size_t) osc]) + "_excite"));
-    return kindOf (osc) == Kind::physical && (excite == 11 || excite == 12 || excite == 15) && aux[(size_t) osc] != nullptr && aux[(size_t) osc]->modal != nullptr;
+    return kindOf (osc) == Kind::physical && (excite == 11 || excite == 12 || excite == 15 || excite == 16) && aux[(size_t) osc] != nullptr && aux[(size_t) osc]->modal != nullptr;
 }
 
 bool OscPage::isElectric (int index) const

@@ -408,6 +408,25 @@ void runTests()
             const auto nylonHigh = highShare (play (ModalPianoTable::guitar(), 60, 0.6f));
             check (steelHigh > 1.5 * nylonHigh, "the Modal Steel is brighter than the Modal Guitar's nylon at C4 (over 2 kHz: "
                                                    + juce::String (steelHigh * 100.0, 2) + " % against " + juce::String (nylonHigh * 100.0, 2) + " %)");
+
+            // 3b, the Modal Upright (2026-12-06): Ableton's Upright Piano,
+            // dry, MIDI 21..108 at velocities 25..127. Every key sounds,
+            // finite, and a harder strike is louder at C4.
+            const auto& upright = ModalPianoTable::upright();
+            check (upright.valid() && upright.notes.size() == 88 && upright.velocities.size() == 5 && upright.notes.front() == 21 && upright.notes.back() == 108,
+                   "the Modal Upright's table holds MIDI 21..108 at five velocities");
+            auto keysSound = true;
+            for (int note = 21; note <= 108; note += 3)
+            {
+                const auto out = play (upright, note, 0.6f);
+                auto peak = 0.0f;
+                for (const auto x : out)
+                    peak = std::isfinite (x) ? juce::jmax (peak, std::abs (x)) : 1e9f;
+                keysSound = keysSound && peak > 1e-5f && peak < 100.0f;
+            }
+            check (keysSound, "every Modal Upright key from MIDI 21 to 108 sounds, finite");
+            const auto energy = [] (const std::vector<float>& x) { auto e = 0.0; for (const auto v : x) e += (double) v * v; return e; };
+            check (energy (play (upright, 60, 0.95f)) > 2.0 * energy (play (upright, 60, 0.3f)), "a hard Modal Upright C4 is louder than a soft one");
         }
 
         // SIZE, physically (2026-11-13): at x1 the note is the recording's,

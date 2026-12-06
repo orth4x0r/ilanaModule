@@ -788,6 +788,8 @@ inline const FactoryTagRow factoryTagRows[] {
     { "Violin To Glass Morph", "Strings, Evolving, Physical, Slow Attack" },
     { "Bell To Board Strike", "Bell, Physical, Warm, Sustained" },
     { "Breath Bar Hammer", "Evolving, Glide, Physical, Bright, Sustained" },
+    { "Modal Steel", "Guitar, Physical, Bright, Percussive" },
+    { "Modal Upright", "Piano, Physical, Warm, Sustained" },
 };
 
 // A factory preset's tags ("Bell, FM, Bright"), or "" for any other name.

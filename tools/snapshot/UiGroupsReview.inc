@@ -450,7 +450,7 @@ void uiGroup_PHYSICAL (UiCtx& ctx)
                     if (visibleInTree (item))
                         found = item;
             };
-            for (const auto& [excite, type, position, positions] : { std::tuple<int, int, int, int> { 4, 2, 1, 2 }, { 9, 0, 1, 3 }, { 5, 0, 2, 3 },
+            for (const auto& [excite, type, position, positions] : { std::tuple<int, int, int, int> { 4, 2, 1, 2 }, { 9, 0, 2, 4 }, { 5, 0, 3, 4 }, { 16, 0, 1, 4 },
                                                                        { 0, 1, 2, 4 }, { 15, 1, 1, 4 }, { 13, 2, 0, 2 }, { 14, 6, 0, 1 }, { 10, 5, 0, 1 } })
             {
                 if (auto* parameter = processor.apvts.getParameter (physicalPrefix + "_excite"))
