@@ -188,7 +188,7 @@ def analyse(x, rate, f0):
         # pluck's frame, where it still shows (the late frame's peak near
         # it is often the noise's, a few % off).
         early = mp.track(mp.spectrum(x, 0, size), freqs, f0)
-        peak = np.array([late[(freqs > f - half) & (freqs < f + half)].max() for f in partials])
+        peak = np.array([late[(freqs > f - half) & (freqs < f + half)].max(initial=0.0) for f in partials])  # (0: a partial off the spectrum's end)
         weak = 20 * np.log10(peak / peak.max() + 1e-12) < -EARLY_TRACK
         for n in range(min(len(partials), len(early))):
             if weak[n]:

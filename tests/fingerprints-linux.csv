@@ -772,7 +772,7 @@ index,name,rms_db,peak,centroid_hz,side_ratio
 770,"Bell To Board Strike",-18.0208,0.895471,1056.11,0.277581
 771,"Breath Bar Hammer",-18.4281,0.657102,3413.28,0.150889
 772,"Modal Steel",-24.4765,0.418283,1252.51,0.504876
-773,"Modal Upright",-22.3185,0.684403,750.63,0.62038
+773,"Modal Upright",-22.266,0.684403,750.451,0.618992
 774,"Filter model: Low Pass",-13.6276,0.811676,1087.94,0
 775,"Filter model: Band Pass",-24.915,0.476539,2809.78,0
 776,"Filter model: High Pass",-25.3912,0.580635,5821.25,0
