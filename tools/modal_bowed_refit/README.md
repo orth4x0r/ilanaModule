@@ -521,4 +521,41 @@ SIZE's loudness and the chords' noise); with the AMP open and F1 at 20 kHz violi
 CPU per held voice (callgrind, 2 s held) +0.3 % (violin 81) to +0.7 % (cello 36, 48); memory 2 x 64 floats a table row,
 8 x 64 floats a voice.
 
+Round 16 (2026-12-06, the 1.1 roadmap's strings round 2): Spitfire Solo Strings, every instrument, long and pizzicato.
+ilana's renders of Spitfire Solo Strings (violin, viola, cello, double bass, one solo player per patch, Easy Mix Close,
+48 kHz; `/mnt/project-files/ilanasynth/references/strings-spitfire-solo/`, chromatic, CC1 30/60/90/120 long and velocity
+40/80/120 pizz; the long notes held 3 s from 0.3 s into each file) replace the String Quartet renders (one combined
+player: its "cello" was violins above G3, and it had no viola or bass). Everything is fitted on the engine itself, not the
+twin (the bass at SIZE 3.1 is past the fitted span, beyondFit, which only the engine has):
+- `solo_render.cpp` renders the engine alone at the card's defaults (as `size_level.cpp`), `solo.py` reads the references
+  (CC1 90 long, velocity 80 pizz) and scores (look.py with `held=3`: its windows move with the hold).
+- `solo_fit.py <inst> [passes] [--init]` fits a bowed table by measure and correct, five passes: each partial's held gain,
+  the onset / held / release knots by octave column, the three residual layers' band levels (the noise between the
+  partials, from a long STFT so a low note has clear bins; put in by power against the note's held power), the vibrato's
+  depth (`vib_ct`, by ratio: the median over partials 1-6, as one partial alone can be pulled) and `out_db` (each note's
+  loudness kept at the engine's before the refit). All of it is linear in the output, so the bow is frozen by
+  construction. The violin's table now spans 55-97, the cello's 36-82 (its old 36-54 rows were the start); `--init` built
+  the viola's (`notes_viola.json`, 1.17, 48-88) and the double bass's (`notes_bass.json`, 3.1, 24-55) from zeros.
+- Tables now crossfade with a neighbour within 0.6 in u (log size / log 2.1) over the whole way (violin and viola: the
+  weights sum to 1 between them, so neither leaks into the other's own size), a farther one over a quarter as before, and
+  only the outermost hold past the ends (`sim.size_fades`, `Table::sizeFadeLeft` / `sizeFadeRight`; the cello no longer
+  holds past 2.1, the bass does past 3.1). With only the old two tables this is bit for bit the old rule.
+- The pizzicato's own tables (`pizz_<inst>.json`, `ModalBowedNotes::pizzTables`, `solo_pizz.py fit <inst>`): per note each
+  partial's gain and an added loss (1/s, the loss held at 0.3 or more) and the note's dB, weighed by SIZE the same way, used
+  only on a pluck. The first pass sets each partial's loss straight from Spitfire's decay against the engine's own (0.8 +
+  3e-5 hz^2 at DECAY 0.75 / DAMP 0.35): the engine's upper partials died within 30 ms, so their decay could not be measured
+  to correct. Its score (`pizz_dist`): bands against the first 0.15 s, attack (0-0.25 s) and decay (0.25-2.4 s), and the
+  partials' level profile after the pluck.
+- `solo_ab.py` writes the A/B clips (Spitfire, new, old, level-matched).
+Engine, seeds 4-6 (held-out takes), before -> after (notes better):
+  long   violin 20.95 -> 15.42 (43/43), viola 21.25 -> 13.58 (41/41), cello 19.25 -> 14.21 (46/47), bass 27.85 -> 15.08 (32/32)
+  pizz   violin 31.40 -> 24.98, viola 27.20 -> 23.54, cello 23.55 -> 20.13, bass 32.11 -> 21.25
+Left (round 2 candidates): the violin's sustain term (3.1) is the engine's own bow noise between the partials (hiss, rosin),
+which no table column reaches (the layers went to their floor); the releases (6-8.5) are the layers' fixed envelopes against
+Spitfire's quick stop and room tail; the pizzicato's decay term did not improve (12.9-16.4): Spitfire's pluck rings between
+the partials (open strings sounding along, e.g. the violin's G3 under an A4, and the wood), which the engine has no part for.
+The table's fa_k / sl_db (round 15's per-partial movement) and its other scalars were kept as they were on the violin and
+cello and are absent on the new tables. The layer loops grow from 61 notes to 163 (about 23 MB to 61 MB per process, built
+in the background as before). `ModalBowedSizeLevel.h` regenerated with `size_level.cpp` on the new tables.
+
 Needs numpy, scipy, soundfile, numba, mido, matplotlib.
