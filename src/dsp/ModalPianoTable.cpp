@@ -370,3 +370,30 @@ const ModalPianoTable& ModalPianoTable::guitar()
     }();
     return table;
 }
+
+namespace
+{
+// A table built into the plugin, or (env set to a file) one to try instead, for refits without a relink.
+ModalPianoTable embeddedOrTrial (const char* data, int size, const char* env, bool guitarBody)
+{
+    juce::MemoryBlock trial;
+    if (const auto path = juce::SystemStats::getEnvironmentVariable (env, {}); path.isNotEmpty())
+        juce::File (path).loadFileAsData (trial);
+    auto t = trial.getSize() > 0 ? parse (static_cast<const char*> (trial.getData()), (int) trial.getSize(), guitarBody)
+                                 : parse (data, size, guitarBody);
+    t.nearestAttack = true;
+    return t;
+}
+}
+
+const ModalPianoTable& ModalPianoTable::steel()
+{
+    static const ModalPianoTable table = embeddedOrTrial (WavetableData::modalsteel_bin, WavetableData::modalsteel_binSize, "ILANA_MODAL_STEEL_TABLE", true);
+    return table;
+}
+
+const ModalPianoTable& ModalPianoTable::upright()
+{
+    static const ModalPianoTable table = embeddedOrTrial (WavetableData::modalupright_bin, WavetableData::modalupright_binSize, "ILANA_MODAL_UPRIGHT_TABLE", false);
+    return table;
+}
