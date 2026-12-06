@@ -370,3 +370,14 @@ const ModalPianoTable& ModalPianoTable::guitar()
     }();
     return table;
 }
+
+const ModalPianoTable& ModalPianoTable::steel()
+{
+    static const ModalPianoTable table = []
+    {
+        auto t = parse (WavetableData::modalsteel_bin, WavetableData::modalsteel_binSize, true);
+        t.nearestAttack = true;
+        return t;
+    }();
+    return table;
+}

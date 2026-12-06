@@ -114,7 +114,9 @@ struct ModalPianoTable
 
     // Parsed once, on first use (src/dsp/ModalPianoTable.cpp): the grand,
     // and the Modal Guitar's nylon-string guitar (content/guitar/modal-guitar.bin,
-    // tools/build_modal_guitar.py, the same format).
+    // tools/build_modal_guitar.py, the same format), and the Modal Steel's
+    // steel-string dreadnought (content/guitar/modal-steel.bin, the same tool's --notes).
     static const ModalPianoTable& get();
     static const ModalPianoTable& guitar();
+    static const ModalPianoTable& steel();
 };

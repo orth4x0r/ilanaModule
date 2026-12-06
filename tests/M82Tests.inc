@@ -358,6 +358,58 @@ void runTests()
                                         + juce::String (worst, 1) + " dB; time " + juce::String (timeSkip / timeAll, 2) + "x)");
         }
 
+        // 3b, the Modal Steel (2026-12-06): a steel-string dreadnought measured
+        // from the Ample Guitar M renders, MIDI 40..84 at velocities 25..127.
+        // Every note sounds, finite, and the steel is brighter than the nylon
+        // (more of its energy over 2 kHz at C4, mf).
+        {
+            const auto& steel = ModalPianoTable::steel();
+            check (steel.valid() && steel.notes.size() == 45 && steel.velocities.size() == 5 && steel.notes.front() == 40 && steel.notes.back() == 84,
+                   "the Modal Steel's table holds MIDI 40..84 at five velocities");
+            const auto play = [] (const ModalPianoTable& table, int note, float velocity)
+            {
+                ModalPiano piano;
+                piano.prepare (48000.0);
+                piano.setTable (table);
+                piano.setShape (1.0f, 1.0f);
+                piano.setNote (440.0 * std::pow (2.0, (note - 69) / 12.0), note);
+                piano.setParams (0.5f, 0.0f, 0.5f, 0.5f, 0.5f, false);
+                piano.trigger (velocity, 0.37f);
+                std::vector<float> out (24000);
+                for (auto& x : out)
+                    x = piano.process (true);
+                return out;
+            };
+            auto sounds = true;
+            for (int note = 36; note <= 96; note += 5)
+            {
+                const auto out = play (steel, note, 0.6f);
+                auto peak = 0.0f;
+                for (const auto x : out)
+                    peak = std::isfinite (x) ? juce::jmax (peak, std::abs (x)) : 1e9f;
+                sounds = sounds && peak > 1e-5f && peak < 100.0f;
+            }
+            check (sounds, "every Modal Steel note from MIDI 36 to 96 sounds, finite");
+            const auto highShare = [] (const std::vector<float>& x)
+            {
+                // (A one-pole high-pass at 2 kHz: its energy over the whole.)
+                const auto a = std::exp (-juce::MathConstants<float>::twoPi * 2000.0f / 48000.0f);
+                auto low = 0.0f;
+                auto high = 0.0, all = 0.0;
+                for (const auto v : x)
+                {
+                    low = a * low + (1.0f - a) * v;
+                    high += (double) ((v - low) * (v - low));
+                    all += (double) (v * v);
+                }
+                return high / juce::jmax (1e-30, all);
+            };
+            const auto steelHigh = highShare (play (steel, 60, 0.6f));
+            const auto nylonHigh = highShare (play (ModalPianoTable::guitar(), 60, 0.6f));
+            check (steelHigh > 1.5 * nylonHigh, "the Modal Steel is brighter than the Modal Guitar's nylon at C4 (over 2 kHz: "
+                                                   + juce::String (steelHigh * 100.0, 2) + " % against " + juce::String (nylonHigh * 100.0, 2) + " %)");
+        }
+
         // SIZE, physically (2026-11-13): at x1 the note is the recording's,
         // bit for bit, also after SIZE has been elsewhere; away from it
         // both instruments stay finite and sound at the knob's ends; and

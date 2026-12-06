@@ -486,29 +486,57 @@ def render_notes(path, midi_path):
     return found
 
 
+def note_files(folder, hold=1.0):
+    """{(midi, "vNNN"): (0, "notes", segment, rate, f0)} from one file per
+    note, named <name>_<midi>_v<velocity>.wav (2026-12-06: the Ample Guitar M
+    steel-string renders, each note held `hold` s in a 7 s slot). A segment
+    ends 15 ms before the key-up, so the plugin's release damping is not
+    measured: past it each curve carries on along its last half second."""
+    found = {}
+    for path in sorted(glob.glob(os.path.join(folder, "*.wav"))):
+        m = re.match(r".*_(\d+)_v(\d+)\.wav$", path)
+        if not m:
+            continue
+        note, velocity = int(m.group(1)), int(m.group(2))
+        x, rate = sf.read(path, always_2d=True)
+        x = highpass(x, rate)
+        if np.abs(x).max() < 1e-3:
+            continue  # (past the plugin's range: silent)
+        seg = x[:int((hold - 0.015) * rate)]
+        seg = seg[mp.onset(seg, rate):]
+        found[(note, "v%03d" % velocity)] = (0, "notes", seg, rate, pitch(seg, rate))
+    return found
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--iowa", help="folder of the Iowa guitar's stereo AIFF files")
     parser.add_argument("--render", help="a render of guitar-full-range.mid (WAV or FLAC)")
     parser.add_argument("--midi", help="the MIDI file the render played")
+    parser.add_argument("--notes", help="a folder of one file per note, <name>_<midi>_v<velocity>.wav")
+    parser.add_argument("--hold", type=float, default=1.0, help="(--notes) how long each note was held, s")
     parser.add_argument("--out", default="content/guitar/modal-guitar.bin")
     args = parser.parse_args()
     dynamics = DYNAMICS
-    if args.render and args.midi:
+    if args.notes:
+        found = note_files(args.notes, args.hold)
+        dynamics = {d: int(d[1:]) for d in sorted({d for (_, d) in found})}
+    elif args.render and args.midi:
         found = render_notes(args.render, args.midi)
         dynamics = RENDER_DYNAMICS
     elif args.iowa:
         found = iowa_notes(args.iowa)
     else:
-        sys.exit("give --iowa DIR, or --render WAV --midi MID")
-    notes = sorted({m for (m, d) in found if all((m, dd) in found for dd in DYNAMICS)})
+        sys.exit("give --iowa DIR, --render WAV --midi MID, or --notes DIR")
+    notes = sorted({m for (m, d) in found if all((m, dd) in found for dd in dynamics)})
     print("notes:", notes)
-    rate = found[(notes[0], "mf")][3]
+    loudest = max(dynamics, key=dynamics.get)
+    rate = found[(notes[0], loudest)][3]
 
     # Board (body) modes and the stereo picture from each note's ff.
     modes, pictures = {}, {}
     for note in notes:
-        _, _, seg, _, f0 = found[(note, "ff")]
+        _, _, seg, _, f0 = found[(note, loudest)]
         ratios, _, _ = analyse(seg, rate, f0)
         modes[note] = mp.body_modes(seg, rate, f0, ratios * f0)
         pictures[note] = (mp.stereo(seg, rate, ratios * f0), mp.stereo(seg, rate, np.array(modes[note])))

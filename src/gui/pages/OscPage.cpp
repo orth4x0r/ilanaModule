@@ -1799,7 +1799,11 @@ std::vector<IconPicker::Item> OscPage::exciterIcons ()
             { "M9 0.8V5", 1.7f }, { "M1 13.5L17 6.5", 1.2f } } },
         { "Modal Engine", "Build. An exciter, a string and a body, each picked from a list of parts.",
           // (The modes as bars, the approved K3 mockup's ENGINE icon.)
-          { { "M2 14.5V9.7M5 14.5V3.6M8 14.5V7.3M11 14.5V1.8M14 14.5V8.5M17 14.5V11.5", 1.8f } } } };
+          { { "M2 14.5V9.7M5 14.5V3.6M8 14.5V7.3M11 14.5V1.8M14 14.5V8.5M17 14.5V11.5", 1.8f } } },
+        { "Modal Steel", "Pluck. A measured steel-string dreadnought, partial by partial; SIZE the box, SCALE the neck.",
+          // (The Modal Guitar's guitar: the GUITAR switch's STEEL position, 3b.)
+          { { "M1.3 11.2A4.1 4.1 0 1 0 9.5 11.2A4.1 4.1 0 1 0 1.3 11.2ZM6.6 7.4A3 3 0 1 0 12.6 7.4A3 3 0 1 0 6.6 7.4Z", 0.0f },
+            { "M11 6L15.6 1.9", 1.8f }, { "M14.6 0.9L16.8 3.1", 1.7f } } } };
 }
 
 std::vector<IconPicker::Item> OscPage::tintedExciterIcons ()
@@ -1808,7 +1812,7 @@ std::vector<IconPicker::Item> OscPage::tintedExciterIcons ()
     static const int glyphOf[] { 9, 12, 13, 7, 2, 10, 14 }; // piano, guitar, bowed, e-piano, driven, feedback, engine
     static const char* const tips[] {
         "MODAL a measured grand, partial by partial; HAMMER the waveguide piano; BRIGHT its first, harder hammer.",
-        "MODAL a measured nylon guitar (SIZE the box, SCALE the neck); BURST and NOISE pluck the waveguide string.",
+        "NYLON a measured nylon guitar, STEEL a measured steel-string dreadnought (SIZE the box, SCALE the neck); BURST and NOISE pluck the waveguide string.",
         "MODAL a bowed string's modes in a body (SIZE flows violin, viola, cello); LEGACY the waveguide bow.",
         "TINE a struck tine and its pickup; REED a struck reed and its pickup.",
         "A wave drives the string: SAW, PULSE, or OSC IN (another oscillator).",
@@ -3592,7 +3596,7 @@ void OscPage::updateModeVisibility ()
             const auto exciteNow = juce::roundToInt (readFloat (prefix + "_excite"));
             osc.stringSustain.setLabelText (exciteNow == 10 ? "FEEDBACK" : "SUSTAIN");
             // (The modal guitar's HAMMER is its pluck; the bowed string's its vibrato, SLAP its pizzicato and BUZZ its wolf.)
-            physical[(size_t) index]->hammer.setLabelText (exciteNow == 12 ? "PLUCK" : exciteNow == 13 ? "VIBRATO" : "HAMMER");
+            physical[(size_t) index]->hammer.setLabelText (exciteNow == 12 || exciteNow == 15 ? "PLUCK" : exciteNow == 13 ? "VIBRATO" : "HAMMER");
             physical[(size_t) index]->slap.setLabelText (exciteNow == 13 ? "PIZZ" : "SLAP");
             physical[(size_t) index]->bridgeBuzz.setLabelText (exciteNow == 13 ? "WOLF" : exciteNow == 14 ? "HOWL" : "BUZZ");
             // (SIZE's and SCALE's rings carry the real instruments, which a drag snaps to unless Alt is held
@@ -3753,7 +3757,7 @@ bool OscPage::isModalEngine (int osc) const
 bool OscPage::isModalKit (int osc) const
 {
     const auto excite = juce::roundToInt (readFloat (juce::String (OscillatorIds::prefixes[(size_t) osc]) + "_excite"));
-    return kindOf (osc) == Kind::physical && (excite == 11 || excite == 12) && aux[(size_t) osc] != nullptr && aux[(size_t) osc]->modal != nullptr;
+    return kindOf (osc) == Kind::physical && (excite == 11 || excite == 12 || excite == 15) && aux[(size_t) osc] != nullptr && aux[(size_t) osc]->modal != nullptr;
 }
 
 bool OscPage::isElectric (int index) const

@@ -23,13 +23,17 @@ struct Mark
     const char* name;
 };
 
-// excite 11 Modal Piano, 12 Modal Guitar, 13 Modal Bowed; `scale` picks SCALE over SIZE.
+// excite 11 Modal Piano, 12 Modal Guitar, 13 Modal Bowed, 15 Modal Steel; `scale` picks SCALE over SIZE.
 inline const std::vector<Mark>& marks (int excite, bool scale)
 {
     static const std::vector<Mark> none;
     static const std::vector<Mark> guitarSize { { 0.47f, "SOPRANO UKE" }, { 0.63f, "TENOR UKE" }, { 0.83f, "REQUINTO" },
                                                 { 0.96f, "PARLOUR" },     { 1.0f, "CLASSICAL" },  { 1.07f, "DREADNOUGHT" },
                                                 { 1.13f, "JUMBO" },       { 1.3f, "GUITARRON" } };
+    // (3b: the Modal Steel's dreadnought is its 1.0; the same bodies by their lower bouts.)
+    static const std::vector<Mark> steelSize { { 0.44f, "SOPRANO UKE" }, { 0.9f, "PARLOUR" }, { 0.97f, "OM" },
+                                               { 1.0f, "DREADNOUGHT" }, { 1.06f, "JUMBO" } };
+    static const std::vector<Mark> steelScale { { 0.9f, "SHORT SCALE" }, { 1.0f, "DREADNOUGHT" }, { 1.1f, "BARITONE" } };
     static const std::vector<Mark> guitarScale { { 0.51f, "SOPRANO UKE" }, { 0.66f, "TENOR UKE" }, { 0.83f, "REQUINTO" },
                                                  { 1.0f, "CLASSICAL" },    { 1.1f, "BARITONE" } };
     // (The engine's measured bodies (PR #259): pochette 0.6, 3/4 violin / violino piccolo 0.8, and the fitted violin,
@@ -46,6 +50,7 @@ inline const std::vector<Mark>& marks (int excite, bool scale)
         case 11: return scale ? pianoScale : pianoSize;
         case 12: return scale ? guitarScale : guitarSize;
         case 13: return scale ? bowedScale : bowedSize;
+        case 15: return scale ? steelScale : steelSize;
         default: return none;
     }
 }
