@@ -579,3 +579,11 @@ endforeach()
 add_custom_target(ilanaTools DEPENDS
     ilanaStress ilanaPolishRepro ilanaKnobAudit ilanaMidiRender ilanaPresetRender ilanaTorture
     ilanaRefHost ilanaFxCpuBench ilanaVitalImport)
+
+# ilanaModule step 0: the proof plugin that compiles a Faust patch while it
+# runs, sends MIDI out and has OUT 2 (module/proof/README.md). Off by default:
+# it needs libfaust (ILANA_FAUST_DIR), which the ilanaSynth targets don't.
+option(ILANA_MODULE_PROOF "Build the ilanaModule step 0 proof plugin (needs libfaust)" OFF)
+if (ILANA_MODULE_PROOF)
+    add_subdirectory(module/proof)
+endif()

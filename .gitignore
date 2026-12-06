@@ -23,3 +23,4 @@ __pycache__/
 
 # xwin Windows SDK cache (tools/win-syntax-check.sh)
 .xwin-cache/
+ext/
