@@ -199,6 +199,8 @@ juce_add_binary_data(ilanaWavetables
     SOURCES content/wavetables/builtin-wavetables.bin
             content/piano/modal-piano.bin
             content/guitar/modal-guitar.bin
+            content/guitar/modal-steel.bin
+            content/piano/modal-upright.bin
 )
 
 target_sources(ilanaSynth PRIVATE

@@ -351,8 +351,12 @@ inline ModalPart recorded (const ModalPianoTable& table, int midiNote, bool boar
         part.modes.push_back (mode);
     }
     std::sort (part.modes.begin(), part.modes.end(), [] (const ModalMode& x, const ModalMode& y) { return x.freq < y.freq; });
-    part.name = table.guitarBody ? (board ? "Recorded Guitar Box" : "Recorded Nylon String") : (board ? "Recorded Grand Board" : "Recorded Grand String");
-    part.from = "the " + std::string (table.guitarBody ? "Modal Guitar" : "Modal Piano") + "'s table at MIDI note " + std::to_string (e.note);
+    const auto steel = &table == &ModalPianoTable::steel();
+    const auto upright = &table == &ModalPianoTable::upright();
+    part.name = upright ? (board ? "Recorded Upright Board" : "Recorded Upright String")
+                : steel ? (board ? "Recorded Steel Box" : "Recorded Steel String")
+                      : table.guitarBody ? (board ? "Recorded Guitar Box" : "Recorded Nylon String") : (board ? "Recorded Grand Board" : "Recorded Grand String");
+    part.from = "the " + std::string (upright ? "Modal Upright" : steel ? "Modal Steel" : table.guitarBody ? "Modal Guitar" : "Modal Piano") + "'s table at MIDI note " + std::to_string (e.note);
     if (board)
         ModalEngineParts::normaliseBody (part);
     return part;

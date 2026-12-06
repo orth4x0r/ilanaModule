@@ -610,6 +610,7 @@ namespace Library
 #include "PresetPackModalBowed.h"
 #include "PresetPackModal.h"
 #include "PresetPack11.h"
+#include "PresetPackFit.h"
 
 // The owner's blind A/B marked these presets bad in both their old and new
 // form (2026-09-30): rebuilt from scratch (content/analysis/rebuild-8.md).
@@ -2922,6 +2923,9 @@ inline std::vector<FactoryPreset> buildLaterPacks()
 
     // The 1.1 pack: Arca, Crystal Castles, jane remover / underscores, trance, dnb and the Modal Engine (PresetPack11.h).
     addPack11Presets (add);
+
+    // The fitted pair: the steel-string guitar and the upright piano (PresetPackFit.h).
+    addFitPresets (add);
 
     return list;
 }
