@@ -60,8 +60,17 @@ public:
     // Frees what the audio thread retired (call from a timer / after setPatch).
     void collectGarbage();
 
-    // Audio thread. out has 2 channels of numSamples.
-    void process (float* const* out, int numSamples, const MidiEvent* events, int numEvents);
+    // Audio thread. out has numChannels channels (2 = the main out; 4..16 add
+    // OUT 2-8, a stereo pair each; an Out box set to a pair that isn't there
+    // plays in the main out). MIDI OUT boxes write into midiOut (up to
+    // maxMidiOut events, sample offsets in this block); numMidiOut says how many.
+    void process (float* const* out, int numSamples, const MidiEvent* events, int numEvents,
+                  int numChannels = 2, MidiEvent* midiOut = nullptr, int* numMidiOut = nullptr, int maxMidiOut = 0);
+    // Audio thread, before process: the host's clock for this block.
+    void setTransport (double bpm, double beat, bool playing);
+    // Any thread: macro 0..15, 0..1.
+    void setMacro (int index, float value);
+    float getMacro (int index) const;
 
     EngineStats stats() const;
 
@@ -73,11 +82,23 @@ private:
     void runBox (Plan& plan, int boxIndex, int n);
     void reduceCable (Plan& plan, int cableIndex, int n);
     void handleEvent (Plan& plan, const MidiEvent& e);
+    void startNote (Plan& plan, int group, int note, float velocity);
+    void releaseNote (Plan& plan, int group, int note);
+    void generateNotes (Plan& plan, int n);
+    void sendMidi (Plan& plan, int offset);
     std::shared_ptr<Shared> makeShared (const ModuleState& m, const KindDef& kind, bool perNote);
 
     double sampleRate = 48000.0;
     int maxBlock = 512;
     float bendSemitones = 0.0f;                // audio thread
+    double hostBpm = 120.0, hostBeat = 0.0;    // audio thread: the host's clock this block
+    bool hostPlaying = false;
+    double beat = 0.0;                         // audio thread: the clock at the step's start
+    std::array<std::atomic<float>, 16> macros {};
+    float macroSnapshot[16] {};                // audio thread, per block
+    int numOutChannels = 2;                    // audio thread, per block
+    MidiEvent* midiOutBuf = nullptr;           // audio thread, per block
+    int midiOutCount = 0, midiOutMax = 0;
     std::atomic<Plan*> pending { nullptr };
     std::atomic<Plan*> retired { nullptr };
     Plan* active = nullptr;                    // audio thread

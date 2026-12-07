@@ -331,6 +331,7 @@ std::vector<std::string> airwindowsNames()
 
 void addFxKinds (std::vector<KindDef>& c);
 void addSynthKinds (std::vector<KindDef>& c);
+void addSongKinds (std::vector<KindDef>& c);
 
 namespace
 {
@@ -351,6 +352,7 @@ std::vector<KindDef> buildCatalog()
         k.params[1].choices.push_back ("All");
         for (int ch = 1; ch <= 16; ++ch) k.params[1].choices.push_back (std::to_string (ch));
         k.runMode = RunMode::PerNoteOnly;
+        k.noteSource = true;
         k.create = [] { return std::make_unique<NotesInModule>(); };
         c.push_back (k);
     }
@@ -435,11 +437,13 @@ std::vector<KindDef> buildCatalog()
         c.push_back (k);
     }
     addSynthKinds (c); // FM and MSEG (SynthBoxes.cpp)
+    addSongKinds (c);  // sequencer, macros, MIDI OUT (SongBoxes.cpp)
     addFxKinds (c);    // every ilanaSynth effect (FxBoxes.cpp)
     {
         KindDef k; k.id = "out"; k.name = "Out"; k.category = "Outputs";
         k.inputs = { audioIn }; k.outputs = { audioOut };
-        k.params = { knob ("level", "Level", 0, 1, 0.8f) };
+        k.params = { knob ("level", "Level", 0, 1, 0.8f),
+                     choice ("bus", "Output", { "Main", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8" }, 0) };
         k.runMode = RunMode::OnceOnly;
         k.create = [] { return std::make_unique<OutModule>(); };
         c.push_back (k);

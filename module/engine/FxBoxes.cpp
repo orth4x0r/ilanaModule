@@ -119,6 +119,10 @@ public:
     {
         for (size_t i = 0; i < values.size(); ++i)
             values[i] = a.param ((int) i);
+        // The patch's clock, as the synth's processor gives its effects the host's.
+        bpm.store (a.bpm, std::memory_order_relaxed);
+        ppq.store (a.beat, std::memory_order_relaxed);
+        playing.store (a.playing, std::memory_order_relaxed);
         float* out[2] { a.audioOut[0][0], a.audioOut[0][1] };
         std::copy_n (a.audioIn[0][0], a.n, out[0]);
         std::copy_n (a.audioIn[0][1], a.n, out[1]);

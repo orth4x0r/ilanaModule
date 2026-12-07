@@ -134,9 +134,11 @@ public:
 
 struct BoxView::Control
 {
-    int param = 0;
+    int param = 0;          // -1: a plugin macro knob (not a box knob)
     bool knob = false;
+    std::string label;      // macro knobs: their name
     std::unique_ptr<juce::Component> comp;
+    std::unique_ptr<juce::SliderParameterAttachment> attachment;
     juce::Rectangle<int> labelArea;
 };
 
@@ -225,6 +227,32 @@ void BoxView::build()
         controls.push_back (std::move (ctl));
     }
 
+    // The Macros box: its bank's eight plugin macros as knobs (host parameters).
+    if (kind->id == "macros")
+    {
+        static const std::vector<ParamDef> macroDefs = []
+        {
+            std::vector<ParamDef> d (Patch::numMacros);
+            for (int m = 0; m < Patch::numMacros; ++m) { d[(size_t) m].id = "macro" + std::to_string (m + 1); d[(size_t) m].name = "Macro " + std::to_string (m + 1); }
+            return d;
+        }();
+        const int bank = value ("bank") > 0.5f ? 8 : 0;
+        for (int m = 0; m < 8; ++m)
+        {
+            auto ctl = std::make_unique<Control>();
+            ctl->param = -1;
+            ctl->knob = true;
+            ctl->label = "Macro " + std::to_string (bank + m + 1);
+            auto k = std::make_unique<Knob> (macroDefs[(size_t) (bank + m)]);
+            k->setColour (juce::Slider::rotarySliderFillColourId, colour());
+            if (auto* param = canvas.getHost().macroParam (bank + m))
+                ctl->attachment = std::make_unique<juce::SliderParameterAttachment> (*param, *k);
+            ctl->comp = std::move (k);
+            addAndMakeVisible (*ctl->comp);
+            controls.push_back (std::move (ctl));
+        }
+    }
+
     int menus = 0, knobs = 0;
     for (auto& c : controls) (c->knob ? knobs : menus)++;
     menuRows = menus;
@@ -279,8 +307,10 @@ int BoxView::modPortAt (juce::Point<float> p) const
 void BoxView::sync (const ModuleState& state)
 {
     perNote = state.perNote;
+    const float bankBefore = value ("bank");
     for (auto& c : controls)
     {
+        if (c->param < 0) continue;
         const auto& def = kind->params[(size_t) c->param];
         const auto it = state.params.find (def.id);
         const float v = it != state.params.end() ? it->second : def.def;
@@ -291,6 +321,12 @@ void BoxView::sync (const ModuleState& state)
         }
         else if (auto* b = dynamic_cast<juce::ToggleButton*> (c->comp.get())) b->setToggleState (v > 0.5f, juce::dontSendNotification);
         else if (auto* m = dynamic_cast<juce::ComboBox*> (c->comp.get())) m->setSelectedItemIndex ((int) std::lround (v - def.min), juce::dontSendNotification);
+    }
+    // The Macros box's bank changed: its eight knobs follow (later, not inside the menu's own callback).
+    if (kind->id == "macros" && value ("bank") != bankBefore)
+    {
+        juce::Component::SafePointer<BoxView> safe (this);
+        juce::MessageManager::callAsync ([safe] { if (safe != nullptr) { safe->build(); safe->resized(); safe->repaint(); } });
     }
     repaint();
 }
@@ -336,7 +372,7 @@ int BoxView::outputAt (juce::Point<float> p) const
 int BoxView::knobAt (juce::Point<float> p) const
 {
     for (auto& c : controls)
-        if (c->comp->getBounds().toFloat().expanded (4.0f).contains (p) || c->labelArea.toFloat().contains (p))
+        if (c->param >= 0 && (c->comp->getBounds().toFloat().expanded (4.0f).contains (p) || c->labelArea.toFloat().contains (p)))
             return c->param;
     return -1;
 }
@@ -389,7 +425,7 @@ void BoxView::paint (juce::Graphics& g)
 {
     const auto card = cardArea();
     const auto tint = colour();
-    const bool selected = canvas.getSelected() == id;
+    const bool selected = canvas.getSelected() == id || canvas.isPicked (id);
 
     paintCard (g, card, 10.0f, tint);
     if (selected)
@@ -430,7 +466,8 @@ void BoxView::paint (juce::Graphics& g)
         if (c->knob)
         {
             g.setColour (Ui::text2);
-            g.drawText (juce::String (kind->params[(size_t) c->param].name).toUpperCase(), c->labelArea, juce::Justification::centredTop, false);
+            const auto name = c->param >= 0 ? kind->params[(size_t) c->param].name : c->label;
+            g.drawText (juce::String (name).toUpperCase(), c->labelArea, juce::Justification::centredTop, false);
         }
 
     // Ports: a ring on the card edge, named outside it.
@@ -649,6 +686,11 @@ bool BoxView::hitTest (int x, int y)
 void BoxView::mouseDown (const juce::MouseEvent& e)
 {
     const auto p = e.position;
+    if (e.mods.isShiftDown() && ! e.mods.isPopupMenu())
+    {
+        canvas.togglePicked (id); // shift-click: pick several (to group them)
+        return;
+    }
     canvas.boxSelected (id);
     if (const int out = outputAt (p); out >= 0 && ! e.mods.isPopupMenu())
     {
@@ -700,12 +742,20 @@ void BoxView::boxMenu()
     if (kind->canSwitch()) m.addItem (1, perNote ? "Run once (summed)" : "Run per note");
     m.addItem (2, "Duplicate");
     m.addSeparator();
+    auto pickedNow = canvas.getPicked();
+    if (std::find (pickedNow.begin(), pickedNow.end(), id) == pickedNow.end()) pickedNow.push_back (id);
+    m.addItem (4, pickedNow.size() > 1 ? "Group " + juce::String ((int) pickedNow.size()) + " boxes" : juce::String ("Put in a group"));
+    const int inGroup = canvas.groupOf (id);
+    if (inGroup != 0) m.addItem (5, "Ungroup");
+    m.addSeparator();
     m.addItem (3, "Delete");
     juce::Component::SafePointer<BoxView> safe (this);
     Canvas* cv = &canvas;
     const int boxId = id;
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [cv, boxId, safe] (int r)
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [cv, boxId, safe, pickedNow, inGroup] (int r)
     {
+        if (r == 4) { cv->groupBoxes (pickedNow); return; }
+        if (r == 5) { cv->ungroup (inGroup); return; }
         if (r == 1) cv->togglePerNote (boxId);
         if (r == 2 && safe != nullptr)
         {

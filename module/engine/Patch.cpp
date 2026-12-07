@@ -37,6 +37,9 @@ void Patch::remove (int id)
     modules.erase (std::remove_if (modules.begin(), modules.end(), [id] (auto& m) { return m.id == id; }), modules.end());
     cables.erase (std::remove_if (cables.begin(), cables.end(),
                                   [id] (auto& c) { return c.fromId == id || c.toId == id; }), cables.end());
+    for (auto& g : groups)
+        g.members.erase (std::remove (g.members.begin(), g.members.end(), id), g.members.end());
+    groups.erase (std::remove_if (groups.begin(), groups.end(), [] (auto& g) { return g.members.empty(); }), groups.end());
 }
 
 bool Patch::connect (int fromId, const std::string& fromPort, int toId, const std::string& toPort, float depth, Reduce reduce)
@@ -118,6 +121,33 @@ std::string Patch::toJson() const
         cs.add (juce::var (o));
     }
     root->setProperty ("cables", cs);
+
+    if (! groups.empty())
+    {
+        juce::Array<juce::var> gs;
+        for (auto& g : groups)
+        {
+            auto* o = new juce::DynamicObject();
+            o->setProperty ("id", g.id);
+            o->setProperty ("name", juce::String (g.name));
+            juce::Array<juce::var> members;
+            for (int id : g.members) members.add (id);
+            o->setProperty ("members", members);
+            o->setProperty ("folded", g.folded);
+            o->setProperty ("x", g.x);
+            o->setProperty ("y", g.y);
+            gs.add (juce::var (o));
+        }
+        root->setProperty ("groups", gs);
+    }
+    bool anyMacro = false;
+    for (float m : macros) anyMacro = anyMacro || m != 0.0f;
+    if (anyMacro)
+    {
+        juce::Array<juce::var> ms;
+        for (float m : macros) ms.add (m);
+        root->setProperty ("macros", ms);
+    }
     return juce::JSON::toString (juce::var (root)).toStdString();
 }
 
@@ -161,6 +191,23 @@ bool Patch::fromJson (const std::string& json, Patch& out, std::string& error)
             c.reduce = reduceFrom (v.getProperty ("reduce", "newest").toString());
             p.cables.push_back (std::move (c));
         }
+    if (auto* gs = root.getProperty ("groups", {}).getArray())
+        for (auto& v : *gs)
+        {
+            BoxGroup g;
+            g.id = (int) v.getProperty ("id", 0);
+            g.name = v.getProperty ("name", "").toString().toStdString();
+            if (auto* members = v.getProperty ("members", {}).getArray())
+                for (auto& id : *members) g.members.push_back ((int) id);
+            g.folded = (bool) v.getProperty ("folded", false);
+            g.x = (float) (double) v.getProperty ("x", 0.0);
+            g.y = (float) (double) v.getProperty ("y", 0.0);
+            maxId = std::max (maxId, g.id);
+            p.groups.push_back (std::move (g));
+        }
+    if (auto* ms = root.getProperty ("macros", {}).getArray())
+        for (int i = 0; i < std::min (ms->size(), numMacros); ++i)
+            p.macros[(size_t) i] = juce::jlimit (0.0f, 1.0f, (float) (double) (*ms)[i]);
     p.nextId = std::max ((int) root.getProperty ("next_id", 1), maxId + 1);
     out = std::move (p);
     return true;

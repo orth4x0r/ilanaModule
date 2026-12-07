@@ -4,6 +4,7 @@
 #pragma once
 
 #include <map>
+#include <array>
 #include <string>
 #include <vector>
 
@@ -40,18 +41,32 @@ struct Cable
     }
 };
 
+// A foldable group of boxes on the canvas (display only: the engine never
+// reads it). Folded, the canvas shows one card in place of its boxes.
+struct BoxGroup
+{
+    int id = 0;
+    std::string name;
+    std::vector<int> members;
+    bool folded = false;
+    float x = 0, y = 0;       // where the folded card sits
+};
+
 struct Patch
 {
     static constexpr int formatVersion = 1;
+    static constexpr int numMacros = 16;
     std::string name;
     std::vector<ModuleState> modules;
     std::vector<Cable> cables;
+    std::vector<BoxGroup> groups;
+    std::array<float, numMacros> macros {}; // the plugin's macro knobs, 0..1
     int nextId = 1;
 
     int add (const std::string& kind, float x = 0, float y = 0); // returns the new id (catalog default run mode)
     ModuleState* find (int id);
     const ModuleState* find (int id) const;
-    void remove (int id);    // and its cables
+    void remove (int id);    // and its cables (and leaves its group)
     bool connect (int fromId, const std::string& fromPort, int toId, const std::string& toPort,
                   float depth = 1.0f, Reduce reduce = Reduce::Newest);
     void disconnect (int fromId, const std::string& fromPort, int toId, const std::string& toPort);

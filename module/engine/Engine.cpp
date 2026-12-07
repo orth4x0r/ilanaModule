@@ -53,7 +53,10 @@ struct Engine::Shared
     std::unique_ptr<std::atomic<float>[]> target; // knob values (message thread writes)
     std::vector<float> smooth;     // audio thread: where each knob is now, normalised
     std::atomic<float> fade { 0.0f }; // Out boxes: their share of the main out
-    std::unique_ptr<GroupState> group; // Notes In boxes
+    std::unique_ptr<GroupState> group; // note sources (Notes In, sequencers)
+    std::array<int, maxVoices> midiSent; // MIDI OUT boxes: the note each voice has on (-1: none)
+    int midiChannel = 1;                 // MIDI OUT boxes: the channel those notes went out on
+    Shared() { midiSent.fill (-1); }
 
     float* audioOut (int inst, int port, int ch) { return outStore.data() + inst * stride + outOffset[(size_t) port] + ch * maxChunk; }
     float* modOut (int inst, int port) { return outStore.data() + inst * stride + outOffset[(size_t) port]; }
@@ -101,6 +104,7 @@ struct PlanBox
     std::shared_ptr<Engine::Shared> shared;
     bool dying = false;
     bool isOut = false;
+    bool isMidiOut = false;
     float fadeTarget = 1.0f;
     int group = -1;                // plan group index (-1: none)
     bool perNote = false;          // runs per voice (PER NOTE and in a group)
@@ -182,7 +186,7 @@ std::shared_ptr<Engine::Shared> Engine::makeShared (const ModuleState& m, const 
         s->target[p].store (v);
         s->smooth[p] = def.normalise (v);
     }
-    if (kind.id == "notes_in") s->group = std::make_unique<GroupState>();
+    if (kind.noteSource) s->group = std::make_unique<GroupState>();
     s->warm();
     return s;
 }
@@ -223,7 +227,7 @@ bool Engine::setPatch (const Patch& patch, std::string* error)
             if (ip < 0) return fail ("'" + to->id + "' has no input '" + c.toPort + "'");
             const bool notesIn = to->inputs[(size_t) ip].type == PortType::Notes;
             if (notesIn != (fromType == PortType::Notes)) return fail ("notes only go into a notes input");
-            if (fromType == PortType::Notes && from->id != "notes_in") return fail ("notes come from Notes In (for now)");
+            if (fromType == PortType::Notes && ! from->noteSource) return fail ("notes come from a note source");
         }
     }
 
@@ -254,6 +258,7 @@ bool Engine::setPatch (const Patch& patch, std::string* error)
         PlanBox b;
         b.shared = s;
         b.isOut = kind.id == "out";
+        b.isMidiOut = kind.id == "midi_out";
         indexOf[s.get()] = (int) plan->boxes.size();
         plan->boxes.push_back (std::move (b));
     }
@@ -271,6 +276,8 @@ bool Engine::setPatch (const Patch& patch, std::string* error)
                 const auto& pb = prev->boxes[i];
                 if (indexOf.count (pb.shared.get()) != 0) continue;
                 bool keep = pb.isOut && pb.shared->fade.load (std::memory_order_relaxed) > 0.0f;
+                if (pb.isMidiOut) // a dropped MIDI OUT box stays for one plan to send its note offs
+                    for (int sent : pb.shared->midiSent) keep = keep || sent >= 0;
                 for (int ci : pb.out)
                 {
                     const auto& pc = prev->cables[(size_t) ci];
@@ -282,6 +289,7 @@ bool Engine::setPatch (const Patch& patch, std::string* error)
                 PlanBox b;
                 b.shared = pb.shared;
                 b.isOut = pb.isOut;
+                b.isMidiOut = pb.isMidiOut;
                 b.dying = true;
                 b.fadeTarget = 0.0f;
                 indexOf[pb.shared.get()] = (int) plan->boxes.size();
@@ -489,7 +497,25 @@ EngineStats Engine::stats() const
 }
 
 // ------------------------------------------------------------------ audio thread
-void Engine::process (float* const* out, int numSamples, const MidiEvent* events, int numEvents)
+void Engine::setTransport (double bpm, double hostBeatNow, bool playing)
+{
+    hostBpm = std::clamp (bpm > 0.0 ? bpm : 120.0, 20.0, 999.0);
+    hostBeat = hostBeatNow;
+    hostPlaying = playing;
+}
+
+void Engine::setMacro (int index, float value)
+{
+    if (index >= 0 && index < (int) macros.size()) macros[(size_t) index].store (std::clamp (value, 0.0f, 1.0f), std::memory_order_relaxed);
+}
+
+float Engine::getMacro (int index) const
+{
+    return index >= 0 && index < (int) macros.size() ? macros[(size_t) index].load (std::memory_order_relaxed) : 0.0f;
+}
+
+void Engine::process (float* const* out, int numSamples, const MidiEvent* events, int numEvents,
+                      int numChannels, MidiEvent* midiOut, int* numMidiOut, int maxMidiOut)
 {
     if (pending.load (std::memory_order_acquire) != nullptr && retired.load (std::memory_order_acquire) == nullptr)
         if (auto* fresh = pending.exchange (nullptr))
@@ -498,8 +524,15 @@ void Engine::process (float* const* out, int numSamples, const MidiEvent* events
             active = fresh;
         }
 
-    std::fill_n (out[0], numSamples, 0.0f);
-    std::fill_n (out[1], numSamples, 0.0f);
+    numOutChannels = std::max (2, numChannels & ~1);
+    for (int c = 0; c < numOutChannels; ++c) std::fill_n (out[c], numSamples, 0.0f);
+    midiOutBuf = midiOut;
+    midiOutMax = midiOut != nullptr ? maxMidiOut : 0;
+    midiOutCount = 0;
+    if (numMidiOut != nullptr) *numMidiOut = 0;
+    for (size_t m = 0; m < macros.size(); ++m) macroSnapshot[m] = macros[m].load (std::memory_order_relaxed);
+    // While the host plays, its clock; stopped, the engine's own runs on.
+    if (hostPlaying) beat = hostBeat;
     if (active == nullptr) return;
 
     int pos = 0, e = 0;
@@ -509,74 +542,154 @@ void Engine::process (float* const* out, int numSamples, const MidiEvent* events
         const int end = e < numEvents ? std::min (numSamples, events[e].sample) : numSamples;
         const int n = std::min (maxChunk, end - pos);
         runStep (*active, n, out, pos);
+        beat += (double) n * hostBpm / (60.0 * sampleRate);
         pos += n;
     }
     while (e < numEvents) handleEvent (*active, events[e++]);
+    if (numMidiOut != nullptr) *numMidiOut = midiOutCount;
+}
+
+void Engine::startNote (Plan& plan, int group, int note, float velocity)
+{
+    auto& g = plan.groups[(size_t) group];
+    if (g.dying) return;
+    auto& gs = *g.state;
+    const auto& kind = *g.shared->kind;
+    const int vi = kind.paramIndex ("voices");
+    const int numVoices = vi >= 0 ? std::clamp ((int) g.shared->target[vi].load (std::memory_order_relaxed), 1, maxVoices) : 1;
+    int pick = -1;
+    for (int v = 0; v < numVoices && pick < 0; ++v)
+        if (! gs.active[(size_t) v]) pick = v;
+    const bool fresh = pick >= 0;
+    if (! fresh)
+    {
+        // Steal: the oldest released voice, else the oldest. A stolen
+        // voice keeps its state (envelopes go on from where they are).
+        uint64_t best = UINT64_MAX;
+        for (int pass = 0; pass < 2 && pick < 0; ++pass)
+            for (int v = 0; v < numVoices; ++v)
+                if ((pass == 1 || ! gs.voices[(size_t) v].gate) && gs.order[(size_t) v] < best)
+                {
+                    best = gs.order[(size_t) v];
+                    pick = v;
+                }
+    }
+    auto& voice = gs.voices[(size_t) pick];
+    voice.note = note;
+    voice.velocity = std::clamp (velocity, 0.0f, 1.0f);
+    voice.gate = true;
+    voice.started = true;
+    voice.hz = 440.0 * std::pow (2.0, (note - 69 + bendSemitones) / 12.0);
+    gs.active[(size_t) pick] = true;
+    gs.order[(size_t) pick] = ++gs.counter;
+    gs.newest = pick;
+    if (fresh)
+        for (int b : g.members)
+            plan.boxes[(size_t) b].shared->modules[(size_t) pick]->reset();
+}
+
+void Engine::releaseNote (Plan& plan, int group, int note)
+{
+    for (auto& v : plan.groups[(size_t) group].state->voices)
+        if (v.gate && v.note == note) v.gate = false;
 }
 
 void Engine::handleEvent (Plan& plan, const MidiEvent& e)
 {
-    auto hzOf = [this] (int note) { return 440.0 * std::pow (2.0, (note - 69 + bendSemitones) / 12.0); };
-
     if (e.type == MidiEvent::Bend)
     {
         bendSemitones = std::clamp (e.value, -1.0f, 1.0f) * 2.0f;
         for (auto& g : plan.groups)
             for (auto& v : g.state->voices)
-                if (v.note >= 0) v.hz = hzOf (v.note);
+                if (v.note >= 0) v.hz = 440.0 * std::pow (2.0, (v.note - 69 + bendSemitones) / 12.0);
         return;
     }
 
-    for (auto& g : plan.groups)
+    for (int gi = 0; gi < (int) plan.groups.size(); ++gi)
     {
-        auto& gs = *g.state;
-        const auto& kind = *g.shared->kind;
-        const int channel = (int) g.shared->target[kind.paramIndex ("channel")].load (std::memory_order_relaxed);
-        if (channel != 0 && channel != e.channel && e.type != MidiEvent::AllOff) continue;
-
-        const bool noteOn = e.type == MidiEvent::NoteOn && e.value > 0.0f;
+        auto& g = plan.groups[(size_t) gi];
         if (e.type == MidiEvent::AllOff)
         {
-            for (auto& v : gs.voices) v.gate = false;
+            for (auto& v : g.state->voices) v.gate = false;
+            continue;
         }
-        else if (! noteOn)
+        // MIDI plays the Notes In boxes; a sequencer plays its own notes.
+        const auto& kind = *g.shared->kind;
+        if (kind.id != "notes_in") continue;
+        const int channel = (int) g.shared->target[kind.paramIndex ("channel")].load (std::memory_order_relaxed);
+        if (channel != 0 && channel != e.channel) continue;
+        if (e.type == MidiEvent::NoteOn && e.value > 0.0f) startNote (plan, gi, e.note, e.value);
+        else releaseNote (plan, gi, e.note);
+    }
+}
+
+// The sequencers' notes for this step (at its start).
+void Engine::generateNotes (Plan& plan, int n)
+{
+    for (int gi = 0; gi < (int) plan.groups.size(); ++gi)
+    {
+        auto& g = plan.groups[(size_t) gi];
+        if (g.dying || g.shared->kind->id == "notes_in") continue;
+        float values[maxParams] {};
+        const auto& kind = *g.shared->kind;
+        for (size_t p = 0; p < kind.params.size(); ++p) values[p] = g.shared->target[p].load (std::memory_order_relaxed);
+        NoteGenArgs a;
+        a.n = n;
+        a.sampleRate = sampleRate;
+        a.bpm = hostBpm;
+        a.beat = beat;
+        a.playing = hostPlaying;
+        a.params = values;
+        NoteEvent ev[16];
+        const int count = g.shared->modules[0]->generateNotes (a, ev, 16);
+        for (int k = 0; k < count; ++k)
         {
-            for (auto& v : gs.voices)
-                if (v.gate && v.note == e.note) v.gate = false;
+            if (ev[k].velocity > 0.0f) startNote (plan, gi, ev[k].note, ev[k].velocity);
+            else releaseNote (plan, gi, ev[k].note);
         }
-        else if (! g.dying)
+    }
+}
+
+// MIDI OUT boxes: the notes of the voice group cabled in, as MIDI.
+void Engine::sendMidi (Plan& plan, int offset)
+{
+    for (auto& box : plan.boxes)
+    {
+        if (! box.isMidiOut) continue;
+        auto& s = *box.shared;
+        auto push = [&] (MidiEvent::Type type, int channel, int note, float value)
         {
-            const int numVoices = std::clamp ((int) g.shared->target[kind.paramIndex ("voices")].load (std::memory_order_relaxed), 1, maxVoices);
-            int pick = -1;
-            for (int v = 0; v < numVoices && pick < 0; ++v)
-                if (! gs.active[(size_t) v]) pick = v;
-            const bool fresh = pick >= 0;
-            if (! fresh)
+            if (midiOutCount >= midiOutMax) return;
+            MidiEvent m;
+            m.sample = offset;
+            m.type = type;
+            m.channel = channel;
+            m.note = note;
+            m.value = value;
+            midiOutBuf[midiOutCount++] = m;
+        };
+        const auto& kind = *s.kind;
+        const int channel = std::clamp ((int) s.target[kind.paramIndex ("channel")].load (std::memory_order_relaxed), 1, 16);
+        const bool fed = ! box.dying && box.connected[0] && box.group >= 0;
+        const GroupState* gs = fed ? plan.groups[(size_t) box.group].state : nullptr;
+        for (int v = 0; v < maxVoices; ++v)
+        {
+            int& sent = s.midiSent[(size_t) v];
+            const NoteInfo* voice = gs != nullptr ? &gs->voices[(size_t) v] : nullptr;
+            const bool restart = voice != nullptr && voice->started && voice->gate;
+            const bool keep = voice != nullptr && voice->gate && voice->note == sent && channel == s.midiChannel;
+            if (sent >= 0 && (restart || ! keep))
             {
-                // Steal: the oldest released voice, else the oldest. A stolen
-                // voice keeps its state (envelopes go on from where they are).
-                uint64_t best = UINT64_MAX;
-                for (int pass = 0; pass < 2 && pick < 0; ++pass)
-                    for (int v = 0; v < numVoices; ++v)
-                        if ((pass == 1 || ! gs.voices[(size_t) v].gate) && gs.order[(size_t) v] < best)
-                        {
-                            best = gs.order[(size_t) v];
-                            pick = v;
-                        }
+                push (MidiEvent::NoteOff, s.midiChannel, sent, 0.0f);
+                sent = -1;
             }
-            auto& voice = gs.voices[(size_t) pick];
-            voice.note = e.note;
-            voice.velocity = std::clamp (e.value, 0.0f, 1.0f);
-            voice.gate = true;
-            voice.started = true;
-            voice.hz = hzOf (e.note);
-            gs.active[(size_t) pick] = true;
-            gs.order[(size_t) pick] = ++gs.counter;
-            gs.newest = pick;
-            if (fresh)
-                for (int b : g.members)
-                    plan.boxes[(size_t) b].shared->modules[(size_t) pick]->reset();
+            if (restart)
+            {
+                push (MidiEvent::NoteOn, channel, voice->note, std::max (voice->velocity, 1.0f / 127.0f));
+                sent = voice->note;
+            }
         }
+        s.midiChannel = channel;
     }
 }
 
@@ -846,6 +959,10 @@ void Engine::runBox (Plan& plan, int bi, int n)
         args.modOut = modOutPorts;
         args.paramStart = paramStart;
         args.paramCurve = curve;
+        args.bpm = hostBpm;
+        args.beat = beat;
+        args.playing = hostPlaying;
+        args.macros = macroSnapshot;
         s.modules[(size_t) v]->process (args);
     }
 }
@@ -863,6 +980,8 @@ void Engine::runStep (Plan& plan, int n, float* const* out, int offset)
         if (std::abs (pc.d1 - pc.depth) < 1.0e-5f) pc.d1 = pc.depth;
         pc.reduced = false;
     }
+
+    generateNotes (plan, n);
 
     int sounding = 0;
     for (auto& g : plan.groups)
@@ -892,8 +1011,10 @@ void Engine::runStep (Plan& plan, int n, float* const* out, int offset)
         }
         runBox (plan, b, n);
     }
+    if (midiOutMax > 0) sendMidi (plan, offset);
 
-    // The main out: every Out box, each fading in or out.
+    // The outs: every Out box into its pair (OUT 2-8, or the main out when
+    // the host gave no such pair), each fading in or out.
     for (auto& box : plan.boxes)
     {
         if (! box.isOut) continue;
@@ -904,14 +1025,17 @@ void Engine::runStep (Plan& plan, int n, float* const* out, int offset)
         if (f0 == 0.0f && f1 == 0.0f) continue;
         const float* l = s.audioOut (0, 0, 0);
         const float* r = s.audioOut (0, 0, 1);
+        const int busIndex = s.kind->paramIndex ("bus");
+        const int bus = busIndex >= 0 ? (int) s.target[busIndex].load (std::memory_order_relaxed) : 0;
+        const int pair = 2 * bus + 1 < numOutChannels ? 2 * bus : 0;
         for (int i = 0; i < n; ++i)
         {
             const float g = f0 + (f1 - f0) * (float) (i + 1) / (float) n;
-            out[0][offset + i] += l[i] * g;
-            out[1][offset + i] += r[i] * g;
+            out[pair][offset + i] += l[i] * g;
+            out[pair + 1][offset + i] += r[i] * g;
         }
     }
-    for (int c = 0; c < 2; ++c)
+    for (int c = 0; c < numOutChannels; ++c)
         for (int i = 0; i < n; ++i)
             if (! std::isfinite (out[c][offset + i])) out[c][offset + i] = 0.0f;
 

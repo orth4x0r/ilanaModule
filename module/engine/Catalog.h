@@ -54,6 +54,7 @@ struct KindDef
     std::vector<PortDef> inputs, outputs;
     std::vector<ParamDef> params;
     RunMode runMode = RunMode::PerNoteDefault;
+    bool noteSource = false;              // a voice group of its own (Notes In, sequencers)
     std::function<std::unique_ptr<Module>()> create;
 
     bool defaultPerNote() const { return runMode == RunMode::PerNoteDefault || runMode == RunMode::PerNoteOnly; }

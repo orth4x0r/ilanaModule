@@ -212,6 +212,79 @@ int main (int argc, char** argv)
             canvas.fitAll();
             snapshot (*editor, folder, "5-fm-fx-mseg");
         }
+
+        // Slice 4: fold the day-one voice into one card; a sequencer drives
+        // a second voice and MIDI OUT; the Macros box shows the plugin's macros.
+        {
+            const auto& p0 = proc.getPatch();
+            std::vector<int> voice;
+            int notes = 0, out = 0, fm = 0;
+            for (auto& m : p0.modules)
+            {
+                if (m.kind == "wavetable" || m.kind == "filter" || m.kind == "env" || m.kind == "lfo" || m.kind == "vca") voice.push_back (m.id);
+                if (m.kind == "notes_in") notes = m.id;
+                if (m.kind == "out") out = m.id;
+                if (m.kind == "fm") fm = m.id;
+            }
+            canvas.setPicked (voice);
+            const int group = canvas.groupBoxes (canvas.getPicked(), "Day-one voice");
+            check (group != 0 && proc.getPatch().groups.size() == 1 && proc.getPatch().groups[0].members.size() == voice.size(),
+                   "five picked boxes become a group");
+            canvas.setFolded (group, true);
+            int hidden = 0;
+            for (int i = 0; i < canvas.getWorld().getNumChildComponents(); ++i)
+                if (auto* v = dynamic_cast<BoxView*> (canvas.getWorld().getChildComponent (i)))
+                    if (! v->isVisible()) ++hidden;
+            check (hidden == (int) voice.size(), "folding hides the group's boxes (" + std::to_string (hidden) + ")");
+            const float foldedRms = renderRms (proc, 0.5, { 60 });
+            check (foldedRms > 0.01f, "a folded group still plays (display only)");
+            snapshot (*editor, folder, "6-folded-group");
+
+            const int seq = canvas.addBox ("seq", { 0.0f, 2400.0f });
+            const int midiOut = canvas.addBox ("midi_out", { 400.0f, 2400.0f });
+            const int macros = canvas.addBox ("macros", { 800.0f, 2400.0f });
+            const bool wired = canvas.connect (seq, "notes", fm, "notes") && canvas.connect (seq, "notes", midiOut, "notes")
+                            && canvas.connect (macros, "m1", fm, "param:level2");
+            juce::ignoreUnused (notes, out);
+            check (seq != 0 && midiOut != 0 && macros != 0 && wired, "sequencer, MIDI OUT and Macros boxes add and wire");
+
+            proc.getMacro (0)->setValueNotifyingHost (0.75f);
+            bool knobFollows = false;
+            for (int i = 0; i < canvas.getWorld().getNumChildComponents(); ++i)
+                if (auto* v = dynamic_cast<BoxView*> (canvas.getWorld().getChildComponent (i)); v != nullptr && v->getId() == macros)
+                    for (int c = 0; c < v->getNumChildComponents(); ++c)
+                        if (auto* k = dynamic_cast<juce::Slider*> (v->getChildComponent (c)); k != nullptr && std::abs (k->getValue() - 0.75) < 1.0e-3)
+                            knobFollows = true;
+            check (knobFollows, "the Macros box's knob 1 follows the plugin's Macro 1");
+
+            // MIDI OUT: the sequencer's notes leave the plugin.
+            juce::AudioBuffer<float> buffer (2, 512);
+            juce::MidiBuffer midi;
+            int ons = 0;
+            for (int b = 0; b < 100; ++b)
+            {
+                buffer.clear();
+                midi.clear();
+                proc.processBlock (buffer, midi);
+                for (const auto meta : midi) ons += meta.getMessage().isNoteOn() ? 1 : 0;
+            }
+            check (ons >= 6, "the sequencer's notes go out as MIDI (" + std::to_string (ons) + " notes in about 1 s)");
+            check (proc.getBusCount (false) == ModuleProcessor::numOutBuses && proc.producesMidi(), "the plugin has OUT 2-8 and MIDI out");
+
+            // Saved and loaded: groups and macros come back.
+            juce::MemoryBlock state;
+            proc.getStateInformation (state);
+            ModuleProcessor other;
+            other.setStateInformation (state.getData(), (int) state.getSize());
+            check (other.getPatch().groups.size() == 1 && other.getPatch().groups[0].folded && std::abs (other.getMacro (0)->get() - 0.75f) < 1.0e-3f,
+                   "a saved patch keeps its groups and macros");
+
+            canvas.fitAll();
+            snapshot (*editor, folder, "7-song");
+            canvas.setFolded (group, false);
+            canvas.fitAll();
+            snapshot (*editor, folder, "8-open-group");
+        }
         proc.editorBeingDeleted (editor.get());
     }
 

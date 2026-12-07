@@ -519,6 +519,124 @@ void testMseg()
            "MSEG shapes the level (" + std::to_string (start) + " / " + std::to_string (peakZone) + " / " + std::to_string (low) + ")");
 }
 
+// Slice 4: a sequencer is a voice group of its own, on the clock. At 120 BPM
+// in 1/16 a step is 125 ms: 8 steps a second, each starting at its step.
+void testSequencer()
+{
+    Engine e;
+    e.prepare (sr, block);
+    Patch p;
+    const int sq = p.add ("seq"), o = p.add ("wavetable"), env = p.add ("env"), v = p.add ("vca"), mo = p.add ("midi_out"), out = p.add ("out");
+    p.connect (sq, "notes", o, "notes");
+    p.connect (sq, "notes", env, "notes");
+    p.connect (o, "out", v, "in");
+    p.set (v, "gain", 0.0f);
+    p.connect (env, "out", v, "param:gain", 1.0f);
+    p.connect (v, "out", out, "in");
+    p.connect (sq, "notes", mo, "notes");
+    p.set (env, "release", 0.01f);
+    p.set (o, "table", 1.0f);
+    check (build (e, p), "sequencer patch builds");
+
+    std::vector<MidiEvent> sent;
+    Render r;
+    std::vector<float> L (block), R (block);
+    float* chans[2] = { L.data(), R.data() };
+    MidiEvent midi[64];
+    for (int64_t pos = 0; pos < (int64_t) sr * 2; pos += block)
+    {
+        e.setTransport (120.0, (double) pos / sr * 2.0, true);
+        int count = 0;
+        e.process (chans, block, nullptr, 0, 2, midi, &count, 64);
+        for (int k = 0; k < count; ++k) { auto m = midi[k]; m.sample += (int) pos; sent.push_back (m); }
+        r.l.insert (r.l.end(), L.begin(), L.end());
+        r.r.insert (r.r.end(), R.begin(), R.end());
+    }
+    int ons = 0, offs = 0;
+    bool onGrid = true;
+    for (auto& m : sent)
+    {
+        if (m.sample >= (int) sr * 2) continue; // the last block runs past 2 s
+        if (m.type == MidiEvent::NoteOn)
+        {
+            ++ons;
+            const double stepPos = m.sample / (sr * 0.125);
+            const bool ok = std::abs (stepPos - std::round (stepPos)) * sr * 0.125 < maxChunk + 1.0;
+            if (! ok) std::printf ("  off grid: note on at sample %d\n", m.sample);
+            onGrid = onGrid && ok;
+        }
+        if (m.type == MidiEvent::NoteOff) ++offs;
+    }
+    check (ons == 16 && std::abs (ons - offs) <= 1, "sequencer: 16 steps in 2 s at 120 BPM 1/16 (" + std::to_string (ons) + " on, " + std::to_string (offs) + " off)");
+    check (onGrid, "sequencer: notes start on their steps (within one 64-sample step)");
+    check (! sent.empty() && sent.front().note == 48 && sent.front().channel == 1, "MIDI OUT: the first step is the root (C3) on channel 1");
+    check (r.finite() && r.rms (0, r.l.size()) > 0.01f, "sequencer plays the oscillator");
+
+    // Stopped: the sequencer runs on at the host's tempo.
+    e.setTransport (90.0, 0.0, false);
+    int stoppedOns = 0;
+    for (int b = 0; b < (int) (sr / block); ++b)
+    {
+        int count = 0;
+        e.process (chans, block, nullptr, 0, 2, midi, &count, 64);
+        for (int k = 0; k < count; ++k) stoppedOns += midi[k].type == MidiEvent::NoteOn ? 1 : 0;
+    }
+    check (stoppedOns >= 5 && stoppedOns <= 7, "sequencer runs on when the host is stopped (" + std::to_string (stoppedOns) + " steps in 1 s at 90 BPM)");
+}
+
+// Out boxes: OUT 2-8 into their pair; a pair the host doesn't give plays in the main out.
+void testBuses()
+{
+    Engine e;
+    e.prepare (sr, block);
+    Patch p;
+    const int n = p.add ("notes_in"), o = p.add ("wavetable"), out = p.add ("out");
+    p.connect (n, "notes", o, "notes");
+    p.connect (o, "out", out, "in");
+    p.set (o, "table", 1.0f);
+    p.set (out, "bus", 2.0f); // Out 3
+    build (e, p);
+    std::vector<std::vector<float>> ch (6, std::vector<float> (block));
+    float* chans[6];
+    for (int c = 0; c < 6; ++c) chans[c] = ch[(size_t) c].data();
+    auto energy = [&] (int c) { double s = 0; for (float x : ch[(size_t) c]) s += x * x; return s; };
+    MidiEvent noteOn = on (57);
+    double main6 = 0, bus6 = 0, main2 = 0;
+    for (int b = 0; b < 20; ++b)
+    {
+        e.process (chans, block, b == 0 ? &noteOn : nullptr, b == 0 ? 1 : 0, 6);
+        main6 += energy (0) + energy (1);
+        bus6 += energy (4) + energy (5);
+    }
+    for (int b = 0; b < 10; ++b)
+    {
+        e.process (chans, block, nullptr, 0, 2);
+        main2 += energy (0) + energy (1);
+    }
+    check (bus6 > 1.0 && main6 < 1.0e-9, "an Out box set to Out 3 plays only in channels 5-6");
+    check (main2 > 1.0, "with only the main out, Out 3 plays in the main out");
+}
+
+// The Macros box: the plugin's macros as modulation (glides to them).
+void testMacros()
+{
+    Engine e;
+    e.prepare (sr, block);
+    Patch p;
+    const int n = p.add ("notes_in"), o = p.add ("wavetable"), v = p.add ("vca"), m = p.add ("macros"), out = p.add ("out");
+    p.connect (n, "notes", o, "notes");
+    p.connect (o, "out", v, "in");
+    p.connect (v, "out", out, "in");
+    p.set (o, "table", 1.0f);
+    p.set (v, "gain", 0.0f);
+    p.connect (m, "m3", v, "param:gain", 1.0f);
+    build (e, p);
+    auto quiet = play (e, 0.3, [] (int64_t pos, std::vector<MidiEvent>& ev) { if (pos == 0) ev.push_back (on (57)); });
+    e.setMacro (2, 1.0f);
+    auto loud = play (e, 0.3);
+    check (quiet.rms (4800, 14000) < 0.002f && loud.rms (4800, 14000) > 0.05f, "macro 3 on a VCA's gain opens it");
+}
+
 int main()
 {
     testCatalog();
@@ -536,6 +654,9 @@ int main()
     testFxBoxMemory();
     testFm();
     testMseg();
+    testSequencer();
+    testBuses();
+    testMacros();
     benchCpu();
     std::printf ("\n%d checks, %d failed\n%s\n", checks, failures, failures == 0 ? "ALL ENGINE TESTS PASSED" : "ENGINE TESTS FAILED");
     return failures == 0 ? 0 : 1;
