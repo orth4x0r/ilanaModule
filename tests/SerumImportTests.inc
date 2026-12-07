@@ -1,0 +1,155 @@
+// The Serum 2 preset import (src/serumimport): a .SerumPreset written here
+// (no Serum files in the repository: its CBOR built by hand, in a Zstandard
+// frame of one raw block) reads back. ILANA_SERUM_DIR=<folder> also reads
+// every .SerumPreset under that folder (Serum's factory presets on a
+// machine with Serum 2). Included by TableTest.cpp; ILANA_TEST_ONLY=serum runs only these.
+
+namespace SerumLab
+{
+struct Cbor
+{
+    std::vector<std::uint8_t> bytes;
+    void head (int major, std::uint64_t n)
+    {
+        const auto m = (std::uint8_t) (major << 5);
+        if (n < 24) { bytes.push_back ((std::uint8_t) (m | n)); return; }
+        int count = n < 0x100 ? 1 : n < 0x10000 ? 2 : n < 0x100000000ull ? 4 : 8;
+        bytes.push_back ((std::uint8_t) (m | (count == 1 ? 24 : count == 2 ? 25 : count == 4 ? 26 : 27)));
+        for (int i = count - 1; i >= 0; --i)
+            bytes.push_back ((std::uint8_t) (n >> (8 * i)));
+    }
+    Cbor& map (int n) { head (5, (std::uint64_t) n); return *this; }
+    Cbor& array (int n) { head (4, (std::uint64_t) n); return *this; }
+    Cbor& text (const char* s) { const auto n = std::strlen (s); head (3, n); bytes.insert (bytes.end(), s, s + n); return *this; }
+    Cbor& integer (long long v) { if (v >= 0) head (0, (std::uint64_t) v); else head (1, (std::uint64_t) (-1 - v)); return *this; }
+    Cbor& real (double d)
+    {
+        std::uint64_t bits;
+        std::memcpy (&bits, &d, 8);
+        bytes.push_back (0xfb);
+        for (int i = 7; i >= 0; --i) bytes.push_back ((std::uint8_t) (bits >> (8 * i)));
+        return *this;
+    }
+    Cbor& half (std::uint16_t h) { bytes.push_back (0xf9); bytes.push_back ((std::uint8_t) (h >> 8)); bytes.push_back ((std::uint8_t) h); return *this; }
+    Cbor& single (float f)
+    {
+        std::uint32_t bits;
+        std::memcpy (&bits, &f, 4);
+        bytes.push_back (0xfa);
+        for (int i = 3; i >= 0; --i) bytes.push_back ((std::uint8_t) (bits >> (8 * i)));
+        return *this;
+    }
+    Cbor& boolean (bool b) { bytes.push_back (b ? 0xf5 : 0xf4); return *this; }
+};
+
+inline void putU32 (std::vector<std::uint8_t>& out, std::uint32_t v)
+{
+    for (int i = 0; i < 4; ++i) out.push_back ((std::uint8_t) (v >> (8 * i)));
+}
+
+// A whole .SerumPreset around the given CBOR: the zstd frame is one raw
+// (stored) block, which every zstd decoder reads.
+inline juce::MemoryBlock file (const std::vector<std::uint8_t>& cbor, const juce::String& metaJson)
+{
+    std::vector<std::uint8_t> out;
+    const char magic[] = "XferJson";
+    out.insert (out.end(), magic, magic + 9);
+    const auto meta = metaJson.toStdString();
+    putU32 (out, (std::uint32_t) meta.size());
+    putU32 (out, 0);
+    out.insert (out.end(), meta.begin(), meta.end());
+    putU32 (out, (std::uint32_t) cbor.size());
+    putU32 (out, 2);
+    putU32 (out, 0xFD2FB528u);           // zstd magic
+    out.push_back (0x00);                // frame header: no content size, no checksum, window follows
+    out.push_back (0x58);                // window descriptor (8 MB)
+    const auto blockHeader = (std::uint32_t) (1u | (0u << 1) | ((std::uint32_t) cbor.size() << 3)); // last, raw
+    out.push_back ((std::uint8_t) blockHeader);
+    out.push_back ((std::uint8_t) (blockHeader >> 8));
+    out.push_back ((std::uint8_t) (blockHeader >> 16));
+    out.insert (out.end(), cbor.begin(), cbor.end());
+    return juce::MemoryBlock (out.data(), out.size());
+}
+} // namespace SerumLab
+
+static void runSerumImportTests()
+{
+    using namespace SerumLab;
+    {
+        Cbor c;
+        c.map (5)
+            .text ("presetName").text ("Serum Test")
+            .text ("Env0").map (1).text ("plainParams").map (2)
+                .text ("kParamAttack").real (0.25)
+                .text ("kParamSustain").single (0.5f)
+            .text ("Env1").map (1).text ("plainParams").text ("default")
+            .text ("scale").array (4).integer (0).integer (-2).integer (100000).half (0x3c00) // 1.0
+            .text ("mpeEnabled").boolean (true);
+        const auto bytes = file (c.bytes, "{\"presetName\":\"Serum Test\",\"presetAuthor\":\"Tester\",\"tags\":[\"Lead\"]}");
+        serumimport::SerumFile serum;
+        juce::String error;
+        const auto ok = serumimport::readSerumFile (bytes.getData(), bytes.getSize(), serum, error);
+        check (ok, "serum: a hand-built preset reads (" + error + ")");
+        check (serum.metadata["presetAuthor"].toString() == "Tester" && serum.data["presetName"].toString() == "Serum Test",
+               "serum: the header and the body's text");
+        const auto env = serum.data["Env0"]["plainParams"];
+        check (std::abs ((double) env["kParamAttack"] - 0.25) < 1.0e-9 && std::abs ((double) env["kParamSustain"] - 0.5) < 1.0e-9,
+               "serum: doubles and singles");
+        check (serum.data["Env1"]["plainParams"].toString() == "default", "serum: a module at its defaults");
+        const auto* scale = serum.data["scale"].getArray();
+        check (scale != nullptr && scale->size() == 4 && (int) (*scale)[1] == -2 && (int) (*scale)[2] == 100000
+                   && std::abs ((double) (*scale)[3] - 1.0) < 1.0e-9,
+               "serum: an array of negative, wide and half-float numbers");
+        check ((bool) serum.data["mpeEnabled"], "serum: booleans");
+
+        // Damaged files are refused, not crashed on.
+        for (size_t cut : { (size_t) 5, (size_t) 20, bytes.getSize() - 3 })
+        {
+            serumimport::SerumFile broken;
+            check (! serumimport::readSerumFile (bytes.getData(), cut, broken, error), "serum: a file cut at " + juce::String ((int) cut) + " bytes is refused");
+        }
+        const char notSerum[] = "{\"not\": \"serum\"}";
+        serumimport::SerumFile other;
+        check (! serumimport::readSerumFile (notSerum, sizeof (notSerum), other, error), "serum: a file without XferJson is refused");
+    }
+
+    // Every factory preset of an installed Serum 2, when pointed at it.
+    if (const auto dir = juce::SystemStats::getEnvironmentVariable ("ILANA_SERUM_DIR", ""); dir.isNotEmpty())
+    {
+        int read = 0, failed = 0;
+        for (const auto& entry : juce::RangedDirectoryIterator (juce::File (dir), true, "*.SerumPreset"))
+        {
+            serumimport::SerumFile serum;
+            juce::String error;
+            if (serumimport::readSerumFile (entry.getFile(), serum, error) && serum.data.hasProperty ("Oscillator0"))
+                ++read;
+            else
+            {
+                ++failed;
+                std::cout << "  serum: " << entry.getFile().getFileName() << ": " << error << std::endl;
+            }
+        }
+        std::cout << "  serum: read " << read << " presets from " << dir << ", " << failed << " failed" << std::endl;
+        check (failed == 0 && read > 0, "serum: every preset in ILANA_SERUM_DIR reads");
+
+        // Every preset converts; the most common notes show what is left out.
+        int converted = 0, empty = 0;
+        std::map<juce::String, int> noteCounts;
+        for (const auto& entry : juce::RangedDirectoryIterator (juce::File (dir), true, "*.SerumPreset"))
+        {
+            serumimport::Conversion c;
+            if (! serumimport::convertFile (entry.getFile(), c)) { ++empty; continue; }
+            ++converted;
+            if (c.values.empty()) ++empty;
+            for (const auto& n : c.notes)
+                ++noteCounts[n.upToFirstOccurrenceOf (":", false, false).substring (0, 70)];
+        }
+        std::vector<std::pair<int, juce::String>> top;
+        for (const auto& [n, k] : noteCounts) top.push_back ({ k, n });
+        std::sort (top.rbegin(), top.rend());
+        for (size_t i = 0; i < top.size() && i < 40; ++i)
+            std::cout << "  serum note x" << top[i].first << ": " << top[i].second << std::endl;
+        std::cout << "  serum: converted " << converted << ", empty " << empty << std::endl;
+        check (empty == 0 && converted == read, "serum: every preset in ILANA_SERUM_DIR converts");
+    }
+}

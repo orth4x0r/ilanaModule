@@ -192,25 +192,114 @@ namespace presets
         return true;
     }
 
-    // Serum 2's hosted state is a .SerumPreset's own bytes (both start
-    // "XferJson"), so a preset file goes into IComponent as it is.
+    // Serum 2's hosted state (IComponent) has a .SerumPreset's layout, but
+    // its JSON header says {"component":"processor", ...} where a preset file
+    // says {"fileType":"SerumPreset", ...}, and Serum drops a state with the
+    // file's header. The body (zstd CBOR, hashed by the md5 in the header)
+    // is the same, so the header is rewritten and the rest kept.
+    juce::MemoryBlock serumState (const juce::MemoryBlock& preset, const juce::var& current, bool currentVersion)
+    {
+        const auto* bytes = static_cast<const char*> (preset.getData());
+        std::uint32_t jsonSize = 0;
+        std::memcpy (&jsonSize, bytes + 9, 4);
+        if (17 + (size_t) jsonSize > preset.getSize())
+            return {};
+        const auto meta = juce::JSON::parse (juce::String::fromUTF8 (bytes + 17, (int) jsonSize));
+        auto* object = new juce::DynamicObject();
+        object->setProperty ("component", "processor");
+        for (const auto* key : { "hash", "product", "productVersion", "url", "vendor", "version" })
+            object->setProperty (key, meta[key]);
+        if (currentVersion)
+            for (const auto* key : { "productVersion", "version" })
+                if (current.hasProperty (key))
+                    object->setProperty (key, current[key]);
+        const auto json = juce::JSON::toString (juce::var (object), true);
+        juce::MemoryBlock state (bytes, 9);
+        const auto size = (std::uint32_t) json.getNumBytesAsUTF8();
+        const std::uint32_t zero = 0;
+        state.append (&size, 4);
+        state.append (&zero, 4);
+        state.append (json.toRawUTF8(), size);
+        state.append (bytes + 17 + jsonSize, preset.getSize() - 17 - jsonSize);
+        return state;
+    }
+
+    std::vector<float> parameterValues (juce::AudioPluginInstance& plugin)
+    {
+        std::vector<float> values;
+        for (auto* parameter : plugin.getParameters())
+            values.push_back (parameter->getValue());
+        return values;
+    }
+
+    // Serum may apply a state on the message thread, so both run a while.
+    void settle (juce::AudioPluginInstance& plugin)
+    {
+        for (int i = 0; i < 10; ++i)
+        {
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+            idle (plugin, 4, false);
+        }
+    }
+
     bool loadSerumPreset (juce::AudioPluginInstance& plugin, const juce::File& file)
     {
         juce::MemoryBlock preset;
         if (! file.loadFileAsData (preset) || preset.getSize() < 17 || std::memcmp (preset.getData(), "XferJson", 8) != 0)
             return false;
-        juce::MemoryBlock hostState;
-        plugin.getStateInformation (hostState);
-        auto xml = juce::AudioProcessor::getXmlFromBinary (hostState.getData(), (int) hostState.getSize());
+
+        // Serum's own state before the first preset: each preset starts from it,
+        // so a preset that took shows up as moved host parameters.
+        static juce::MemoryBlock initState;
+        if (initState.isEmpty())
+            plugin.getStateInformation (initState);
+        auto xml = juce::AudioProcessor::getXmlFromBinary (initState.getData(), (int) initState.getSize());
         auto* component = xml != nullptr ? xml->getChildByName ("IComponent") : nullptr;
         if (component == nullptr)
             return false;
-        component->deleteAllTextElements();
-        component->addTextElement (preset.toBase64Encoding());
-        juce::MemoryBlock newState;
-        juce::AudioProcessor::copyXmlToBinary (*xml, newState);
-        plugin.setStateInformation (newState.getData(), (int) newState.getSize());
-        return true;
+        juce::MemoryBlock currentState;
+        currentState.fromBase64Encoding (component->getAllSubText());
+        juce::var currentMeta;
+        if (currentState.getSize() > 17)
+        {
+            std::uint32_t size = 0;
+            std::memcpy (&size, static_cast<const char*> (currentState.getData()) + 9, 4);
+            if (17 + (size_t) size <= currentState.getSize())
+                currentMeta = juce::JSON::parse (juce::String::fromUTF8 (static_cast<const char*> (currentState.getData()) + 17, (int) size));
+        }
+
+        static int working = -1; // the way that worked, tried first next time
+        const juce::String ways[] { "processor header", "processor header, Serum's own version", "file as it is" };
+        for (int attempt = 0; attempt < 3; ++attempt)
+        {
+            const auto way = working >= 0 ? (attempt == 0 ? working : (attempt <= working ? attempt - 1 : attempt)) : attempt;
+            plugin.setStateInformation (initState.getData(), (int) initState.getSize());
+            settle (plugin);
+            const auto before = parameterValues (plugin);
+
+            const auto state = way == 2 ? preset : serumState (preset, currentMeta, way == 1);
+            if (state.isEmpty())
+                continue;
+            component->deleteAllTextElements();
+            component->addTextElement (state.toBase64Encoding());
+            juce::MemoryBlock hostState;
+            juce::AudioProcessor::copyXmlToBinary (*xml, hostState);
+            plugin.setStateInformation (hostState.getData(), (int) hostState.getSize());
+            settle (plugin);
+            const auto after = parameterValues (plugin);
+            int moved = 0;
+            for (size_t i = 0; i < before.size() && i < after.size(); ++i)
+                moved += std::abs (before[i] - after[i]) > 1.0e-6f ? 1 : 0;
+            if (moved > 0)
+            {
+                if (working != way)
+                    std::cout << "serum: presets load as " << ways[way] << " (" << moved << " host parameters moved)" << std::endl;
+                working = way;
+                return true;
+            }
+        }
+        std::cout << "serum: " << file.getFileName() << " moved no host parameter in any way tried" << std::endl;
+        return false;
     }
 
     // Serum's factory names start with a category code ("BA - Wobble").

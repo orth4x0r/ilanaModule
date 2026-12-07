@@ -1425,6 +1425,11 @@ public:
     // Saves each file as a user preset under Vital/ (a report beside each one
     // that needed approximations); returns how many. firstSaved: the first.
     int importVitalFiles (const juce::Array<juce::File>& files, juce::String& message, juce::File* firstSaved = nullptr);
+    // 1.1: Serum 2 presets (.SerumPreset, src/serumimport), the same way.
+    bool loadSerumPreset (const juce::File& file, juce::StringArray& notes);
+    // .vital and .SerumPreset files in any mix (Vital/ and Serum/ folders).
+    int importPresetFiles (const juce::Array<juce::File>& files, juce::String& message, juce::File* firstSaved = nullptr);
+    void applyConversion (vitalimport::Conversion& conversion, const juce::String& from);
     juce::StringArray lastVitalReport;
 
 private:
