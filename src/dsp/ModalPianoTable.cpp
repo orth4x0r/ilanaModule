@@ -186,10 +186,21 @@ namespace
         const auto count = in.read<std::uint16_t>();
         const auto timeCount = in.read<std::uint16_t>();
         table.rate = in.read<float>();
-        if (version < 1 || version > 5 || timeCount == 0)
+        if (version < 1 || version > 6 || timeCount == 0)
             return {};
         for (int t = 0; t < timeCount; ++t)
             table.times.push_back (in.read<float>());
+        if (version >= 6)
+        {
+            const auto releaseCount = in.read<std::uint16_t>();
+            const auto bandCount = in.read<std::uint16_t>();
+            if (releaseCount == 0 || bandCount < 2 || ! in.has (((size_t) releaseCount + bandCount) * 4))
+                return {};
+            for (int t = 0; t < releaseCount; ++t)
+                table.releaseTimes.push_back (in.read<float>());
+            for (int b = 0; b < bandCount; ++b)
+                table.releaseBands.push_back (in.read<float>());
+        }
         table.modelledPluck = version >= 5;
         while (table.lateTime < timeCount - 1 && table.times[(size_t) table.lateTime] < 0.0499f)
             ++table.lateTime;
@@ -276,6 +287,19 @@ namespace
                     entry.burstDb.push_back (in.read<float>());
                 for (size_t b = 0; b < bands; ++b)
                     entry.burstFall.push_back (in.read<float>());
+            }
+            if (version >= 6)
+            {
+                constexpr auto bands = (size_t) ModalPianoTable::noiseBandCount;
+                const auto drops = table.releaseTimes.size() * table.releaseBands.size();
+                if (! in.has (drops * 2 + bands * 8))
+                    return {};
+                for (size_t i = 0; i < drops; ++i)
+                    entry.releaseDrop.push_back ((float) in.read<std::int16_t>() / 64.0f);
+                for (size_t b = 0; b < bands; ++b)
+                    entry.keyOffDb.push_back (in.read<float>());
+                for (size_t b = 0; b < bands; ++b)
+                    entry.keyOffFall.push_back (in.read<float>());
             }
             read.push_back (std::move (entry));
         }
