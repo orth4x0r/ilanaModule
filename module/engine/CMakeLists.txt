@@ -23,6 +23,7 @@ set(ILANA_MODULE_ENGINE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/Engine.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/FxBoxes.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SynthBoxes.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SongBoxes.cpp"
     "${PROJECT_SOURCE_DIR}/src/processor/FxEngine.cpp"
     "${PROJECT_SOURCE_DIR}/src/dsp/Wavetable.cpp"
     "${PROJECT_SOURCE_DIR}/src/dsp/TableFactory.cpp"

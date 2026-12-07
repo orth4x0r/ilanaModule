@@ -54,7 +54,7 @@ void ModuleEditor::paint (juce::Graphics& g)
     g.drawText ("ilanaModule", head.withTrimmedLeft (16).withWidth (150), juce::Justification::centredLeft, false);
     g.setColour (Ui::text3);
     g.setFont (font (TextSize::label));
-    g.drawText (juce::String (juce::CharPointer_UTF8 ("right-click: add a box  \xc2\xb7  drag from a port: cable  \xc2\xb7  drop a box on a cable: insert  \xc2\xb7  ctrl+wheel: zoom")),
+    g.drawText (juce::String (juce::CharPointer_UTF8 ("right-click: add a box  \xc2\xb7  drag from a port: cable  \xc2\xb7  drop a box on a cable: insert  \xc2\xb7  ctrl+wheel: zoom  \xc2\xb7  shift-drag: pick boxes, ctrl+G: group")),
                 head.withTrimmedLeft (170).withTrimmedRight (300), juce::Justification::centredLeft, true);
     g.setColour (Ui::text2);
     g.setFont (font (TextSize::body, false, true));

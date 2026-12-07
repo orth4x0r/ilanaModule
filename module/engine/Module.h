@@ -47,9 +47,35 @@ struct ProcessArgs
     const float* paramStart = nullptr;       // [param], in the knob's own units
     const float* const* paramCurve = nullptr;// [param] -> n values, or nullptr when no cable moves it
 
+    // The clock: tempo, the beat at the step's start (the host's while it
+    // plays, else the engine's own, running on at the same tempo), playing.
+    double bpm = 120.0;
+    double beat = 0.0;
+    bool playing = false;
+    // The plugin's macros (16), 0..1.
+    const float* macros = nullptr;
+
     float param (int p) const { return paramStart[p]; }
     float paramAt (int p, int i) const { return paramCurve[p] != nullptr ? paramCurve[p][i] : paramStart[p]; }
     bool paramMoving (int p) const { return paramCurve[p] != nullptr; }
+};
+
+// A note a note source box (a sequencer) plays, at the start of a step.
+struct NoteEvent
+{
+    int note = 60;
+    float velocity = 0.8f; // 0 = note off
+};
+
+// What a note source sees when it is asked for this step's notes: its knobs
+// (as set, unmodulated) and the clock.
+struct NoteGenArgs
+{
+    int n = 0;
+    double sampleRate = 48000.0;
+    double bpm = 120.0, beat = 0.0;
+    bool playing = false;
+    const float* params = nullptr;
 };
 
 class Module
@@ -67,5 +93,8 @@ public:
     // For voice ending: an envelope says whether it is still sounding.
     virtual bool holdsVoice() const { return false; }
     virtual bool voiceActive() const { return false; }
+    // Note sources (KindDef::noteSource) other than Notes In: this step's notes
+    // for the box's voice group. Called once per step, on instance 0.
+    virtual int generateNotes (const NoteGenArgs&, NoteEvent* /*out*/, int /*max*/) { return 0; }
 };
 } // namespace ilm

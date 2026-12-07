@@ -1,0 +1,183 @@
+#include "GroupView.h"
+#include "BoxView.h"
+
+#include "gui/IlanaLookAndFeel.h"
+
+namespace ilm
+{
+using namespace IlanaTheme;
+
+namespace
+{
+const juce::Colour groupColour { 0xffc9ced8 };
+constexpr int portRow = 26;
+}
+
+GroupView::GroupView (Canvas& c, int groupId) : canvas (c), id (groupId) {}
+
+void GroupView::sync (const BoxGroup& group, juce::Rectangle<int> membersBounds, std::vector<Port> inputs, std::vector<Port> outputs)
+{
+    folded = group.folded;
+    name = juce::String (group.name);
+    count = (int) group.members.size();
+    ins = std::move (inputs);
+    outs = std::move (outputs);
+    if (folded)
+    {
+        const int rows = juce::jmax ((int) ins.size(), (int) outs.size(), 1);
+        setBounds ((int) group.x, (int) group.y, BoxView::cardWidth + 2 * BoxView::side, BoxView::header + 30 + rows * portRow + 10);
+    }
+    else
+        setBounds (membersBounds.expanded (pad).withTrimmedTop (-tab));
+    repaint();
+}
+
+juce::Rectangle<float> GroupView::cardArea() const
+{
+    return folded ? getLocalBounds().toFloat().reduced ((float) BoxView::side, 0.0f) : getLocalBounds().toFloat();
+}
+
+juce::Rectangle<float> GroupView::tabArea() const
+{
+    if (folded) return cardArea().withHeight ((float) BoxView::header);
+    return getLocalBounds().toFloat().withHeight ((float) tab).withWidth (juce::jmin ((float) getWidth(), 300.0f));
+}
+
+juce::Point<float> GroupView::inputPos (int boxId, const std::string& port) const
+{
+    for (size_t i = 0; i < ins.size(); ++i)
+        if (ins[i].boxId == boxId && ins[i].port == port)
+            return { cardArea().getX(), (float) (BoxView::header + 30 + (int) i * portRow + portRow / 2) };
+    return { -1.0f, -1.0f };
+}
+
+juce::Point<float> GroupView::outputPos (int boxId, const std::string& port) const
+{
+    for (size_t i = 0; i < outs.size(); ++i)
+        if (outs[i].boxId == boxId && outs[i].port == port)
+            return { cardArea().getRight(), (float) (BoxView::header + 30 + (int) i * portRow + portRow / 2) };
+    return { -1.0f, -1.0f };
+}
+
+void GroupView::paint (juce::Graphics& g)
+{
+    const auto label = (folded ? juce::String (juce::CharPointer_UTF8 ("\xe2\x96\xb8  ")) : juce::String (juce::CharPointer_UTF8 ("\xe2\x96\xbe  ")))
+                     + name.toUpperCase();
+    const auto boxes = juce::String (count) + (count == 1 ? " box" : " boxes");
+    if (! folded)
+    {
+        // A quiet frame around the boxes, its name on a tab.
+        const auto frame = getLocalBounds().toFloat().withTrimmedTop ((float) tab - 4.0f).reduced (1.0f);
+        g.setColour (groupColour.withAlpha (0.035f));
+        g.fillRoundedRectangle (frame, 14.0f);
+        g.setColour (groupColour.withAlpha (0.28f));
+        g.drawRoundedRectangle (frame, 14.0f, 1.4f);
+        const auto t = tabArea().reduced (0.0f, 2.0f);
+        g.setColour (Ui::bg.brighter (0.08f));
+        g.fillRoundedRectangle (t, 8.0f);
+        g.setColour (groupColour.withAlpha (0.5f));
+        g.drawRoundedRectangle (t.reduced (0.5f), 8.0f, 1.0f);
+        g.setColour (Ui::text);
+        g.setFont (font (TextSize::title, true).withKerningFactor (0.06f));
+        g.drawText (label, t.reduced (12.0f, 0.0f), juce::Justification::centredLeft, true);
+        g.setColour (Ui::text3);
+        g.setFont (font (TextSize::tiny));
+        g.drawText (boxes, t.reduced (12.0f, 0.0f), juce::Justification::centredRight, true);
+        return;
+    }
+
+    const auto card = cardArea();
+    paintCard (g, card, 10.0f, groupColour);
+    paintCardTitle (g, card.toNearestInt().withHeight (BoxView::header).reduced (12, 0), label, groupColour);
+    g.setColour (Ui::text3);
+    g.setFont (font (TextSize::tiny));
+    g.drawText (boxes + " (double-click to open)", card.withTrimmedTop ((float) BoxView::header).withHeight (24.0f).reduced (12.0f, 0.0f),
+                juce::Justification::centredLeft, true);
+
+    // Ports: each cable that crosses the group's edge, named after where it goes inside.
+    g.setFont (font (TextSize::tiny).withStyle ("Italic"));
+    for (size_t i = 0; i < ins.size(); ++i)
+    {
+        const auto p = inputPos (ins[i].boxId, ins[i].port);
+        g.setColour (Ui::bg);
+        g.fillEllipse (juce::Rectangle<float> (13.0f, 13.0f).withCentre (p));
+        g.setColour (juce::Colours::white);
+        g.drawEllipse (juce::Rectangle<float> (11.0f, 11.0f).withCentre (p), 2.2f);
+        g.setColour (Ui::text2);
+        g.drawText (ins[i].label, juce::Rectangle<float> (p.x + 12.0f, p.y - 10.0f, card.getWidth() * 0.5f - 14.0f, 20.0f),
+                    juce::Justification::centredLeft, true);
+    }
+    for (size_t i = 0; i < outs.size(); ++i)
+    {
+        const auto p = outputPos (outs[i].boxId, outs[i].port);
+        g.setColour (Ui::bg);
+        g.fillEllipse (juce::Rectangle<float> (13.0f, 13.0f).withCentre (p));
+        g.setColour (juce::Colours::white);
+        g.drawEllipse (juce::Rectangle<float> (11.0f, 11.0f).withCentre (p), 2.2f);
+        g.setColour (Ui::text2);
+        g.drawText (outs[i].label, juce::Rectangle<float> (card.getCentreX() + 2.0f, p.y - 10.0f, card.getWidth() * 0.5f - 14.0f, 20.0f),
+                    juce::Justification::centredRight, true);
+    }
+}
+
+bool GroupView::hitTest (int x, int y)
+{
+    const auto p = juce::Point<float> ((float) x, (float) y);
+    // Open, only the tab takes clicks (the boxes inside stay reachable).
+    return folded ? cardArea().contains (p) : tabArea().contains (p);
+}
+
+void GroupView::mouseDown (const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu()) { menu(); return; }
+    moving = true;
+    startPos = getPosition();
+    grabOffset = e.getEventRelativeTo (getParentComponent()).getPosition() - getPosition();
+}
+
+void GroupView::mouseDrag (const juce::MouseEvent& e)
+{
+    if (! moving) return;
+    const auto at = e.getEventRelativeTo (getParentComponent()).getPosition() - grabOffset;
+    canvas.previewGroupMove (id, (at - startPos).toFloat());
+}
+
+void GroupView::mouseUp (const juce::MouseEvent& e)
+{
+    if (moving && e.getDistanceFromDragStart() > 2)
+        canvas.moveGroup (id, (getPosition() - startPos).toFloat());
+    moving = false;
+}
+
+void GroupView::mouseDoubleClick (const juce::MouseEvent&) { canvas.setFolded (id, ! folded); }
+
+void GroupView::menu()
+{
+    juce::PopupMenu m;
+    m.addItem (1, folded ? "Open" : "Fold");
+    m.addItem (2, "Rename...");
+    m.addSeparator();
+    m.addItem (3, "Ungroup");
+    juce::Component::SafePointer<GroupView> safe (this);
+    Canvas* cv = &canvas;
+    const int groupId = id;
+    const bool wasFolded = folded;
+    const auto oldName = name;
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [cv, groupId, wasFolded, oldName, safe] (int r)
+    {
+        if (r == 1) cv->setFolded (groupId, ! wasFolded);
+        if (r == 3) cv->ungroup (groupId);
+        if (r == 2 && safe != nullptr)
+        {
+            auto* box = new juce::AlertWindow ("Rename group", {}, juce::MessageBoxIconType::NoIcon, safe.getComponent());
+            box->addTextEditor ("name", oldName);
+            box->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+            box->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+            box->enterModalState (true, juce::ModalCallbackFunction::create ([cv, groupId, box] (int result)
+            {
+                if (result == 1) cv->renameGroup (groupId, box->getTextEditorContents ("name").toStdString());
+            }), true);
+        }
+    });
+}
+} // namespace ilm

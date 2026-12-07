@@ -98,6 +98,7 @@ std::string catalogJson()
         o->setProperty ("category", juce::String (k.category));
         if (! k.group.empty()) o->setProperty ("group", juce::String (k.group));
         o->setProperty ("run", runModeName (k.runMode));
+        if (k.noteSource) o->setProperty ("note_source", true);
         o->setProperty ("inputs", ports (k.inputs));
         o->setProperty ("outputs", ports (k.outputs));
         juce::Array<juce::var> params;

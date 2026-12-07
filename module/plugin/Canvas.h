@@ -7,7 +7,7 @@
 #include "Patch.h"
 #include "Catalog.h"
 
-#include <juce_gui_basics/juce_gui_basics.h>
+#include <juce_audio_processors/juce_audio_processors.h>
 
 #include <functional>
 #include <map>
@@ -24,9 +24,12 @@ struct CanvasHost
     // A knob moving (no rebuild); endKnobGesture makes it one undo step.
     virtual void knobMoved (int moduleId, const std::string& paramId, float value) = 0;
     virtual void knobGestureEnded() = 0;
+    // The plugin's macro knob (0..15), for the Macros box; nullptr = none.
+    virtual juce::RangedAudioParameter* macroParam (int) { return nullptr; }
 };
 
 class BoxView;
+class GroupView;
 
 class Canvas : public juce::Component
 {
@@ -49,6 +52,20 @@ public:
     bool connect (int fromId, const std::string& fromPort, int toId, const std::string& toPort);
     void moveBox (int id, juce::Point<float> to); // and drop-on-cable insert
     void showLibrary (juce::Point<float> worldAt, std::function<void (const std::string&)> picked = {});
+
+    // Foldable groups. Shift-click a box (or shift-drag over boxes) to pick
+    // several; group them from a box's menu.
+    void togglePicked (int id);
+    void setPicked (std::vector<int> ids);
+    const std::vector<int>& getPicked() const { return picked; }
+    bool isPicked (int id) const;
+    int groupBoxes (std::vector<int> ids, const std::string& name = {}); // the new group's id, 0 = refused
+    void setFolded (int groupId, bool folded);
+    void ungroup (int groupId);
+    void renameGroup (int groupId, const std::string& name);
+    void moveGroup (int groupId, juce::Point<float> delta);
+    void previewGroupMove (int groupId, juce::Point<float> delta); // while dragging (no edit yet)
+    int groupOf (int boxId) const; // 0 = none
 
     // For BoxView.
     CanvasHost& getHost() { return host; }
@@ -92,10 +109,16 @@ private:
     juce::Path cablePath (const Cable& c) const;
     juce::Point<float> outputPoint (int id, const std::string& port) const;
     juce::Point<float> inputPoint (int id, const std::string& port) const;
+    const BoxGroup* foldedGroupOf (int boxId) const;
+    bool hiddenCable (const Cable& c) const; // both ends inside one folded group
 
     CanvasHost& host;
     std::unique_ptr<World> world;
     std::map<int, std::unique_ptr<BoxView>> views;
+    std::map<int, std::unique_ptr<GroupView>> groupViews;
+    std::vector<int> picked;
+    bool lassoing = false;
+    juce::Rectangle<float> lasso;
     float zoom = 0.8f;
     juce::Point<float> pan { 20.0f, 20.0f };
     juce::Point<float> panStart;
@@ -107,5 +130,6 @@ private:
 
     friend struct World;
     friend class BoxView;
+    friend class GroupView;
 };
 } // namespace ilm

@@ -6,6 +6,7 @@ set(ILANA_MODULE_UI_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/ModuleEditor.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Canvas.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/BoxView.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/GroupView.cpp"
 )
 
 juce_add_plugin(ilanaModule
@@ -18,7 +19,7 @@ juce_add_plugin(ilanaModule
     DESCRIPTION "ilanaModule: ilanaSynth's modules on a canvas"
     IS_SYNTH TRUE
     NEEDS_MIDI_INPUT TRUE
-    NEEDS_MIDI_OUTPUT FALSE
+    NEEDS_MIDI_OUTPUT TRUE
     IS_MIDI_EFFECT FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE
     COPY_PLUGIN_AFTER_BUILD FALSE

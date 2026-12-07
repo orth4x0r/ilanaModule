@@ -37,7 +37,7 @@ public:
     bool hasEditor() const override { return true; }
     const juce::String getName() const override { return "ilanaModule"; }
     bool acceptsMidi() const override { return true; }
-    bool producesMidi() const override { return false; }
+    bool producesMidi() const override { return true; }
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 0.0; }
     int getNumPrograms() override { return 1; }
@@ -49,12 +49,18 @@ public:
     void setStateInformation (const void* data, int sizeInBytes) override;
 
     Engine& getEngine() { return engine; }
+    // The 16 macro knobs (host parameters "Macro 1" ... "Macro 16").
+    juce::AudioParameterFloat* getMacro (int index) const { return macroParams[(size_t) index]; }
+    static constexpr int numOutBuses = 8; // main + OUT 2-8
 
 private:
+    static BusesProperties busLayout();
     void timerCallback() override { engine.collectGarbage(); }
 
     Engine engine;
     Patch patch;
     std::vector<MidiEvent> events;
+    std::vector<MidiEvent> midiOut;
+    std::array<juce::AudioParameterFloat*, Patch::numMacros> macroParams {};
 };
 } // namespace ilm

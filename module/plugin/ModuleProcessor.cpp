@@ -3,10 +3,28 @@
 
 namespace ilm
 {
+juce::AudioProcessor::BusesProperties ModuleProcessor::busLayout()
+{
+    auto buses = BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true);
+    // OUT 2-8: off until the host turns them on; an Out box set to one that
+    // is off plays in the main out.
+    for (int b = 2; b <= ModuleProcessor::numOutBuses; ++b)
+        buses = buses.withOutput ("Out " + juce::String (b), juce::AudioChannelSet::stereo(), false);
+    return buses;
+}
+
 ModuleProcessor::ModuleProcessor()
-    : juce::AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true))
+    : juce::AudioProcessor (busLayout())
 {
     events.reserve (1024);
+    midiOut.resize (1024);
+    for (int m = 0; m < Patch::numMacros; ++m)
+    {
+        auto* p = new juce::AudioParameterFloat (juce::ParameterID ("macro" + juce::String (m + 1), 1),
+                                                 "Macro " + juce::String (m + 1), 0.0f, 1.0f, 0.0f);
+        macroParams[(size_t) m] = p;
+        addParameter (p);
+    }
     engine.prepare (48000.0, 512);
     applyPatch (defaultPatch());
     startTimerHz (10);
@@ -59,7 +77,10 @@ void ModuleProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 
 bool ModuleProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
-    return layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
+    if (layouts.getMainOutputChannelSet() != juce::AudioChannelSet::stereo()) return false;
+    for (int b = 1; b < layouts.outputBuses.size(); ++b)
+        if (! layouts.outputBuses[b].isDisabled() && layouts.outputBuses[b] != juce::AudioChannelSet::stereo()) return false;
+    return true;
 }
 
 void ModuleProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
@@ -79,16 +100,62 @@ void ModuleProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         else continue;
         if (events.size() < events.capacity()) events.push_back (e);
     }
-    if (buffer.getNumChannels() < 2) { buffer.clear(); return; }
-    float* chans[2] = { buffer.getWritePointer (0), buffer.getWritePointer (1) };
-    engine.process (chans, buffer.getNumSamples(), events.data(), (int) events.size());
-    for (int c = 2; c < buffer.getNumChannels(); ++c) buffer.clear (c, 0, buffer.getNumSamples());
+    if (buffer.getNumChannels() < 2) { buffer.clear(); midi.clear(); return; }
+
+    // The clock: the host's tempo and beat (its own runs on when stopped).
+    double bpm = 120.0, beat = 0.0;
+    bool playing = false;
+    if (auto* head = getPlayHead())
+        if (const auto pos = head->getPosition())
+        {
+            if (const auto b = pos->getBpm()) bpm = *b;
+            if (const auto q = pos->getPpqPosition()) beat = *q;
+            playing = pos->getIsPlaying();
+        }
+    engine.setTransport (bpm, beat, playing);
+    for (int m = 0; m < Patch::numMacros; ++m)
+        engine.setMacro (m, macroParams[(size_t) m]->get());
+
+    // Every pair the engine can write: a bus the host turned off is the main out.
+    float* chans[2 * numOutBuses];
+    auto main = getBusBuffer (buffer, false, 0);
+    for (int b = 0; b < numOutBuses; ++b)
+    {
+        const auto* bus = getBus (false, b);
+        if (b > 0 && bus != nullptr && bus->isEnabled() && bus->getNumberOfChannels() == 2)
+        {
+            auto part = getBusBuffer (buffer, false, b);
+            chans[2 * b] = part.getWritePointer (0);
+            chans[2 * b + 1] = part.getWritePointer (1);
+        }
+        else
+        {
+            chans[2 * b] = main.getWritePointer (0);
+            chans[2 * b + 1] = main.getWritePointer (1);
+        }
+    }
+    int sent = 0;
+    engine.process (chans, buffer.getNumSamples(), events.data(), (int) events.size(), 2 * numOutBuses,
+                    midiOut.data(), &sent, (int) midiOut.size());
+
+    midi.clear();
+    for (int k = 0; k < sent; ++k)
+    {
+        const auto& e = midiOut[(size_t) k];
+        const int at = juce::jlimit (0, juce::jmax (0, buffer.getNumSamples() - 1), e.sample);
+        if (e.type == MidiEvent::NoteOn)
+            midi.addEvent (juce::MidiMessage::noteOn (e.channel, e.note, juce::jlimit (0.0f, 1.0f, e.value)), at);
+        else if (e.type == MidiEvent::NoteOff)
+            midi.addEvent (juce::MidiMessage::noteOff (e.channel, e.note), at);
+    }
 }
 
 juce::AudioProcessorEditor* ModuleProcessor::createEditor() { return new ModuleEditor (*this); }
 
 void ModuleProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
+    for (int m = 0; m < Patch::numMacros; ++m)
+        patch.macros[(size_t) m] = macroParams[(size_t) m]->get();
     const auto json = patch.toJson();
     destData.replaceAll (json.data(), json.size());
 }
@@ -98,7 +165,10 @@ void ModuleProcessor::setStateInformation (const void* data, int sizeInBytes)
     Patch loaded;
     std::string error;
     if (! Patch::fromJson (std::string ((const char*) data, (size_t) sizeInBytes), loaded, error)) return;
-    if (applyPatch (loaded) && onPatchReplaced) onPatchReplaced();
+    if (! applyPatch (loaded)) return;
+    for (int m = 0; m < Patch::numMacros; ++m)
+        macroParams[(size_t) m]->setValueNotifyingHost (loaded.macros[(size_t) m]);
+    if (onPatchReplaced) onPatchReplaced();
 }
 } // namespace ilm
 

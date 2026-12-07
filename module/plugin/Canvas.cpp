@@ -1,10 +1,12 @@
 #include "Canvas.h"
 #include "BoxView.h"
+#include "GroupView.h"
 
 #include "gui/IlanaLookAndFeel.h"
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace ilm
 {
@@ -38,6 +40,13 @@ struct Canvas::World : public juce::Component
     void paint (juce::Graphics& g) override { paintCables (g, false); paintCables (g, true); }
     void paintOverChildren (juce::Graphics& g) override
     {
+        if (canvas.lassoing)
+        {
+            g.setColour (accent().withAlpha (0.08f));
+            g.fillRect (canvas.lasso);
+            g.setColour (accent().withAlpha (0.7f));
+            g.drawRect (canvas.lasso, 1.5f);
+        }
         if (canvas.drag.active)
         {
             juce::Point<float> a, b;
@@ -65,7 +74,7 @@ struct Canvas::World : public juce::Component
         for (size_t i = 0; i < patch.cables.size(); ++i)
         {
             const auto& c = patch.cables[i];
-            if (c.toParam() != modLayer) continue;
+            if (c.toParam() != modLayer || canvas.hiddenCable (c)) continue;
             auto* from = canvas.findView (c.fromId);
             if (from == nullptr || canvas.findView (c.toId) == nullptr) continue;
             const auto path = canvas.cablePath (c);
@@ -122,6 +131,7 @@ Canvas::Canvas (CanvasHost& h) : host (h), world (std::make_unique<World> (*this
 
 Canvas::~Canvas()
 {
+    groupViews.clear();
     views.clear();
 }
 
@@ -159,6 +169,200 @@ void Canvas::refresh()
     for (auto it = views.begin(); it != views.end();)
         if (! seen.count (it->first)) it = views.erase (it);
         else ++it;
+
+    // Groups: a frame behind its boxes, or (folded) one card in their place.
+    for (auto& [vid, v] : views) v->setVisible (true);
+    std::map<int, bool> seenGroups;
+    for (auto& g : patch.groups)
+    {
+        seenGroups[g.id] = true;
+        auto& gv = groupViews[g.id];
+        if (gv == nullptr)
+        {
+            gv = std::make_unique<GroupView> (*this, g.id);
+            world->addAndMakeVisible (*gv);
+        }
+        juce::Rectangle<int> bounds;
+        bool first = true;
+        for (int m : g.members)
+            if (auto* v = findView (m))
+            {
+                bounds = first ? v->getBounds() : bounds.getUnion (v->getBounds());
+                first = false;
+                if (g.folded) v->setVisible (false);
+            }
+        std::vector<GroupView::Port> ins, outs;
+        if (g.folded)
+        {
+            auto inside = [&g] (int id) { return std::find (g.members.begin(), g.members.end(), id) != g.members.end(); };
+            auto labelFor = [&patch] (int id, const std::string& port, bool input)
+            {
+                const auto* m = patch.find (id);
+                const auto* k = m != nullptr ? findKind (m->kind) : nullptr;
+                if (k == nullptr) return juce::String (port);
+                juce::String what = port;
+                if (port.rfind ("param:", 0) == 0)
+                {
+                    const int pi = k->paramIndex (port.substr (6));
+                    what = juce::String (juce::CharPointer_UTF8 ("\xe2\x86\x92 ")) + (pi >= 0 ? juce::String (k->params[(size_t) pi].name) : juce::String (port.substr (6)));
+                }
+                else if (const int i = input ? k->inputIndex (port) : k->outputIndex (port); i >= 0)
+                    what = input ? k->inputs[(size_t) i].name : k->outputs[(size_t) i].name;
+                return juce::String (k->name) + " " + what;
+            };
+            for (auto& c : patch.cables)
+            {
+                if (inside (c.toId) && ! inside (c.fromId)
+                    && std::none_of (ins.begin(), ins.end(), [&c] (auto& p) { return p.boxId == c.toId && p.port == c.toPort; }))
+                    ins.push_back ({ c.toId, c.toPort, labelFor (c.toId, c.toPort, true) });
+                if (inside (c.fromId) && ! inside (c.toId)
+                    && std::none_of (outs.begin(), outs.end(), [&c] (auto& p) { return p.boxId == c.fromId && p.port == c.fromPort; }))
+                    outs.push_back ({ c.fromId, c.fromPort, labelFor (c.fromId, c.fromPort, false) });
+            }
+        }
+        gv->sync (g, bounds, std::move (ins), std::move (outs));
+        if (g.folded) gv->toFront (false);
+        else gv->toBack();
+    }
+    for (auto it = groupViews.begin(); it != groupViews.end();)
+        if (! seenGroups.count (it->first)) it = groupViews.erase (it);
+        else ++it;
+    picked.erase (std::remove_if (picked.begin(), picked.end(), [this] (int id) { return findView (id) == nullptr; }), picked.end());
+    world->repaint();
+}
+
+const BoxGroup* Canvas::foldedGroupOf (int boxId) const
+{
+    for (auto& g : host.currentPatch().groups)
+        if (g.folded && std::find (g.members.begin(), g.members.end(), boxId) != g.members.end()) return &g;
+    return nullptr;
+}
+
+int Canvas::groupOf (int boxId) const
+{
+    for (auto& g : host.currentPatch().groups)
+        if (std::find (g.members.begin(), g.members.end(), boxId) != g.members.end()) return g.id;
+    return 0;
+}
+
+bool Canvas::hiddenCable (const Cable& c) const
+{
+    const auto* a = foldedGroupOf (c.fromId);
+    return a != nullptr && a == foldedGroupOf (c.toId);
+}
+
+void Canvas::togglePicked (int id)
+{
+    const auto it = std::find (picked.begin(), picked.end(), id);
+    if (it != picked.end()) picked.erase (it);
+    else picked.push_back (id);
+    for (auto& [i, v] : views) v->repaint();
+}
+
+void Canvas::setPicked (std::vector<int> ids)
+{
+    picked = std::move (ids);
+    for (auto& [i, v] : views) v->repaint();
+}
+
+bool Canvas::isPicked (int id) const { return std::find (picked.begin(), picked.end(), id) != picked.end(); }
+
+int Canvas::groupBoxes (std::vector<int> ids, const std::string& name)
+{
+    Patch next = host.currentPatch();
+    ids.erase (std::remove_if (ids.begin(), ids.end(), [&next] (int id) { return next.find (id) == nullptr; }), ids.end());
+    if (ids.empty()) return 0;
+    // A box is in one group: it leaves the one it was in.
+    for (auto& g : next.groups)
+        g.members.erase (std::remove_if (g.members.begin(), g.members.end(),
+                                         [&ids] (int m) { return std::find (ids.begin(), ids.end(), m) != ids.end(); }), g.members.end());
+    next.groups.erase (std::remove_if (next.groups.begin(), next.groups.end(), [] (auto& g) { return g.members.empty(); }), next.groups.end());
+    BoxGroup g;
+    g.id = next.nextId++;
+    g.name = name.empty() ? "Group " + std::to_string (next.groups.size() + 1) : name;
+    g.members = ids;
+    g.x = std::numeric_limits<float>::max();
+    g.y = std::numeric_limits<float>::max();
+    for (int id : ids)
+    {
+        const auto* m = next.find (id);
+        g.x = std::min (g.x, m->x);
+        g.y = std::min (g.y, m->y);
+    }
+    next.groups.push_back (g);
+    if (! host.applyEdit (next, "group")) return 0;
+    picked.clear();
+    refresh();
+    return g.id;
+}
+
+void Canvas::setFolded (int groupId, bool folded)
+{
+    Patch next = host.currentPatch();
+    for (auto& g : next.groups)
+        if (g.id == groupId) g.folded = folded;
+    host.applyEdit (next, folded ? "fold" : "open");
+    refresh();
+}
+
+void Canvas::ungroup (int groupId)
+{
+    Patch next = host.currentPatch();
+    next.groups.erase (std::remove_if (next.groups.begin(), next.groups.end(), [groupId] (auto& g) { return g.id == groupId; }), next.groups.end());
+    host.applyEdit (next, "ungroup");
+    refresh();
+}
+
+void Canvas::renameGroup (int groupId, const std::string& name)
+{
+    Patch next = host.currentPatch();
+    for (auto& g : next.groups)
+        if (g.id == groupId) g.name = name;
+    host.applyEdit (next, "rename group");
+    refresh();
+}
+
+void Canvas::moveGroup (int groupId, juce::Point<float> delta)
+{
+    Patch next = host.currentPatch();
+    for (auto& g : next.groups)
+        if (g.id == groupId)
+        {
+            g.x = std::max (0.0f, g.x + delta.x);
+            g.y = std::max (0.0f, g.y + delta.y);
+            for (int id : g.members)
+                if (auto* m = next.find (id))
+                {
+                    m->x = std::max (0.0f, m->x + delta.x);
+                    m->y = std::max (0.0f, m->y + delta.y);
+                }
+        }
+    host.applyEdit (next, "move group");
+    refresh();
+}
+
+void Canvas::previewGroupMove (int groupId, juce::Point<float> delta)
+{
+    const auto& patch = host.currentPatch();
+    for (auto& g : patch.groups)
+    {
+        if (g.id != groupId) continue;
+        juce::Rectangle<int> bounds;
+        bool first = true;
+        for (int id : g.members)
+            if (auto* v = findView (id))
+                if (const auto* m = patch.find (id))
+                {
+                    v->setTopLeftPosition ((int) (m->x + delta.x), (int) (m->y + delta.y));
+                    bounds = first ? v->getBounds() : bounds.getUnion (v->getBounds());
+                    first = false;
+                }
+        if (auto it = groupViews.find (groupId); it != groupViews.end())
+        {
+            if (g.folded) it->second->setTopLeftPosition ((int) (g.x + delta.x), (int) (g.y + delta.y));
+            else it->second->setBounds (bounds.expanded (GroupView::pad).withTrimmedTop (-GroupView::tab));
+        }
+    }
     world->repaint();
 }
 
@@ -183,14 +387,21 @@ void Canvas::fitAll()
     if (views.empty()) return;
     juce::Rectangle<int> all;
     bool first = true;
-    for (auto& [id, v] : views)
+    auto add = [&] (juce::Component& c)
     {
-        all = first ? v->getBounds() : all.getUnion (v->getBounds());
+        if (! c.isVisible()) return;
+        all = first ? c.getBounds() : all.getUnion (c.getBounds());
         first = false;
-    }
+    };
+    for (auto& [id, v] : views) add (*v);
+    for (auto& [id, g] : groupViews) add (*g);
+    if (first) return;
     const auto area = getLocalBounds().reduced (24).toFloat();
-    zoom = juce::jlimit (minZoom, 1.0f, juce::jmin (area.getWidth() / (float) all.getWidth(), area.getHeight() / (float) all.getHeight()));
+    const float wanted = juce::jmin (area.getWidth() / (float) all.getWidth(), area.getHeight() / (float) all.getHeight());
+    zoom = juce::jlimit (minZoom, 1.0f, wanted);
     pan = area.getCentre() - all.toFloat().getCentre() * zoom;
+    // Too big to fit at the smallest zoom: show it from the top.
+    if (wanted < minZoom) pan.y = area.getY() - (float) all.getY() * zoom;
     updateTransform();
 }
 
@@ -205,7 +416,7 @@ BoxView* Canvas::findView (int id)
 BoxView* Canvas::boxAt (juce::Point<float> w)
 {
     for (int i = world->getNumChildComponents(); --i >= 0;)
-        if (auto* v = dynamic_cast<BoxView*> (world->getChildComponent (i)))
+        if (auto* v = dynamic_cast<BoxView*> (world->getChildComponent (i)); v != nullptr && v->isVisible())
         {
             const auto local = w - v->getPosition().toFloat();
             if (v->hitTest ((int) local.x, (int) local.y)) return v;
@@ -221,6 +432,9 @@ bool Canvas::runsPerNote (int id) const
 
 juce::Point<float> Canvas::outputPoint (int id, const std::string& port) const
 {
+    if (const auto* g = foldedGroupOf (id))
+        if (auto gv = groupViews.find (g->id); gv != groupViews.end())
+            return gv->second->getPosition().toFloat() + gv->second->outputPos (id, port);
     const auto it = views.find (id);
     if (it == views.end()) return {};
     const int i = it->second->getKind().outputIndex (port);
@@ -229,6 +443,9 @@ juce::Point<float> Canvas::outputPoint (int id, const std::string& port) const
 
 juce::Point<float> Canvas::inputPoint (int id, const std::string& port) const
 {
+    if (const auto* g = foldedGroupOf (id))
+        if (auto gv = groupViews.find (g->id); gv != groupViews.end())
+            return gv->second->getPosition().toFloat() + gv->second->inputPos (id, port);
     const auto it = views.find (id);
     if (it == views.end()) return {};
     const auto& v = *it->second;
@@ -253,6 +470,7 @@ int Canvas::cableAt (juce::Point<float> w, float tolerance) const
     const auto& patch = host.currentPatch();
     for (int i = (int) patch.cables.size(); --i >= 0;)
     {
+        if (hiddenCable (patch.cables[(size_t) i])) continue;
         const auto path = cablePath (patch.cables[(size_t) i]);
         juce::Point<float> nearest;
         path.getNearestPoint (w, nearest);
@@ -267,7 +485,7 @@ int Canvas::handleAt (juce::Point<float> w) const
     for (int i = (int) patch.cables.size(); --i >= 0;)
     {
         const auto& c = patch.cables[(size_t) i];
-        if (! c.toParam()) continue;
+        if (! c.toParam() || hiddenCable (c)) continue;
         const auto path = cablePath (c);
         if (path.getPointAlongPath (path.getLength() * 0.5f).getDistanceFrom (w) < 10.0f) return i;
     }
@@ -315,6 +533,14 @@ void Canvas::mouseDown (const juce::MouseEvent& e)
     }
     if (e.getNumberOfClicks() > 1) { showLibrary (w); return; }
     boxSelected (0);
+    if (e.mods.isShiftDown())
+    {
+        // Shift-drag on the empty canvas: pick every box the rectangle touches.
+        lassoing = true;
+        lasso = juce::Rectangle<float> (w, w);
+        return;
+    }
+    if (! picked.empty()) setPicked ({});
     panning = true;
     panStart = pan;
 }
@@ -331,6 +557,12 @@ void Canvas::mouseDrag (const juce::MouseEvent& e)
         refresh();
         return;
     }
+    if (lassoing)
+    {
+        lasso = juce::Rectangle<float> (toWorld (e.mouseDownPosition), toWorld (e.position));
+        world->repaint();
+        return;
+    }
     if (panning)
     {
         pan = panStart + e.getOffsetFromDragStart().toFloat();
@@ -340,6 +572,15 @@ void Canvas::mouseDrag (const juce::MouseEvent& e)
 
 void Canvas::mouseUp (const juce::MouseEvent&)
 {
+    if (lassoing)
+    {
+        std::vector<int> ids;
+        for (auto& [id, v] : views)
+            if (v->isVisible() && (v->cardArea() + v->getPosition().toFloat()).intersects (lasso)) ids.push_back (id);
+        lassoing = false;
+        setPicked (std::move (ids));
+        world->repaint();
+    }
     if (depthCable >= 0) host.knobGestureEnded();
     depthCable = -1;
     panning = false;
@@ -366,6 +607,7 @@ bool Canvas::keyPressed (const juce::KeyPress& key)
         return true;
     }
     if (key.getTextCharacter() == 'f' || key.getTextCharacter() == 'F') { fitAll(); return true; }
+    if (key == juce::KeyPress ('g', juce::ModifierKeys::commandModifier, 0) && picked.size() > 1) { groupBoxes (picked); return true; }
     return false;
 }
 
