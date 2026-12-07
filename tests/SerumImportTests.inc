@@ -113,6 +113,51 @@ static void runSerumImportTests()
         check (! serumimport::readSerumFile (notSerum, sizeof (notSerum), other, error), "serum: a file without XferJson is refused");
     }
 
+    // A small hand-built preset converts and loads: an envelope time in
+    // seconds, a filter by Serum's type name and 0..1 cutoff, an LFO route
+    // and a named macro. Missing modules stay at Serum's defaults.
+    {
+        Cbor c;
+        c.map (5)
+            .text ("Env0").map (1).text ("plainParams").map (1).text ("kParamAttack").real (0.5)
+            .text ("VoiceFilter0").map (1).text ("plainParams").map (3)
+                .text ("kParamEnable").real (1.0).text ("kParamType").text ("MgL24").text ("kParamFreq").real (0.5)
+            .text ("ModSlot0").map (5)
+                .text ("source").array (2).integer (6).integer (0)
+                .text ("destModuleTypeString").text ("VoiceFilter")
+                .text ("destModuleID").integer (0)
+                .text ("destModuleParamName").text ("kParamFreq")
+                .text ("plainParams").map (1).text ("kParamAmount").real (50.0)
+            .text ("Macro0").map (2).text ("name").text ("Bright").text ("plainParams").text ("default")
+            .text ("Oscillator0").map (1).text ("plainParams").text ("default");
+        const auto bytes = file (c.bytes, "{\"fileType\":\"SerumPreset\",\"presetName\":\"LD - Lab Lead\",\"presetAuthor\":\"Tester\"}");
+        const auto temp = juce::File::createTempFile (".SerumPreset");
+        temp.replaceWithData (bytes.getData(), bytes.getSize());
+
+        serumimport::Conversion conversion;
+        check (serumimport::convertFile (temp, conversion), "serum: a hand-built preset converts");
+        auto value = [&] (const juce::String& id)
+        {
+            float v = std::numeric_limits<float>::quiet_NaN();
+            for (const auto& [key, x] : conversion.values)
+                if (key == id) v = x; // the last one wins, as when applied
+            return v;
+        };
+        check (std::abs (value ("amp_attack") - 0.5f) < 1.0e-3f, "serum: envelope 1 attack in seconds (" + juce::String (value ("amp_attack")) + ")");
+        check (std::abs (value ("f1_cutoff") - 8.0f * std::sqrt (22050.0f / 8.0f)) < 1.0f, "serum: filter cutoff from 0..1 (" + juce::String (value ("f1_cutoff")) + ")");
+        check (value ("f1_slope") == 1.0f, "serum: MgL24 is a 24 dB filter");
+        check (value ("mod1_src") == (float) (int) Mod::lfoSourceFor (0) && value ("mod1_amt") > 0.0f, "serum: LFO 1 > filter cutoff route");
+        check (conversion.macroNames.size() > 0 && conversion.macroNames[0] == "Bright", "serum: macro names");
+
+        IlanaSynthAudioProcessor processor;
+        juce::StringArray notes;
+        check (processor.loadSerumPreset (temp, notes), "serum: the processor loads it");
+        check (processor.getCurrentPresetName() == "LD - Lab Lead" && processor.getMacroName (0) == "Bright", "serum: name and macro after loading");
+        auto* attack = processor.apvts.getParameter ("amp_attack");
+        check (attack != nullptr && std::abs (attack->convertFrom0to1 (attack->getValue()) - 0.5f) < 0.01f, "serum: the loaded attack");
+        temp.deleteFile();
+    }
+
     // Every factory preset of an installed Serum 2, when pointed at it.
     if (const auto dir = juce::SystemStats::getEnvironmentVariable ("ILANA_SERUM_DIR", ""); dir.isNotEmpty())
     {
