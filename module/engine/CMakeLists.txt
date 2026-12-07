@@ -1,21 +1,39 @@
-# ilanaModule engine (step 1, slice 1): the headless runtime - catalog, patch
-# format, PER NOTE / ONCE plan, cables - and its test. Needs no Faust. The box
-# adapters call ilanaSynth's DSP, so it links the test engine library (the
-# DSP sources; JUCE modules come with it). The plugin target (slice 2) will
-# link a non-test flavour.
+# ilanaModule engine (step 1): the headless runtime - catalog, patch format,
+# PER NOTE / ONCE plan, cables - and its test. Needs no Faust. The box
+# adapters call ilanaSynth's DSP; the library compiles only the DSP sources
+# it uses, so the ilanaModule plugin can link it (the ilanaSynth engine
+# libraries carry ilanaSynth's plugin defines).
+#
+# JUCE module sources travel to every target that links the modules; this
+# library is told not to compile them (as cmake/engine does), the executable
+# or plugin that links it does. (Source file properties are per directory.)
+get_property(ilm_juce_modules GLOBAL PROPERTY _juce_module_names)
+foreach (module IN LISTS ilm_juce_modules)
+    get_target_property(module_sources ${module} INTERFACE_JUCE_MODULE_SOURCES)
+    if (module_sources)
+        set_source_files_properties(${module_sources} PROPERTIES HEADER_FILE_ONLY TRUE)
+    endif()
+endforeach()
 
-add_library(ilanaModuleEngine STATIC
-    Catalog.cpp
-    Patch.cpp
-    Tables.cpp
-    Modules.cpp
-    Engine.cpp
+set(ILANA_MODULE_ENGINE_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/Catalog.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Patch.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Tables.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Modules.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Engine.cpp"
+    "${PROJECT_SOURCE_DIR}/src/dsp/Wavetable.cpp"
+    "${PROJECT_SOURCE_DIR}/src/dsp/TableFactory.cpp"
+    "${PROJECT_SOURCE_DIR}/src/dsp/airwindows/Registry.cpp"
 )
-target_include_directories(ilanaModuleEngine PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(ilanaModuleEngine PUBLIC ilanaEngineTest)
+# The plugin compiles these itself (a static library after the plugin's
+# shared code would leave JUCE symbols unresolved at link time).
+set(ILANA_MODULE_ENGINE_SOURCES ${ILANA_MODULE_ENGINE_SOURCES} PARENT_SCOPE)
+add_library(ilanaModuleEngine STATIC ${ILANA_MODULE_ENGINE_SOURCES})
+target_include_directories(ilanaModuleEngine PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/src")
+target_compile_definitions(ilanaModuleEngine PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
+target_link_libraries(ilanaModuleEngine PUBLIC
+    juce::juce_dsp juce::juce_audio_formats juce::juce_audio_utils juce::juce_recommended_config_flags)
 set_target_properties(ilanaModuleEngine PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-juce_add_console_app(ilanaModuleEngineTest PRODUCT_NAME "ilanaModuleEngineTest")
-target_sources(ilanaModuleEngineTest PRIVATE EngineTest.cpp)
-target_link_libraries(ilanaModuleEngineTest PRIVATE ilanaModuleEngine)
-ilana_big_stack (ilanaModuleEngineTest)
+# The test lives in its own folder so JUCE's module sources compile there.
+add_subdirectory(test)

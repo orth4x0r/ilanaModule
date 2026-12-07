@@ -1,0 +1,171 @@
+// ilanaModule slice 2 test: the plugin plays, saves and loads its patch, and
+// the canvas's gestures edit it (add, wire, insert on a cable, PER NOTE /
+// ONCE, undo, redo, delete). With a folder argument it also writes PNG
+// pictures of the window.
+#include "BoxView.h"
+#include "ModuleEditor.h"
+
+#include <juce_gui_extra/juce_gui_extra.h>
+
+#include <cstdio>
+
+using namespace ilm;
+
+namespace
+{
+int failures = 0, checks = 0;
+
+void check (bool ok, const std::string& what)
+{
+    ++checks;
+    if (! ok) ++failures;
+    std::printf ("%s %s\n", ok ? "ok  " : "FAIL", what.c_str());
+}
+
+float renderRms (ModuleProcessor& p, double seconds, std::initializer_list<int> notes)
+{
+    juce::AudioBuffer<float> buffer (2, 512);
+    double sum = 0;
+    int count = 0;
+    for (int b = 0; b < (int) (seconds * 48000.0 / 512.0); ++b)
+    {
+        juce::MidiBuffer midi;
+        if (b == 0) for (int n : notes) midi.addEvent (juce::MidiMessage::noteOn (1, n, (juce::uint8) 100), 0);
+        p.processBlock (buffer, midi);
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < 512; ++i) { sum += buffer.getSample (c, i) * buffer.getSample (c, i); ++count; }
+    }
+    return (float) std::sqrt (sum / juce::jmax (1, count));
+}
+
+const Cable* findCable (const Patch& p, int from, const std::string& to, int toId)
+{
+    for (auto& c : p.cables)
+        if (c.fromId == from && c.toId == toId && c.toPort == to) return &c;
+    return nullptr;
+}
+
+void snapshot (juce::Component& c, const juce::File& folder, const juce::String& name)
+{
+    if (folder == juce::File()) return;
+    const auto image = c.createComponentSnapshot (c.getLocalBounds(), true, 2.0f);
+    juce::PNGImageFormat png;
+    auto file = folder.getChildFile (name + ".png");
+    file.deleteFile();
+    juce::FileOutputStream out (file);
+    if (out.openedOk()) png.writeImageToStream (image, out);
+    std::printf ("     picture %s\n", file.getFullPathName().toRawUTF8());
+}
+} // namespace
+
+int main (int argc, char** argv)
+{
+    juce::ScopedJuceInitialiser_GUI gui;
+    const juce::File folder = argc > 1 ? juce::File::getCurrentWorkingDirectory().getChildFile (argv[1]) : juce::File();
+    if (folder != juce::File()) folder.createDirectory();
+
+    ModuleProcessor proc;
+    proc.setPlayConfigDetails (0, 2, 48000.0, 512);
+    proc.prepareToPlay (48000.0, 512);
+    const float rms = renderRms (proc, 1.0, { 48, 55, 60 });
+    check (rms > 0.01f, "the default patch plays a chord (rms " + std::to_string (rms) + ")");
+
+    {
+        juce::MemoryBlock state;
+        proc.getStateInformation (state);
+        ModuleProcessor other;
+        other.setStateInformation (state.getData(), (int) state.getSize());
+        check (other.getPatch().toJson() == proc.getPatch().toJson(), "state saves and loads the patch");
+    }
+
+    {
+        std::unique_ptr<ModuleEditor> editor (dynamic_cast<ModuleEditor*> (proc.createEditor()));
+        check (editor != nullptr, "editor opens");
+        editor->setSize (1060, 720);
+        auto& canvas = editor->getCanvas();
+        canvas.fitAll();
+        snapshot (*editor, folder, "1-default-patch");
+
+        const auto start = proc.getPatch().toJson();
+        const int before = (int) proc.getPatch().modules.size();
+
+        // Add a box (the right-click library's action) and drop it on the
+        // filter -> VCA cable: it goes in between.
+        const Patch& p0 = proc.getPatch();
+        int filter = 0, vca = 0, osc = 0, lfo = 0;
+        for (auto& m : p0.modules)
+        {
+            if (m.kind == "filter") filter = m.id;
+            if (m.kind == "vca") vca = m.id;
+            if (m.kind == "wavetable") osc = m.id;
+            if (m.kind == "lfo") lfo = m.id;
+        }
+        const int fx = canvas.addBox ("aw_fx", { 200.0f, 900.0f });
+        check (fx != 0 && (int) proc.getPatch().modules.size() == before + 1, "library adds a box");
+
+        // Where the filter -> VCA cable runs: halfway between the two ports.
+        juce::Component& world = canvas.getWorld();
+        BoxView* fv = nullptr;
+        BoxView* vv = nullptr;
+        BoxView* xv = nullptr;
+        for (int i = 0; i < world.getNumChildComponents(); ++i)
+            if (auto* v = dynamic_cast<BoxView*> (world.getChildComponent (i)))
+            {
+                if (v->getId() == filter) fv = v;
+                if (v->getId() == vca) vv = v;
+                if (v->getId() == fx) xv = v;
+            }
+        check (fv != nullptr && vv != nullptr && xv != nullptr, "every box has a view");
+        if (fv != nullptr && vv != nullptr && xv != nullptr)
+        {
+            const auto a = fv->getPosition().toFloat() + fv->outputPos (0);
+            const auto b = vv->getPosition().toFloat() + vv->inputPos (0);
+            const auto mid = (a + b) * 0.5f;
+            canvas.moveBox (fx, mid - xv->cardArea().getCentre());
+            const auto& p = proc.getPatch();
+            check (findCable (p, filter, "in", fx) != nullptr && findCable (p, fx, "in", vca) != nullptr && findCable (p, filter, "in", vca) == nullptr,
+                   "dropping a box on a cable inserts it (filter -> airwindows -> VCA)");
+        }
+
+        // Wire the LFO to the oscillator's position knob (a mod cable).
+        check (canvas.connect (lfo, "out", osc, "param:pos") && findCable (proc.getPatch(), lfo, "param:pos", osc) != nullptr,
+               "a cable onto a knob");
+        check (! canvas.connect (lfo, "out", osc, "notes"), "a modulation cable can't go into a notes input");
+
+        canvas.togglePerNote (filter);
+        check (! proc.getPatch().find (filter)->perNote, "PER NOTE -> ONCE");
+        const float rmsAfter = renderRms (proc, 0.5, { 60 });
+        check (rmsAfter > 0.01f, "the edited patch still plays (rms " + std::to_string (rmsAfter) + ")");
+        canvas.fitAll();
+        snapshot (*editor, folder, "2-after-edits");
+
+        // Knob gesture = one undo step.
+        editor->knobMoved (filter, "cutoff", 500.0f);
+        editor->knobMoved (filter, "cutoff", 400.0f);
+        editor->knobGestureEnded();
+        check (std::abs (proc.getPatch().find (filter)->params.at ("cutoff") - 400.0f) < 0.01f, "knob edit lands in the patch");
+        editor->undo();
+        check (proc.getPatch().find (filter)->params.count ("cutoff") == 0, "a knob drag undoes in one step");
+
+        int undos = 0;
+        while (editor->undo()) ++undos;
+        check (proc.getPatch().toJson() == start, "undo all the way returns the opening patch (" + std::to_string (undos) + " steps)");
+        int redos = 0;
+        while (editor->redo()) ++redos;
+        check (redos == undos + 1 && proc.getPatch().find (fx) != nullptr, "redo brings every step back");
+
+        canvas.removeBox (fx);
+        const auto& p = proc.getPatch();
+        check (p.find (fx) == nullptr && findCable (p, filter, "in", fx) == nullptr, "delete removes a box and its cables");
+
+        canvas.setZoom (1.4f, { 300.0f, 300.0f });
+        snapshot (*editor, folder, "3-zoomed");
+        editor->setSize (1600, 900);
+        canvas.fitAll();
+        snapshot (*editor, folder, "4-big-window");
+        proc.editorBeingDeleted (editor.get());
+    }
+
+    std::printf ("\n%d checks, %d failed\n%s\n", checks, failures, failures == 0 ? "ALL MODULE UI TESTS PASSED" : "MODULE UI TESTS FAILED");
+    return failures == 0 ? 0 : 1;
+}

@@ -1,0 +1,41 @@
+# ilanaModule the plugin (step 1, slice 2): the processor holding the patch
+# and the engine, and the canvas editor. VST3 + Standalone, Windows first.
+
+set(ILANA_MODULE_UI_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/ModuleProcessor.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/ModuleEditor.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Canvas.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/BoxView.cpp"
+)
+
+juce_add_plugin(ilanaModule
+    COMPANY_NAME "Ilana Audio"
+    BUNDLE_ID "com.ilanaaudio.ilanamodule"
+    PLUGIN_MANUFACTURER_CODE Ilan
+    PLUGIN_CODE Ilmd
+    FORMATS VST3 Standalone
+    PRODUCT_NAME "ilanaModule"
+    DESCRIPTION "ilanaModule: ilanaSynth's modules on a canvas"
+    IS_SYNTH TRUE
+    NEEDS_MIDI_INPUT TRUE
+    NEEDS_MIDI_OUTPUT FALSE
+    IS_MIDI_EFFECT FALSE
+    EDITOR_WANTS_KEYBOARD_FOCUS TRUE
+    COPY_PLUGIN_AFTER_BUILD FALSE
+    VST3_CATEGORIES Instrument Synth
+)
+target_sources(ilanaModule PRIVATE ${ILANA_MODULE_UI_SOURCES} ${ILANA_MODULE_ENGINE_SOURCES})
+target_include_directories(ilanaModule PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/module/engine" "${PROJECT_SOURCE_DIR}/src")
+target_compile_definitions(ilanaModule PUBLIC JUCE_DISPLAY_SPLASH_SCREEN=0 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
+target_link_libraries(ilanaModule
+    PRIVATE ilanaFonts juce::juce_dsp juce::juce_audio_formats juce::juce_audio_utils juce::juce_gui_extra
+    PUBLIC juce::juce_recommended_config_flags)
+
+# The test: the processor and the canvas headless (gestures, undo, state),
+# and PNG pictures of the window: ilanaModuleUiTest [picture folder].
+juce_add_console_app(ilanaModuleUiTest PRODUCT_NAME "ilanaModuleUiTest")
+target_sources(ilanaModuleUiTest PRIVATE UiTest.cpp ${ILANA_MODULE_UI_SOURCES})
+target_include_directories(ilanaModuleUiTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_definitions(ilanaModuleUiTest PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1 JucePlugin_Name="ilanaModule")
+target_link_libraries(ilanaModuleUiTest PRIVATE ilanaModuleEngine ilanaFonts juce::juce_gui_extra juce::juce_audio_processors)
+ilana_big_stack (ilanaModuleUiTest)

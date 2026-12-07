@@ -1,0 +1,69 @@
+// ilanaModule: one box on the canvas, drawn as an ilanaSynth card: tinted
+// card, identity tag, title, the PER NOTE / ONCE pill, a picture of what the
+// box does, then its knobs in a 3 column grid (menus for word choices).
+// Inputs sit on the left edge, outputs on the right, named outside the card.
+#pragma once
+
+#include "Canvas.h"
+
+namespace ilm
+{
+class BoxView : public juce::Component
+{
+public:
+    static constexpr int side = 70;      // room either side of the card for port names
+    static constexpr int cardWidth = 216;
+    static constexpr int header = 38;
+    static constexpr int picture = 62;
+    static constexpr int knobCell = 64;  // ring + name
+    static constexpr int menuRow = 30;
+
+    BoxView (Canvas& canvas, const ModuleState& state);
+    ~BoxView() override;
+
+    // New values from the patch (and layout, if the kind's look changed).
+    void sync (const ModuleState& state);
+
+    int getId() const { return id; }
+    const KindDef& getKind() const { return *kind; }
+    static juce::Colour colourFor (const KindDef& kind);
+    juce::Colour colour() const { return colourFor (*kind); }
+
+    juce::Rectangle<float> cardArea() const;
+    juce::Point<float> inputPos (int port) const;   // local
+    juce::Point<float> outputPos (int port) const;  // local
+    int inputAt (juce::Point<float> local) const;
+    int outputAt (juce::Point<float> local) const;
+    // The knob under a point (a mod cable's target): its param index, or -1.
+    int knobAt (juce::Point<float> local) const;
+    juce::Point<float> knobCentre (int param) const; // local
+    bool isPerNote() const { return perNote; }
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    bool hitTest (int x, int y) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+
+private:
+    struct Control;
+    void build();
+    void paintPicture (juce::Graphics&, juce::Rectangle<float> well);
+    juce::Rectangle<float> pillArea() const;
+    float value (const std::string& paramId) const;
+    void boxMenu();
+
+    Canvas& canvas;
+    int id = 0;
+    const KindDef* kind = nullptr;
+    bool perNote = true;
+    std::map<std::string, float> values;
+    std::vector<std::unique_ptr<Control>> controls;
+    int menuRows = 0, knobRows = 0;
+    bool hasPicture = false;
+
+    enum class Drag { None, Port, Move } dragging = Drag::None;
+    juce::Point<int> grabOffset;
+};
+} // namespace ilm
