@@ -586,4 +586,24 @@ picture matches. Spitfire's tail sits on its hall and its recording's floor (fla
 the engine does not imitate. The pizzicato's decay (12.8-15.8) wants its own ring between the partials (open strings), a
 new part, past this round. A/B clips (Spitfire, round 17, round 16): `/mnt/project-files/ilanasynth/strings-solo-refit/ab-round2/`.
 
+## Round 18 (2026-12-07): strings round 3, the pluck's own hall
+
+ilana: "keep on fitting", "build the new engine parts" (the two-round cap lifted). What the pluck missed was not open
+strings ringing at their own pitches (Spitfire's pizzicato spectra after 0.3 s show no such peaks over the skirt) but a
+long, bright tail in every band: the hall, 10-25 dB over the engine's from 0.9 s on.
+- `PizzRow::roomLow`, `roomHigh`: factors on the room's low and high decay rates under the pluck (the room's lines are
+  rebuilt when a pluck's factors differ from the last note's; 1 and 1 are round 17 bit for bit). Searched per note with
+  room_db by `solo_pizz.py room2 <inst>` (start -14 dB, 0.6, 0.25; a step up and down each, the step halved for the
+  second round); on the cello and bass most notes scored better as they were, so each note kept the better of the two.
+  Then `solo_pizz.py refine <inst>`: three more passes of the gains and losses with the hall on, each note keeping a
+  pass only where it scores better.
+- The bowed notes: the residual layers' release and onset knots (rk_rl, rk_on: dB on each layer at the knots after the
+  let-go and the note-on), searched per note as scalars (`solo_scalars.py <inst> 1 --knots` / `--onknots`): what was left
+  of the releases was noise under the fundamental that did not fall with the note (the layers' fixed let-go). A longer or
+  brighter room on the bowed notes scored worse (tried: decay factors 0.6 / 0.3, -6 to +3 dB).
+Round 17 -> round 18 (long: held-out takes; pizz: one take, a pluck has no randomness):
+  long   violin 14.45 -> 14.07, viola 12.46 -> 12.36, cello 14.09 -> 13.83, bass 13.41 -> 13.21
+  pizz   violin 20.62 -> 15.06, viola 22.13 -> 16.98, cello 19.83 -> 19.34, bass 21.04 -> 20.52
+A/B clips (Spitfire, round 18, round 17): `/mnt/project-files/ilanasynth/strings-solo-refit/ab-round3/`.
+
 Needs numpy, scipy, soundfile, numba, mido, matplotlib.
