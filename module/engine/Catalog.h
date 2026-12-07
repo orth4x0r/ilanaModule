@@ -44,6 +44,13 @@ struct ParamDef
     float denormalise (float norm) const;  // back, rounded for choices and toggles
 };
 
+// A titled group of knobs on the box's card (ilanaSynth's card sections).
+struct SectionDef
+{
+    std::string title;
+    std::vector<std::string> params; // param ids, in order
+};
+
 // Where a box may run. Fixed kinds can't be switched by the user.
 enum class RunMode { PerNoteDefault, OnceDefault, PerNoteOnly, OnceOnly };
 
@@ -55,6 +62,8 @@ struct KindDef
     std::vector<ParamDef> params;
     RunMode runMode = RunMode::PerNoteDefault;
     bool noteSource = false;              // a voice group of its own (Notes In, sequencers)
+    int fxType = 0;                       // an effect box: its ilanaSynth FX type (the picture's)
+    std::vector<SectionDef> sections;     // the card's knob groups (Sections.cpp); a knob in none goes last
     std::function<std::unique_ptr<Module>()> create;
 
     bool defaultPerNote() const { return runMode == RunMode::PerNoteDefault || runMode == RunMode::PerNoteOnly; }

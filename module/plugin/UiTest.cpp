@@ -4,11 +4,14 @@
 // pictures of the window.
 #include "BoxView.h"
 #include "GroupLibrary.h"
+#include "BoxPictures.h"
+#include "FxPicture.h"
 #include "ModuleEditor.h"
 
 #include <juce_gui_extra/juce_gui_extra.h>
 
 #include <cstdio>
+#include <map>
 
 using namespace ilm;
 
@@ -341,6 +344,41 @@ int main (int argc, char** argv)
             canvas.fitAll();
             snapshot (*editor, folder, "9-toolbox-west-body");
         }
+        // Every box has a picture and sections (ilana 2026-12-07): all kinds
+        // on one canvas, in rows by category.
+        {
+            juce::Image img (juce::Image::ARGB, 200, 80, true);
+            juce::Graphics g (img);
+            std::string missing;
+            static const char* const own[] { "wavetable", "env", "lfo", "filter", "fm", "mseg", "notes_in" };
+            for (auto& k : catalog())
+            {
+                const bool ownPicture = std::find_if (std::begin (own), std::end (own), [&] (const char* o) { return k.id == o; }) != std::end (own);
+                const bool fx = makeFxPicture (k, juce::Colours::orange) != nullptr;
+                const bool drawn = paintBoxPicture (g, { 0, 0, 200, 80 }, k, [&k] (const std::string& pid)
+                {
+                    const int i = k.paramIndex (pid);
+                    return i >= 0 ? k.params[(size_t) i].def : 0.0f;
+                }, juce::Colours::orange);
+                if (! ownPicture && ! fx && ! drawn) missing += " " + k.id;
+            }
+            check (missing.empty(), "every box kind has a picture" + (missing.empty() ? std::string() : " (missing:" + missing + ")"));
+
+            // Pictures of every kind, six to a picture (10-1, 10-2, ...).
+            std::vector<std::string> ids;
+            for (auto& k : catalog()) ids.push_back (k.id);
+            for (size_t first = 0, page = 1; first < ids.size(); first += 6, ++page)
+            {
+                Patch fresh;
+                proc.applyPatch (fresh);
+                canvas.refresh();
+                for (size_t i = first; i < std::min (ids.size(), first + 6); ++i)
+                    canvas.addBox (ids[i], { 380.0f * (float) (i - first), 0.0f });
+                canvas.fitAll();
+                snapshot (*editor, folder, "10-every-box-" + std::to_string (page));
+            }
+        }
+
         proc.editorBeingDeleted (editor.get());
     }
 

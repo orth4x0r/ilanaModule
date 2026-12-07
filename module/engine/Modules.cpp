@@ -334,6 +334,7 @@ void addSynthKinds (std::vector<KindDef>& c);
 void addSongKinds (std::vector<KindDef>& c);
 void addToolKinds (std::vector<KindDef>& c);
 void addShapeKinds (std::vector<KindDef>& c);
+void addSections (std::vector<KindDef>& c);
 
 namespace
 {
@@ -458,6 +459,7 @@ std::vector<KindDef> buildCatalog()
         k.create = [] { return std::make_unique<OutModule>(); };
         c.push_back (k);
     }
+    addSections (c);   // each card's titled knob groups (Sections.cpp)
     return c;
 }
 } // namespace
