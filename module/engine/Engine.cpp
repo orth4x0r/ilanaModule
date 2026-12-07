@@ -1,0 +1,942 @@
+#include "Engine.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+namespace ilm
+{
+namespace
+{
+constexpr int fadeSamples = 256;      // a cable or an Out box fading in or out
+constexpr float smoothSeconds = 0.01f; // knob edits glide this fast (no zipper)
+
+float towards (float from, float to, float step)
+{
+    if (from < to) return std::min (to, from + step);
+    return std::max (to, from - step);
+}
+
+// The loop guard: a feedback cable can't run away. Unity for small signals,
+// a soft wall at +-4.
+inline float loopGuard (float x)
+{
+    if (! std::isfinite (x)) return 0.0f;
+    return 4.0f * std::tanh (x * 0.25f);
+}
+
+struct GroupState
+{
+    std::array<NoteInfo, maxVoices> voices {};
+    std::array<uint64_t, maxVoices> order {};
+    std::array<bool, maxVoices> active {};
+    uint64_t counter = 0;
+    int newest = -1;              // the last voice started (stays after it ends)
+    // Per step, at the step's start:
+    int activeList[maxVoices] {};
+    int activeCount = 0;
+    int newestActive = -1;
+};
+} // namespace
+
+// ------------------------------------------------------------------ state
+struct Engine::Shared
+{
+    int moduleId = 0;
+    const KindDef* kind = nullptr;
+    bool perNote = true;
+    int instances = 1;
+    std::vector<std::unique_ptr<Module>> modules;
+    std::vector<float> outStore;
+    int stride = 0;                // floats per instance
+    std::vector<int> outOffset;    // per output port, inside an instance
+    std::unique_ptr<std::atomic<float>[]> target; // knob values (message thread writes)
+    std::vector<float> smooth;     // audio thread: where each knob is now, normalised
+    std::atomic<float> fade { 0.0f }; // Out boxes: their share of the main out
+    std::unique_ptr<GroupState> group; // Notes In boxes
+
+    float* audioOut (int inst, int port, int ch) { return outStore.data() + inst * stride + outOffset[(size_t) port] + ch * maxChunk; }
+    float* modOut (int inst, int port) { return outStore.data() + inst * stride + outOffset[(size_t) port]; }
+    void warm()
+    {
+        float values[maxParams] {};
+        for (size_t p = 0; p < kind->params.size(); ++p) values[p] = target[p].load (std::memory_order_relaxed);
+        for (auto& m : modules) m->warm (values);
+    }
+};
+
+struct Engine::CableState
+{
+    std::atomic<float> gain { 0.0f }; // 0 = silent, 1 = fully in
+    float depthNow = 0.0f;            // audio thread
+};
+
+namespace
+{
+enum class Transfer { Single, SameVoice, ReduceSum, ReduceMenu, NotesSame, NotesNewest };
+}
+
+struct PlanCable
+{
+    std::shared_ptr<Engine::CableState> state;
+    Cable ends;
+    int from = 0, to = 0;          // plan box indices
+    int fromPort = 0;
+    PortType fromType = PortType::Audio;
+    int toPort = -1;               // input index, or -1 for a knob
+    int toParam = -1;
+    PortType toType = PortType::Audio;
+    float depth = 1.0f, target = 1.0f;
+    Reduce reduce = Reduce::Newest;
+    bool feedback = false;
+    Transfer transfer = Transfer::Single;
+    // Per step (audio thread):
+    float g0 = 0, g1 = 0, d0 = 0, d1 = 0;
+    bool reduced = false;
+    bool silent() const { return g0 == 0.0f && g1 == 0.0f; }
+};
+
+struct PlanBox
+{
+    std::shared_ptr<Engine::Shared> shared;
+    bool dying = false;
+    bool isOut = false;
+    float fadeTarget = 1.0f;
+    int group = -1;                // plan group index (-1: none)
+    bool perNote = false;          // runs per voice (PER NOTE and in a group)
+    std::vector<int> in, out;      // cable indices
+    bool connected[maxPorts] {};
+    bool modded[maxParams] {};
+};
+
+struct PlanGroup
+{
+    int box = 0;
+    GroupState* state = nullptr;
+    Engine::Shared* shared = nullptr;
+    bool dying = false;
+    std::vector<int> members;      // per-note boxes of this group
+    std::vector<int> holders;      // live members whose box says when a voice ends
+};
+
+struct Engine::Plan
+{
+    std::vector<PlanBox> boxes;    // in run order
+    std::vector<PlanCable> cables;
+    std::vector<PlanGroup> groups;
+    std::vector<float> cableScratch; // 2 * maxChunk per cable (reduced signals)
+    std::vector<float> inAudio, inMod, curves, base, zero;
+    std::vector<float> outSum;
+};
+
+// ------------------------------------------------------------------ engine
+Engine::Engine() = default;
+
+Engine::~Engine()
+{
+    delete pending.exchange (nullptr);
+    delete retired.exchange (nullptr);
+    delete active;
+}
+
+void Engine::prepare (double newSampleRate, int maxBlockSize)
+{
+    // Called while audio is stopped (the host's prepareToPlay contract).
+    const std::lock_guard<std::mutex> lock (buildLock);
+    sampleRate = newSampleRate;
+    maxBlock = maxBlockSize;
+    for (auto& [id, s] : liveById)
+        for (auto& m : s->modules) m->prepare (sampleRate);
+}
+
+std::shared_ptr<Engine::Shared> Engine::makeShared (const ModuleState& m, const KindDef& kind, bool perNote)
+{
+    auto s = std::make_shared<Shared>();
+    s->moduleId = m.id;
+    s->kind = &kind;
+    s->perNote = perNote;
+    // Every PER NOTE box keeps maxVoices instances, so a group's voice count
+    // is a live knob.
+    s->instances = perNote ? maxVoices : 1;
+    for (int i = 0; i < s->instances; ++i)
+    {
+        auto mod = kind.create();
+        mod->prepare (sampleRate);
+        s->modules.push_back (std::move (mod));
+    }
+    int offset = 0;
+    for (auto& port : kind.outputs)
+    {
+        s->outOffset.push_back (offset);
+        offset += (port.type == PortType::Audio ? 2 : 1) * maxChunk;
+    }
+    s->stride = std::max (offset, 1);
+    s->outStore.assign ((size_t) (s->stride * s->instances), 0.0f);
+    s->target.reset (new std::atomic<float>[kind.params.size() + 1]);
+    s->smooth.resize (kind.params.size());
+    for (size_t p = 0; p < kind.params.size(); ++p)
+    {
+        const auto& def = kind.params[p];
+        const auto it = m.params.find (def.id);
+        const float v = it != m.params.end() ? std::clamp (it->second, def.min, def.max) : def.def;
+        s->target[p].store (v);
+        s->smooth[p] = def.normalise (v);
+    }
+    if (kind.id == "notes_in") s->group = std::make_unique<GroupState>();
+    s->warm();
+    return s;
+}
+
+bool Engine::setPatch (const Patch& patch, std::string* error)
+{
+    const std::lock_guard<std::mutex> lock (buildLock);
+    collectGarbage();
+    auto fail = [error] (const std::string& why) { if (error != nullptr) *error = why; return false; };
+
+    // 1. Check the patch.
+    std::map<int, const KindDef*> kinds;
+    for (auto& m : patch.modules)
+    {
+        const auto* k = findKind (m.kind);
+        if (k == nullptr) return fail ("unknown box kind '" + m.kind + "'");
+        if (kinds.count (m.id) != 0) return fail ("two boxes with id " + std::to_string (m.id));
+        if (k->inputs.size() > (size_t) maxPorts || k->outputs.size() > (size_t) maxPorts || k->params.size() > (size_t) maxParams)
+            return fail ("box kind '" + m.kind + "' is too big");
+        kinds[m.id] = k;
+    }
+    for (auto& c : patch.cables)
+    {
+        if (kinds.count (c.fromId) == 0 || kinds.count (c.toId) == 0) return fail ("a cable to a missing box");
+        const auto* from = kinds[c.fromId];
+        const auto* to = kinds[c.toId];
+        const int op = from->outputIndex (c.fromPort);
+        if (op < 0) return fail ("'" + from->id + "' has no output '" + c.fromPort + "'");
+        const auto fromType = from->outputs[(size_t) op].type;
+        if (c.toParam())
+        {
+            if (to->paramIndex (c.paramId()) < 0) return fail ("'" + to->id + "' has no knob '" + c.paramId() + "'");
+            if (fromType == PortType::Notes) return fail ("notes can't move a knob");
+        }
+        else
+        {
+            const int ip = to->inputIndex (c.toPort);
+            if (ip < 0) return fail ("'" + to->id + "' has no input '" + c.toPort + "'");
+            const bool notesIn = to->inputs[(size_t) ip].type == PortType::Notes;
+            if (notesIn != (fromType == PortType::Notes)) return fail ("notes only go into a notes input");
+            if (fromType == PortType::Notes && from->id != "notes_in") return fail ("notes come from Notes In (for now)");
+        }
+    }
+
+    auto plan = std::make_unique<Plan>();
+    Plan* prev = lastBuilt;
+
+    // 2. Boxes: reuse a box's state when its id, kind and PER NOTE / ONCE match.
+    std::map<int, std::shared_ptr<Shared>> live;
+    std::map<const Shared*, int> indexOf;
+    for (auto& m : patch.modules)
+    {
+        const auto& kind = *kinds[m.id];
+        const bool perNote = kind.canSwitch() ? m.perNote : kind.defaultPerNote();
+        std::shared_ptr<Shared> s;
+        if (auto it = liveById.find (m.id); it != liveById.end() && it->second->kind == &kind && it->second->perNote == perNote)
+        {
+            s = it->second;
+            for (size_t p = 0; p < kind.params.size(); ++p)
+            {
+                const auto& def = kind.params[p];
+                const auto f = m.params.find (def.id);
+                s->target[p].store (f != m.params.end() ? std::clamp (f->second, def.min, def.max) : def.def);
+            }
+            s->warm();
+        }
+        else s = makeShared (m, kind, perNote);
+        live[m.id] = s;
+        PlanBox b;
+        b.shared = s;
+        b.isOut = kind.id == "out";
+        indexOf[s.get()] = (int) plan->boxes.size();
+        plan->boxes.push_back (std::move (b));
+    }
+
+    // 3. What the last plan had that this one dropped keeps playing while it
+    //    fades: an Out box until its fade is done, any box while a cable out
+    //    of it still sounds into a box that stays.
+    if (prev != nullptr)
+    {
+        for (bool changed = true; changed;)
+        {
+            changed = false;
+            for (size_t i = 0; i < prev->boxes.size(); ++i)
+            {
+                const auto& pb = prev->boxes[i];
+                if (indexOf.count (pb.shared.get()) != 0) continue;
+                bool keep = pb.isOut && pb.shared->fade.load (std::memory_order_relaxed) > 0.0f;
+                for (int ci : pb.out)
+                {
+                    const auto& pc = prev->cables[(size_t) ci];
+                    if (indexOf.count (prev->boxes[(size_t) pc.to].shared.get()) != 0
+                        && pc.state->gain.load (std::memory_order_relaxed) > 0.0f)
+                        keep = true;
+                }
+                if (! keep) continue;
+                PlanBox b;
+                b.shared = pb.shared;
+                b.isOut = pb.isOut;
+                b.dying = true;
+                b.fadeTarget = 0.0f;
+                indexOf[pb.shared.get()] = (int) plan->boxes.size();
+                plan->boxes.push_back (std::move (b));
+                changed = true;
+            }
+        }
+    }
+
+    // 4. Cables: the patch's (a matching old cable keeps its fade), then old
+    //    ones still sounding between boxes that remain, fading out.
+    auto addCable = [&] (const Cable& c, int from, int to, std::shared_ptr<CableState> state, float target)
+    {
+        const auto& fk = *plan->boxes[(size_t) from].shared->kind;
+        const auto& tk = *plan->boxes[(size_t) to].shared->kind;
+        PlanCable pc;
+        pc.ends = c;
+        pc.from = from; pc.to = to;
+        pc.fromPort = fk.outputIndex (c.fromPort);
+        pc.fromType = fk.outputs[(size_t) pc.fromPort].type;
+        if (c.toParam()) { pc.toParam = tk.paramIndex (c.paramId()); pc.toType = PortType::Mod; }
+        else { pc.toPort = tk.inputIndex (c.toPort); pc.toType = tk.inputs[(size_t) pc.toPort].type; }
+        pc.depth = c.depth;
+        pc.reduce = c.reduce;
+        pc.target = target;
+        pc.state = std::move (state);
+        const int ci = (int) plan->cables.size();
+        plan->boxes[(size_t) from].out.push_back (ci);
+        auto& tb = plan->boxes[(size_t) to];
+        tb.in.push_back (ci);
+        if (pc.toPort >= 0) tb.connected[pc.toPort] = true;
+        else tb.modded[pc.toParam] = true;
+        plan->cables.push_back (std::move (pc));
+    };
+
+    std::vector<bool> prevUsed (prev != nullptr ? prev->cables.size() : 0, false);
+    for (auto& c : patch.cables)
+    {
+        const auto* fs = live[c.fromId].get();
+        const auto* ts = live[c.toId].get();
+        std::shared_ptr<CableState> state;
+        if (prev != nullptr)
+            for (size_t i = 0; i < prev->cables.size(); ++i)
+            {
+                const auto& pc = prev->cables[i];
+                if (! prevUsed[i] && pc.ends.sameEnds (c) && prev->boxes[(size_t) pc.from].shared.get() == fs
+                    && prev->boxes[(size_t) pc.to].shared.get() == ts)
+                {
+                    state = pc.state;
+                    prevUsed[i] = true;
+                    break;
+                }
+            }
+        if (state == nullptr)
+        {
+            state = std::make_shared<CableState>();
+            state->depthNow = c.depth;
+        }
+        addCable (c, indexOf[fs], indexOf[ts], std::move (state), 1.0f);
+    }
+    if (prev != nullptr)
+        for (size_t i = 0; i < prev->cables.size(); ++i)
+        {
+            const auto& pc = prev->cables[i];
+            if (prevUsed[i] || pc.state->gain.load (std::memory_order_relaxed) <= 0.0f) continue;
+            const auto f = indexOf.find (prev->boxes[(size_t) pc.from].shared.get());
+            const auto t = indexOf.find (prev->boxes[(size_t) pc.to].shared.get());
+            if (f == indexOf.end() || t == indexOf.end()) continue;
+            addCable (pc.ends, f->second, t->second, pc.state, 0.0f);
+        }
+
+    // 5. Run order: sources first. A cable back to a box still waiting on
+    //    this one closes a loop: it reads the previous step (the loop guard).
+    {
+        const int nb = (int) plan->boxes.size();
+        std::vector<int> state ((size_t) nb, 0), order;
+        std::vector<std::pair<int, size_t>> stack;
+        for (int root = 0; root < nb; ++root)
+        {
+            if (state[(size_t) root] != 0) continue;
+            stack.push_back ({ root, 0 });
+            state[(size_t) root] = 1;
+            while (! stack.empty())
+            {
+                auto& [b, next] = stack.back();
+                const auto& ins = plan->boxes[(size_t) b].in;
+                if (next < ins.size())
+                {
+                    auto& pc = plan->cables[(size_t) ins[next++]];
+                    if (state[(size_t) pc.from] == 1) pc.feedback = true;
+                    else if (state[(size_t) pc.from] == 0)
+                    {
+                        state[(size_t) pc.from] = 1;
+                        stack.push_back ({ pc.from, 0 });
+                    }
+                }
+                else
+                {
+                    state[(size_t) b] = 2;
+                    order.push_back (b);
+                    stack.pop_back();
+                }
+            }
+        }
+        std::vector<int> newIndex ((size_t) nb);
+        std::vector<PlanBox> sorted;
+        for (int i = 0; i < nb; ++i) { newIndex[(size_t) order[(size_t) i]] = i; sorted.push_back (std::move (plan->boxes[(size_t) order[(size_t) i]])); }
+        plan->boxes = std::move (sorted);
+        for (auto& pc : plan->cables) { pc.from = newIndex[(size_t) pc.from]; pc.to = newIndex[(size_t) pc.to]; }
+    }
+
+    // 6. Voice groups: one per Notes In box. A PER NOTE box joins the group of
+    //    the notes cable that drives it, else of a per-note box feeding it,
+    //    else the first group.
+    for (int b = 0; b < (int) plan->boxes.size(); ++b)
+    {
+        auto& box = plan->boxes[(size_t) b];
+        if (box.shared->group == nullptr) continue;
+        PlanGroup g;
+        g.box = b;
+        g.state = box.shared->group.get();
+        g.shared = box.shared.get();
+        g.dying = box.dying;
+        box.group = (int) plan->groups.size();
+        plan->groups.push_back (std::move (g));
+    }
+    for (int b = 0; b < (int) plan->boxes.size(); ++b)
+    {
+        auto& box = plan->boxes[(size_t) b];
+        if (box.shared->group == nullptr)
+        {
+            int byNotes = -1, byVoice = -1;
+            for (int ci : box.in)
+            {
+                const auto& pc = plan->cables[(size_t) ci];
+                const auto& from = plan->boxes[(size_t) pc.from];
+                if (pc.fromType == PortType::Notes && byNotes < 0) byNotes = from.group;
+                if (! pc.feedback && from.perNote && byVoice < 0) byVoice = from.group;
+            }
+            box.group = byNotes >= 0 ? byNotes : byVoice >= 0 ? byVoice : (plan->groups.empty() ? -1 : 0);
+        }
+        box.perNote = box.shared->perNote && box.group >= 0;
+        if (box.perNote)
+        {
+            auto& g = plan->groups[(size_t) box.group];
+            g.members.push_back (b);
+            if (! box.dying && box.shared->modules[0]->holdsVoice()) g.holders.push_back (b);
+        }
+    }
+    for (auto& pc : plan->cables)
+    {
+        const auto& from = plan->boxes[(size_t) pc.from];
+        const auto& to = plan->boxes[(size_t) pc.to];
+        if (pc.fromType == PortType::Notes)
+            pc.transfer = to.perNote && to.group == from.group ? Transfer::NotesSame : Transfer::NotesNewest;
+        else if (! from.perNote) pc.transfer = Transfer::Single;
+        else if (to.perNote && to.group == from.group) pc.transfer = Transfer::SameVoice;
+        else if (pc.fromType == PortType::Audio && pc.toType == PortType::Audio) pc.transfer = Transfer::ReduceSum;
+        else pc.transfer = Transfer::ReduceMenu;
+    }
+
+    // 7. Scratch, sized once here so the audio thread never allocates.
+    plan->cableScratch.assign (plan->cables.size() * 2 * maxChunk + 1, 0.0f);
+    plan->inAudio.assign ((size_t) maxPorts * 2 * maxChunk, 0.0f);
+    plan->inMod.assign ((size_t) maxPorts * maxChunk, 0.0f);
+    plan->curves.assign ((size_t) maxParams * maxChunk, 0.0f);
+    plan->base.assign ((size_t) maxParams * maxChunk, 0.0f);
+    plan->zero.assign ((size_t) maxChunk, 0.0f);
+    plan->outSum.assign ((size_t) 2 * maxChunk, 0.0f);
+
+    // 8. Hand it over.
+    liveById = std::move (live);
+    boxCount.store ((int) patch.modules.size());
+    ++plansBuilt;
+    lastBuilt = plan.release();
+    if (auto* old = pending.exchange (lastBuilt)) delete old; // the audio thread never saw it
+    return true;
+}
+
+void Engine::setParam (int moduleId, const std::string& paramId, float value)
+{
+    const std::lock_guard<std::mutex> lock (buildLock);
+    const auto it = liveById.find (moduleId);
+    if (it == liveById.end()) return;
+    auto& s = *it->second;
+    const int p = s.kind->paramIndex (paramId);
+    if (p < 0) return;
+    const auto& def = s.kind->params[(size_t) p];
+    s.target[p].store (std::clamp (value, def.min, def.max), std::memory_order_relaxed);
+    s.warm();
+}
+
+void Engine::collectGarbage()
+{
+    delete retired.exchange (nullptr);
+}
+
+EngineStats Engine::stats() const
+{
+    EngineStats s;
+    s.activeVoices = activeVoiceCount.load();
+    s.boxes = boxCount.load();
+    s.plansBuilt = plansBuilt;
+    return s;
+}
+
+// ------------------------------------------------------------------ audio thread
+void Engine::process (float* const* out, int numSamples, const MidiEvent* events, int numEvents)
+{
+    if (pending.load (std::memory_order_acquire) != nullptr && retired.load (std::memory_order_acquire) == nullptr)
+        if (auto* fresh = pending.exchange (nullptr))
+        {
+            if (active != nullptr) retired.store (active, std::memory_order_release);
+            active = fresh;
+        }
+
+    std::fill_n (out[0], numSamples, 0.0f);
+    std::fill_n (out[1], numSamples, 0.0f);
+    if (active == nullptr) return;
+
+    int pos = 0, e = 0;
+    while (pos < numSamples)
+    {
+        while (e < numEvents && events[e].sample <= pos) handleEvent (*active, events[e++]);
+        const int end = e < numEvents ? std::min (numSamples, events[e].sample) : numSamples;
+        const int n = std::min (maxChunk, end - pos);
+        runStep (*active, n, out, pos);
+        pos += n;
+    }
+    while (e < numEvents) handleEvent (*active, events[e++]);
+}
+
+void Engine::handleEvent (Plan& plan, const MidiEvent& e)
+{
+    auto hzOf = [this] (int note) { return 440.0 * std::pow (2.0, (note - 69 + bendSemitones) / 12.0); };
+
+    if (e.type == MidiEvent::Bend)
+    {
+        bendSemitones = std::clamp (e.value, -1.0f, 1.0f) * 2.0f;
+        for (auto& g : plan.groups)
+            for (auto& v : g.state->voices)
+                if (v.note >= 0) v.hz = hzOf (v.note);
+        return;
+    }
+
+    for (auto& g : plan.groups)
+    {
+        auto& gs = *g.state;
+        const auto& kind = *g.shared->kind;
+        const int channel = (int) g.shared->target[kind.paramIndex ("channel")].load (std::memory_order_relaxed);
+        if (channel != 0 && channel != e.channel && e.type != MidiEvent::AllOff) continue;
+
+        const bool noteOn = e.type == MidiEvent::NoteOn && e.value > 0.0f;
+        if (e.type == MidiEvent::AllOff)
+        {
+            for (auto& v : gs.voices) v.gate = false;
+        }
+        else if (! noteOn)
+        {
+            for (auto& v : gs.voices)
+                if (v.gate && v.note == e.note) v.gate = false;
+        }
+        else if (! g.dying)
+        {
+            const int numVoices = std::clamp ((int) g.shared->target[kind.paramIndex ("voices")].load (std::memory_order_relaxed), 1, maxVoices);
+            int pick = -1;
+            for (int v = 0; v < numVoices && pick < 0; ++v)
+                if (! gs.active[(size_t) v]) pick = v;
+            const bool fresh = pick >= 0;
+            if (! fresh)
+            {
+                // Steal: the oldest released voice, else the oldest. A stolen
+                // voice keeps its state (envelopes go on from where they are).
+                uint64_t best = UINT64_MAX;
+                for (int pass = 0; pass < 2 && pick < 0; ++pass)
+                    for (int v = 0; v < numVoices; ++v)
+                        if ((pass == 1 || ! gs.voices[(size_t) v].gate) && gs.order[(size_t) v] < best)
+                        {
+                            best = gs.order[(size_t) v];
+                            pick = v;
+                        }
+            }
+            auto& voice = gs.voices[(size_t) pick];
+            voice.note = e.note;
+            voice.velocity = std::clamp (e.value, 0.0f, 1.0f);
+            voice.gate = true;
+            voice.started = true;
+            voice.hz = hzOf (e.note);
+            gs.active[(size_t) pick] = true;
+            gs.order[(size_t) pick] = ++gs.counter;
+            gs.newest = pick;
+            if (fresh)
+                for (int b : g.members)
+                    plan.boxes[(size_t) b].shared->modules[(size_t) pick]->reset();
+        }
+    }
+}
+
+void Engine::reduceCable (Plan& plan, int ci, int n)
+{
+    auto& pc = plan.cables[(size_t) ci];
+    pc.reduced = true;
+    auto& src = *plan.boxes[(size_t) pc.from].shared;
+    const auto& gs = *plan.groups[(size_t) plan.boxes[(size_t) pc.from].group].state;
+    float* outL = plan.cableScratch.data() + (size_t) ci * 2 * maxChunk;
+    float* outR = outL + maxChunk;
+    std::fill_n (outL, 2 * maxChunk, 0.0f);
+    const bool audio = pc.fromType == PortType::Audio;
+
+    auto chan = [&] (int v, int ch) -> const float*
+    {
+        return audio ? src.audioOut (v, pc.fromPort, ch) : src.modOut (v, pc.fromPort);
+    };
+
+    if (pc.transfer == Transfer::ReduceSum)
+    {
+        for (int k = 0; k < gs.activeCount; ++k)
+        {
+            const int v = gs.activeList[k];
+            const float* l = chan (v, 0);
+            const float* r = chan (v, 1);
+            for (int i = 0; i < n; ++i) { outL[i] += l[i]; outR[i] += r[i]; }
+        }
+        return;
+    }
+
+    // The menu: one value out of all the voices' (mono).
+    if (gs.activeCount == 0) return;
+    switch (pc.reduce)
+    {
+        case Reduce::Newest:
+        {
+            const float* l = chan (gs.newestActive, 0);
+            const float* r = chan (gs.newestActive, 1);
+            for (int i = 0; i < n; ++i) outL[i] = 0.5f * (l[i] + r[i]);
+            break;
+        }
+        case Reduce::Loudest:
+            for (int k = 0; k < gs.activeCount; ++k)
+            {
+                const int v = gs.activeList[k];
+                const float* l = chan (v, 0);
+                const float* r = chan (v, 1);
+                for (int i = 0; i < n; ++i)
+                {
+                    const float x = 0.5f * (l[i] + r[i]);
+                    if (k == 0 || std::abs (x) > std::abs (outL[i])) outL[i] = x;
+                }
+            }
+            break;
+        case Reduce::Average:
+        {
+            const float scale = 1.0f / (float) gs.activeCount;
+            for (int k = 0; k < gs.activeCount; ++k)
+            {
+                const int v = gs.activeList[k];
+                const float* l = chan (v, 0);
+                const float* r = chan (v, 1);
+                for (int i = 0; i < n; ++i) outL[i] += 0.5f * (l[i] + r[i]) * scale;
+            }
+            break;
+        }
+    }
+    std::copy_n (outL, n, outR);
+}
+
+void Engine::runBox (Plan& plan, int bi, int n)
+{
+    auto& box = plan.boxes[(size_t) bi];
+    auto& s = *box.shared;
+    const auto& kind = *s.kind;
+    const int numIn = (int) kind.inputs.size();
+    const int numOut = (int) kind.outputs.size();
+    const int numParams = (int) kind.params.size();
+
+    // Knobs: glide toward the set value, in the knob's own feel.
+    float paramStart[maxParams];
+    const float* curve[maxParams];
+    const float k = 1.0f - std::exp (-(float) n / (smoothSeconds * (float) sampleRate));
+    for (int p = 0; p < numParams; ++p)
+    {
+        const auto& def = kind.params[(size_t) p];
+        const float targetNorm = def.normalise (s.target[p].load (std::memory_order_relaxed));
+        const float s0 = s.smooth[(size_t) p];
+        float s1 = def.kind == ParamKind::Continuous ? s0 + (targetNorm - s0) * k : targetNorm;
+        if (std::abs (s1 - targetNorm) < 1.0e-5f) s1 = targetNorm;
+        s.smooth[(size_t) p] = s1;
+        float* base = plan.base.data() + p * maxChunk;
+        for (int i = 0; i < n; ++i) base[i] = s0 + (s1 - s0) * (float) (i + 1) / (float) n;
+        paramStart[p] = def.denormalise (base[0]);
+        curve[p] = nullptr;
+        if (s1 != s0 && ! box.modded[p])
+        {
+            float* c = plan.curves.data() + p * maxChunk;
+            for (int i = 0; i < n; ++i) c[i] = def.denormalise (base[i]);
+            curve[p] = c;
+        }
+    }
+
+    for (int ci : box.in)
+    {
+        const auto& pc = plan.cables[(size_t) ci];
+        if (! pc.reduced && ! pc.silent() && (pc.transfer == Transfer::ReduceSum || pc.transfer == Transfer::ReduceMenu))
+            reduceCable (plan, ci, n);
+    }
+
+    const float* audioCh[maxPorts][2];
+    const float* const* audioInPorts[maxPorts];
+    const float* modIn[maxPorts];
+    const NoteInfo* notes[maxPorts];
+    float* outCh[maxPorts][2];
+    float* const* audioOutPorts[maxPorts];
+    float* modOutPorts[maxPorts];
+
+    GroupState* gs = box.group >= 0 ? plan.groups[(size_t) box.group].state : nullptr;
+    int single = 0;
+    const int* list = box.perNote ? gs->activeList : &single;
+    const int count = box.perNote ? gs->activeCount : 1;
+
+    for (int k2 = 0; k2 < count; ++k2)
+    {
+        const int v = list[k2];
+
+        // Inputs.
+        for (int p = 0; p < numIn; ++p)
+        {
+            notes[p] = nullptr;
+            const auto type = kind.inputs[(size_t) p].type;
+            if (! box.connected[p] || type == PortType::Notes)
+            {
+                audioCh[p][0] = audioCh[p][1] = plan.zero.data();
+                modIn[p] = plan.zero.data();
+            }
+            else if (type == PortType::Audio)
+            {
+                float* l = plan.inAudio.data() + p * 2 * maxChunk;
+                std::fill_n (l, 2 * maxChunk, 0.0f);
+                audioCh[p][0] = l; audioCh[p][1] = l + maxChunk;
+                modIn[p] = plan.zero.data();
+            }
+            else
+            {
+                float* m = plan.inMod.data() + p * maxChunk;
+                std::fill_n (m, maxChunk, 0.0f);
+                modIn[p] = m;
+                audioCh[p][0] = audioCh[p][1] = plan.zero.data();
+            }
+            audioInPorts[p] = audioCh[p];
+        }
+
+        for (int p = 0; p < numParams; ++p)
+            if (box.modded[p])
+                std::copy_n (plan.base.data() + p * maxChunk, n, plan.curves.data() + p * maxChunk);
+
+        for (int ci : box.in)
+        {
+            const auto& pc = plan.cables[(size_t) ci];
+            if (pc.transfer == Transfer::NotesSame || pc.transfer == Transfer::NotesNewest)
+            {
+                const auto& from = plan.boxes[(size_t) pc.from];
+                const auto& fg = *plan.groups[(size_t) from.group].state;
+                if (pc.transfer == Transfer::NotesSame) notes[pc.toPort] = &fg.voices[(size_t) v];
+                else notes[pc.toPort] = fg.newest >= 0 ? &fg.voices[(size_t) fg.newest] : nullptr;
+                continue;
+            }
+            if (pc.silent()) continue;
+
+            auto& src = *plan.boxes[(size_t) pc.from].shared;
+            const float* sl;
+            const float* sr;
+            if (pc.transfer == Transfer::ReduceSum || pc.transfer == Transfer::ReduceMenu)
+            {
+                sl = plan.cableScratch.data() + (size_t) ci * 2 * maxChunk;
+                sr = sl + maxChunk;
+            }
+            else
+            {
+                const int sv = pc.transfer == Transfer::SameVoice ? v : 0;
+                if (pc.fromType == PortType::Audio) { sl = src.audioOut (sv, pc.fromPort, 0); sr = src.audioOut (sv, pc.fromPort, 1); }
+                else sl = sr = src.modOut (sv, pc.fromPort);
+            }
+
+            const float a0 = pc.g0 * pc.d0, a1 = pc.g1 * pc.d1;
+            const float step = (a1 - a0) / (float) n;
+            const bool guard = pc.feedback;
+            if (pc.toParam >= 0)
+            {
+                float* c = plan.curves.data() + pc.toParam * maxChunk;
+                for (int i = 0; i < n; ++i)
+                {
+                    float x = 0.5f * (sl[i] + sr[i]);
+                    if (guard) x = loopGuard (x);
+                    c[i] += x * (a0 + step * (float) (i + 1));
+                }
+            }
+            else if (pc.toType == PortType::Audio)
+            {
+                float* l = plan.inAudio.data() + pc.toPort * 2 * maxChunk;
+                float* r = l + maxChunk;
+                for (int i = 0; i < n; ++i)
+                {
+                    const float g = a0 + step * (float) (i + 1);
+                    l[i] += (guard ? loopGuard (sl[i]) : sl[i]) * g;
+                    r[i] += (guard ? loopGuard (sr[i]) : sr[i]) * g;
+                }
+            }
+            else
+            {
+                float* m = plan.inMod.data() + pc.toPort * maxChunk;
+                for (int i = 0; i < n; ++i)
+                {
+                    float x = 0.5f * (sl[i] + sr[i]);
+                    if (guard) x = loopGuard (x);
+                    m[i] += x * (a0 + step * (float) (i + 1));
+                }
+            }
+        }
+
+        for (int p = 0; p < numParams; ++p)
+            if (box.modded[p])
+            {
+                const auto& def = kind.params[(size_t) p];
+                float* c = plan.curves.data() + p * maxChunk;
+                for (int i = 0; i < n; ++i) c[i] = def.denormalise (c[i]);
+                curve[p] = c;
+                paramStart[p] = c[0];
+            }
+
+        for (int p = 0; p < numOut; ++p)
+        {
+            if (kind.outputs[(size_t) p].type == PortType::Audio)
+            {
+                outCh[p][0] = s.audioOut (v, p, 0);
+                outCh[p][1] = s.audioOut (v, p, 1);
+                modOutPorts[p] = nullptr;
+            }
+            else
+            {
+                outCh[p][0] = outCh[p][1] = nullptr;
+                modOutPorts[p] = s.modOut (v, p);
+            }
+            audioOutPorts[p] = outCh[p];
+        }
+
+        NoteInfo* voiceNote = nullptr;
+        if (gs != nullptr)
+        {
+            if (box.perNote) voiceNote = &gs->voices[(size_t) v];
+            else if (gs->newest >= 0) voiceNote = &gs->voices[(size_t) gs->newest];
+        }
+
+        ProcessArgs args;
+        args.n = n;
+        args.sampleRate = sampleRate;
+        args.voice = box.perNote ? v : -1;
+        args.voiceNote = voiceNote;
+        args.audioIn = audioInPorts;
+        args.modIn = modIn;
+        args.connected = box.connected;
+        args.notesIn = notes;
+        args.audioOut = audioOutPorts;
+        args.modOut = modOutPorts;
+        args.paramStart = paramStart;
+        args.paramCurve = curve;
+        s.modules[(size_t) v]->process (args);
+    }
+}
+
+void Engine::runStep (Plan& plan, int n, float* const* out, int offset)
+{
+    const float fadeStep = (float) n / (float) fadeSamples;
+    const float depthK = 1.0f - std::exp (-(float) n / (float) fadeSamples);
+    for (auto& pc : plan.cables)
+    {
+        pc.g0 = pc.state->gain.load (std::memory_order_relaxed);
+        pc.g1 = towards (pc.g0, pc.target, fadeStep);
+        pc.d0 = pc.state->depthNow;
+        pc.d1 = pc.d0 + (pc.depth - pc.d0) * depthK;
+        if (std::abs (pc.d1 - pc.depth) < 1.0e-5f) pc.d1 = pc.depth;
+        pc.reduced = false;
+    }
+
+    int sounding = 0;
+    for (auto& g : plan.groups)
+    {
+        auto& gs = *g.state;
+        gs.activeCount = 0;
+        gs.newestActive = -1;
+        uint64_t newestOrder = 0;
+        for (int v = 0; v < maxVoices; ++v)
+            if (gs.active[(size_t) v])
+            {
+                gs.activeList[gs.activeCount++] = v;
+                if (gs.order[(size_t) v] >= newestOrder) { newestOrder = gs.order[(size_t) v]; gs.newestActive = v; }
+            }
+        sounding += gs.activeCount;
+    }
+
+    for (int b = 0; b < (int) plan.boxes.size(); ++b)
+    {
+        auto& box = plan.boxes[(size_t) b];
+        if (box.dying)
+        {
+            // A dropped box runs only while something of it still sounds.
+            bool needed = box.isOut && box.shared->fade.load (std::memory_order_relaxed) > 0.0f;
+            for (int ci : box.out) needed = needed || ! plan.cables[(size_t) ci].silent();
+            if (! needed) continue;
+        }
+        runBox (plan, b, n);
+    }
+
+    // The main out: every Out box, each fading in or out.
+    for (auto& box : plan.boxes)
+    {
+        if (! box.isOut) continue;
+        auto& s = *box.shared;
+        const float f0 = s.fade.load (std::memory_order_relaxed);
+        const float f1 = towards (f0, box.fadeTarget, fadeStep);
+        s.fade.store (f1, std::memory_order_relaxed);
+        if (f0 == 0.0f && f1 == 0.0f) continue;
+        const float* l = s.audioOut (0, 0, 0);
+        const float* r = s.audioOut (0, 0, 1);
+        for (int i = 0; i < n; ++i)
+        {
+            const float g = f0 + (f1 - f0) * (float) (i + 1) / (float) n;
+            out[0][offset + i] += l[i] * g;
+            out[1][offset + i] += r[i] * g;
+        }
+    }
+    for (int c = 0; c < 2; ++c)
+        for (int i = 0; i < n; ++i)
+            if (! std::isfinite (out[c][offset + i])) out[c][offset + i] = 0.0f;
+
+    for (auto& pc : plan.cables)
+    {
+        pc.state->gain.store (pc.g1, std::memory_order_relaxed);
+        pc.state->depthNow = pc.d1;
+    }
+
+    // Voices end when the key is up and every envelope of the group is done
+    // (a group without envelopes ends with the key).
+    for (auto& g : plan.groups)
+    {
+        auto& gs = *g.state;
+        for (int v = 0; v < maxVoices; ++v)
+        {
+            auto& voice = gs.voices[(size_t) v];
+            voice.started = false;
+            if (! gs.active[(size_t) v] || voice.gate) continue;
+            bool still = false;
+            for (int b : g.holders)
+                still = still || plan.boxes[(size_t) b].shared->modules[(size_t) v]->voiceActive();
+            gs.active[(size_t) v] = still;
+        }
+    }
+    activeVoiceCount.store (sounding, std::memory_order_relaxed);
+}
+} // namespace ilm

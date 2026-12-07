@@ -288,6 +288,8 @@ endfunction()
 # flavour is compiled once however many tools use it. The plugins, ilanaSnapshot
 # and ilanaFxTest need the editor and keep their own compile.
 add_subdirectory(cmake/engine)
+# ilanaModule's headless engine and its test (module/engine).
+add_subdirectory(module/engine)
 
 # A dev tool: its own source file on top of an engine library. EXCLUDE_FROM_ALL
 # keeps it out of the default build (tools/verify.sh --all builds everything).

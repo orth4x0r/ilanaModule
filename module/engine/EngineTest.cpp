@@ -1,0 +1,409 @@
+// ilanaModule engine tests (step 1, slice 1). Headless: builds patches, plays
+// MIDI into the engine and checks what comes out.
+#include "Engine.h"
+#include "Tables.h"
+
+#include <juce_core/juce_core.h>
+
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <functional>
+#include <vector>
+
+using namespace ilm;
+
+namespace
+{
+int failures = 0, checks = 0;
+
+void check (bool ok, const std::string& what)
+{
+    ++checks;
+    if (! ok) ++failures;
+    std::printf ("%s %s\n", ok ? "ok  " : "FAIL", what.c_str());
+}
+
+constexpr double sr = 48000.0;
+constexpr int block = 512;
+
+struct Render
+{
+    std::vector<float> l, r;
+    int maxVoices = 0;
+    float peak() const
+    {
+        float p = 0;
+        for (size_t i = 0; i < l.size(); ++i) p = std::max ({ p, std::abs (l[i]), std::abs (r[i]) });
+        return p;
+    }
+    bool finite() const
+    {
+        for (size_t i = 0; i < l.size(); ++i)
+            if (! std::isfinite (l[i]) || ! std::isfinite (r[i])) return false;
+        return true;
+    }
+    float rms (size_t from, size_t to) const
+    {
+        double s = 0;
+        to = std::min (to, l.size());
+        for (size_t i = from; i < to; ++i) s += 0.5 * (l[i] * l[i] + r[i] * r[i]);
+        return to > from ? (float) std::sqrt (s / (double) (to - from)) : 0.0f;
+    }
+    // The biggest sample-to-sample step in a range: a click shows up here.
+    float maxStep (size_t from, size_t to) const
+    {
+        float m = 0;
+        to = std::min (to, l.size());
+        for (size_t i = std::max<size_t> (from, 1); i < to; ++i)
+            m = std::max ({ m, std::abs (l[i] - l[i - 1]), std::abs (r[i] - r[i - 1]) });
+        return m;
+    }
+    // Upward zero crossings per second of the left channel (a rough pitch).
+    double crossingsHz (size_t from, size_t to) const
+    {
+        int n = 0;
+        to = std::min (to, l.size());
+        for (size_t i = from + 1; i < to; ++i)
+            if (l[i - 1] <= 0.0f && l[i] > 0.0f) ++n;
+        return n * sr / (double) (to - from);
+    }
+};
+
+// Plays the engine for `seconds`; `at` is called before each block with the
+// block's first sample and may add events or edit the patch.
+Render play (Engine& e, double seconds, const std::function<void (int64_t, std::vector<MidiEvent>&)>& at = {})
+{
+    Render out;
+    const int64_t total = (int64_t) (seconds * sr);
+    std::vector<float> L (block), R (block);
+    float* chans[2] = { L.data(), R.data() };
+    for (int64_t pos = 0; pos < total; pos += block)
+    {
+        std::vector<MidiEvent> events;
+        if (at) at (pos, events);
+        const int n = (int) std::min<int64_t> (block, total - pos);
+        e.process (chans, n, events.data(), (int) events.size());
+        out.l.insert (out.l.end(), L.begin(), L.begin() + n);
+        out.r.insert (out.r.end(), R.begin(), R.begin() + n);
+        out.maxVoices = std::max (out.maxVoices, e.stats().activeVoices);
+        e.collectGarbage();
+    }
+    return out;
+}
+
+MidiEvent on (int note, float vel = 0.8f, int sample = 0) { MidiEvent m; m.type = MidiEvent::NoteOn; m.note = note; m.value = vel; m.sample = sample; return m; }
+MidiEvent off (int note, int sample = 0) { MidiEvent m; m.type = MidiEvent::NoteOff; m.note = note; m.sample = sample; return m; }
+
+// Notes In -> Wavetable -> Filter -> VCA (gain from an envelope) -> Out, an
+// LFO (ONCE) on the cutoff: the day-one patch.
+struct DayOne
+{
+    Patch p;
+    int notes, osc, filter, env, vca, lfo, out;
+    DayOne()
+    {
+        notes = p.add ("notes_in"); osc = p.add ("wavetable"); filter = p.add ("filter");
+        env = p.add ("env"); vca = p.add ("vca"); lfo = p.add ("lfo"); out = p.add ("out");
+        p.connect (notes, "notes", osc, "notes");
+        p.connect (notes, "notes", env, "notes");
+        p.connect (osc, "out", filter, "in");
+        p.connect (filter, "out", vca, "in");
+        p.set (vca, "gain", 0.0f);
+        p.connect (env, "out", vca, "param:gain", 1.0f);
+        p.connect (vca, "out", out, "in");
+        p.connect (lfo, "out", filter, "param:cutoff", 0.15f);
+        p.set (env, "release", 0.2f);
+        p.set (osc, "table", 1.0f);
+    }
+};
+
+bool build (Engine& e, const Patch& p)
+{
+    std::string error;
+    const bool ok = e.setPatch (p, &error);
+    if (! ok) std::printf ("  setPatch: %s\n", error.c_str());
+    return ok;
+}
+
+void testCatalog()
+{
+    juce::var v;
+    check (juce::JSON::parse (juce::String (catalogJson()), v).wasOk() && v.getProperty ("kinds", {}).size() == (int) catalog().size(),
+           "catalog JSON parses and lists every kind (" + std::to_string (catalog().size()) + ")");
+    bool ids = true;
+    for (auto& k : catalog()) ids = ids && k.create != nullptr && findKind (k.id) == &k;
+    check (ids, "every kind has a factory and is found by id");
+    check (Tables::count() > 100 && Tables::names().size() == (size_t) Tables::count(), "factory wavetables listed");
+    const auto* env = findKind ("env");
+    const auto& attack = env->params[(size_t) env->paramIndex ("attack")];
+    check (std::abs (attack.denormalise (attack.normalise (0.25f)) - 0.25f) < 1e-4f, "log knob normalise round trip");
+}
+
+void testJson()
+{
+    DayOne d;
+    d.p.name = "day one";
+    d.p.find (d.lfo)->perNote = true;
+    d.p.connect (d.env, "out", d.filter, "param:cutoff", 0.3f, Reduce::Loudest);
+    const auto json = d.p.toJson();
+    Patch back;
+    std::string error;
+    const bool ok = Patch::fromJson (json, back, error);
+    check (ok && back.toJson() == json && back.nextId == d.p.nextId, "patch JSON round trip");
+    Patch bad;
+    check (! Patch::fromJson ("{\"format\": 99}", bad, error), "a newer patch format is refused");
+}
+
+void testBadPatches()
+{
+    Engine e;
+    e.prepare (sr, block);
+    Patch p;
+    p.add ("no_such_box");
+    check (! e.setPatch (p), "unknown box kind refused");
+    Patch q;
+    const int n = q.add ("notes_in"), f = q.add ("filter");
+    q.connect (n, "notes", f, "in");
+    check (! e.setPatch (q), "notes into an audio input refused");
+    Patch r;
+    const int o = r.add ("wavetable"), f2 = r.add ("filter");
+    r.connect (o, "out", f2, "param:nope");
+    check (! e.setPatch (r), "cable to a missing knob refused");
+}
+
+void testDayOne()
+{
+    Engine e;
+    e.prepare (sr, block);
+    DayOne d;
+    check (build (e, d.p), "day-one patch builds");
+    auto out = play (e, 2.0, [] (int64_t pos, std::vector<MidiEvent>& ev)
+    {
+        if (pos == 0) { ev.push_back (on (48)); ev.push_back (on (55, 0.7f, 100)); ev.push_back (on (60, 0.6f, 200)); }
+        if (pos == block * 94) { ev.push_back (off (48, 3)); ev.push_back (off (55, 3)); ev.push_back (off (60, 3)); }
+    });
+    check (out.finite(), "day-one: no NaN or inf");
+    const float held = out.rms (4800, 40000);
+    check (held > 0.02f && out.peak() < 4.0f, "day-one: sounds while held (rms " + std::to_string (held) + ", peak " + std::to_string (out.peak()) + ")");
+    check (out.maxVoices == 3, "day-one: three voices (" + std::to_string (out.maxVoices) + ")");
+    check (e.stats().activeVoices == 0 && out.rms (out.l.size() - 4800, out.l.size()) < 1e-4f, "day-one: voices end after the release");
+}
+
+// PER NOTE audio into a ONCE box is summed: two notes together equal the
+// two rendered alone, added.
+void testSumming()
+{
+    auto render = [] (std::vector<int> notes)
+    {
+        Engine e;
+        e.prepare (sr, block);
+        Patch p;
+        const int n = p.add ("notes_in"), o = p.add ("wavetable"), out = p.add ("out");
+        p.connect (n, "notes", o, "notes");
+        p.connect (o, "out", out, "in");
+        build (e, p);
+        return play (e, 0.5, [notes] (int64_t pos, std::vector<MidiEvent>& ev)
+        {
+            if (pos == 0) for (int note : notes) ev.push_back (on (note));
+        });
+    };
+    const auto a = render ({ 60 }), b = render ({ 67 }), both = render ({ 60, 67 });
+    float err = 0;
+    for (size_t i = 0; i < both.l.size(); ++i) err = std::max (err, std::abs (both.l[i] - a.l[i] - b.l[i]));
+    check (err < 1e-4f && a.rms (0, a.l.size()) > 0.01f, "PER NOTE into ONCE sums the voices (max error " + std::to_string (err) + ")");
+}
+
+// A ONCE oscillator follows the newest note.
+void testOnceFollowsNewest()
+{
+    Engine e;
+    e.prepare (sr, block);
+    Patch p;
+    const int n = p.add ("notes_in"), o = p.add ("wavetable"), out = p.add ("out");
+    p.find (o)->perNote = false;
+    p.connect (n, "notes", o, "notes");
+    p.connect (o, "out", out, "in");
+    build (e, p);
+    auto r = play (e, 1.0, [] (int64_t pos, std::vector<MidiEvent>& ev)
+    {
+        if (pos == 0) ev.push_back (on (57));               // A3 220 Hz
+        if (pos == block * 47) ev.push_back (on (69));      // A4 440 Hz, held with the first
+    });
+    const double first = r.crossingsHz (4800, 22000), second = r.crossingsHz (30000, 47000);
+    check (std::abs (first - 220.0) < 8.0 && std::abs (second - 440.0) < 8.0,
+           "ONCE box plays the newest note (" + std::to_string ((int) first) + " Hz then " + std::to_string ((int) second) + " Hz)");
+}
+
+// The reduce menu: per-note velocity onto a ONCE knob.
+void testReduce()
+{
+    auto gainFor = [] (Reduce mode, bool cable)
+    {
+        Engine e;
+        e.prepare (sr, block);
+        Patch p;
+        const int n = p.add ("notes_in"), o = p.add ("wavetable"), vca = p.add ("vca"), out = p.add ("out");
+        p.find (o)->perNote = false;
+        p.find (vca)->perNote = false;
+        p.connect (n, "notes", o, "notes");
+        p.connect (o, "out", vca, "in");
+        p.connect (vca, "out", out, "in");
+        if (cable) { p.set (vca, "gain", 0.0f); p.connect (n, "velocity", vca, "param:gain", 1.0f, mode); }
+        build (e, p);
+        auto r = play (e, 0.6, [] (int64_t pos, std::vector<MidiEvent>& ev)
+        {
+            if (pos == 0) { ev.push_back (on (60, 0.8f)); ev.push_back (on (64, 0.2f, 10)); }
+        });
+        return r.rms (9600, 28800);
+    };
+    const float ref = gainFor (Reduce::Newest, false);
+    const float newest = gainFor (Reduce::Newest, true) / ref;
+    const float loudest = gainFor (Reduce::Loudest, true) / ref;
+    const float average = gainFor (Reduce::Average, true) / ref;
+    check (std::abs (newest - 0.2f) < 0.01f && std::abs (loudest - 0.8f) < 0.01f && std::abs (average - 0.5f) < 0.01f,
+           "reduce menu: newest " + std::to_string (newest) + ", loudest " + std::to_string (loudest) + ", average " + std::to_string (average));
+}
+
+// Edits while a note plays: no click, boxes keep their state.
+void testEdits()
+{
+    Engine e;
+    e.prepare (sr, block);
+    DayOne d;
+    d.p.find (d.lfo)->params["rate"] = 0.5f;
+    build (e, d.p);
+    const int64_t editAt = block * 40;
+    std::vector<std::pair<std::string, int64_t>> edits;
+    int step = 0;
+    auto r = play (e, 2.4, [&] (int64_t pos, std::vector<MidiEvent>& ev)
+    {
+        if (pos == 0) ev.push_back (on (52));
+        if (pos >= editAt && (pos - editAt) % (block * 16) == 0 && step < 5)
+        {
+            switch (step)
+            {
+                case 0: d.p.set (d.filter, "cutoff", 600.0f); edits.push_back ({ "knob edit", pos }); break;
+                case 1: d.p.disconnect (d.lfo, "out", d.filter, "param:cutoff"); edits.push_back ({ "cable removed", pos }); break;
+                case 2: d.p.connect (d.lfo, "out", d.filter, "param:reso", 0.3f); edits.push_back ({ "cable added", pos }); break;
+                case 3: { const int mix = d.p.add ("mix"); d.p.disconnect (d.vca, "out", d.out, "in");
+                          d.p.connect (d.vca, "out", mix, "in1"); d.p.connect (mix, "out", d.out, "in");
+                          edits.push_back ({ "box inserted on a cable", pos }); break; }
+                case 4: d.p.remove (d.filter); d.p.connect (d.osc, "out", d.vca, "in"); edits.push_back ({ "box removed", pos }); break;
+            }
+            ++step;
+            build (e, d.p);
+        }
+    });
+    const float before = r.maxStep (4800, (size_t) editAt);
+    for (auto& [name, pos] : edits)
+    {
+        // Not steeper than the sound before the edit or the sound it leads to
+        // (a removed filter leaves a raw saw, whose own edge is steep).
+        const float around = r.maxStep ((size_t) pos, (size_t) pos + 1024);
+        const float after = r.maxStep ((size_t) pos + 1024, (size_t) pos + block * 16);
+        check (around <= std::max (before, after) * 1.6f + 0.002f,
+               "edit while playing, " + name + ": no click (max step " + std::to_string (around) + " vs " + std::to_string (std::max (before, after)) + ")");
+    }
+    check (r.rms ((size_t) editAt + block * 16 * 4 + 2048, (size_t) editAt + block * 16 * 5) > 0.02f, "still sounding after the edits (state kept)");
+    check (r.finite(), "edits: no NaN");
+}
+
+// A loop: filter out back into its own input through a Mix.
+void testFeedback()
+{
+    Engine e;
+    e.prepare (sr, block);
+    Patch p;
+    const int n = p.add ("notes_in"), o = p.add ("wavetable"), mix = p.add ("mix"), f = p.add ("filter"), out = p.add ("out");
+    p.find (mix)->perNote = true;
+    p.connect (n, "notes", o, "notes");
+    p.connect (o, "out", mix, "in1");
+    p.connect (mix, "out", f, "in");
+    p.connect (f, "out", mix, "in2", 3.0f); // way past unity: the guard must hold it
+    p.connect (f, "out", out, "in");
+    p.set (f, "reso", 0.9f);
+    check (build (e, p), "feedback patch builds");
+    auto r = play (e, 2.0, [] (int64_t pos, std::vector<MidiEvent>& ev) { if (pos == 0) ev.push_back (on (45, 1.0f)); });
+    check (r.finite() && r.peak() < 50.0f && r.rms (48000, 96000) > 0.01f,
+           "feedback loop stays bounded (peak " + std::to_string (r.peak()) + ")");
+}
+
+void testStealing()
+{
+    Engine e;
+    e.prepare (sr, block);
+    DayOne d;
+    d.p.set (d.notes, "voices", 2.0f);
+    build (e, d.p);
+    auto r = play (e, 1.5, [] (int64_t pos, std::vector<MidiEvent>& ev)
+    {
+        if (pos == 0) { ev.push_back (on (60)); ev.push_back (on (64, 0.8f, 50)); ev.push_back (on (67, 0.8f, 100)); }
+        if (pos == block * 40) { ev.push_back (off (60)); ev.push_back (off (64)); ev.push_back (off (67)); }
+    });
+    check (r.maxVoices == 2 && r.finite(), "voices = 2: a third note steals (max " + std::to_string (r.maxVoices) + ")");
+    check (e.stats().activeVoices == 0, "stolen voices end too");
+}
+
+void testPerNoteSwitch()
+{
+    // A stateless box with two notes (the level must not move), then a box
+    // with state (a filter) under one note: its new copy fades in.
+    for (int which = 0; which < 2; ++which)
+    {
+        Engine e;
+        e.prepare (sr, block);
+        DayOne d;
+        build (e, d.p);
+        const int64_t at = block * 30;
+        auto r = play (e, 1.0, [&] (int64_t pos, std::vector<MidiEvent>& ev)
+        {
+            if (pos == 0) { ev.push_back (on (55)); if (which == 0) ev.push_back (on (62)); }
+            if (pos == at) { d.p.find (which == 0 ? d.vca : d.filter)->perNote = false; build (e, d.p); }
+        });
+        const float before = r.maxStep (12000, (size_t) at);
+        const float around = r.maxStep ((size_t) at, (size_t) at + 1024);
+        check (r.finite() && around <= before * 1.6f + 0.002f && r.rms ((size_t) at + 4800, (size_t) at + 9600) > 0.02f,
+               std::string ("PER NOTE -> ONCE switch while playing (") + (which == 0 ? "VCA, 2 notes" : "filter, 1 note")
+                   + "): no click (" + std::to_string (around) + " vs " + std::to_string (before) + ")");
+    }
+}
+
+void benchCpu()
+{
+    Engine e;
+    e.prepare (sr, block);
+    DayOne d;
+    d.p.set (d.osc, "unison", 4.0f);
+    d.p.set (d.filter, "type", 4.0f);
+    build (e, d.p);
+    const double seconds = 10.0;
+    const auto t0 = std::chrono::steady_clock::now();
+    auto r = play (e, seconds, [] (int64_t pos, std::vector<MidiEvent>& ev)
+    {
+        if (pos == 0) for (int k = 0; k < 8; ++k) ev.push_back (on (48 + k * 3, 0.7f, k));
+    });
+    const double took = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count();
+    std::printf ("cpu: day-one patch, 8 voices x 4 unison, ladder filter: %.2f%% of one core (%.3f s for %.0f s)\n",
+                 100.0 * took / seconds, took, seconds);
+    check (r.finite(), "bench render finite");
+}
+} // namespace
+
+int main()
+{
+    testCatalog();
+    testJson();
+    testBadPatches();
+    testDayOne();
+    testSumming();
+    testOnceFollowsNewest();
+    testReduce();
+    testEdits();
+    testFeedback();
+    testStealing();
+    testPerNoteSwitch();
+    benchCpu();
+    std::printf ("\n%d checks, %d failed\n%s\n", checks, failures, failures == 0 ? "ALL ENGINE TESTS PASSED" : "ENGINE TESTS FAILED");
+    return failures == 0 ? 0 : 1;
+}
