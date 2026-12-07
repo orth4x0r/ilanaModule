@@ -333,6 +333,7 @@ void addFxKinds (std::vector<KindDef>& c);
 void addSynthKinds (std::vector<KindDef>& c);
 void addSongKinds (std::vector<KindDef>& c);
 void addToolKinds (std::vector<KindDef>& c);
+void addShapeKinds (std::vector<KindDef>& c);
 
 namespace
 {
@@ -445,6 +446,7 @@ std::vector<KindDef> buildCatalog()
     }
     addSynthKinds (c); // FM and MSEG (SynthBoxes.cpp)
     addSongKinds (c);  // sequencer, macros, MIDI OUT (SongBoxes.cpp)
+    addShapeKinds (c); // WEST and BODY (ShapeBoxes.cpp)
     addFxKinds (c);    // every ilanaSynth effect (FxBoxes.cpp)
     addToolKinds (c);  // the toolbox's small parts (ToolBoxes.cpp)
     {

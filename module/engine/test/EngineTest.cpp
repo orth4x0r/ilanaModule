@@ -833,6 +833,32 @@ void testEuclidAndSplit()
     check (mainE > 1.0 && auxE < 1.0e-9, "key split: C3 plays only the low Notes In's oscillator");
 }
 
+// WEST and BODY on ilanaSynth's DSP.
+void testWestAndBody()
+{
+    auto sine = std::function<float (int)> ([] (int i) { return 0.5f * (float) std::sin (2.0 * M_PI * 220.0 * i / sr); });
+    {
+        BoxRun w ("west");
+        auto out = w.run ((int) sr, { sine }, true);
+        const double early = rmsOf (std::vector<float> (out[0].begin() + 240, out[0].begin() + 4800), 0);
+        const double late = rmsOf (std::vector<float> (out[0].begin() + 38400, out[0].end()), 0);
+        float gateMax = 0; for (float g : out[1]) gateMax = std::max (gateMax, g);
+        check (early > 0.05 && late < early * 0.05 && gateMax > 0.3f, "WEST: a strike opens the gate, then it closes (early " + std::to_string (early) + ", late " + std::to_string (late) + ")");
+    }
+    {
+        BoxRun b ("body");
+        b.set ("strike", 1.0f); b.set ("amount", 1.0f); b.set ("decay", 0.6f);
+        auto out = b.run ((int) (sr * 0.5), {}, true);
+        bool finite = true; for (float x : out[0]) finite = finite && std::isfinite (x);
+        check (finite && rmsOf (std::vector<float> (out[0].begin(), out[0].begin() + 4800), 0) > 0.001, "BODY: STRIKE rings a bar with no input");
+        BoxRun cl ("body");
+        cl.set ("type", 0.0f); cl.set ("amount", 1.0f);
+        auto o2 = cl.run ((int) (sr * 0.3), { sine }, true);
+        finite = true; for (float x : o2[0]) finite = finite && std::isfinite (x);
+        check (finite && rmsOf (o2[0], 4800) > 0.05, "BODY: Classic resonates its input");
+    }
+}
+
 int main()
 {
     testCatalog();
@@ -855,6 +881,7 @@ int main()
     testMacros();
     testToolbox();
     testEuclidAndSplit();
+    testWestAndBody();
     benchCpu();
     std::printf ("\n%d checks, %d failed\n%s\n", checks, failures, failures == 0 ? "ALL ENGINE TESTS PASSED" : "ENGINE TESTS FAILED");
     return failures == 0 ? 0 : 1;
