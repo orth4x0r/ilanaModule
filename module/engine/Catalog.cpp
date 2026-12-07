@@ -13,7 +13,8 @@ float ParamDef::normalise (float value) const
     value = std::clamp (value, min, max);
     if (logScale && min > 0.0f)
         return (float) (std::log (value / min) / std::log (max / min));
-    return (value - min) / (max - min);
+    const auto linear = (value - min) / (max - min);
+    return skew != 1.0f && skew > 0.0f ? std::pow (linear, skew) : linear;
 }
 
 float ParamDef::denormalise (float norm) const
@@ -21,6 +22,7 @@ float ParamDef::denormalise (float norm) const
     norm = std::clamp (norm, 0.0f, 1.0f);
     float v;
     if (logScale && min > 0.0f) v = min * std::pow (max / min, norm);
+    else if (skew != 1.0f && skew > 0.0f) v = min + std::pow (norm, 1.0f / skew) * (max - min);
     else v = min + norm * (max - min);
     if (kind != ParamKind::Continuous) v = std::round (v);
     return std::clamp (v, min, max);
@@ -94,6 +96,7 @@ std::string catalogJson()
         o->setProperty ("id", juce::String (k.id));
         o->setProperty ("name", juce::String (k.name));
         o->setProperty ("category", juce::String (k.category));
+        if (! k.group.empty()) o->setProperty ("group", juce::String (k.group));
         o->setProperty ("run", runModeName (k.runMode));
         o->setProperty ("inputs", ports (k.inputs));
         o->setProperty ("outputs", ports (k.outputs));
@@ -108,6 +111,7 @@ std::string catalogJson()
             q->setProperty ("default", p.def);
             q->setProperty ("kind", p.kind == ParamKind::Choice ? "choice" : p.kind == ParamKind::Toggle ? "toggle" : "continuous");
             if (p.logScale) q->setProperty ("log", true);
+            if (p.skew != 1.0f) q->setProperty ("skew", p.skew);
             if (! p.unit.empty()) q->setProperty ("unit", juce::String (p.unit));
             if (! p.choices.empty())
             {

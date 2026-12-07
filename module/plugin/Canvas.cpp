@@ -486,12 +486,30 @@ void Canvas::showLibrary (juce::Point<float> worldAt, std::function<void (const 
     for (auto& cat : categories)
     {
         menu.addSectionHeader (juce::String (cat).toUpperCase());
+        std::vector<std::string> groups;
         for (auto& k : catalog())
             if (k.category == cat)
             {
+                if (! k.group.empty())
+                {
+                    if (std::find (groups.begin(), groups.end(), k.group) == groups.end()) groups.push_back (k.group);
+                    continue;
+                }
                 ids.push_back (k.id);
                 menu.addItem ((int) ids.size(), k.name);
             }
+        // Grouped kinds (the effects by job, as ilanaSynth's FX library) in submenus.
+        for (auto& group : groups)
+        {
+            juce::PopupMenu sub;
+            for (auto& k : catalog())
+                if (k.category == cat && k.group == group)
+                {
+                    ids.push_back (k.id);
+                    sub.addItem ((int) ids.size(), k.name);
+                }
+            menu.addSubMenu (group, sub);
+        }
     }
     juce::Component::SafePointer<Canvas> safe (this);
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(),

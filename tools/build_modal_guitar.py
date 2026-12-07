@@ -69,6 +69,7 @@ import soundfile as sf
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_modal_piano as mp  # noqa: E402
+import modal_release as mr  # noqa: E402
 
 # The early times (the pluck, fitted: pluck()) and then the piano tool's grid.
 EARLY = [0.0, 0.01, 0.02, 0.035]
@@ -84,6 +85,12 @@ EARLY_TRACK = 30.0  # dB under the strongest partial at 0.25 s from which a part
 OPEN = {"sulE": 40, "sulA": 45, "sulD": 50, "sulG": 55, "sulB": 59, "sul_E": 64}
 DYNAMICS = {"pp": 35, "mf": 80, "ff": 120}  # (Iowa: velocities the takes are stored at)
 RENDER_DYNAMICS = {"pp": 40, "mf": 80, "ff": 120}  # (a render: the velocities the MIDI played)
+
+
+HIGHPASS = 60.0  # (--notes: --highpass; a piano's A0 is 27.5 Hz)
+# (--notes --release: each note's whole slot from its onset, mono, and its
+# key-up in it, s; table version 6 measures after key-up from them.)
+RELEASES = {}
 
 
 def highpass(x, rate, hz=60.0):
@@ -185,7 +192,7 @@ def analyse(x, rate, f0):
         # pluck's frame, where it still shows (the late frame's peak near
         # it is often the noise's, a few % off).
         early = mp.track(mp.spectrum(x, 0, size), freqs, f0)
-        peak = np.array([late[(freqs > f - half) & (freqs < f + half)].max() for f in partials])
+        peak = np.array([late[(freqs > f - half) & (freqs < f + half)].max(initial=0.0) for f in partials])  # (0: a partial off the spectrum's end)
         weak = 20 * np.log10(peak / peak.max() + 1e-12) < -EARLY_TRACK
         for n in range(min(len(partials), len(early))):
             if weak[n]:
@@ -203,7 +210,7 @@ def analyse(x, rate, f0):
     return partials / f0, carry_on(levels, valid), valid
 
 
-def pluck_onset(x, rate):
+def pluck_onset(x, rate, build=None):
     """(start, rise) in seconds: a raised cosine of length `rise` from
     `start` whose 10-90 % points sit on the recording's. The pluck is the
     steepest rise of the envelope (0.25 ms smoothed Hilbert) 1 to 10 ms in
@@ -217,11 +224,14 @@ def pluck_onset(x, rate):
     s = max(1, int(0.001 * rate))
     a, b = int(0.001 * rate), int(0.010 * rate)
     ts = a + int(np.argmax(db[a + s:b + s] - db[a:b])) + s // 2
-    top = e[ts:ts + int(0.003 * rate)].max()
+    # (`build` s: how far past the steepest rise the top may lie, and the
+    # longest rise; 2026-12-06, the steel's pick builds for 10-25 ms, which
+    # the 3 ms top and 4 ms rise cut to a click 20 dB over it in its first 5 ms.)
+    top = e[ts:ts + int((build or 0.003) * rate)].max()
     t90 = ts + int(np.argmax(e[ts:] >= 0.9 * top))
     below = np.where(e[a:ts + 1] < 0.1 * top)[0]
     t10 = a + int(below[-1]) if len(below) else a
-    rise = float(np.clip((t90 - t10) / rate * RISE_SCALE, 0.0005, 0.004))
+    rise = float(np.clip((t90 - t10) / rate * RISE_SCALE, 0.0005, build or 0.004))
     return max(0.0, t10 / rate - 0.2 * rise), rise
 
 
@@ -409,7 +419,7 @@ def tame_tails(entries, ref=AT_008):
     and "noise" were 10-30 dB over the string itself: a hiss or a stray
     pitch in some notes' tails.)"""
     out = []
-    for note, vel, f0, ratios, levels, plucked, bmodes, mlevels, nlevels, ppic, mpic in entries:
+    for note, vel, f0, ratios, levels, plucked, bmodes, mlevels, nlevels, ppic, mpic, *rest in entries:
         energy = 10 * np.log10(np.sum(10 ** (levels / 10), axis=0) + 1e-30)
         fall = np.minimum(0.0, energy - energy[ref])
         def tame(rows):
@@ -419,7 +429,7 @@ def tame_tails(entries, ref=AT_008):
             out_rows = rows.copy()
             out_rows[:, ref:] = np.minimum(rows[:, ref:], cap[:, ref:])
             return np.maximum(-160.0, out_rows)
-        out.append((note, vel, f0, ratios, levels, plucked, bmodes, tame(mlevels), tame(nlevels), ppic, mpic))
+        out.append((note, vel, f0, ratios, levels, plucked, bmodes, tame(mlevels), tame(nlevels), ppic, mpic, *rest))
     return out
 
 
@@ -455,10 +465,10 @@ def even_levels(entries, reach=3, allowed=3.0):
             shift = float(np.clip(energy[j], near - allowed, near + allowed) - energy[j])
             if abs(shift) < 1e-3:
                 continue
-            note, vel, f0, ratios, levels, (start, rise, pphase, mphase, burst, fall), bmodes, mlevels, nlevels, ppic, mpic = entries[i]
+            note, vel, f0, ratios, levels, (start, rise, pphase, mphase, burst, fall), bmodes, mlevels, nlevels, ppic, mpic, *rest = entries[i]
             plucked = (start, rise, pphase, mphase, np.maximum(-160.0, burst + shift), fall)
             out[i] = (note, vel, f0, ratios, np.maximum(-160.0, levels + shift), plucked, bmodes,
-                      np.maximum(-160.0, mlevels + shift), np.maximum(-160.0, nlevels + shift), ppic, mpic)
+                      np.maximum(-160.0, mlevels + shift), np.maximum(-160.0, nlevels + shift), ppic, mpic, *rest)
             print("note %d v%d: %+.1f dB (to its neighbours)" % (note, vel, shift), flush=True)
     return out
 
@@ -486,39 +496,123 @@ def render_notes(path, midi_path):
     return found
 
 
+def note_files(folder, hold=1.0, release=False):
+    """{(midi, "vNNN"): (0, "notes", segment, rate, f0)} from one file per
+    note, named <name>_<midi>_v<velocity>.wav (2026-12-06: the Ample Guitar M
+    steel-string renders, each note held `hold` s in a 7 s slot). A segment
+    ends 15 ms before the key-up, so the plugin's release damping is not
+    measured: past it each curve carries on along its last half second.
+    With `release`, the whole slot is kept too (RELEASES) for version 6's
+    after-key-up measures (tools/modal_release.py)."""
+    found = {}
+    for path in sorted(glob.glob(os.path.join(folder, "*.wav"))):
+        m = re.match(r".*_(\d+)_v(\d+)\.wav$", path)
+        if not m:
+            continue
+        note, velocity = int(m.group(1)), int(m.group(2))
+        x, rate = sf.read(path, always_2d=True)
+        x = highpass(x, rate, HIGHPASS)
+        if np.abs(x).max() < 1e-3:
+            continue  # (past the plugin's range: silent)
+        seg = x[:int((hold - 0.015) * rate)]
+        start = mp.onset(seg, rate)
+        seg = seg[start:]
+        found[(note, "v%03d" % velocity)] = (0, "notes", seg, rate, known_pitch(pitch(seg, rate), note))
+        if release:
+            RELEASES[(note, "v%03d" % velocity)] = (x[start:].mean(axis=1), hold - start / rate)
+    return found
+
+
+def known_pitch(f0, note):
+    """The measured pitch folded by octaves onto the note the file is named
+    for, or that note's pitch when it is still over a semitone off
+    (2026-12-06: two of the steel's ff takes read an octave up, a table
+    entry built on every other partial)."""
+    nominal = 440.0 * 2 ** ((note - 69) / 12)
+    if not (f0 > 0):
+        return nominal
+    f0 *= 2.0 ** -round(np.log2(f0 / nominal))
+    return f0 if abs(1200 * np.log2(f0 / nominal)) < 100 else nominal
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--iowa", help="folder of the Iowa guitar's stereo AIFF files")
     parser.add_argument("--render", help="a render of guitar-full-range.mid (WAV or FLAC)")
     parser.add_argument("--midi", help="the MIDI file the render played")
+    parser.add_argument("--notes", help="a folder of one file per note, <name>_<midi>_v<velocity>.wav")
+    parser.add_argument("--hold", type=float, default=1.0, help="(--notes) how long each note was held, s")
+    parser.add_argument("--highpass", type=float, default=60.0, help="(--notes) the rumble high-pass, Hz")
+    parser.add_argument("--notes2", help="(--notes) a second take of every note (round robin), averaged in")
+    parser.add_argument("--build", type=float, default=None, help="(--notes) the pluck's longest build-up, s (default 3 ms top, 4 ms rise)")
+    parser.add_argument("--release", action="store_true",
+                        help="(--notes) measure after key-up (the slots run on past --hold): table version 6")
     parser.add_argument("--out", default="content/guitar/modal-guitar.bin")
     args = parser.parse_args()
     dynamics = DYNAMICS
-    if args.render and args.midi:
+    global HIGHPASS
+    HIGHPASS = args.highpass
+    if args.notes:
+        found = note_files(args.notes, args.hold, args.release)
+        dynamics = {d: int(d[1:]) for d in sorted({d for (_, d) in found})}
+    elif args.render and args.midi:
         found = render_notes(args.render, args.midi)
         dynamics = RENDER_DYNAMICS
     elif args.iowa:
         found = iowa_notes(args.iowa)
     else:
-        sys.exit("give --iowa DIR, or --render WAV --midi MID")
-    notes = sorted({m for (m, d) in found if all((m, dd) in found for dd in DYNAMICS)})
+        sys.exit("give --iowa DIR, --render WAV --midi MID, or --notes DIR")
+    notes = sorted({m for (m, d) in found if all((m, dd) in found for dd in dynamics)})
     print("notes:", notes)
-    rate = found[(notes[0], "mf")][3]
+    loudest = max(dynamics, key=dynamics.get)
+    rate = found[(notes[0], loudest)][3]
 
     # Board (body) modes and the stereo picture from each note's ff.
     modes, pictures = {}, {}
     for note in notes:
-        _, _, seg, _, f0 = found[(note, "ff")]
+        _, _, seg, _, f0 = found[(note, loudest)]
         ratios, _, _ = analyse(seg, rate, f0)
         modes[note] = mp.body_modes(seg, rate, f0, ratios * f0)
         pictures[note] = (mp.stereo(seg, rate, ratios * f0), mp.stereo(seg, rate, np.array(modes[note])))
 
     mp.TIMES = TIMES  # (the mode and noise readers use the piano tool's grid)
+    entries = build_entries(found, notes, dynamics, rate, modes, pictures, args.build)
+    if args.notes and args.notes2:
+        second = note_files(args.notes2, args.hold)
+        entries = merge_takes(entries, build_entries(second, notes, dynamics, rate, modes, pictures, args.build))
+    write_table(args, entries, rate)
+
+
+def merge_takes(a, b):
+    """Two takes of each note and velocity as one: partial, mode and noise
+    levels averaged in dB (as far as both have partials), the pluck's start,
+    rise and burst averaged; the frequencies, phases and stereo picture the
+    first take's."""
+    by = {(e[0], e[1]): e for e in b}
+    out = []
+    for e in a:
+        f = by.get((e[0], e[1]))
+        if f is None:
+            out.append(e)
+            continue
+        note, vel, f0, ratios, levels, plucked, bmodes, mlev, nlev, ppic, mpic, released = e
+        levels = levels.copy()
+        n = min(len(levels), len(f[4]))
+        levels[:n] = 0.5 * (levels[:n] + f[4][:n])
+        (s1, r1, pp1, mp1, b1, fa1), (s2, r2, _, _, b2, fa2) = plucked, f[5]
+        plucked = (0.5 * (s1 + s2), 0.5 * (r1 + r2), pp1, mp1, 0.5 * (b1 + b2), 0.5 * (fa1 + fa2))
+        if released is not None and f[11] is not None:
+            released = tuple(0.5 * (u + v) for u, v in zip(released, f[11]))
+        out.append((note, vel, f0, ratios, levels, plucked, bmodes, 0.5 * (mlev + f[7]), 0.5 * (nlev + f[8]), ppic, mpic, released))
+    return out
+
+
+def build_entries(found, notes, dynamics, rate, modes, pictures, build=None):
     entries = []
     for dyn, velocity in dynamics.items():
         for note in notes:
             fret, string, seg, _, f0 = found[(note, dyn)]
-            onset = pluck_onset(seg, rate)
+            onset = pluck_onset(seg, rate, build)
             ratios, levels, valid = analyse(seg, rate, f0)
             (pb, pp), mpic = pictures[note]
             count = min(len(ratios), len(pb))
@@ -528,23 +622,43 @@ def main():
             mlev = carry_on(mp.mode_levels(seg, rate, modes[note]), valid16)
             nlev = carry_on(mp.noise_levels(seg, rate, f0, ratios * f0, modes[note]), valid16)
             plucked = pluck(seg, rate, f0, ratios * f0, modes[note], levels, mlev, nlev, onset)
-            entries.append((note, velocity, f0, ratios, levels, plucked, modes[note], mlev, nlev, ppic, mpic))
+            released = None
+            if (note, dyn) in RELEASES:
+                whole, keyup = RELEASES[(note, dyn)]
+                released = (mr.drop_bands(whole, rate, keyup, f0, ratios * f0), *mr.keyoff(whole, rate, keyup))
+            entries.append((note, velocity, f0, ratios, levels, plucked, modes[note], mlev, nlev, ppic, mpic, released))
             print("note %d %s (%s fret %d, %.2f s, %+.0f ct): %d partials, %d body modes, pluck at %.1f ms, rise %.1f ms"
                   % (note, dyn, string, fret, len(seg) / rate, 1200 * np.log2(f0 / (440 * 2 ** ((note - 69) / 12))),
                      len(ratios), len(modes[note]), plucked[0] * 1e3, plucked[1] * 1e3), flush=True)
 
+    return entries
+
+
+def write_table(args, entries, rate):
     if args.iowa:
         entries = even_levels(entries)
         entries = tame_tails(entries)
 
     # The Modal Piano's format (build_modal_piano.py), version 5: no attack
-    # samples, and after the stereo picture the pluck (pluck()).
+    # samples, and after the stereo picture the pluck (pluck()). Version 6
+    # (every entry measured after key-up, --release): the release times
+    # after the times, and each entry's drop and key-off burst at its end
+    # (tools/modal_release.py), every velocity of a note given its mean drop.
+    released = all(len(e) > 11 and e[11] is not None for e in entries)
+    if released:
+        mean_drop = {}
+        for note in {e[0] for e in entries}:
+            mean_drop[note] = np.mean([e[11][0] for e in entries if e[0] == note], axis=0)
     out = bytearray(b"IMPT")
-    out += struct.pack("<HHHf", VERSION, len(entries), len(TIMES), float(rate))
+    out += struct.pack("<HHHf", 6 if released else VERSION, len(entries), len(TIMES), float(rate))
     out += struct.pack("<%df" % len(TIMES), *TIMES)
+    if released:
+        out += struct.pack("<HH", len(mr.RELEASE_TIMES), len(mr.RELEASE_BANDS))
+        out += struct.pack("<%df" % len(mr.RELEASE_TIMES), *mr.RELEASE_TIMES)
+        out += struct.pack("<%df" % len(mr.RELEASE_BANDS), *mr.RELEASE_BANDS)
     def phases(values):
         return np.where(np.isfinite(values), np.clip(np.round(np.nan_to_num(values) * 10000), -32767, 32767), -32768).astype("<i2").tobytes()
-    for note, velocity, f0, ratios, levels, plucked, bmodes, mlevels, nlevels, ppic, mpic in entries:
+    for note, velocity, f0, ratios, levels, plucked, bmodes, mlevels, nlevels, ppic, mpic, *rest in entries:
         start, rise, pphase, mphase, burst, fall = plucked
         out += struct.pack("<HHHI", note, velocity, len(ratios), 0)  # (no attack samples)
         out += struct.pack("<f", 1.0)
@@ -568,6 +682,14 @@ def main():
         out += phases(mphase)
         out += struct.pack("<%df" % len(mp.NOISE_BANDS), *burst)
         out += struct.pack("<%df" % len(mp.NOISE_BANDS), *fall)
+        if released:
+            # Version 6: the drop [bands x release times] (dB x 64), then the
+            # key-off burst per noise band (dB, the noise levels' measure) and
+            # its fall (dB/s).
+            _, keyoff_db, keyoff_fall = rest[0]
+            out += np.clip(np.round(mean_drop[note] * 64), -32768, 32767).astype("<i2").tobytes()
+            out += struct.pack("<%df" % len(mp.NOISE_BANDS), *keyoff_db)
+            out += struct.pack("<%df" % len(mp.NOISE_BANDS), *keyoff_fall)
     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
     with open(args.out, "wb") as f:
         f.write(out)

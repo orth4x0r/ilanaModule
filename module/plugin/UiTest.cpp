@@ -171,6 +171,47 @@ int main (int argc, char** argv)
         editor->setSize (1600, 900);
         canvas.fitAll();
         snapshot (*editor, folder, "4-big-window");
+
+        // Slice 3: an FM voice through two of ilanaSynth's effects, an MSEG on its level.
+        {
+            const int fm = canvas.addBox ("fm", { 0.0f, 1200.0f });
+            const int delay = canvas.addBox ("fx_delay", { 360.0f, 1200.0f });
+            const int reverb = canvas.addBox ("fx_reverb", { 720.0f, 1200.0f });
+            const int mseg = canvas.addBox ("mseg", { 0.0f, 1750.0f });
+            int notes = 0, out = 0;
+            for (auto& m : proc.getPatch().modules)
+            {
+                if (m.kind == "notes_in") notes = m.id;
+                if (m.kind == "out") out = m.id;
+            }
+            const bool wired = canvas.connect (notes, "notes", fm, "notes") && canvas.connect (fm, "out", delay, "in")
+                            && canvas.connect (delay, "out", reverb, "in") && canvas.connect (reverb, "out", out, "in")
+                            && canvas.connect (notes, "notes", mseg, "notes") && canvas.connect (mseg, "out", fm, "param:level2");
+            check (fm != 0 && delay != 0 && reverb != 0 && mseg != 0 && wired, "FM, effect and MSEG boxes add and wire");
+            proc.prepareToPlay (48000.0, 512);
+            juce::AudioBuffer<float> buffer (2, 512);
+            juce::MidiBuffer midi;
+            midi.addEvent (juce::MidiMessage::noteOn (1, 64, (juce::uint8) 100), 0);
+            double sum = 0.0;
+            bool finite = true;
+            for (int b = 0; b < 60; ++b)
+            {
+                buffer.clear();
+                proc.processBlock (buffer, midi);
+                midi.clear();
+                for (int ch = 0; ch < 2; ++ch)
+                    for (int i = 0; i < 512; ++i)
+                    {
+                        const float v = buffer.getSample (ch, i);
+                        finite = finite && std::isfinite (v);
+                        sum += (double) v * v;
+                    }
+            }
+            const auto rmsFx = (float) std::sqrt (sum / (60.0 * 1024.0));
+            check (finite && rmsFx > 0.01f, "FM -> Delay -> Reverb plays (rms " + std::to_string (rmsFx) + ")");
+            canvas.fitAll();
+            snapshot (*editor, folder, "5-fm-fx-mseg");
+        }
         proc.editorBeingDeleted (editor.get());
     }
 

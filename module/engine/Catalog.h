@@ -36,6 +36,7 @@ struct ParamDef
     float min = 0.0f, max = 1.0f, def = 0.0f;
     ParamKind kind = ParamKind::Continuous;
     bool logScale = false;                // modulation moves it in octaves (cutoff, rate)
+    float skew = 1.0f;                    // JUCE-style skew of the knob's travel (ilanaSynth's FX knobs)
     std::vector<std::string> choices;     // Choice: min 0, max choices-1
     std::string unit;
 
@@ -49,6 +50,7 @@ enum class RunMode { PerNoteDefault, OnceDefault, PerNoteOnly, OnceOnly };
 struct KindDef
 {
     std::string id, name, category;
+    std::string group;                    // a submenu inside the category (the FX library's SPACE, DRIVE, ...)
     std::vector<PortDef> inputs, outputs;
     std::vector<ParamDef> params;
     RunMode runMode = RunMode::PerNoteDefault;

@@ -120,6 +120,7 @@ set(ILANA_PROCESSOR_SOURCES
     src/processor/ParameterLayout.cpp
     src/processor/Modulation.cpp
     src/processor/Effects.cpp
+    src/processor/FxEngine.cpp
     src/processor/FxFiles.cpp
     src/processor/FxPatcher.cpp
     src/processor/OscRouting.cpp
@@ -199,6 +200,8 @@ juce_add_binary_data(ilanaWavetables
     SOURCES content/wavetables/builtin-wavetables.bin
             content/piano/modal-piano.bin
             content/guitar/modal-guitar.bin
+            content/guitar/modal-steel.bin
+            content/piano/modal-upright.bin
 )
 
 target_sources(ilanaSynth PRIVATE
@@ -301,6 +304,10 @@ function (ilana_engine_tool name engine source)
     ilana_big_stack (${name})
     set_target_properties(${name} PROPERTIES EXCLUDE_FROM_ALL TRUE)
 endfunction()
+
+# ilanaModule: writes module/engine/FxKinds.inc from the parameter layout.
+ilana_engine_tool(ilmFxCatalogGen ilanaEngineTest module/tools/FxCatalogGen.cpp)
+target_link_libraries(ilmFxCatalogGen PRIVATE ilanaFonts)
 
 if (ILANA_CLAP)
     FetchContent_Declare(clap-juce-extensions

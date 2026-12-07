@@ -661,6 +661,8 @@ public:
             case 12: return 6.3f;   // Modal Guitar, +16 dB (round 4, 2026-11-12: 12.5 played it 5-6 dB over the Modal Piano at mf on Init, into the drive; now level with it at mf, C3-C5)
             case 13: return 1.0f;   // Modal Bowed (ModalBowed::outputGain sets it level with Piano and Bow)
             case 14: return 1.0f;   // Modal Engine (ModalEngine::outputGain sets a default note level with Modal Bowed's)
+            case 16: return 8.6f;  // Modal Upright (3b; level-matched to Modal Grand in the fingerprint: Modal Upright and Modal Grand presets within 0.1 dB at the same master)
+            case 15: return 6.3f;   // Modal Steel (3b; level with the Modal Guitar at mf, C3-C5)
             default: return 1.0f;
         }
     }

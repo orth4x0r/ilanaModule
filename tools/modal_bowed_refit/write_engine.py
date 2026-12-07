@@ -8,8 +8,11 @@ import sys
 import sim
 
 ENGINE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src", "dsp", "ModalBowed.h")
+# (2026-12-06) "write_engine.py --notes" writes only ModalBowedNotes.h (the tables), leaving ModalBowed.h's constants.
+NOTES_ONLY = sys.argv[1] == "--notes"
 p = dict(sim.DEFAULT)
-p.update({k: v for k, v in json.load(open(sys.argv[1])).items() if k in sim.DEFAULT})
+if not NOTES_ONLY:
+    p.update({k: v for k, v in json.load(open(sys.argv[1])).items() if k in sim.DEFAULT})
 s = open(ENGINE).read()
 
 
@@ -143,7 +146,8 @@ for name, key in (("releaseRiseDb", "lr_dbs"), ("releaseRiseKnee", "lr_knee"), (
 for name, key in (("layersReplaceLowFloor", "rsc_cflr"), ("layersReplaceStringTop", "rsc_hf"), ("layersReplaceReleaseFloor", "rsc_nfl")):
     put(name, p[key], "")
 assert p["rsc_hiss"] == 0
-open(ENGINE, "w").write(s)
+if not NOTES_ONLY:
+    open(ENGINE, "w").write(s)
 
 # (round 9) The per-note tables (notes_<inst>.json) as ModalBowedNotes.h.
 NOTES_H = os.path.join(os.path.dirname(ENGINE), "ModalBowedNotes.h")
@@ -178,18 +182,24 @@ RS_CAL = sim._rs_cal()
 
 
 # (Round 10) The tables to 6 digits, so the header holds the json (round 9's 5 rounded a few).
-DIGITS = {"violin": 6, "cello": 6}
+DIGITS = {"violin": 6, "viola": 6, "cello": 6, "bass": 6}
+# (2026-12-06, the Spitfire Solo Strings refit) every notes_<inst>.json there is, in size order (sim.INSTRUMENTS)
+INSTRUMENTS = sim.INSTRUMENTS
+FADES = sim.size_fades(sim.NOTES)
 
 
 out = ["#pragma once", "",
        "// The Modal Bowed exciter's per-note tables (ModalBowed.h, round 9), each fitted at one body size",
-       "// to ilana's Spitfire String Quartet renders through the engine's Python twin. Per MIDI note:",
+       "// to ilana's Spitfire String Quartet renders through the engine's Python twin (round 16, 2026-12-06: to",
+       "// Spitfire Solo Strings on the engine itself, solo_fit.py, with a viola and a double bass table). Per MIDI note:",
        "// gainDb (dB on each partial's share of the bridge force, index 0 the fundamental), darkDb (dB",
        "// more onset darkening), lossAdd (1/s more loss once let go), dropDb (each partial's own drop at",
        "// the let-go), and scalars that replace the engine's value at that size for that note (scalars:",
        "// a bit for each one the table sets). A table is read at note-on by the nearest MIDI note (never",
        "// between notes), all there at its own size and gone a quarter of the way (in log size) toward",
-       "// the next; below first it is held (holdBelow) or absent, above last it fades over fadeAbove",
+       "// the next (2026-12-06: sizeFadeLeft / sizeFadeRight, in u = log size / log 2.1: a neighbour within",
+       "// 0.6 is crossfaded over the whole way, 0 holds the table past the outermost sizes); below first",
+       "// it is held (holdBelow) or absent, above last it fades over fadeAbove",
        "// semitones (0: absent). Another instrument's table is one more Row array and Table entry.",
        "// (Round 15) fastLevel: each partial's fast level movement, dB of level per dB of its band-passed flutter;",
        "// slowDb: dB on each partial's slow wander (and the cello's sine wander); humCorner: the hum high-pass's corner",
@@ -258,9 +268,10 @@ out = ["#pragma once", "",
        "        bool layerKnots;      // (round 12) any row has layerOn or layerRelease (round 13: or layerSustain)",
        "        bool residual;        // (round 11) every row has residualDb",
        "        Envelope envelope;    // (round 12) its residual layers' envelope",
+       "        double sizeFadeLeft, sizeFadeRight;   // (2026-12-06) u over which it fades toward a smaller / larger size (0: held)",
        "    };"]
 tables = []
-for inst in ("violin", "cello"):
+for i_, inst in enumerate(INSTRUMENTS):
     tab = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "notes_%s.json" % inst)))
     assert sorted(map(int, tab["notes"])) == list(range(tab["first"], tab["last"] + 1))
     mask = 0
@@ -307,12 +318,50 @@ for inst in ("violin", "cello"):
     env.update(tab.get("rs_env", {}))
     envelope = "{ %s }" % ", ".join("{ %s }" % ", ".join(number(env["rs%d_%s" % (l, k)]) for l in range(3)) for k in ("att", "tau", "rdb", "rs", "fade"))
     flag = lambda *keys: "true" if any(key in row for row in rows for key in keys) else "false"
-    tables.append("{ %s, %d, %d, %s, %d, 0x%xu, %sRows, %s, %s, %s, %s, %s }" % (number(tab["size"]), tab["first"], tab["last"],
+    tables.append("{ %s, %d, %d, %s, %d, 0x%xu, %sRows, %s, %s, %s, %s, %s, %s, %s }" % (number(tab["size"]), tab["first"], tab["last"],
                                                                                  "true" if tab["hold_below"] else "false", tab["fade_above"], mask, inst,
                                                                                  flag("kn_on", "kn_rl", "kv_on", "kv_rl"), flag("kv_su"), flag("rk_on", "rk_rl", "rk_su"),
-                                                                                 "true" if "rs0_db" in rows[0] else "false", envelope))
+                                                                                 "true" if "rs0_db" in rows[0] else "false", envelope,
+                                                                                 number(FADES[i_][0]), number(FADES[i_][1])))
 out += ["    static constexpr int tableCount = %d;" % len(tables),
-        "    static constexpr Table tables[tableCount] { %s };" % (", ".join(tables)),
+        "    static constexpr Table tables[tableCount] { %s };" % (", ".join(tables))]
+# (2026-12-06) The pizzicato's tables (pizz_<inst>.json, solo_pizz.py: Spitfire Solo Strings' Short Pizzicato), per note:
+# gainDb (dB on each partial's share, as a bowed row's), lossAdd (1/s on each partial's loss; the loss stays 0.3 or more),
+# outputDb (the note's dB). Read at note-on by the nearest MIDI note and weighed by SIZE as the bowed tables.
+PIZZ = [inst for inst in ("violin", "viola", "cello", "bass") if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "pizz_%s.json" % inst))]
+ptabs = [json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "pizz_%s.json" % inst))) for inst in PIZZ]
+pfades = sim.size_fades(ptabs) if ptabs else []
+out += ["    // (2026-12-06) The pizzicato's tables (pizz_<inst>.json, solo_pizz.py, Spitfire Solo Strings' Short Pizzicato): per",
+        "    // note gainDb (dB on each partial's share), lossAdd (1/s on each partial's loss, the loss held at 0.3 or more) and",
+        "    // outputDb (dB on the note), roomDb (2026-12-07: the room under the pluck, dB against the bowed note's; -60 dry). Read at note-on by the nearest MIDI note, weighed by SIZE as the bowed tables. Plucked only.",
+        "    struct PizzRow",
+        "    {",
+        "        float gainDb[partials] {}, lossAdd[partials] {};",
+        "        float outputDb = 0.0f, roomDb = -60.0f;   // (2026-12-07: roomDb, the room under the pluck against the bowed note's; -60 dry)",
+        "    };",
+        "    struct PizzTable",
+        "    {",
+        "        double size;",
+        "        int first, last;",
+        "        bool holdBelow;",
+        "        int fadeAbove;",
+        "        const PizzRow* rows;",
+        "        double sizeFadeLeft, sizeFadeRight;",
+        "    };"]
+pentries = []
+for k, (inst, tab) in enumerate(zip(PIZZ, ptabs)):
+    assert sorted(map(int, tab["notes"])) == list(range(tab["first"], tab["last"] + 1))
+    out.append("    static constexpr PizzRow %sPizz[%d] {" % (inst, tab["last"] - tab["first"] + 1))
+    for n in range(tab["first"], tab["last"] + 1):
+        row = tab["notes"][str(n)]
+        assert len(row["gain_db"]) <= 64 and len(row["loss_add"]) <= 64
+        out.append("        { %s, %s, %sf, %sf }, // %d" % (floats(row["gain_db"], 6), floats(row["loss_add"], 6), number(row.get("out_db", 0.0), 6), number(row.get("room_db", -60.0), 6), n))
+    out.append("    };")
+    pentries.append("{ %s, %d, %d, %s, %d, %sPizz, %s, %s }" % (number(tab["size"]), tab["first"], tab["last"], "true" if tab["hold_below"] else "false",
+                                                             tab["fade_above"], inst, number(pfades[k][0]), number(pfades[k][1])))
+out += ["    static constexpr int pizzTableCount = %d;" % len(pentries),
+        "    static constexpr PizzTable pizzTables[%d] { %s };" % (max(1, len(pentries)), ", ".join(pentries)),
         "};", ""]
-open(NOTES_H, "w").write("\n".join(out))
+open(NOTES_H + ".tmp%d" % os.getpid(), "w").write("\n".join(out))
+os.replace(NOTES_H + ".tmp%d" % os.getpid(), NOTES_H)   # (atomic: a compile may be reading it)
 print({k: p[k] for k in ("loss1", "jitter", "hiss", "rosin", "bright", "top", "lp_hz", "rip_db", "rip_c", "slow_db", "loud_db", "direct_db", "rel_s", "fade_db", "ring", "ring_s", "fl_db", "fl_hz", "fl_slope", "fl_hzslope", "pdrift_ct", "vib_rate_dev", "vib_depth_dev", "fl_knee", "fl_fslope", "rip_knee", "rip_fslope", "direct_hp", "fl_clip", "swell_amt", "swell_s", "ob_db", "ob_knee", "ob_slope", "ob_s", "direct_lp", "rloss", "rpow", "room_db", "room_sz", "room_ms", "room_lo", "room_hi")})

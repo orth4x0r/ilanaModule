@@ -56,6 +56,13 @@ struct ModalPianoTable
         // grand's bass strings ring longitudinal modes at 0.4-1.2 kHz),
         // which don't move with the body.
         std::vector<unsigned char> modeKind; // [modes]
+        // After key-up, measured (version 6, tools/modal_release.py): how far
+        // under the held note's curve each release band sits at each release
+        // time (dB, the same for every velocity of a note), and the key-off
+        // noise per noise band at key-up (dB, the noiseLevels' measure) and
+        // its fall (dB/s). Empty: the DAMPER rule.
+        std::vector<float> releaseDrop;            // [releaseBands * releaseTimes]
+        std::vector<float> keyOffDb, keyOffFall;   // [noiseBandCount]
     };
 
     enum ModeKind : unsigned char { boardMode = 0, airMode = 1, topMode = 2, stringMode = 3 };
@@ -81,6 +88,10 @@ struct ModalPianoTable
     static constexpr int noiseFftSize = 16384;
 
     std::vector<float> times;       // seconds after the strike
+    // Version 6: the times after key-up the drop is measured at, and its
+    // bands' centres (Hz, octaves apart). Empty: the DAMPER rule.
+    std::vector<float> releaseTimes, releaseBands;
+    bool measuredRelease() const { return ! releaseTimes.empty(); }
     int lateTime = 0;               // the first time from 0.05 s (the guitar's are after its early ones)
     float rate = 44100.0f;
     std::vector<int> notes, velocities; // sorted, each listed once
@@ -114,7 +125,10 @@ struct ModalPianoTable
 
     // Parsed once, on first use (src/dsp/ModalPianoTable.cpp): the grand,
     // and the Modal Guitar's nylon-string guitar (content/guitar/modal-guitar.bin,
-    // tools/build_modal_guitar.py, the same format).
+    // tools/build_modal_guitar.py, the same format), and the Modal Steel's
+    // steel-string dreadnought (content/guitar/modal-steel.bin, the same tool's --notes).
     static const ModalPianoTable& get();
     static const ModalPianoTable& guitar();
+    static const ModalPianoTable& steel();
+    static const ModalPianoTable& upright(); // (content/piano/modal-upright.bin, build_modal_guitar.py --notes: a modelled strike)
 };

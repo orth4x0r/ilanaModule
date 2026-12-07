@@ -59,7 +59,7 @@ def arr(name):
 
 
 BODY = {"hz": arr("hz"), "bw": arr("bandwidth"), "violin": arr("violin"), "viola": arr("violas"), "cello": arr("cellos")}
-SIZES = {"violin": 1.0, "viola": 1.17, "cello": 2.1}
+SIZES = {"violin": 1.0, "viola": 1.17, "cello": 2.1}   # (the double bass, 3.1, is past the twin: beyondFit is the engine's only)
 DB = 0.1151292546  # dB to a natural-log factor
 
 
@@ -841,7 +841,19 @@ CELLO = dict(swell_s=0.3544, swell_amt=0.8208, ob_db=15.04, ob_knee=1990.0, ob_s
 # that worse than no table). A table is all there at its own size and gone a quarter of the way
 # (in log size) toward the other: weight 1 - 4 |u - u_table|, u = log(size) / log(2.1).
 _HERE = os.path.dirname(os.path.abspath(__file__))
-NOTES = [json.load(open(os.path.join(_HERE, "notes_%s.json" % inst))) for inst in ("violin", "cello")]
+# (2026-12-06) every instrument with a table, in size order (the Spitfire Solo Strings refit added the viola's and the
+# double bass's); size_fades gives each table's fade toward its neighbours in u: a neighbour within 0.6 is crossfaded
+# over the whole way (the weights sum to 1 between them), a farther one over 0.25 (round 9's quarter), none: held past
+# the end (as the engine since 2026-11-12; the twin plays only the fitted span).
+INSTRUMENTS = [inst for inst in ("violin", "viola", "cello", "bass") if os.path.exists(os.path.join(_HERE, "notes_%s.json" % inst))]
+NOTES = [json.load(open(os.path.join(_HERE, "notes_%s.json" % inst))) for inst in INSTRUMENTS]
+
+
+def size_fades(tables):
+    """[(fade toward smaller sizes, toward larger)] in u, one per table; 0 holds it past that end."""
+    us = [np.log(t["size"]) / np.log(2.1) for t in tables]
+    fade = lambda d: 0.0 if not d else (min(d) if min(d) <= 0.6 else 0.25)
+    return [(fade([u - v for v in us if v < u]), fade([v - u for v in us if v > u])) for u in us]
 TABLE_SCALARS = ("flr_db", "tail_db", "rdrop_db", "fade_db", "ob_db", "swell_s", "vib_ct", "slow_db", "rip_db", "rel_s", "ring",
                  "hiss_db", "a0_db", "sn_db", "am_db", "out_db", "hum_k")   # (round 10: hiss_db, dB on the hiss; a0_db, the air mode's level)
 TABLE_ARRAYS = ("gain_db", "dark_db", "loss_add", "drop_db", "fa_k", "sl_db")
@@ -861,8 +873,12 @@ def note_rows(size, note, tables=None, layer=False):
     (rs_env: rs<l>_att, _tau, _rdb, _rs, _fade in place of DEFAULT's; the violin's table has none)."""
     u = np.log(size) / np.log(2.1)
     rows = []
-    for tab in (NOTES if tables is None else tables):
-        w = min(1.0, max(0.0, 1.0 - 4.0 * abs(u - np.log(tab["size"]) / np.log(2.1))))
+    tabs = NOTES if tables is None else tables
+    fades = size_fades(tabs)
+    for i, tab in enumerate(tabs):
+        d = u - np.log(tab["size"]) / np.log(2.1)
+        width = fades[i][1] if d >= 0 else fades[i][0]
+        w = 1.0 if width <= 0 else min(1.0, max(0.0, 1.0 - abs(d) / width))
         n = int(np.floor(note + 0.5))
         if n < tab["first"]:
             if not tab["hold_below"]:
