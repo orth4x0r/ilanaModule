@@ -519,7 +519,7 @@ endif()
 # for fitting modelled sounds (not shipped).
 juce_add_console_app(ilanaRefHost PRODUCT_NAME "ilanaRefHost")
 
-target_sources(ilanaRefHost PRIVATE tools/RefHost.cpp)
+target_sources(ilanaRefHost PRIVATE tools/RefHost.cpp src/serumimport/SerumFile.cpp)
 set_target_properties(ilanaRefHost PROPERTIES EXCLUDE_FROM_ALL TRUE)
 
 target_compile_definitions(ilanaRefHost PRIVATE

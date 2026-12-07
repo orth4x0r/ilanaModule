@@ -20,6 +20,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_cryptography/juce_cryptography.h>
 #include <zstd.h>
+#include "../src/serumimport/SerumFile.h"
 #include <cstring>
 #include <fstream>
 #include <map>
@@ -336,6 +337,46 @@ namespace presets
         }
     }
 
+    // Two decoded Serum bodies alike, whatever the key order (top-level keys
+    // in skip are left out).
+    bool sameValue (const juce::var& a, const juce::var& b, const juce::StringArray& skip = {})
+    {
+        if (auto* x = a.getDynamicObject())
+        {
+            auto* y = b.getDynamicObject();
+            if (y == nullptr)
+                return false;
+            auto count = [&] (juce::DynamicObject* o)
+            {
+                int n = 0;
+                for (const auto& p : o->getProperties())
+                    n += skip.contains (p.name.toString()) ? 0 : 1;
+                return n;
+            };
+            if (count (x) != count (y))
+                return false;
+            for (const auto& p : x->getProperties())
+                if (! skip.contains (p.name.toString()) && (! y->hasProperty (p.name) || ! sameValue (p.value, y->getProperty (p.name))))
+                    return false;
+            return true;
+        }
+        if (auto* x = a.getArray())
+        {
+            auto* y = b.getArray();
+            if (y == nullptr || x->size() != y->size())
+                return false;
+            for (int i = 0; i < x->size(); ++i)
+                if (! sameValue ((*x)[i], (*y)[i]))
+                    return false;
+            return true;
+        }
+        if (auto* x = a.getBinaryData())
+            return b.getBinaryData() != nullptr && *x == *b.getBinaryData();
+        if (a.isString() || b.isString())
+            return a.toString() == b.toString();
+        return std::abs ((double) a - (double) b) < 1.0e-9;
+    }
+
     bool loadSerumPreset (juce::AudioPluginInstance& plugin, const juce::File& file)
     {
         juce::MemoryBlock preset;
@@ -394,6 +435,20 @@ namespace presets
                 if (working != way)
                     std::cout << "serum: presets load as " << ways[way] << " (" << moved << " host parameters moved)" << std::endl;
                 working = way;
+                return true;
+            }
+        }
+        // A preset that is Serum's own init has nothing to move: it is loaded.
+        serumimport::SerumFile ours, theirs;
+        juce::String error;
+        if (serumimport::readSerumFile (preset.getData(), preset.getSize(), ours, error)
+            && serumimport::readSerumFile (currentState.getData(), currentState.getSize(), theirs, error))
+        {
+            if (auto* object = ours.data.getDynamicObject())
+                object->setProperty ("component", "processor");
+            if (sameValue (ours.data, theirs.data, { "presetName" }))
+            {
+                std::cout << "serum: " << file.getFileName() << " is Serum's own init state" << std::endl;
                 return true;
             }
         }

@@ -621,7 +621,14 @@ struct Converter
         for (int slot = 0; slot < 5; ++slot)
         {
             const juce::String r = "RoutingSlot" + juce::String (slot);
-            const auto dest = str (r, "kParamRoutingDest", slot == 0 ? "kRoutingDestFilter" : "kRoutingDestMaster");
+            auto dest = str (r, "kParamRoutingDest", slot == 0 ? "kRoutingDestFilter" : "kRoutingDestMaster");
+            // Sent only to an FX bus (its own output off): the bus effects
+            // are left out, so it plays dry through the main effects.
+            if (dest == "kRoutingDestNone" && (num (r, "kParamFXBus1Level") > 0.0f || num (r, "kParamFXBus2Level") > 0.0f))
+            {
+                dest = "kRoutingDestMaster";
+                note ("A source heard only through an FX bus plays dry here (the bus effects are left out).");
+            }
             float route = 3.0f; // No filter
             if (dest == "kRoutingDestFilter")
             {
@@ -792,22 +799,26 @@ struct Converter
         }
     }
 
-    // Beats per cycle of a synced LFO (RATE 0..100 through Serum's own
-    // display: 32 bar .. 1/64; dotted and triplet change it).
+    // Beats per cycle of a synced LFO. Serum stores RATE as 100 x knob^4;
+    // its display at knob 0, 0.1 .. 1 (read by the probe) is 32 bar, 16 bar,
+    // 8 bar, 2 bar, bar, 1/4, 1/8, 1/16, 1/64, 1/128, fast, and the knob is
+    // continuous between them (log of the beats, straight in between).
+    static float knobOfRate (float rate) { return std::pow (juce::jlimit (0.0f, 1.0f, rate / 100.0f), 0.25f); }
     float syncedBeats (const juce::String& v, float rate) const
     {
-        auto beats = std::exp2 (lfoSyncTop() - rate / 100.0f * lfoSyncSpan());
+        static const float log2Beats[] = { 7.0f, 6.0f, 5.0f, 3.0f, 2.0f, 0.0f, -1.0f, -2.0f, -4.0f, -5.0f, -6.0f };
+        const auto x = knobOfRate (rate) * 10.0f;
+        const auto i = juce::jlimit (0, 9, (int) x);
+        auto beats = std::exp2 (log2Beats[i] + (log2Beats[i + 1] - log2Beats[i]) * (x - (float) i));
         if (on (v, "kParamDotted")) beats *= 1.5f;
         if (on (v, "kParamTriplets")) beats *= 2.0f / 3.0f;
         if (on (v, "kParamRate10x")) beats /= 10.0f;
         return beats;
     }
-    // 32 bars (128 beats, 2^7) at 0 to 1/64 (1/16 beat) at 100 by default.
-    static float lfoSyncTop() { return cal ("lfoSyncTop", 7.0f); }
-    static float lfoSyncSpan() { return cal ("lfoSyncSpan", 11.0f); }
+    // Free rate: not probed (the probe runs synced); a guess over the knob.
     float freeHz (const juce::String& v, float rate) const
     {
-        auto hz = std::exp2 (rate / 100.0f * lfoFreeSpan() + lfoFreeBottom());
+        auto hz = std::exp2 (knobOfRate (rate) * lfoFreeSpan() + lfoFreeBottom());
         if (on (v, "kParamRate10x")) hz *= 10.0f;
         return hz;
     }
@@ -817,7 +828,7 @@ struct Converter
     // ---- Modulation ---------------------------------------------------------------
     // Serum's source numbers (found by statistics over the factory presets
     // and calibration renders): 2-5 ENV 1-4, 6-15 LFO 1-10, 16 velocity,
-    // 17 note, 18 mod wheel, 25-32 macros 1-8.
+    // 17 note, 25-32 macros 1-8, and those below.
     int sourceFor (int s) const
     {
         if (s >= 2 && s <= 5)
@@ -826,9 +837,17 @@ struct Converter
             return (int) env[s - 2];
         }
         if (s >= 6 && s <= 15) return (int) Mod::lfoSourceFor (s - 6);
+        // Serum 2's source numbers, from its renders (a held note with the
+        // source turned all the way up on oscillator A's level; tools/RefHost
+        // --presets on calibration presets): 1 and 18-20 are silent there
+        // (controllers at rest: mod wheel, aftertouch, poly aftertouch,
+        // pitch bend), 21-22 give each note its own level (note-on random),
+        // 23-24 alternate note to note.
+        if (s == 1) return (int) Mod::Source::ModWheel;
         if (s == 16) return (int) Mod::Source::Velocity;
         if (s == 17) return (int) Mod::Source::KeyTrack;
-        if (s == 18) return (int) Mod::Source::ModWheel;
+        if (s == 18 || s == 19) return (int) Mod::Source::Aftertouch;
+        if (s == 21 || s == 22) return (int) Mod::Source::Random;
         if (s >= 25 && s <= 32) return (int) Mod::macroSourceFor (s - 25);
         return 0;
     }
@@ -1197,17 +1216,18 @@ struct Converter
         set ("unison_random", 1.0f);
         if (std::abs (num (g, "kParamMasterTuning") - 0.5f) > 0.01f && stored (g, "kParamMasterTuning"))
             note ("Global MASTER TUNING is not copied.");
+        if (num ("Global0", "kParamModWheel") > 0.5f)
+            note ("Serum saves the mod wheel at " + juce::String (juce::roundToInt (num ("Global0", "kParamModWheel"))) + " %; here it starts at 0.");
         if (on ("Arp0", "kParamEnabled") || on ("ClipPlayer0", "kParamEnabled"))
             note ("Serum's arpeggiator / clip player is not carried over.");
-        if ((bool) data.getProperty ("mpeEnabled", false))
-            note ("MPE was on in Serum: turn ilanaSynth's MPE on if you play it that way.");
     }
 
-    // Main volume: gain = 1.41 x v^2 (+3 dB at the top), as Serum displays it.
+    // Main volume: Serum stores the knob's square (0.25 at its default, the
+    // middle) and plays 1.41 x that (+3 dB at the top, -9 dB at the default).
     void master()
     {
-        const auto v = juce::jmax (1.0e-4f, num ("Global0", "kParamMasterVolume", 0.5f));
-        const auto db = juce::Decibels::gainToDecibels (1.4125f * v * v);
+        const auto v = juce::jmax (1.0e-4f, num ("Global0", "kParamMasterVolume", 0.25f));
+        const auto db = juce::Decibels::gainToDecibels (1.4125f * v);
         set ("master", juce::jlimit (-60.0f, 12.0f, db + volumeOffset() + levelTrim));
         set ("output_trim", 0.0f);
     }
