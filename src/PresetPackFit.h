@@ -31,15 +31,17 @@ inline void addFitPresets (const std::function<void (const FactoryPreset&)>& add
              .fx ({ FxReverb }).reverb (Room, 0.45f, 0.14f)
              .master (3.3f));
 
-    // The fitted upright piano, its knobs as Modal Grand's but DAMPER 0.15
-    // and a 2 s release: the upright's dampers stop a note gently (12 to 27 dB
-    // down 1.2 to 2.5 s after key-up below C6; 0.35 took 25 to 50 dB).
+    // The fitted upright piano, its knobs as Modal Grand's but a 4 s release:
+    // its table (version 6) measures after key-up per key, DAMPER 0.5 plays
+    // it as recorded (the dampers stop the bass gently, 20 to 27 dB down 1.2
+    // to 2.5 s after key-up, and the top above C6 rings on with the key-off
+    // noise), so the amp's release mustn't cut it short.
     add (B ("Modal Upright", "Keys")
-             .piano (1, 0.8f, 0.5f, 1, 0.0f, 0.0f, 0.15f, 0.0f, 0.5f, 0.0f, 0.5f)
+             .piano (1, 0.8f, 0.5f, 1, 0.0f, 0.0f, 0.5f, 0.0f, 0.5f, 0.0f, 0.5f)
              .set ("osc1_excite", ModalUprightExcite)
              .set ("osc2_on", 0).set ("sub_on", 0)
              .filter1 (LP, 20000.0f, 0.0f)
-             .amp (0.001f, 5.0f, 1.0f, 2.0f).velocity (0.0f)
+             .amp (0.001f, 5.0f, 1.0f, 4.0f).velocity (0.0f)
              .macro (1, "HAMMER", { { param ("osc1_hammer_hard"), 0.4f } })
              .macro (2, "DECAY", { { param ("osc1_string_decay"), 0.3f } })
              .macro (3, "DAMP", { { param ("osc1_string_damp"), 0.5f } })

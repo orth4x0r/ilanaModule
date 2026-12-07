@@ -427,6 +427,38 @@ void runTests()
             check (keysSound, "every Modal Upright key from MIDI 21 to 108 sounds, finite");
             const auto energy = [] (const std::vector<float>& x) { auto e = 0.0; for (const auto v : x) e += (double) v * v; return e; };
             check (energy (play (upright, 60, 0.95f)) > 2.0 * energy (play (upright, 60, 0.3f)), "a hard Modal Upright C4 is louder than a soft one");
+
+            // Table version 6 (2026-12-06): after key-up as measured per key.
+            // The upright's dampers stop a bass key (A1) well down within
+            // 1.5 s while the undamped top (C7) rings on; DAMPER 0 rings
+            // on everywhere. Level 1.2-1.8 s after key-up against the last
+            // held half second.
+            check (upright.measuredRelease() && ! ModalPianoTable::get().measuredRelease() && ! ModalPianoTable::guitar().measuredRelease(),
+                   "the Modal Upright's table measures after key-up; the grand's and the nylon's keep the DAMPER rule");
+            const auto tailDb = [] (const ModalPianoTable& table, int note, float damper)
+            {
+                ModalPiano piano;
+                piano.prepare (48000.0);
+                piano.setTable (table);
+                piano.setShape (1.0f, 1.0f);
+                piano.setNote (440.0 * std::pow (2.0, (note - 69) / 12.0), note);
+                piano.setParams (0.5f, 0.0f, 0.5f, 0.5f, damper, false);
+                piano.trigger (0.6f, 0.37f);
+                auto held = 0.0, after = 0.0;
+                for (int i = 0; i < 48000 * 4; ++i)
+                {
+                    const auto x = (double) piano.process (i < 96000);
+                    if (i >= 72000 && i < 96000)
+                        held += x * x;
+                    if (i >= 96000 + 57600 && i < 96000 + 86400)
+                        after += x * x;
+                }
+                return 10.0 * std::log10 ((after / 28800.0 + 1e-30) / (held / 24000.0 + 1e-30));
+            };
+            const auto bass = tailDb (upright, 33, 0.5f), top = tailDb (upright, 96, 0.5f), bassOpen = tailDb (upright, 33, 0.0f);
+            check (std::isfinite (bass) && std::isfinite (top) && bass < -15.0 && top > -12.0 && bassOpen > -8.0,
+                   "after key-up the Modal Upright's A1 is damped (" + juce::String (bass, 1) + " dB), its C7 rings on ("
+                       + juce::String (top, 1) + " dB), and DAMPER 0 leaves A1 ringing (" + juce::String (bassOpen, 1) + " dB)");
         }
 
         // SIZE, physically (2026-11-13): at x1 the note is the recording's,
