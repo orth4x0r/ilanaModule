@@ -561,4 +561,29 @@ The table's fa_k / sl_db (round 15's per-partial movement) and its other scalars
 cello and are absent on the new tables. The layer loops grow from 61 notes to 162 (about 23 MB to 61 MB per process, built
 in the background as before). `ModalBowedSizeLevel.h` regenerated with `size_level.cpp` on the new tables.
 
+## Round 17 (2026-12-07): strings round 2, the scalars and a room under the pluck
+
+The last of 1.1's two rounds on Spitfire Solo Strings. Where round 16 left its error (`errmap`-style bias of the
+engine against Spitfire by band and time, averaged over notes): the let-go (the engine's upper partials linger 6-12 dB
+over Spitfire's 0.1-0.3 s after it, then its tail falls too far), the onset's first frames (6-11 dB short above 400 Hz on
+the violin and viola) and, on the violin, 5-13 dB too much under the fundamental (100-200 Hz). Those are in the scalars
+every table row can carry, which round 16 left as they were (the new viola and bass tables had none):
+- `solo_scalars.py <inst>` searches each note's rdrop_db, tail_db, fade_db, ring, rel_s, ob_db, swell_s, hum_k and hiss_db
+  on the engine, one at a time for every note at once (up a step, down a step, each note keeps its best; the step halves
+  for the second round); a scalar the table lacked starts from the engine's own value at its SIZE (`DEFAULTS`, as at()).
+  The loudness is put back after (out_db). Then two more passes of `solo_fit.py` on the violin and viola (on the cello and
+  bass they scored worse and were not kept).
+- The pizzicato rings in a room now: `PizzRow::roomDb` (pizz_<inst>.json room_db), the room under the pluck against the
+  bowed note's return, by the same SIZE weights (-60 everywhere is round 16 bit for bit: the room is not run). Fitted per
+  note by `solo_pizz.py room <inst>` over a grid (-60, -30 ... -6 dB, then 2 dB either side). Spitfire's plucks hold a floor
+  around 30 dB down for a second after the pluck in every band (the hall and the instrument ringing on); the violin's gains
+  most, the cello and bass little (the room rings too long under a low pluck).
+Engine, seeds 4-6 (held-out takes), round 16 -> round 17:
+  long   violin 15.42 -> 14.45, viola 13.58 -> 12.46, cello 14.21 -> 14.09, bass 13.52 -> 13.41
+  pizz   violin 24.98 -> 20.62, viola 23.54 -> 22.13, cello 20.13 -> 19.83, bass 21.25 -> 21.04
+What stays: the releases are still the largest term (5.8-8.0): the let-go knots and scalars reach their bounds before the
+picture matches. Spitfire's tail sits on its hall and its recording's floor (flat 35-50 dB down in the top bands), which
+the engine does not imitate. The pizzicato's decay (12.8-15.8) wants its own ring between the partials (open strings), a
+new part, past this round. A/B clips (Spitfire, round 17, round 16): `/mnt/project-files/ilanasynth/strings-solo-refit/ab-round2/`.
+
 Needs numpy, scipy, soundfile, numba, mido, matplotlib.
