@@ -641,8 +641,8 @@ private:
         // The room: four delay lines mixed by a Householder matrix, each
         // through a one-pole low-pass (the low end rings longer than the
         // top). It hears the whole note and rings on once it is let go.
-        // (Bowed only: the pizzicato was fitted dry.)
-        if (! plucked)
+        // (2026-12-07: the pizzicato too, its tables' roomDb under the bowed's return.)
+        if (! plucked || pizzRoom > 0.0f)
         {
             float* line = roomBuffer.data();
             auto sum = 0.0f;
@@ -658,7 +658,10 @@ private:
                 if (++roomAt[r] == roomLength[r])
                     roomAt[r] = 0;
             }
-            sound += roomReturn * (roomLow[0] - roomLow[1] + roomLow[2] - roomLow[3]);
+            sound += (plucked ? pizzRoom : 1.0f) * roomReturn * (roomLow[0] - roomLow[1] + roomLow[2] - roomLow[3]);
+        }
+        if (! plucked)
+        {
             // (Round 8: the let-go's gain, after the room; see nextBlock.)
             letGo += letGoStep;
             sound *= letGo;
@@ -863,7 +866,7 @@ private:
             // (letGo: the let-go's gain on all of it, 1 for a pluck)
             // (and the hall's floor gone as far under the note's loudest)
             if (((energy * level * letGo < 3.0e-5f * peakBridge && body * letGo < 3.0e-5f * peakBody) || level < 1.0e-5f)
-                && room * roomReturn * letGo < 3.0e-5f * peakBody * outputNow
+                && room * (plucked ? pizzRoom : 1.0f) * roomReturn * letGo < 3.0e-5f * peakBody * outputNow
                 && floorGain * floorEnvelope < 3.0e-5f * peakBody * outputNow
                 && layerLevel() < 3.0e-5f * peakBody * outputNow)
                 silent = true;
@@ -1495,13 +1498,14 @@ private:
         for (int i = 0; i < ModalBowedNotes::tableCount; ++i)
             tableWeight[i] = noteRow[i] == nullptr ? 0.0 : noteWeight[i] * ModalBowedTables::sizeWeight (ModalBowedNotes::tables[i], u, ModalBowedBodies::cello);
         // (2026-12-06, the pizzicato's tables: weighed by SIZE the same way)
-        auto pizzDb = 0.0;
+        auto pizzDb = 0.0, roomDb = 0.0, roomWeight = 0.0;   // (2026-12-07: and its room's dB, by the same weights)
         for (int i = 0; i < ModalBowedNotes::pizzTableCount; ++i)
         {
             pizzWeight[i] = pizzRow[i] == nullptr ? 0.0 : pizzNoteWeight[i] * ModalBowedTables::sizeWeight (ModalBowedNotes::pizzTables[i], u, ModalBowedBodies::cello);
             if (pizzWeight[i] > 0.0)
-                pizzDb += pizzWeight[i] * (double) pizzRow[i]->outputDb;
+                pizzDb += pizzWeight[i] * (double) pizzRow[i]->outputDb, roomDb += pizzWeight[i] * (double) pizzRow[i]->roomDb, roomWeight += pizzWeight[i];
         }
+        pizzRoom = plucked && roomWeight > 0.0 && roomDb / roomWeight > -59.0 ? (float) (juce::jmin (1.0, roomWeight) * std::pow (10.0, roomDb / roomWeight / 20.0)) : 0.0f;
         // (Round 11, the violin's) The residual layers' weight (their table's,
         // when the note's loops are built), their level (faded out toward
         // the other instrument's size: 1 - |toCello - the table's own|, round
@@ -2488,6 +2492,6 @@ private:
     std::vector<float> roomBuffer;   // (the four lines end to end)
     alignas (16) float roomLow[roomLines] {}, roomFeed[roomLines] {}, roomPole[roomLines] {};
     int roomLength[roomLines] {}, roomStart[roomLines] {}, roomAt[roomLines] {};
-    float roomReturn = 0.0f;
+    float roomReturn = 0.0f, pizzRoom = 0.0f;   // (pizzRoom: the pluck's room against roomReturn, 0 off)
     double roomScale = 0.0;
 };

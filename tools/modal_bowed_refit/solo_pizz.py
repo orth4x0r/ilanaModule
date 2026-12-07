@@ -174,11 +174,56 @@ def fit(inst, passes=4):
     return tab
 
 
+ROOM_GRID = (-60.0, -30.0, -24.0, -18.0, -14.0, -10.0, -6.0)
+
+
+def fit_room(inst):
+    """(2026-12-07, round 2) Each note's room under the pluck (room_db, dB against the bowed note's return; -60
+    dry): every note tries each of ROOM_GRID, then 2 dB either side of its best, and keeps its best; the loudness
+    (out_db) back to before after."""
+    path = os.path.join(HERE, "pizz_%s.json" % inst)
+    tab = json.load(open(path))
+    midis = [m for m in solo.notes(inst, "pizz") if str(m) in tab["notes"]]
+    best = {m: (1e9, -60.0) for m in midis}
+
+    def trial(values):
+        for m in midis:
+            tab["notes"][str(m)]["room_db"] = float(values[m])
+        F.dump(tab, path)
+        F.rebuild()
+        res = score(inst, solo.render(inst, midis, SEEDS, "pizz"), midis)
+        for m in midis:
+            if res[m]["total"] < best[m][0] - 0.02:
+                best[m] = (res[m]["total"], float(values[m]))
+
+    for v in ROOM_GRID:
+        trial({m: v for m in midis})
+        print("room %+.0f: %.3f" % (v, np.mean([b[0] for b in best.values()])), flush=True)
+    for d in (2.0, -2.0):
+        trial({m: max(-60.0, best[m][1] + d) if best[m][1] > -59.0 else -60.0 for m in midis})
+        print("room %+.0f around: %.3f" % (d, np.mean([b[0] for b in best.values()])), flush=True)
+    for m in midis:
+        tab["notes"][str(m)]["room_db"] = best[m][1]
+    target = levels_before(inst, midis)
+    F.dump(tab, path)
+    F.rebuild()
+    takes = solo.render(inst, midis, SEEDS, "pizz")
+    for m in midis:
+        row = tab["notes"][str(m)]
+        row["out_db"] = round(float(row.get("out_db", 0.0) + target[m] - loudness(takes[m][0])), 4)
+    F.dump(tab, path)
+    F.rebuild()
+    print("final %s" % " ".join("%s %.3f" % kv for kv in summary(score(inst, None, midis)).items()), flush=True)
+    return tab
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "score":
         res = score(sys.argv[2])
         for m, r in res.items():
             print(m, " ".join("%s %.2f" % (k, r[k]) for k in TERMS))
         print("MEAN", " ".join("%s %.3f" % kv for kv in summary(res).items()))
+    elif sys.argv[1] == "room":
+        fit_room(sys.argv[2])
     elif sys.argv[1] == "fit":
         fit(sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else 4)
