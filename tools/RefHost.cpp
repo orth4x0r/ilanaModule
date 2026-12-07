@@ -19,6 +19,8 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_cryptography/juce_cryptography.h>
+#include <zstd.h>
+#include <cstring>
 #include <fstream>
 #include <map>
 #include <iostream>
@@ -193,42 +195,112 @@ namespace presets
         return true;
     }
 
-    // Serum 2's hosted state (IComponent) has a .SerumPreset's layout, but
-    // its JSON header says {"component":"processor", ...} where a preset file
-    // says {"fileType":"SerumPreset", ...}, and Serum drops a state with the
-    // file's header. The body (zstd CBOR, hashed by the md5 in the header)
-    // is the same, so the header is rewritten and the rest kept.
+    // Serum 2's hosted state (IComponent) has a .SerumPreset's layout, with
+    // two marks a preset file lacks, both "component":"processor": one in
+    // the JSON header (a file has "fileType":"SerumPreset") and one as a
+    // top-level key of the CBOR body. Serum drops a state without them, so
+    // the body gets the key (its map count raised by one, the pair appended)
+    // and goes back in a zstd frame of stored blocks; the header's hash is
+    // the md5 of that frame.
+    std::vector<std::uint8_t> zstdStored (const std::vector<std::uint8_t>& raw)
+    {
+        std::vector<std::uint8_t> out;
+        auto put32 = [&] (std::uint32_t v) { for (int i = 0; i < 4; ++i) out.push_back ((std::uint8_t) (v >> (8 * i))); };
+        put32 (0xFD2FB528u);
+        out.push_back (0xE0); // single segment, 8-byte content size
+        for (int i = 0; i < 8; ++i)
+            out.push_back ((std::uint8_t) ((std::uint64_t) raw.size() >> (8 * i)));
+        constexpr size_t maxBlock = 128 * 1024;
+        size_t at = 0;
+        do
+        {
+            const auto n = std::min (maxBlock, raw.size() - at);
+            const bool last = at + n >= raw.size();
+            const auto header = (std::uint32_t) ((last ? 1u : 0u) | ((std::uint32_t) n << 3)); // raw block
+            out.push_back ((std::uint8_t) header);
+            out.push_back ((std::uint8_t) (header >> 8));
+            out.push_back ((std::uint8_t) (header >> 16));
+            out.insert (out.end(), raw.begin() + (std::ptrdiff_t) at, raw.begin() + (std::ptrdiff_t) (at + n));
+            at += n;
+        } while (at < raw.size());
+        return out;
+    }
+
+    bool addComponentKey (std::vector<std::uint8_t>& cbor)
+    {
+        if (cbor.empty() || (cbor[0] >> 5) != 5)
+            return false;
+        const auto info = cbor[0] & 31;
+        size_t headSize = 1;
+        std::uint64_t count = info;
+        if (info >= 24 && info <= 27)
+        {
+            headSize = 1 + ((size_t) 1 << (info - 24));
+            if (cbor.size() < headSize) return false;
+            count = 0;
+            for (size_t i = 1; i < headSize; ++i)
+                count = (count << 8) | cbor[i];
+        }
+        else if (info > 23)
+            return false; // an open-ended map
+        ++count;
+        std::vector<std::uint8_t> head;
+        if (count < 24) head.push_back ((std::uint8_t) (0xA0 | count));
+        else if (count < 0x100) head = { 0xB8, (std::uint8_t) count };
+        else if (count < 0x10000) head = { 0xB9, (std::uint8_t) (count >> 8), (std::uint8_t) count };
+        else head = { 0xBA, (std::uint8_t) (count >> 24), (std::uint8_t) (count >> 16), (std::uint8_t) (count >> 8), (std::uint8_t) count };
+        std::vector<std::uint8_t> out (head);
+        out.insert (out.end(), cbor.begin() + (std::ptrdiff_t) headSize, cbor.end());
+        for (const auto* text : { "component", "processor" })
+        {
+            const auto n = std::strlen (text);
+            out.push_back ((std::uint8_t) (0x60 | n));
+            out.insert (out.end(), text, text + n);
+        }
+        cbor.swap (out);
+        return true;
+    }
+
     juce::MemoryBlock serumState (const juce::MemoryBlock& preset, const juce::var& current, bool currentVersion)
     {
         const auto* bytes = static_cast<const char*> (preset.getData());
         std::uint32_t jsonSize = 0;
         std::memcpy (&jsonSize, bytes + 9, 4);
-        if (17 + (size_t) jsonSize > preset.getSize())
+        const auto bodyHead = 17 + (size_t) jsonSize;
+        if (bodyHead + 8 > preset.getSize())
             return {};
         const auto meta = juce::JSON::parse (juce::String::fromUTF8 (bytes + 17, (int) jsonSize));
+        std::uint32_t rawSize = 0, version = 0;
+        std::memcpy (&rawSize, bytes + bodyHead, 4);
+        std::memcpy (&version, bytes + bodyHead + 4, 4);
+        const auto* frame = bytes + bodyHead + 8;
+        const auto frameSize = preset.getSize() - bodyHead - 8;
+
+        std::vector<std::uint8_t> cbor (rawSize);
+        const auto got = ZSTD_decompress (cbor.data(), cbor.size(), frame, frameSize);
+        if (ZSTD_isError (got) || got != rawSize || ! addComponentKey (cbor))
+            return {};
+        const auto body = zstdStored (cbor);
+
         auto* object = new juce::DynamicObject();
         object->setProperty ("component", "processor");
-        // The hash is the md5 of the zstd frame; files made by hand often have none.
-        const auto bodyStart = 17 + (size_t) jsonSize + 8;
-        const auto hash = bodyStart <= preset.getSize() ? juce::MD5 (bytes + bodyStart, preset.getSize() - bodyStart).toHexString() : juce::String();
-        object->setProperty ("hash", hash);
+        object->setProperty ("hash", juce::MD5 (body.data(), body.size()).toHexString());
         for (const auto* key : { "product", "productVersion", "url", "vendor", "version" })
-            if (meta.hasProperty (key))
+            if (meta.hasProperty (key) && ! (currentVersion && current.hasProperty (key)))
                 object->setProperty (key, meta[key]);
             else if (current.hasProperty (key))
                 object->setProperty (key, current[key]);
-        if (currentVersion)
-            for (const auto* key : { "productVersion", "version" })
-                if (current.hasProperty (key))
-                    object->setProperty (key, current[key]);
         const auto json = juce::JSON::toString (juce::var (object), true);
+
         juce::MemoryBlock state (bytes, 9);
         const auto size = (std::uint32_t) json.getNumBytesAsUTF8();
-        const std::uint32_t zero = 0;
+        const std::uint32_t zero = 0, newRaw = (std::uint32_t) cbor.size();
         state.append (&size, 4);
         state.append (&zero, 4);
         state.append (json.toRawUTF8(), size);
-        state.append (bytes + 17 + jsonSize, preset.getSize() - 17 - jsonSize);
+        state.append (&newRaw, 4);
+        state.append (&version, 4);
+        state.append (body.data(), body.size());
         return state;
     }
 
@@ -291,7 +363,7 @@ namespace presets
         }
 
         static int working = -1; // the way that worked, tried first next time
-        const juce::String ways[] { "processor header", "processor header, Serum's own version", "file as it is" };
+        const juce::String ways[] { "processor marks", "processor marks, Serum's own version", "file as it is" };
         for (int attempt = 0; attempt < 3; ++attempt)
         {
             const auto way = working >= 0 ? (attempt == 0 ? working : (attempt <= working ? attempt - 1 : attempt)) : attempt;
