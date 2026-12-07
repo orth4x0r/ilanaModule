@@ -13,12 +13,23 @@ const juce::Colour groupColour { 0xffc9ced8 };
 constexpr int portRow = 26;
 }
 
+const std::vector<GroupView::Swatch>& GroupView::palette()
+{
+    static const std::vector<Swatch> p {
+        { "Grey", 0 }, { "Pink", 0xffff7ab8 }, { "Orange", 0xffffa45c }, { "Yellow", 0xffffd95c },
+        { "Green", 0xff7fe08a }, { "Teal", 0xff5fd6d0 }, { "Blue", 0xff6fa8ff }, { "Violet", 0xffb48cff } };
+    return p;
+}
+
+juce::Colour GroupView::tintOf (uint32_t argb) { return argb == 0 ? groupColour : juce::Colour (argb); }
+
 GroupView::GroupView (Canvas& c, int groupId) : canvas (c), id (groupId) {}
 
 void GroupView::sync (const BoxGroup& group, juce::Rectangle<int> membersBounds, std::vector<Port> inputs, std::vector<Port> outputs)
 {
     folded = group.folded;
     name = juce::String (group.name);
+    tint = tintOf (group.colour);
     count = (int) group.members.size();
     ins = std::move (inputs);
     outs = std::move (outputs);
@@ -68,14 +79,16 @@ void GroupView::paint (juce::Graphics& g)
     {
         // A quiet frame around the boxes, its name on a tab.
         const auto frame = getLocalBounds().toFloat().withTrimmedTop ((float) tab - 4.0f).reduced (1.0f);
-        g.setColour (groupColour.withAlpha (0.035f));
+        g.setColour (tint.withAlpha (tint == groupColour ? 0.035f : 0.07f));
         g.fillRoundedRectangle (frame, 14.0f);
-        g.setColour (groupColour.withAlpha (0.28f));
+        g.setColour (tint.withAlpha (0.28f));
         g.drawRoundedRectangle (frame, 14.0f, 1.4f);
         const auto t = tabArea().reduced (0.0f, 2.0f);
         g.setColour (Ui::bg.brighter (0.08f));
         g.fillRoundedRectangle (t, 8.0f);
-        g.setColour (groupColour.withAlpha (0.5f));
+        g.setColour (tint.withAlpha (tint == groupColour ? 0.0f : 0.22f));
+        g.fillRoundedRectangle (t, 8.0f);
+        g.setColour (tint.withAlpha (0.5f));
         g.drawRoundedRectangle (t.reduced (0.5f), 8.0f, 1.0f);
         g.setColour (Ui::text);
         g.setFont (font (TextSize::title, true).withKerningFactor (0.06f));
@@ -87,8 +100,8 @@ void GroupView::paint (juce::Graphics& g)
     }
 
     const auto card = cardArea();
-    paintCard (g, card, 10.0f, groupColour);
-    paintCardTitle (g, card.toNearestInt().withHeight (BoxView::header).reduced (12, 0), label, groupColour);
+    paintCard (g, card, 10.0f, tint);
+    paintCardTitle (g, card.toNearestInt().withHeight (BoxView::header).reduced (12, 0), label, tint);
     g.setColour (Ui::text3);
     g.setFont (font (TextSize::tiny));
     g.drawText (boxes + " (double-click to open)", card.withTrimmedTop ((float) BoxView::header).withHeight (24.0f).reduced (12.0f, 0.0f),
@@ -156,6 +169,13 @@ void GroupView::menu()
     juce::PopupMenu m;
     m.addItem (1, folded ? "Open" : "Fold");
     m.addItem (2, "Rename...");
+    juce::PopupMenu colours;
+    for (size_t i = 0; i < palette().size(); ++i)
+    {
+        const auto& sw = palette()[i];
+        colours.addColouredItem (100 + (int) i, sw.name, tintOf (sw.argb), true, tintOf (sw.argb) == tint);
+    }
+    m.addSubMenu ("Colour", colours);
     m.addItem (4, "Save to library");
     m.addSeparator();
     m.addItem (3, "Ungroup");
@@ -168,6 +188,7 @@ void GroupView::menu()
     {
         if (r == 1) cv->setFolded (groupId, ! wasFolded);
         if (r == 3) cv->ungroup (groupId);
+        if (r >= 100 && r < 100 + (int) palette().size()) cv->setGroupColour (groupId, palette()[(size_t) (r - 100)].argb);
         if (r == 4)
         {
             std::string savedAs;

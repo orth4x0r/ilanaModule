@@ -2,6 +2,7 @@
 #include "BoxView.h"
 #include "GroupView.h"
 #include "GroupLibrary.h"
+#include "LibraryPopup.h"
 #include "PinStyle.h"
 
 #include "gui/IlanaLookAndFeel.h"
@@ -335,6 +336,15 @@ void Canvas::renameGroup (int groupId, const std::string& name)
     refresh();
 }
 
+void Canvas::setGroupColour (int groupId, uint32_t colour)
+{
+    Patch next = host.currentPatch();
+    for (auto& g : next.groups)
+        if (g.id == groupId) g.colour = colour;
+    host.applyEdit (next, "group colour");
+    refresh();
+}
+
 bool Canvas::saveGroupToLibrary (int groupId, std::string& savedAs)
 {
     return GroupLibrary::save (host.currentPatch().extractGroup (groupId), savedAs);
@@ -500,6 +510,19 @@ juce::Path Canvas::cablePath (const Cable& c) const
         p.cubicTo (from.translated (dx, 0.0f), to.translated (-dx, 0.0f), to);
     }
     return p;
+}
+
+void Canvas::cutPort (int boxId, const std::string& port, bool output)
+{
+    Patch next = host.currentPatch();
+    const auto before = next.cables.size();
+    next.cables.erase (std::remove_if (next.cables.begin(), next.cables.end(), [&] (const Cable& c)
+    {
+        return output ? (c.fromId == boxId && c.fromPort == port) : (c.toId == boxId && c.toPort == port);
+    }), next.cables.end());
+    if (next.cables.size() == before) return;
+    host.applyEdit (next, "cut cables");
+    refresh();
 }
 
 std::pair<int, int> Canvas::rerouteAt (juce::Point<float> w) const
@@ -823,62 +846,21 @@ void Canvas::moveBox (int id, juce::Point<float> to)
 
 void Canvas::showLibrary (juce::Point<float> worldAt, std::function<void (const std::string&)> picked)
 {
-    juce::PopupMenu menu;
-    std::vector<std::string> ids;
-    std::vector<std::string> categories;
-    for (auto& k : catalog())
-        if (std::find (categories.begin(), categories.end(), k.category) == categories.end()) categories.push_back (k.category);
-    for (auto& cat : categories)
-    {
-        menu.addSectionHeader (juce::String (cat).toUpperCase());
-        std::vector<std::string> groups;
-        for (auto& k : catalog())
-            if (k.category == cat)
-            {
-                if (! k.group.empty())
-                {
-                    if (std::find (groups.begin(), groups.end(), k.group) == groups.end()) groups.push_back (k.group);
-                    continue;
-                }
-                ids.push_back (k.id);
-                menu.addItem ((int) ids.size(), k.name);
-            }
-        // Grouped kinds (the effects by job, as ilanaSynth's FX library) in submenus.
-        for (auto& group : groups)
-        {
-            juce::PopupMenu sub;
-            for (auto& k : catalog())
-                if (k.category == cat && k.group == group)
-                {
-                    ids.push_back (k.id);
-                    sub.addItem ((int) ids.size(), k.name);
-                }
-            menu.addSubMenu (group, sub);
-        }
-    }
-    // Saved groups (only when the pick lands a box on the canvas, not when it
-    // finishes a cable or an insert, which need one box).
-    constexpr int savedBase = 100000;
+    // Saved groups only when the pick lands a box on the canvas, not when it
+    // finishes a cable or an insert, which need one box.
     const auto saved = picked ? std::vector<std::string>() : GroupLibrary::names();
-    if (! saved.empty())
-    {
-        menu.addSectionHeader ("SAVED GROUPS");
-        for (size_t i = 0; i < saved.size(); ++i) menu.addItem (savedBase + (int) i, saved[i]);
-    }
     juce::Component::SafePointer<Canvas> safe (this);
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(),
-                        [safe, ids, saved, worldAt, picked] (int r)
+    auto popup = std::make_unique<LibraryPopup> (saved, [safe, worldAt, picked] (const LibraryPopup::Entry& e)
     {
-        if (safe == nullptr || r <= 0) return;
-        if (r >= savedBase)
-        {
-            safe->insertSavedGroup (saved[(size_t) (r - savedBase)], worldAt);
-            return;
-        }
-        const auto& kind = ids[(size_t) r - 1];
-        if (picked) picked (kind);
-        else safe->addBox (kind, worldAt);
+        if (safe == nullptr) return;
+        if (! e.savedGroup.empty()) { safe->insertSavedGroup (e.savedGroup, worldAt); return; }
+        if (picked) picked (e.kindId);
+        else safe->addBox (e.kindId, worldAt);
     });
+    auto* raw = popup.get();
+    const auto at = getMouseXYRelative();
+    juce::CallOutBox::launchAsynchronously (std::move (popup), juce::Rectangle<int> (at.x, at.y, 1, 1), this);
+    raw->getSearch().grabKeyboardFocus();
 }
 
 void Canvas::cableMenu (int index)

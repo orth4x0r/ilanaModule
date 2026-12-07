@@ -5,6 +5,7 @@
 
 #include <map>
 #include <array>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -53,6 +54,7 @@ struct BoxGroup
     std::vector<int> members;
     bool folded = false;
     float x = 0, y = 0;       // where the folded card sits
+    uint32_t colour = 0;      // comment-box tint (ARGB); 0 = the default grey
 };
 
 struct Patch

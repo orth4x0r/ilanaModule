@@ -4,6 +4,8 @@
 // pictures of the window.
 #include "BoxView.h"
 #include "GroupLibrary.h"
+#include "GroupView.h"
+#include "LibraryPopup.h"
 #include "BoxPictures.h"
 #include "FxPicture.h"
 #include "ModuleEditor.h"
@@ -352,8 +354,8 @@ int main (int argc, char** argv)
             const int n = canvas.addBox ("notes_in", { 0.0f, 0.0f });
             const int osc = canvas.addBox ("wavetable", { 420.0f, 0.0f });
             const int z = canvas.addBox ("z1", { 840.0f, 60.0f });
-            const int sh = canvas.addBox ("sh", { 840.0f, 420.0f });
-            const int lfo = canvas.addBox ("lfo", { 420.0f, 700.0f });
+            const int sh = canvas.addBox ("sh", { 900.0f, 1000.0f });
+            const int lfo = canvas.addBox ("lfo", { 420.0f, 1000.0f });
             const int out = canvas.addBox ("out", { 1300.0f, 0.0f });
             canvas.connect (n, "notes", osc, "notes");
             canvas.connect (osc, "out", z, "in");
@@ -374,6 +376,37 @@ int main (int argc, char** argv)
             check (compact, "a part with no knobs is a compact card");
             canvas.fitAll();
             snapshot (*editor, folder, "11-blueprint");
+
+            // Blueprint round 2: Alt+click a port cuts its cables; comment colours; type to search.
+            const auto before = proc.getPatch().cables.size();
+            canvas.cutPort (lfo, "out", true);
+            check (proc.getPatch().cables.size() == before - 1, "Alt+click on a port cuts its cables");
+            canvas.connect (lfo, "out", sh, "in");
+            const int gid = canvas.groupBoxes ({ z, out }, "Output");
+            canvas.setGroupColour (gid, GroupView::palette()[1].argb);
+            Patch back;
+            std::string err;
+            Patch::fromJson (proc.getPatch().toJson(), back, err);
+            check (gid != 0 && back.groups.size() == 1 && back.groups[0].colour == GroupView::palette()[1].argb,
+                   "a group's comment colour is saved with the patch");
+            const int gid2 = canvas.groupBoxes ({ lfo, sh }, "Wobble");
+            canvas.setGroupColour (gid2, GroupView::palette()[6].argb);
+            canvas.fitAll();
+            snapshot (*editor, folder, "12-blueprint-comments");
+
+            std::string pickedKind;
+            LibraryPopup popup ({ "My Voice" }, [&pickedKind] (const LibraryPopup::Entry& e) { pickedKind = e.kindId; });
+            popup.setSize (300, 440);
+            popup.getSearch().setText ("rev", false);
+            popup.setFilter ("rev"); // the field posts its change; no message loop here
+            bool reverb = false, headers = false;
+            for (auto& e : popup.getEntries()) { reverb = reverb || e.kindId == "fx_reverb"; headers = headers || e.header; }
+            check (reverb && ! headers, "typing \"rev\" in the library finds Reverb (no category headers while searching)");
+            snapshot (popup, folder, "12-library-search");
+            check (popup.pickFirst() && ! pickedKind.empty(), "Enter takes the first match (" + pickedKind + ")");
+            popup.getSearch().setText ("my voice", false);
+            popup.setFilter ("my voice"); // the field posts its change; no message loop here
+            check (! popup.getEntries().empty() && popup.getEntries()[0].savedGroup == "My Voice", "saved groups are found by name");
         }
 
         // Every box has a picture and sections (ilana 2026-12-07): all kinds

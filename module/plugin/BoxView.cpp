@@ -781,6 +781,13 @@ void BoxView::mouseDown (const juce::MouseEvent& e)
         canvas.togglePicked (id); // shift-click: pick several (to group them)
         return;
     }
+    // Alt+click a port: cut its cables (Blueprint's break links).
+    if (e.mods.isAltDown() && ! e.mods.isPopupMenu())
+    {
+        if (const int out = outputAt (p); out >= 0) { canvas.cutPort (id, kind->outputs[(size_t) out].id, true); return; }
+        if (const int in = inputAt (p); in >= 0) { canvas.cutPort (id, kind->inputs[(size_t) in].id, false); return; }
+        if (const int mp = modPortAt (p); mp >= 0) { canvas.cutPort (id, "param:" + kind->params[(size_t) mp].id, false); return; }
+    }
     canvas.boxSelected (id);
     if (const int out = outputAt (p); out >= 0 && ! e.mods.isPopupMenu())
     {

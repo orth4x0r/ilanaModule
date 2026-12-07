@@ -11,6 +11,11 @@ namespace ilm
 class GroupView : public juce::Component
 {
 public:
+    // Comment-box tints (Unreal Blueprint style): the group's frame and tab take one.
+    struct Swatch { const char* name; uint32_t argb; };
+    static const std::vector<Swatch>& palette();
+    static juce::Colour tintOf (uint32_t argb);
+
     static constexpr int tab = 30;
     static constexpr int pad = 18;
 
@@ -48,6 +53,7 @@ private:
     int id = 0;
     bool folded = false;
     juce::String name;
+    juce::Colour tint;
     int count = 0;
     std::vector<Port> ins, outs;
     bool moving = false;

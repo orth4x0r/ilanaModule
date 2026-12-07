@@ -63,9 +63,12 @@ public:
     void setFolded (int groupId, bool folded);
     void ungroup (int groupId);
     void renameGroup (int groupId, const std::string& name);
+    void setGroupColour (int groupId, uint32_t colour);
     // Reroute dots (Blueprint): double-click a cable to add one, drag it,
     // double-click it away. rerouteAt = { cable index, dot index } or -1s.
     void addReroute (int cable, juce::Point<float> world);
+    // Every cable on a port (Alt+click): output = from it, else into it.
+    void cutPort (int boxId, const std::string& port, bool output);
     std::pair<int, int> rerouteAt (juce::Point<float> world) const;
     // The library: a group saved as a file; a saved group dropped in as a copy.
     bool saveGroupToLibrary (int groupId, std::string& savedAs);
