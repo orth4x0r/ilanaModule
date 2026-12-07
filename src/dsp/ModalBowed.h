@@ -1049,18 +1049,10 @@ private:
     // real body's many narrow resonances.
     void updateVibrato()
     {
+        for (int n = 0; plucked && pluck.snapOn() && n < modes; ++n)   // (2026-12-07, round 4: the finger's snap, ModalBowedTables::PluckParts)
+            outStep[n] = (outBase[n] * std::exp (-decibel * pizzSnap[n] * pluck.gone ((double) (elapsed + blockSize) / sampleRate)) - out[n]) * (1.0f / (float) blockSize);
         if (plucked)
-        {
-            // (2026-12-07, round 4) The finger's snap: each partial's level falls pizzSnap dB
-            // toward its own over pizzSnapSeconds (a time constant) after the pluck.
-            if (pizzSnapOn)
-            {
-                const auto gone = (float) (1.0 - std::exp (-(double) (elapsed + blockSize) / sampleRate / pizzSnapSeconds));
-                for (int n = 0; n < modes; ++n)
-                    outStep[n] = (outBase[n] * std::exp (-decibel * pizzSnap[n] * gone) - out[n]) * (1.0f / (float) blockSize);
-            }
             return;
-        }
         const auto draw = [this]
         {
             driftSeed = driftSeed * 1664525u + 1013904223u;
@@ -1344,7 +1336,7 @@ private:
                     sigma = juce::jmax (0.3, sigma + add);
             }
             lossOf[n] = (float) juce::jmin (sigma, sampleRate); // (fastExp's range)
-            pizzSnap[n] = pizzSnapOn ? (float) juce::jmin (60.0, pizzSnapDb * std::pow (hz / 2000.0, pizzSnapTilt)) : 0.0f;   // (dB, the snap's at 2 kHz)
+            pizzSnap[n] = pluck.snapAt (hz);   // (dB, round 4)
             const auto decay = std::exp (-sigma * k);
             turn[n] = (float) (2.0 * decay * std::cos (juce::MathConstants<double>::twoPi * hz * k));
             modeHz[n] = (float) hz;
@@ -1508,32 +1500,18 @@ private:
         // farther one over a quarter, 0 held past the outermost sizes)
         for (int i = 0; i < ModalBowedNotes::tableCount; ++i)
             tableWeight[i] = noteRow[i] == nullptr ? 0.0 : noteWeight[i] * ModalBowedTables::sizeWeight (ModalBowedNotes::tables[i], u, ModalBowedBodies::cello);
-        // (2026-12-06, the pizzicato's tables: weighed by SIZE the same way)
-        auto pizzDb = 0.0, roomDb = 0.0, roomWeight = 0.0, roomLowK = 0.0, roomHighK = 0.0;   // (2026-12-07: and its room's dB and decays, by the same weights)
-        auto pBodyDb = 0.0, pBodyWide = 0.0, pDirectDb = 0.0, pSnapDb = 0.0, pSnapMs = 0.0, pSnapTilt = 0.0;   // (2026-12-07, round 4: and the body's level, widths and direct path under the pluck)
+        pluck = {};   // (2026-12-06, the pizzicato's tables: weighed by SIZE the same way; 2026-12-07: its loudness, room, body, snap)
         for (int i = 0; i < ModalBowedNotes::pizzTableCount; ++i)
         {
             pizzWeight[i] = pizzRow[i] == nullptr ? 0.0 : pizzNoteWeight[i] * ModalBowedTables::sizeWeight (ModalBowedNotes::pizzTables[i], u, ModalBowedBodies::cello);
             if (pizzWeight[i] > 0.0)
-            {
-                pizzDb += pizzWeight[i] * (double) pizzRow[i]->outputDb, roomDb += pizzWeight[i] * (double) pizzRow[i]->roomDb, roomWeight += pizzWeight[i];
-                roomLowK += pizzWeight[i] * (double) pizzRow[i]->roomLow, roomHighK += pizzWeight[i] * (double) pizzRow[i]->roomHigh;
-                pBodyDb += pizzWeight[i] * (double) pizzRow[i]->bodyDb, pBodyWide += pizzWeight[i] * std::log ((double) pizzRow[i]->bodyWide), pDirectDb += pizzWeight[i] * (double) pizzRow[i]->directDb;
-                pSnapDb += pizzWeight[i] * (double) pizzRow[i]->snapDb, pSnapMs += pizzWeight[i] * (double) pizzRow[i]->snapMs, pSnapTilt += pizzWeight[i] * (double) pizzRow[i]->snapTilt;
-            }
+                pluck.add (pizzWeight[i], *pizzRow[i]);
         }
-        const auto pBody = plucked && roomWeight > 0.0 && (pBodyDb != 0.0 || pBodyWide != 0.0 || pDirectDb != 0.0);
-        const auto bodyK = pBody ? (float) std::pow (10.0, pBodyDb / roomWeight / 20.0) : 1.0f, wideK = pBody ? (float) std::exp (pBodyWide / roomWeight) : 1.0f, directK = pBody ? (float) std::pow (10.0, pDirectDb / roomWeight / 20.0) : 1.0f;
-        pizzSnapOn = plucked && roomWeight > 0.0 && pSnapDb > 0.0;
-        pizzSnapDb = pizzSnapOn ? pSnapDb / roomWeight : 0.0;
-        pizzSnapSeconds = pizzSnapOn ? juce::jmax (1.0, pSnapMs / roomWeight) * 0.001 : 0.01;
-        pizzSnapTilt = pizzSnapOn ? pSnapTilt / roomWeight : 1.0;
-        if (bodyK != pizzBody || wideK != pizzBodyWide || directK != pizzDirect)
-            pizzBody = bodyK, pizzBodyWide = wideK, pizzDirect = directK, bodyDirty = true;
-        const auto lowK = (float) (plucked && roomWeight > 0.0 ? roomLowK / roomWeight : 1.0), highK = (float) (plucked && roomWeight > 0.0 ? roomHighK / roomWeight : 1.0);
-        if (lowK != pizzRoomLow || highK != pizzRoomHigh)
-            pizzRoomLow = lowK, pizzRoomHigh = highK, updateRoom (false);
-        pizzRoom = plucked && roomWeight > 0.0 && roomDb / roomWeight > -59.0 ? (float) (juce::jmin (1.0, roomWeight) * std::pow (10.0, roomDb / roomWeight / 20.0)) : 0.0f;
+        if (pluck.bodyGain() != pizzBody || pluck.bodyWidth() != pizzBodyWide || pluck.direct() != pizzDirect)
+            pizzBody = pluck.bodyGain(), pizzBodyWide = pluck.bodyWidth(), pizzDirect = pluck.direct(), bodyDirty = true;
+        if (pluck.roomLowK() != pizzRoomLow || pluck.roomHighK() != pizzRoomHigh)
+            pizzRoomLow = pluck.roomLowK(), pizzRoomHigh = pluck.roomHighK(), updateRoom (false);
+        pizzRoom = pluck.room();
         // (Round 11, the violin's) The residual layers' weight (their table's,
         // when the note's loops are built), their level (faded out toward
         // the other instrument's size: 1 - |toCello - the table's own|, round
@@ -1574,7 +1552,7 @@ private:
         // rumble and the layers; the room and the roll-off are linear after them.
         // (SIZE's loudness) and, past the violin's size, the dB that keeps the
         // note at the violin's level: sizeLevelDb (0 at the violin's size).
-        const auto outputScale = plucked ? (pizzDb != 0.0 ? std::pow (10.0, pizzDb / 20.0) : 1.0)
+        const auto outputScale = plucked ? (pluck.outputDb != 0.0 ? std::pow (10.0, pluck.outputDb / 20.0) : 1.0)
                                          : std::pow (10.0, (noteSum (S::outputDb) + sizeLevelDb (u)) / 20.0);
         outputNow = (float) (outputGain * outputScale);
         layerAmp = (float) (layerAmp * outputScale);
@@ -2520,9 +2498,7 @@ private:
     std::vector<float> roomBuffer;   // (the four lines end to end)
     alignas (16) float roomLow[roomLines] {}, roomFeed[roomLines] {}, roomPole[roomLines] {};
     int roomLength[roomLines] {}, roomStart[roomLines] {}, roomAt[roomLines] {};
-    float roomReturn = 0.0f, pizzRoom = 0.0f, pizzRoomLow = 1.0f, pizzRoomHigh = 1.0f, pizzBody = 1.0f, pizzBodyWide = 1.0f, pizzDirect = 1.0f;
-    bool pizzSnapOn = false;
-    double pizzSnapDb = 0.0, pizzSnapSeconds = 0.01, pizzSnapTilt = 1.0;
-    float pizzSnap[maxModes] {};   // (the pluck's room against roomReturn, 0 off; its decays' factors)
+    float roomReturn = 0.0f, pizzRoom = 0.0f, pizzRoomLow = 1.0f, pizzRoomHigh = 1.0f, pizzBody = 1.0f, pizzBodyWide = 1.0f, pizzDirect = 1.0f, pizzSnap[maxModes] {};   // (the pluck's room against roomReturn, 0 off; its decays', body's and snap's factors)
+    ModalBowedTables::PluckParts pluck;
     double roomScale = 0.0;
 };
