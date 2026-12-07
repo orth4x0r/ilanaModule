@@ -103,6 +103,7 @@
 
 #include "ModalPianoTable.h"
 #include "ModalPianoKit.h"
+#include "ModalPianoRelease.h"
 #include "ModalShapeGlide.h"
 
 class ModalPiano
@@ -444,6 +445,7 @@ public:
             partialRamp = 0.0f;
         }
         hasNoise = ! modeA->noiseLevels.empty();
+        release.setUp (table, at.entries, at.weights, levelOffset, sampleRate, blockSize);
         for (auto& band : noise)
         {
             band.left = band.right = {};
@@ -473,7 +475,10 @@ public:
             return 0.0f;
         }
         if (! noteHeld && released < 0)
+        {
             released = elapsed;
+            burstLive = (hasNoise && release.startKeyOff (damper, burstVariance, burstFactor)) || burstLive;
+        }
         if (untilBlock == 0)
             nextBlock();
         --untilBlock;
@@ -616,6 +621,8 @@ public:
    #endif
 
 private:
+    // After key-up on a version 6 table (ModalPianoRelease.h).
+    ModalPianoRelease release;
     struct Corners
     {
         std::array<const ModalPianoTable::Entry*, 4> entries {}; // lo/hi note x lo/hi velocity
@@ -1381,6 +1388,9 @@ private:
         const auto releasedFor = released < 0 ? 0.0f : (float) ((elapsed - released) / sampleRate);
         const auto releaseRate = damper * 250.0f * juce::jlimit (0.4f, 1.5f, std::sqrt ((float) frequency / 262.0f));
         const auto seconds = (float) now;
+        // After key-up: the table's measured drop at a slot's frequency (version 6), or the DAMPER rule.
+        const auto measuredRelease = released >= 0 && release.at (releasedFor, damper);
+        const auto releaseDb = [&] (float slotHz) { return measuredRelease ? release.dropAt (slotHz) : releaseRate * releasedFor; };
 
         // A partial this far under the loudest one (last block's) is not
         // heard next to it: it goes quiet as if under -140 dB.
@@ -1425,12 +1435,13 @@ private:
                 db += juce::jmin (-1.0f, (levelB[k] - levelA[k]) / (t1 - t0)) * beyond;
             if ((kit.bodyOn && k >= count && k < modeSlots) || (kit.tilt != 0.0f && k < count))
                 db = kitLevel (k, t, s, u);
+            const auto afterKeyUp = releaseDb (hz[k]); // (0 before key-up)
             if (! sized)
                 db -= (dampRate * juce::jmin (8.0f, hz[k] / 1000.0f)) * seconds
-                      + releaseRate * releasedFor;
+                      + afterKeyUp;
             else // (SIZE: partials near the moved body modes drain into them; a big body rings on after the dampers)
                 db -= (dampRate * juce::jmin (8.0f, hz[k] / 1000.0f) + (k < count ? drainOn (drainRate[k]) : 0.0f)) * seconds
-                      + releaseRate * releasedFor * (k < count ? 1.0f : ringScale[k]);
+                      + afterKeyUp * (k < count ? 1.0f : ringScale[k]);
             loudest = juce::jmax (loudest, db);
             loudestNow = juce::jmax (loudestNow, db);
             const auto target = db < -140.0f || db < cut ? 0.0f : std::pow (10.0f, db / 20.0f);
@@ -1492,7 +1503,7 @@ private:
                     db += juce::jmin (-1.0f, (noiseB[b] - noiseA[b]) / (t1 - t0)) * beyond;
                 if (b == 0 && sized && ! table.guitarBody)
                     db = boardNoiseDb (t); // (SIZE: the board's thump on its own time)
-                db -= releaseRate * releasedFor;
+                db -= releaseDb (ModalPianoRelease::noiseBandHz (b));
                 loudest = juce::jmax (loudest, db);
                 // (The guitar's top band sits at -138..-150 dB: its floor is lower.)
                 variance[(size_t) b] = db < (pluckNoise ? -175.0f : -140.0f) ? 0.0f : std::pow (10.0f, db / 10.0f) * toVariance;
