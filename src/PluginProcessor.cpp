@@ -110,7 +110,8 @@ IlanaSynthAudioProcessor::IlanaSynthAudioProcessor()
       // No undo manager: undoRecorder records her parameter edits instead.
       apvts (*this, nullptr, "PARAMS", createParameterLayout())
 {
-    fxMain = std::make_unique<FxEngine> (*this);
+    fxHost = std::make_unique<ProcessorFxHost> (*this);
+    fxMain = std::make_unique<FxEngine> (*fxHost);
     fxRackRunner = std::make_unique<PatchGraph::Runner>();
     fxRackRunner->setSettings ({ false, false }); // the slots time themselves; the rack sleeps as a whole
     fxPatchRunner = std::make_unique<PatchGraph::Runner>();
