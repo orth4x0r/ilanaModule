@@ -15,6 +15,49 @@
 #include "ModRingConfig.h"
 #include "ParamInfo.h"
 
+// Where an FX picture reads its effect: the knobs (and their ranges), the
+// mod that moves them, the tempo and the engine's live meters. ilanaSynth's
+// processor answers for its FX rack (ProcessorFxDisplayHost, below); another
+// plugin (ilanaModule's effect boxes) answers for its own engines.
+struct FxDisplayHost
+{
+    virtual ~FxDisplayHost() = default;
+    virtual juce::RangedAudioParameter* parameter (const juce::String& id) = 0;
+    virtual const std::atomic<float>* rawValue (const juce::String& id) = 0;
+    virtual float fxLfoOffset (int /*slot*/, const juce::String& /*id*/) const { return 0.0f; }
+    virtual float modDisplay (int /*destination*/) const { return 0.0f; }
+    virtual double bpm() const = 0;
+    virtual float slotInLevel (int /*slot*/) const { return 0.0f; }
+    virtual float outputPeak() const = 0;
+    virtual float compGainReduction (int slot) const = 0;
+    virtual float limiterGainReduction (int slot) const = 0;
+    virtual float ottBandGain (int band, int slot) const = 0;
+    virtual float vocoderBandLevel (int band, int slot) const = 0;
+    virtual void freezeBands (std::array<float, SpectralFreeze::numBands>& out, int slot) const = 0;
+    virtual void beginEdit (const juce::String& /*what*/) {}
+    virtual void endEdit() {}
+};
+
+struct ProcessorFxDisplayHost final : FxDisplayHost
+{
+    explicit ProcessorFxDisplayHost (IlanaSynthAudioProcessor& p) : processor (p) {}
+    juce::RangedAudioParameter* parameter (const juce::String& id) override { return processor.apvts.getParameter (id); }
+    const std::atomic<float>* rawValue (const juce::String& id) override { return processor.apvts.getRawParameterValue (id); }
+    float fxLfoOffset (int slot, const juce::String& id) const override { return processor.getFxLfoOffset (slot, id); }
+    float modDisplay (int destination) const override { return processor.getModDisplay (destination); }
+    double bpm() const override { return processor.getCurrentBpm(); }
+    float slotInLevel (int slot) const override { return processor.getFxSlotInLevel (slot); }
+    float outputPeak() const override { return processor.getOutputPeak(); }
+    float compGainReduction (int slot) const override { return processor.getCompGainReduction (slot); }
+    float limiterGainReduction (int slot) const override { return processor.getLimiterGainReduction (slot); }
+    float ottBandGain (int band, int slot) const override { return processor.getOttBandGain (band, slot); }
+    float vocoderBandLevel (int band, int slot) const override { return processor.getVocoderBandLevel (band, slot); }
+    void freezeBands (std::array<float, SpectralFreeze::numBands>& out, int slot) const override { processor.getFreezeBands (out, slot); }
+    void beginEdit (const juce::String& what) override { processor.beginEdit (what); }
+    void endEdit() override { processor.endEdit(); }
+    IlanaSynthAudioProcessor& processor;
+};
+
 // The small picture on an FX card, one per effect family, drawn from the
 // module's parameters (and its live gain reduction where the processor
 // measures one): a transfer curve for drive / amp / crush and the Airwindows
@@ -31,7 +74,20 @@ class FxDisplay : public juce::Component,
 public:
     enum class Kind { none, transfer, airwindowsTransfer, dynamics, delay, reverb, vowel, comb, chorus, phaser, vocoder, airwindowsImpulse, airwindowsResponse, freeze, picture };
 
-    explicit FxDisplay (IlanaSynthAudioProcessor& p) : processorRef (p)
+    explicit FxDisplay (IlanaSynthAudioProcessor& p)
+        : ownHost (std::make_unique<ProcessorFxDisplayHost> (p)), processorRef (*ownHost)
+    {
+        start();
+    }
+
+    // Another plugin's effect (it outlives the display).
+    explicit FxDisplay (FxDisplayHost& host) : processorRef (host)
+    {
+        start();
+    }
+
+private:
+    void start()
     {
         setInterceptsMouseClicks (false, false);
         // Every frame (the live dots, meters and bars glide at the display's
@@ -40,6 +96,7 @@ public:
         startTimerHz (30);
     }
 
+public:
     // (A card rebuilt mid-drag: the graph's gestures and undo step close.)
     ~FxDisplay() override
     {
@@ -201,7 +258,7 @@ private:
         if (valueSource != nullptr)
             if (auto* parameter = valueSource->getParameter (id))
                 return parameter;
-        return processorRef.apvts.getParameter (id);
+        return processorRef.parameter (id);
     }
 
     void applyDrag (juce::Point<float> mouse)
@@ -230,7 +287,8 @@ private:
     float dragStartY = 0.0f, dragStartReso = 0.0f;
     std::vector<juce::RangedAudioParameter*> openGestures;
 
-    IlanaSynthAudioProcessor& processorRef;
+    std::unique_ptr<FxDisplayHost> ownHost; // (the processor's adapter, when made from the processor)
+    FxDisplayHost& processorRef;
     int type = -1;
     Kind kind = Kind::none;
     juce::Colour colour { IlanaTheme::accent() };
@@ -253,8 +311,8 @@ private:
         auto value = rawParam (id);
 
         if (slotNumber >= 0)
-            if (const auto offset = processorRef.getFxLfoOffset (slotNumber, id); offset != 0.0f)
-                if (const auto* parameter = processorRef.apvts.getParameter (id))
+            if (const auto offset = processorRef.fxLfoOffset (slotNumber, id); offset != 0.0f)
+                if (const auto* parameter = processorRef.parameter (id))
                 {
                     value = parameter->convertFrom0to1 (juce::jlimit (0.0f, 1.0f, parameter->convertTo0to1 (value) + offset));
                     if (dynamic_cast<const juce::AudioParameterFloat*> (parameter) == nullptr)
@@ -269,7 +327,7 @@ private:
         if (valueSource != nullptr)
             if (const auto* value = valueSource->getRawParameterValue (id))
                 return value->load();
-        if (const auto* value = processorRef.apvts.getRawParameterValue (id))
+        if (const auto* value = processorRef.rawValue (id))
             return value->load();
         return 0.0f;
     }
@@ -287,8 +345,8 @@ private:
         for (const auto* name : modulatedIds)
             if (id == name)
                 if (const auto config = modRingConfigFor (id); config.destination != 0)
-                    if (const auto* parameter = processorRef.apvts.getParameter (id))
-                        return config.modulated (parameter->getNormalisableRange(), plain, processorRef.getModDisplay (config.destination));
+                    if (const auto* parameter = processorRef.parameter (id))
+                        return config.modulated (parameter->getNormalisableRange(), plain, processorRef.modDisplay (config.destination));
 
         return plain;
     }
@@ -301,7 +359,7 @@ private:
         {
             static const double divisionBeats[] { 4.0, 2.0, 1.0, 0.5, 0.25, 0.125, 2.0 / 3.0, 1.0 / 3.0, 1.0 / 6.0, 0.75, 0.375 };
             const auto beats = divisionBeats[juce::jlimit (0, 10, (int) param ("fx_awdelay_div"))];
-            return airwindows::delaysync::knobFor (algorithm, 60.0 / juce::jmax (1.0, processorRef.getCurrentBpm()) * beats, rate);
+            return airwindows::delaysync::knobFor (algorithm, 60.0 / juce::jmax (1.0, processorRef.bpm()) * beats, rate);
         }
         return param (prefix + "_p" + juce::String (knob + 1));
     }
@@ -573,7 +631,7 @@ private:
     bool updateInputLevel (bool smooth)
     {
         const auto slot = slotNumber >= 0 ? slotNumber : slotIndexOfType();
-        const auto target = slot >= 0 ? juce::jlimit (0.0f, 1.0f, processorRef.getFxSlotInLevel (slot) * juce::MathConstants<float>::sqrt2) : 0.0f;
+        const auto target = slot >= 0 ? juce::jlimit (0.0f, 1.0f, processorRef.slotInLevel (slot) * juce::MathConstants<float>::sqrt2) : 0.0f;
         const auto next = smooth ? IlanaAnim::approach (inputLevel, target, 0.4f, smoothTicks) : target;
         const auto moved = std::abs (next - inputLevel) > 0.002f;
         inputLevel = next < 0.002f && target < 0.002f ? 0.0f : next;
@@ -817,15 +875,15 @@ private:
     void updateMeters (bool smooth)
     {
         std::array<float, 3> target {};
-        const auto live = processorRef.getOutputPeak() > 1.0e-5f;
+        const auto live = processorRef.outputPeak() > 1.0e-5f;
 
         if (type == 4)
-            target[0] = juce::Decibels::gainToDecibels (processorRef.getCompGainReduction (slotNumber), -60.0f);
+            target[0] = juce::Decibels::gainToDecibels (processorRef.compGainReduction (slotNumber), -60.0f);
         else if (type == 21)
-            target[0] = juce::Decibels::gainToDecibels (processorRef.getLimiterGainReduction (slotNumber), -60.0f);
+            target[0] = juce::Decibels::gainToDecibels (processorRef.limiterGainReduction (slotNumber), -60.0f);
         else if (type == 20)
             for (int band = 0; band < 3; ++band)
-                target[(size_t) band] = juce::Decibels::gainToDecibels (processorRef.getOttBandGain (band, slotNumber), -60.0f);
+                target[(size_t) band] = juce::Decibels::gainToDecibels (processorRef.ottBandGain (band, slotNumber), -60.0f);
 
         if (! live)
             target = {};
@@ -849,7 +907,7 @@ private:
 
     std::vector<Echo> delayEchoes (float& beatsPerEcho, juce::String& caption) const
     {
-        const auto bpm = juce::jmax (20.0, processorRef.getCurrentBpm());
+        const auto bpm = juce::jmax (20.0, processorRef.bpm());
         const auto msToBeats = [bpm] (float ms) { return (float) (ms * 0.001 * bpm / 60.0); };
         static const double divisionBeats[] { 4.0, 2.0, 1.0, 0.5, 0.25, 0.125, 2.0 / 3.0, 1.0 / 3.0, 1.0 / 6.0, 0.75, 0.375 };
         const auto synced = param ("fx_delay_sync") > 0.5f;
@@ -1579,7 +1637,7 @@ private:
     juce::String choiceText (const char* id) const
     {
         // (The card's own value: an instance's, not the parameter's.)
-        if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (processorRef.apvts.getParameter (id)))
+        if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (processorRef.parameter (id)))
             return choice->choices[juce::jlimit (0, choice->choices.size() - 1, (int) param (id))];
         return {};
     }
@@ -2245,7 +2303,7 @@ private:
             case Kind::delay:
                 for (auto* id : delayIds) mixIn (param (id));
                 for (int step = 1; step <= 16; ++step) mixIn (param ("fx_taps_step" + juce::String (step)));
-                mixIn ((float) processorRef.getCurrentBpm());
+                mixIn ((float) processorRef.bpm());
                 break;
             case Kind::reverb: for (auto* id : reverbIds) mixIn (param (id)); break;
             case Kind::vowel: for (auto* id : vowelIds) mixIn (param (id)); break;
@@ -2266,7 +2324,7 @@ private:
                     {
                         mixIn (param ("fx_awdelay_sync"));
                         mixIn (param ("fx_awdelay_div"));
-                        mixIn ((float) processorRef.getCurrentBpm());
+                        mixIn ((float) processorRef.bpm());
                     }
                 }
                 break;
@@ -2314,11 +2372,11 @@ private:
         // to rest once nothing plays).
         if (kind == Kind::vocoder)
         {
-            const auto live = processorRef.getOutputPeak() > 1.0e-5f;
+            const auto live = processorRef.outputPeak() > 1.0e-5f;
             auto moving = false;
             for (size_t b = 0; b < bandLevels.size(); ++b)
             {
-                const auto target = live ? processorRef.getVocoderBandLevel ((int) b, slotNumber) : 0.0f;
+                const auto target = live ? processorRef.vocoderBandLevel ((int) b, slotNumber) : 0.0f;
                 const auto next = smooth ? IlanaAnim::approach (bandLevels[b], target, 0.4f, smoothTicks) : target;
                 moving = moving || std::abs (next - bandLevels[b]) > 1.0e-4f;
                 bandLevels[b] = std::abs (next) < 1.0e-5f ? 0.0f : next;
@@ -2331,7 +2389,7 @@ private:
         if (kind == Kind::freeze)
         {
             std::array<float, SpectralFreeze::numBands> now {};
-            processorRef.getFreezeBands (now, slotNumber);
+            processorRef.freezeBands (now, slotNumber);
             auto moving = false;
             for (size_t b = 0; b < freezeBands.size(); ++b)
             {
