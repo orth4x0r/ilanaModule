@@ -606,4 +606,37 @@ Round 17 -> round 18 (long: held-out takes; pizz: one take, a pluck has no rando
   pizz   violin 20.62 -> 15.06, viola 22.13 -> 16.98, cello 19.83 -> 19.34, bass 21.04 -> 20.52
 A/B clips (Spitfire, round 18, round 17): `/mnt/project-files/ilanasynth/strings-solo-refit/ab-round3/`.
 
+## Round 19 (2026-12-07): strings round 4, in plain dB
+
+ilana: "keep on improving", "the floor is wrong", "lets measure in db", "db means in one instant", "without
+overfitting". Every fit now goes by `tools/db_error.py` (shared with the piano and guitar fits): the dB a render is
+from its reference in each 1/6-octave band every 10.7 ms (aligned on the first 80 ms, stereo band power, one gain offset
+per note, both sides clamped 60 dB under the reference's loudest cell, mean over the cells where either side is above
+it). `solo.score` adds it as "db" (long, to 0.6 s after the let-go); `solo_pizz.score` likewise; `solo_scalars.py` and
+the `solo_pizz.py` searches go by it (`LONG_OBJ` / `PIZZ_OBJ`: "total" for the old picture score).
+- The floor: the old "~9.5 take-vs-take floor" was seven mean-dB terms added. In dB per instant two engine takes of a
+  held note differ by 3.2-4.1 dB, and Spitfire's own sustain against itself one second later by 4.3 dB (violin) and
+  3.7 dB (cello): a model can't come much under that on a held note without copying the take's wobble.
+- The pluck's decay measure (`decay_slopes`) fitted a line from 0.08 s on while a partial stayed within 45 dB of its
+  start: Spitfire's upper partials fall into the room and recording floor within 0.1-0.3 s, so it read the floor's slow
+  tail as their decay and left the engine's upper partials ringing 10 dB too long (the round 17-18 room masked it).
+  Now `update_traj` (`solo_pizz.py refine <inst> N --traj`): each partial's gain from its gap to Spitfire's at
+  0.03-0.08 s, its loss from how that gap grows by 0.12-0.5 s (frames where Spitfire's partial is 6 dB over its floor),
+  room and all.
+- New pluck parts, per note (`PizzRow`; defaults play round 18 bit for bit): `bodyDb`, `bodyWide`, `directDb` (dB on
+  the body's resonators, a factor on their widths, dB on the direct path), and the finger's snap `snapDb`, `snapMs`,
+  `snapTilt`: each partial's level falls snapDb (hz / 2 kHz)^snapTilt dB (60 at most) over snapMs (a time constant)
+  after the pluck, through its output gain, as Spitfire's upper partials drop 15-20 dB in the first 30 ms. Searched with
+  the room by `solo_pizz.py snap|body|all <inst> [rounds]`. Pizz crest factor (peak over RMS, first second) is now
+  Spitfire's: violin 23.7 dB against 23.1 (was 16.1).
+- Overfitting check (`solo_loo.py`): each note played with its neighbours' rows (MIDI +-1)
+  instead of its own: before 11.7, 10.3, 11.7, 6.7 dB; now 8.2, 7.3, 8.7, 6.3. The gain holds out of sample and the
+  own-vs-neighbour gap is no wider than before.
+- Bowed: the note scalars and onset knots searched again on dB: small (0.04-0.2 dB). What is left on held notes is the
+  attack (5.4-7.3 dB over the first 80 ms) and the take-to-take wobble above.
+Round 18 -> round 19 (dB from Spitfire per instant; long: held-out takes, seeds 0.53 and 0.29):
+  long   violin 5.43 -> 5.29, viola 4.78 -> 4.59, cello 5.13 -> 5.10, bass 4.08 -> 4.04
+  pizz   violin 8.99 -> 5.57, viola 8.24 -> 5.23, cello 10.08 -> 7.08, bass 6.01 -> 5.31
+`ModalBowedSizeLevel.h` regenerated. A/B clips (Spitfire, round 19, round 18): `/mnt/project-files/ilanasynth/strings-solo-refit/ab-round4/`.
+
 Needs numpy, scipy, soundfile, numba, mido, matplotlib.
