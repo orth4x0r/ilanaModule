@@ -217,12 +217,108 @@ def fit_room(inst):
     return tab
 
 
+# (2026-12-07, round 3) the room's decays under the pluck too: key: (start, step, multiplicative, low, high)
+ROOM_KEYS = {"room_db": (-14.0, 3.0, False, -60.0, 6.0), "room_low": (0.6, 1.4, True, 0.1, 3.0), "room_high": (0.25, 1.4, True, 0.05, 3.0)}
+
+
+def fit_room2(inst, rounds=2):
+    """Each note's room_db, room_low and room_high (factors on the room's low and high decay rates) searched as
+    solo_scalars.py does: one at a time for every note at once, a step up, a step down, each note keeps its best,
+    the step halved for the next round. The loudness (out_db) back to before after."""
+    path = os.path.join(HERE, "pizz_%s.json" % inst)
+    tab = json.load(open(path))
+    notes = tab["notes"]
+    midis = [m for m in solo.notes(inst, "pizz") if str(m) in notes]
+    for row in notes.values():
+        for k, (start, *_rest) in ROOM_KEYS.items():
+            if k not in row or (k == "room_db" and row[k] <= -59.0):
+                row[k] = start
+
+    def run():
+        F.dump(tab, path)
+        F.rebuild()
+        res = score(inst, solo.render(inst, midis, SEEDS, "pizz"), midis)
+        return {m: res[m]["total"] for m in midis}
+
+    best = run()
+    print("start %.3f" % np.mean(list(best.values())), flush=True)
+    for r in range(rounds):
+        scale = 0.5 ** r
+        for k, (_, step, mult, lo, hi) in ROOM_KEYS.items():
+            base = {m: notes[str(m)][k] for m in midis}
+            for sign in (1, -1):
+                for m in midis:
+                    v = base[m] * step ** (sign * scale) if mult else base[m] + sign * step * scale
+                    notes[str(m)][k] = round(float(min(hi, max(lo, v))), 5)
+                got = run()
+                for m in midis:
+                    if got[m] < best[m] - 0.02:
+                        best[m] = got[m]
+                        base[m] = notes[str(m)][k]
+            for m in midis:
+                notes[str(m)][k] = base[m]
+            print("round %d %-9s %.3f" % (r, k, np.mean(list(best.values()))), flush=True)
+    target = levels_before(inst, midis)
+    F.dump(tab, path)
+    F.rebuild()
+    takes = solo.render(inst, midis, SEEDS, "pizz")
+    for m in midis:
+        row = notes[str(m)]
+        row["out_db"] = round(float(row.get("out_db", 0.0) + target[m] - loudness(takes[m][0])), 4)
+    F.dump(tab, path)
+    F.rebuild()
+    print("final %s" % " ".join("%s %.3f" % kv for kv in summary(score(inst, None, midis)).items()), flush=True)
+    return tab
+
+
+def refine(inst, passes=3):
+    """(2026-12-07, round 3) More passes of update_row on the table as it is (the room on now), each note keeping a
+    pass only where its score improves; the loudness (out_db) back to before after each."""
+    path = os.path.join(HERE, "pizz_%s.json" % inst)
+    tab = json.load(open(path))
+    midis = [m for m in solo.notes(inst, "pizz") if str(m) in tab["notes"]]
+    refs = {m: measure(solo.ref(inst, m, "pizz"), m) for m in midis}
+    target = levels_before(inst, midis)
+    takes = solo.render(inst, midis, SEEDS, "pizz")
+    res = score(inst, takes, midis)
+    best = {m: res[m]["total"] for m in midis}
+    print("start %.3f" % np.mean(list(best.values())), flush=True)
+    for p in range(passes):
+        old = json.loads(json.dumps(tab["notes"]))
+        for m in midis:
+            update_row(tab["notes"][str(m)], m, refs[m], measure(takes[m][0], m))
+        F.dump(tab, path)
+        F.rebuild()
+        takes = solo.render(inst, midis, SEEDS, "pizz")
+        for m in midis:
+            row = tab["notes"][str(m)]
+            row["out_db"] = round(float(row.get("out_db", 0.0) + target[m] - loudness(takes[m][0])), 4)
+        F.dump(tab, path)
+        F.rebuild()
+        takes = solo.render(inst, midis, SEEDS, "pizz")
+        res = score(inst, takes, midis)
+        for m in midis:
+            if res[m]["total"] < best[m]:
+                best[m] = res[m]["total"]
+            else:
+                tab["notes"][str(m)] = old[str(m)]
+        F.dump(tab, path)
+        F.rebuild()
+        takes = solo.render(inst, midis, SEEDS, "pizz")
+        print("pass %d %.3f" % (p, np.mean(list(best.values()))), flush=True)
+    return tab
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "score":
         res = score(sys.argv[2])
         for m, r in res.items():
             print(m, " ".join("%s %.2f" % (k, r[k]) for k in TERMS))
         print("MEAN", " ".join("%s %.3f" % kv for kv in summary(res).items()))
+    elif sys.argv[1] == "refine":
+        refine(sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else 3)
+    elif sys.argv[1] == "room2":
+        fit_room2(sys.argv[2])
     elif sys.argv[1] == "room":
         fit_room(sys.argv[2])
     elif sys.argv[1] == "fit":
