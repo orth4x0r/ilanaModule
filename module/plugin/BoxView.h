@@ -37,6 +37,12 @@ public:
     // The knob under a point (a mod cable's target): its param index, or -1.
     int knobAt (juce::Point<float> local) const;
     juce::Point<float> knobCentre (int param) const; // local
+    // Modulation ports (ilana: cables into knobs get messy): one per knob a
+    // cable moves, on the left edge under the inputs, named after the knob.
+    // depth = the summed depth of its cables (the knob draws it as an arc).
+    void setModulated (const std::vector<std::pair<int, float>>& paramDepths);
+    juce::Point<float> modPortPos (int param) const; // local; for a knob without a port, the knob
+    int modPortAt (juce::Point<float> local) const;  // param index, or -1
     bool isPerNote() const { return perNote; }
 
     void paint (juce::Graphics&) override;
@@ -60,6 +66,9 @@ private:
     bool perNote = true;
     std::map<std::string, float> values;
     std::vector<std::unique_ptr<Control>> controls;
+    std::vector<std::pair<int, float>> modulated;
+    int contentHeight = 0;
+    void updateSize();
     int menuRows = 0, knobRows = 0;
     bool hasPicture = false;
 
