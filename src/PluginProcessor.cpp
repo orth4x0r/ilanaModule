@@ -110,7 +110,8 @@ IlanaSynthAudioProcessor::IlanaSynthAudioProcessor()
       // No undo manager: undoRecorder records her parameter edits instead.
       apvts (*this, nullptr, "PARAMS", createParameterLayout())
 {
-    fxMain = std::make_unique<FxEngine> (*this);
+    fxHost = std::make_unique<ProcessorFxHost> (*this);
+    fxMain = std::make_unique<FxEngine> (*fxHost);
     fxRackRunner = std::make_unique<PatchGraph::Runner>();
     fxRackRunner->setSettings ({ false, false }); // the slots time themselves; the rack sleeps as a whole
     fxPatchRunner = std::make_unique<PatchGraph::Runner>();
@@ -2058,7 +2059,7 @@ void IlanaSynthAudioProcessor::processChunk (juce::AudioBuffer<float>& buffer, j
             osc.modalSize = getParam (modalShapeIds[(size_t) oscIndex][0]);
             osc.modalScale = getParam (modalShapeIds[(size_t) oscIndex][1]);
         }
-        if (osc.stringExcite == 14 || osc.stringExcite == 11 || osc.stringExcite == 12) // (K3b: the Modal Piano's and Guitar's BODY can be the engine's)
+        if (osc.stringExcite == 14 || osc.stringExcite == 11 || osc.stringExcite == 12 || osc.stringExcite == 15 || osc.stringExcite == 16) // (K3b: the Modal Piano's and Guitar's BODY can be the engine's)
         {
             const auto& parts = modalEngineIds[(size_t) oscIndex];
             osc.meExciter = (int) getParam (parts[0]);
@@ -3041,7 +3042,7 @@ void IlanaSynthAudioProcessor::chooseExciter (int osc, int choice)
     // 0.5); the string defaults (DAMP 0.35, STIFF 0) dulled the Modal
     // Guitar's overtones within a second and dropped its stretch, so
     // SCALE's stretch did nothing (2026-11-11).
-    const auto modal = [] (int c) { return c == 11 || c == 12; };
+    const auto modal = [] (int c) { return c == 11 || c == 12 || c == 15 || c == 16; };
     if (modal (choice) && ! modal (was))
     {
         set ("_string_decay", 0.5f);

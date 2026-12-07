@@ -120,6 +120,7 @@ set(ILANA_PROCESSOR_SOURCES
     src/processor/ParameterLayout.cpp
     src/processor/Modulation.cpp
     src/processor/Effects.cpp
+    src/processor/FxEngine.cpp
     src/processor/FxFiles.cpp
     src/processor/FxPatcher.cpp
     src/processor/OscRouting.cpp
@@ -199,6 +200,8 @@ juce_add_binary_data(ilanaWavetables
     SOURCES content/wavetables/builtin-wavetables.bin
             content/piano/modal-piano.bin
             content/guitar/modal-guitar.bin
+            content/guitar/modal-steel.bin
+            content/piano/modal-upright.bin
 )
 
 target_sources(ilanaSynth PRIVATE

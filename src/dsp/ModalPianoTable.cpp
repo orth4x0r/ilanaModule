@@ -186,10 +186,21 @@ namespace
         const auto count = in.read<std::uint16_t>();
         const auto timeCount = in.read<std::uint16_t>();
         table.rate = in.read<float>();
-        if (version < 1 || version > 5 || timeCount == 0)
+        if (version < 1 || version > 6 || timeCount == 0)
             return {};
         for (int t = 0; t < timeCount; ++t)
             table.times.push_back (in.read<float>());
+        if (version >= 6)
+        {
+            const auto releaseCount = in.read<std::uint16_t>();
+            const auto bandCount = in.read<std::uint16_t>();
+            if (releaseCount == 0 || bandCount < 2 || ! in.has (((size_t) releaseCount + bandCount) * 4))
+                return {};
+            for (int t = 0; t < releaseCount; ++t)
+                table.releaseTimes.push_back (in.read<float>());
+            for (int b = 0; b < bandCount; ++b)
+                table.releaseBands.push_back (in.read<float>());
+        }
         table.modelledPluck = version >= 5;
         while (table.lateTime < timeCount - 1 && table.times[(size_t) table.lateTime] < 0.0499f)
             ++table.lateTime;
@@ -276,6 +287,19 @@ namespace
                     entry.burstDb.push_back (in.read<float>());
                 for (size_t b = 0; b < bands; ++b)
                     entry.burstFall.push_back (in.read<float>());
+            }
+            if (version >= 6)
+            {
+                constexpr auto bands = (size_t) ModalPianoTable::noiseBandCount;
+                const auto drops = table.releaseTimes.size() * table.releaseBands.size();
+                if (! in.has (drops * 2 + bands * 8))
+                    return {};
+                for (size_t i = 0; i < drops; ++i)
+                    entry.releaseDrop.push_back ((float) in.read<std::int16_t>() / 64.0f);
+                for (size_t b = 0; b < bands; ++b)
+                    entry.keyOffDb.push_back (in.read<float>());
+                for (size_t b = 0; b < bands; ++b)
+                    entry.keyOffFall.push_back (in.read<float>());
             }
             read.push_back (std::move (entry));
         }
@@ -368,5 +392,32 @@ const ModalPianoTable& ModalPianoTable::guitar()
         t.nearestAttack = true;
         return t;
     }();
+    return table;
+}
+
+namespace
+{
+// A table built into the plugin, or (env set to a file) one to try instead, for refits without a relink.
+ModalPianoTable embeddedOrTrial (const char* data, int size, const char* env, bool guitarBody)
+{
+    juce::MemoryBlock trial;
+    if (const auto path = juce::SystemStats::getEnvironmentVariable (env, {}); path.isNotEmpty())
+        juce::File (path).loadFileAsData (trial);
+    auto t = trial.getSize() > 0 ? parse (static_cast<const char*> (trial.getData()), (int) trial.getSize(), guitarBody)
+                                 : parse (data, size, guitarBody);
+    t.nearestAttack = true;
+    return t;
+}
+}
+
+const ModalPianoTable& ModalPianoTable::steel()
+{
+    static const ModalPianoTable table = embeddedOrTrial (WavetableData::modalsteel_bin, WavetableData::modalsteel_binSize, "ILANA_MODAL_STEEL_TABLE", true);
+    return table;
+}
+
+const ModalPianoTable& ModalPianoTable::upright()
+{
+    static const ModalPianoTable table = embeddedOrTrial (WavetableData::modalupright_bin, WavetableData::modalupright_binSize, "ILANA_MODAL_UPRIGHT_TABLE", false);
     return table;
 }

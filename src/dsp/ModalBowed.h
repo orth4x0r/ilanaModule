@@ -143,7 +143,7 @@
 #include <vector>
 
 #include "ModalBowedBodies.h"
-#include "ModalBowedNotes.h"
+#include "ModalBowedTables.h"
 #include "ModalBowedLayers.h"
 #include "ModalBowedSizeLevel.h"
 #include "ModalShapeGlide.h"
@@ -306,21 +306,15 @@ public:
         const auto midi = (int) std::floor (69.0 + 12.0 * std::log2 (frequency / 440.0) + 0.5);
         for (int i = 0; i < ModalBowedNotes::tableCount; ++i)
         {
-            const auto& table = ModalBowedNotes::tables[i];
-            auto note = midi;
-            auto weight = 1.0;
-            if (note < table.first)
-            {
-                note = table.first;
-                weight = table.holdBelow ? 1.0 : 0.0;
-            }
-            else if (note > table.last)
-            {
-                weight = table.fadeAbove > 0 ? juce::jmax (0.0, 1.0 - (double) (note - table.last) / table.fadeAbove) : 0.0;
-                note = table.last;
-            }
-            noteRow[i] = plucked || weight <= 0.0 ? nullptr : table.rows + (note - table.first);
-            noteWeight[i] = weight;
+            const auto* row = ModalBowedTables::rowFor (ModalBowedNotes::tables[i], midi, noteWeight[i]);
+            noteRow[i] = plucked || noteWeight[i] <= 0.0 ? nullptr : row;
+        }
+        // (2026-12-06) The pizzicato's own tables (fitted to Spitfire Solo Strings' Short
+        // Pizzicato): each partial's dB and added loss, the note's dB. Plucked only.
+        for (int i = 0; i < ModalBowedNotes::pizzTableCount; ++i)
+        {
+            const auto* row = ModalBowedTables::rowFor (ModalBowedNotes::pizzTables[i], midi, pizzNoteWeight[i]);
+            pizzRow[i] = ! plucked || pizzNoteWeight[i] <= 0.0 ? nullptr : row;
         }
         // (SIZE's loudness, bowed only) This note's row of ModalBowedSizeLevel.
         sizeLevelNote = juce::jlimit (ModalBowedSizeLevel::first, ModalBowedSizeLevel::last, midi) - ModalBowedSizeLevel::first;
@@ -647,8 +641,8 @@ private:
         // The room: four delay lines mixed by a Householder matrix, each
         // through a one-pole low-pass (the low end rings longer than the
         // top). It hears the whole note and rings on once it is let go.
-        // (Bowed only: the pizzicato was fitted dry.)
-        if (! plucked)
+        // (2026-12-07: the pizzicato too, its tables' roomDb under the bowed's return.)
+        if (! plucked || pizzRoom > 0.0f)
         {
             float* line = roomBuffer.data();
             auto sum = 0.0f;
@@ -664,7 +658,10 @@ private:
                 if (++roomAt[r] == roomLength[r])
                     roomAt[r] = 0;
             }
-            sound += roomReturn * (roomLow[0] - roomLow[1] + roomLow[2] - roomLow[3]);
+            sound += (plucked ? pizzRoom : 1.0f) * roomReturn * (roomLow[0] - roomLow[1] + roomLow[2] - roomLow[3]);
+        }
+        if (! plucked)
+        {
             // (Round 8: the let-go's gain, after the room; see nextBlock.)
             letGo += letGoStep;
             sound *= letGo;
@@ -869,7 +866,7 @@ private:
             // (letGo: the let-go's gain on all of it, 1 for a pluck)
             // (and the hall's floor gone as far under the note's loudest)
             if (((energy * level * letGo < 3.0e-5f * peakBridge && body * letGo < 3.0e-5f * peakBody) || level < 1.0e-5f)
-                && room * roomReturn * letGo < 3.0e-5f * peakBody * outputNow
+                && room * (plucked ? pizzRoom : 1.0f) * roomReturn * letGo < 3.0e-5f * peakBody * outputNow
                 && floorGain * floorEnvelope < 3.0e-5f * peakBody * outputNow
                 && layerLevel() < 3.0e-5f * peakBody * outputNow)
                 silent = true;
@@ -1321,7 +1318,21 @@ private:
             const auto index = (double) (n + 1);
             const auto hz = juce::jmin (index * frequency * std::sqrt (1.0 + b * index * index), sampleRate * 0.49);
             lossUpper[n] = (float) (lossHigh * hz * hz * lossScale);
-            const auto sigma = (double) loss0 * lossScale + (double) lossUpper[n];
+            auto sigma = (double) loss0 * lossScale + (double) lossUpper[n];
+            // (2026-12-06, plucked: the pizzicato tables' added loss, 1/s, by their weights; a pluck keeps some ring)
+            auto pizzGainDb = 0.0;
+            if (plucked)
+            {
+                auto add = 0.0;
+                for (int i = 0; i < ModalBowedNotes::pizzTableCount; ++i)
+                    if (pizzWeight[i] > 0.0)
+                    {
+                        add += pizzWeight[i] * (double) pizzRow[i]->lossAdd[n];
+                        pizzGainDb += pizzWeight[i] * (double) pizzRow[i]->gainDb[n];
+                    }
+                if (add != 0.0)
+                    sigma = juce::jmax (0.3, sigma + add);
+            }
             lossOf[n] = (float) juce::jmin (sigma, sampleRate); // (fastExp's range)
             const auto decay = std::exp (-sigma * k);
             turn[n] = (float) (2.0 * decay * std::cos (juce::MathConstants<double>::twoPi * hz * k));
@@ -1332,7 +1343,7 @@ private:
             shapeSum += (double) shape[n] * shape[n];
             // The bridge force's share: the mode's slope at the bridge (n pi / L).
             // (Round 9: the per-note tables' dB on it, by their weights.)
-            auto gainDb = 0.0;
+            auto gainDb = pizzGainDb;
             for (int i = 0; i < ModalBowedNotes::tableCount; ++i)
                 if (tableWeight[i] > 0.0)
                     gainDb += tableWeight[i] * (double) noteRow[i]->gainDb[n];
@@ -1480,14 +1491,21 @@ private:
         const auto toCello = juce::jlimit (0.0, 1.0, std::log (size) / std::log (ModalBowedBodies::cello));
         const auto at = [toCello] (double violin, double cello) { return toCello >= 1.0 ? cello : violin + (cello - violin) * toCello; };
         const auto u = std::log (size) / std::log (ModalBowedBodies::cello);
-        // (2026-11-12: past the fitted bodies the end's table holds, as at its own size)
+        // (2026-11-12: past the fitted bodies the end's table holds, as at its own size;
+        // 2026-12-06: each table fades toward its neighbours over its sizeFadeLeft /
+        // sizeFadeRight, in u: a neighbour within 0.6 crossfaded the whole way, a
+        // farther one over a quarter, 0 held past the outermost sizes)
         for (int i = 0; i < ModalBowedNotes::tableCount; ++i)
+            tableWeight[i] = noteRow[i] == nullptr ? 0.0 : noteWeight[i] * ModalBowedTables::sizeWeight (ModalBowedNotes::tables[i], u, ModalBowedBodies::cello);
+        // (2026-12-06, the pizzicato's tables: weighed by SIZE the same way)
+        auto pizzDb = 0.0, roomDb = 0.0, roomWeight = 0.0;   // (2026-12-07: and its room's dB, by the same weights)
+        for (int i = 0; i < ModalBowedNotes::pizzTableCount; ++i)
         {
-            const auto own = std::log (ModalBowedNotes::tables[i].size) / std::log (ModalBowedBodies::cello);
-            const auto held = (u > 1.0 && own >= 1.0) || (u < 0.0 && own <= 0.0);
-            tableWeight[i] = noteRow[i] == nullptr ? 0.0
-                                                   : noteWeight[i] * (held ? 1.0 : juce::jlimit (0.0, 1.0, 1.0 - 4.0 * std::abs (u - own)));
+            pizzWeight[i] = pizzRow[i] == nullptr ? 0.0 : pizzNoteWeight[i] * ModalBowedTables::sizeWeight (ModalBowedNotes::pizzTables[i], u, ModalBowedBodies::cello);
+            if (pizzWeight[i] > 0.0)
+                pizzDb += pizzWeight[i] * (double) pizzRow[i]->outputDb, roomDb += pizzWeight[i] * (double) pizzRow[i]->roomDb, roomWeight += pizzWeight[i];
         }
+        pizzRoom = plucked && roomWeight > 0.0 && roomDb / roomWeight > -59.0 ? (float) (juce::jmin (1.0, roomWeight) * std::pow (10.0, roomDb / roomWeight / 20.0)) : 0.0f;
         // (Round 11, the violin's) The residual layers' weight (their table's,
         // when the note's loops are built), their level (faded out toward
         // the other instrument's size: 1 - |toCello - the table's own|, round
@@ -1528,7 +1546,8 @@ private:
         // rumble and the layers; the room and the roll-off are linear after them.
         // (SIZE's loudness) and, past the violin's size, the dB that keeps the
         // note at the violin's level: sizeLevelDb (0 at the violin's size).
-        const auto outputScale = plucked ? 1.0 : std::pow (10.0, (noteSum (S::outputDb) + sizeLevelDb (u)) / 20.0);
+        const auto outputScale = plucked ? (pizzDb != 0.0 ? std::pow (10.0, pizzDb / 20.0) : 1.0)
+                                         : std::pow (10.0, (noteSum (S::outputDb) + sizeLevelDb (u)) / 20.0);
         outputNow = (float) (outputGain * outputScale);
         layerAmp = (float) (layerAmp * outputScale);
         const auto swellTime = note (S::swellSeconds, at (swellSeconds, swellSecondsCello));
@@ -2174,6 +2193,8 @@ private:
     float hissNow = 0.0f, bodyNoiseNow = 0.0f, humRatioNow = 0.33f, flutterDbNow = 21.0f, wanderDbNow = 2.0f, bowDriftDbNow = 1.7f, rippleDbNow = 3.3f;
     float vibratoNote = 1.0f;
     const ModalBowedNotes::Row* noteRow[ModalBowedNotes::tableCount] {};
+    const ModalBowedNotes::PizzRow* pizzRow[juce::jmax (1, ModalBowedNotes::pizzTableCount)] {};
+    double pizzNoteWeight[juce::jmax (1, ModalBowedNotes::pizzTableCount)] {}, pizzWeight[juce::jmax (1, ModalBowedNotes::pizzTableCount)] {};
     double noteWeight[ModalBowedNotes::tableCount] {}, tableWeight[ModalBowedNotes::tableCount] {};
     const float* sizeLevelRow = nullptr;   // (SIZE's loudness: the note's row, trigger)
     int sizeLevelNote = 0;
@@ -2471,6 +2492,6 @@ private:
     std::vector<float> roomBuffer;   // (the four lines end to end)
     alignas (16) float roomLow[roomLines] {}, roomFeed[roomLines] {}, roomPole[roomLines] {};
     int roomLength[roomLines] {}, roomStart[roomLines] {}, roomAt[roomLines] {};
-    float roomReturn = 0.0f;
+    float roomReturn = 0.0f, pizzRoom = 0.0f;   // (pizzRoom: the pluck's room against roomReturn, 0 off)
     double roomScale = 0.0;
 };
