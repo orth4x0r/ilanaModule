@@ -332,6 +332,7 @@ std::vector<std::string> airwindowsNames()
 void addFxKinds (std::vector<KindDef>& c);
 void addSynthKinds (std::vector<KindDef>& c);
 void addSongKinds (std::vector<KindDef>& c);
+void addToolKinds (std::vector<KindDef>& c);
 
 namespace
 {
@@ -351,6 +352,12 @@ std::vector<KindDef> buildCatalog()
         k.params[0].min = 1; k.params[0].max = (float) maxVoices;
         k.params[1].choices.push_back ("All");
         for (int ch = 1; ch <= 16; ++ch) k.params[1].choices.push_back (std::to_string (ch));
+        // Key range (appended): the note splitter.
+        static const char* names[] { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+        std::vector<std::string> keys;
+        for (int key = 0; key < 128; ++key) keys.push_back (std::string (names[key % 12]) + std::to_string (key / 12 - 2));
+        k.params.push_back (choice ("low", "Key Low", keys, 0));
+        k.params.push_back (choice ("high", "Key High", keys, 127));
         k.runMode = RunMode::PerNoteOnly;
         k.noteSource = true;
         k.create = [] { return std::make_unique<NotesInModule>(); };
@@ -439,6 +446,7 @@ std::vector<KindDef> buildCatalog()
     addSynthKinds (c); // FM and MSEG (SynthBoxes.cpp)
     addSongKinds (c);  // sequencer, macros, MIDI OUT (SongBoxes.cpp)
     addFxKinds (c);    // every ilanaSynth effect (FxBoxes.cpp)
+    addToolKinds (c);  // the toolbox's small parts (ToolBoxes.cpp)
     {
         KindDef k; k.id = "out"; k.name = "Out"; k.category = "Outputs";
         k.inputs = { audioIn }; k.outputs = { audioOut };
