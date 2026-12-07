@@ -49,24 +49,6 @@ struct IlanaSynthAudioProcessor::FxHost
     std::atomic<int>& euclidDisplayStep;
 };
 
-struct IlanaSynthAudioProcessor::ProcessorFxHost final : FxHost
-{
-    explicit ProcessorFxHost (IlanaSynthAudioProcessor& ownerToUse)
-        : FxHost (ownerToUse.currentSampleRate, ownerToUse.currentBpm, ownerToUse.hostPpq, ownerToUse.hostPlaying,
-                  ownerToUse.lfoRandom, ownerToUse.liveDry, ownerToUse.liveInputSamples, ownerToUse.fxChunkStart,
-                  ownerToUse.tapStepIds, ownerToUse.gateStepIds, ownerToUse.euclidDisplayStep),
-          owner (ownerToUse)
-    {
-    }
-
-    float getParam (const char* id) const override { return owner.getParam (id); }
-    float getParam (const ParamRef& ref) const override { return owner.getParam (ref); }
-    float getFxMod (Mod::Destination destination, float depth) const override { return owner.getFxMod (destination, depth); }
-    EqSettings getEqSettings() const override { return owner.getEqSettings(); }
-
-    IlanaSynthAudioProcessor& owner;
-};
-
 class IlanaSynthAudioProcessor::FxEngine
 {
 public:

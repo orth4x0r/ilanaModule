@@ -100,6 +100,27 @@ const FactoryTables& FactoryTables::get()
 }
 
 
+// The FX engines' host here: the processor's own knobs, mod and clock
+// (FxEngine.h). Defined here, not in the header, so that FxEngine.cpp, which
+// other hosts link, never refers to the processor.
+struct IlanaSynthAudioProcessor::ProcessorFxHost final : FxHost
+{
+    explicit ProcessorFxHost (IlanaSynthAudioProcessor& ownerToUse)
+        : FxHost (ownerToUse.currentSampleRate, ownerToUse.currentBpm, ownerToUse.hostPpq, ownerToUse.hostPlaying,
+                  ownerToUse.lfoRandom, ownerToUse.liveDry, ownerToUse.liveInputSamples, ownerToUse.fxChunkStart,
+                  ownerToUse.tapStepIds, ownerToUse.gateStepIds, ownerToUse.euclidDisplayStep),
+          owner (ownerToUse)
+    {
+    }
+
+    float getParam (const char* id) const override { return owner.getParam (id); }
+    float getParam (const ParamRef& ref) const override { return owner.getParam (ref); }
+    float getFxMod (Mod::Destination destination, float depth) const override { return owner.getFxMod (destination, depth); }
+    EqSettings getEqSettings() const override { return owner.getEqSettings(); }
+
+    IlanaSynthAudioProcessor& owner;
+};
+
 IlanaSynthAudioProcessor::IlanaSynthAudioProcessor()
 #if ILANA_FX
     : AudioProcessor (BusesProperties().withInput ("Input", juce::AudioChannelSet::stereo(), true)
