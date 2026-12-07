@@ -58,6 +58,7 @@
 #include "processor/FxPatch.h"
 
 namespace PatchGraph { class Graph; class Runner; }
+namespace vitalimport { struct Conversion; }
 
 class IlanaSynthAudioProcessor : public juce::AudioProcessor,
                                  private juce::AsyncUpdater
@@ -82,6 +83,10 @@ public:
     static constexpr int numFxTypes = 42; // 30: Airwindows, 31: Vocoder, 32-41: Airwindows categories, 42: Filter
 
     EqSettings getEqSettings() const;
+    // One effects engine (FxEngine.h) and its link to whatever runs it: this
+    // processor (ProcessorFxHost), or ilanaModule's FX boxes with their own knobs.
+    class FxEngine;
+    struct FxHost;
     static constexpr int numLfos = Mod::numLfoSources;
     // LFO 1-4 keep lfoBuffers channels 0-3; the clocked S&H and MSEG sit at
     // 4 and 5, and LFO 5-16 follow.
@@ -1422,6 +1427,11 @@ public:
     // Saves each file as a user preset under Vital/ (a report beside each one
     // that needed approximations); returns how many. firstSaved: the first.
     int importVitalFiles (const juce::Array<juce::File>& files, juce::String& message, juce::File* firstSaved = nullptr);
+    // 1.1: Serum 2 presets (.SerumPreset, src/serumimport), the same way.
+    bool loadSerumPreset (const juce::File& file, juce::StringArray& notes);
+    // .vital and .SerumPreset files in any mix (Vital/ and Serum/ folders).
+    int importPresetFiles (const juce::Array<juce::File>& files, juce::String& message, juce::File* firstSaved = nullptr);
+    void applyConversion (vitalimport::Conversion& conversion, const juce::String& from);
     juce::StringArray lastVitalReport;
 
 private:
@@ -1927,7 +1937,10 @@ private:
     // Roadmap step 17: the effects' memory lives in engines (FxEngine.h).
     // fxMain is the rack's shared one (one set per effect type, as always);
     // a slot that is its own instance of an effect runs on its own engine.
-    class FxEngine;
+    // (Before the engines: they read through it until the last one is gone.)
+    struct ProcessorFxHost;
+    std::unique_ptr<FxHost> makeFxHost(); // (Effects.cpp, where ProcessorFxHost is)
+    std::unique_ptr<FxHost> fxHost;
     std::unique_ptr<FxEngine> fxMain;
     std::array<std::atomic<FxEngine*>, (size_t) numFxSlots> slotEngines {}; // null: the shared engine
     FxEngine& engineForSlot (int slotIndex) const;

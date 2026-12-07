@@ -3,6 +3,7 @@
 #include <juce_events/juce_events.h>
 
 #include <complex>
+#include <cstring>
 #include <cstdio>
 #include <functional>
 #include <iostream>
@@ -21,6 +22,7 @@
 #include "dsp/Formula.h"
 #include "SafeXml.h"
 #include "vitalimport/VitalImport.h"
+#include "serumimport/SerumImport.h"
 #include "processor/PatchExtras.h"
 #include "ClipState.h"
 #include "dsp/Tuning.h"
@@ -126,6 +128,7 @@ void timedRun (const char* name, Suite&& suite)
 #include "DemoRender.inc"
 #include "OldStateTests.inc"
 #include "VitalImportTests.inc"
+#include "SerumImportTests.inc"
 
 #include "BenchTools.inc"
 int main()
@@ -218,6 +221,7 @@ int main()
         static const Group groups[] = {
             { "remap", [] { runModRemapTests(); } },
             { "vital", [] { runVitalImportTests(); } },
+            { "serum", [] { runSerumImportTests(); } },
             { "generative", [] { runM71GenerativeTests(); runScaleRandomReleaseTest(); runArpHostStopTests(); } },
             { "plan", [] { runPlanTests(); } },
             { "oscmode", [] { runOscModeTests(); } },
@@ -510,6 +514,7 @@ int main()
     timedRun ("runPresetSanityTest", [] { runPresetSanityTest(); });
     timedRun ("runOldStateTests", [] { runOldStateTests(); });
     timedRun ("runVitalImportTests", [] { runVitalImportTests(); });
+    timedRun ("runSerumImportTests", [] { runSerumImportTests(); });
     timedRun ("runOsc2Test", [] { runOsc2Test(); });
     timedRun ("runOscLevelTest", [] { runOscLevelTest(); });
     timedRun ("runPresetTuningTest", [] { runPresetTuningTest(); });

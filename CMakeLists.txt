@@ -85,6 +85,31 @@ target_compile_definitions(ilanaStretch PRIVATE
 target_compile_options(ilanaStretch PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-fwrapv>)
 set_target_properties(ilanaStretch PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+# Serum 2 preset import (src/serumimport): its files hold a Zstandard frame.
+# Only zstd's decoder is built (BSD), from the pinned release.
+FetchContent_Declare(zstd
+    URL https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz
+    URL_HASH SHA256=eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3
+    SOURCE_DIR ${CMAKE_BINARY_DIR}/_deps/zstd
+    SOURCE_SUBDIR none
+)
+FetchContent_MakeAvailable(zstd)
+set(ILANA_ZSTD ${CMAKE_BINARY_DIR}/_deps/zstd/lib)
+add_library(ilanaZstd STATIC
+    ${ILANA_ZSTD}/common/entropy_common.c
+    ${ILANA_ZSTD}/common/error_private.c
+    ${ILANA_ZSTD}/common/fse_decompress.c
+    ${ILANA_ZSTD}/common/xxhash.c
+    ${ILANA_ZSTD}/common/zstd_common.c
+    ${ILANA_ZSTD}/decompress/huf_decompress.c
+    ${ILANA_ZSTD}/decompress/zstd_ddict.c
+    ${ILANA_ZSTD}/decompress/zstd_decompress.c
+    ${ILANA_ZSTD}/decompress/zstd_decompress_block.c
+)
+target_include_directories(ilanaZstd PUBLIC ${ILANA_ZSTD})
+target_compile_definitions(ilanaZstd PRIVATE ZSTD_DISABLE_ASM=1 ZSTD_LEGACY_SUPPORT=0 XXH_NAMESPACE=ILANA_ZSTD_)
+set_target_properties(ilanaZstd PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 # M9: the formats. VST3 and the standalone everywhere, AU on macOS, and
 # CLAP through clap-juce-extensions (ILANA_CLAP=OFF skips it).
 option(ILANA_CLAP "Build CLAP versions of both plugins" ON)
@@ -120,6 +145,7 @@ set(ILANA_PROCESSOR_SOURCES
     src/processor/ParameterLayout.cpp
     src/processor/Modulation.cpp
     src/processor/Effects.cpp
+    src/processor/FxEngine.cpp
     src/processor/FxFiles.cpp
     src/processor/FxPatcher.cpp
     src/processor/OscRouting.cpp
@@ -140,6 +166,8 @@ set(ILANA_PROCESSOR_SOURCES
     src/processor/VitalImport.cpp
     src/vitalimport/VitalImport.cpp
     src/vitalimport/VitalWavetable.cpp
+    src/serumimport/SerumFile.cpp
+    src/serumimport/SerumImport.cpp
     src/dsp/BuiltInTables.cpp
     src/dsp/ModalPianoTable.cpp
     src/dsp/ModalEngineParts.cpp
@@ -491,17 +519,20 @@ endif()
 # for fitting modelled sounds (not shipped).
 juce_add_console_app(ilanaRefHost PRODUCT_NAME "ilanaRefHost")
 
-target_sources(ilanaRefHost PRIVATE tools/RefHost.cpp)
+target_sources(ilanaRefHost PRIVATE tools/RefHost.cpp src/serumimport/SerumFile.cpp)
 set_target_properties(ilanaRefHost PROPERTIES EXCLUDE_FROM_ALL TRUE)
 
 target_compile_definitions(ilanaRefHost PRIVATE
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_PLUGINHOST_VST3=1
+    JUCE_MODAL_LOOPS_PERMITTED=1
 )
 
 target_link_libraries(ilanaRefHost
     PRIVATE
+        ilanaZstd
+        juce::juce_cryptography
         juce::juce_audio_formats
         juce::juce_audio_processors
         juce::juce_gui_extra
@@ -567,7 +598,7 @@ endforeach()
 # in the targets that compile the engine themselves; the engine libraries carry
 # them for the rest.
 foreach(target ilanaSynth ilanaSynthFX ilanaSnapshot ilanaFxTest)
-    target_link_libraries(${target} PRIVATE ilanaStretch ilanaWavetables)
+    target_link_libraries(${target} PRIVATE ilanaStretch ilanaZstd ilanaWavetables)
 endforeach()
 
 # src/BuildInfo.h reads the hash and date that cmake/BuildInfo.cmake generated.

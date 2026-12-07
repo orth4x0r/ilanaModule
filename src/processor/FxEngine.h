@@ -8,28 +8,63 @@
 // effect type, as they always did, so a patch that never asks for more renders
 // exactly as before. A slot made its own INSTANCE of an effect gets an engine
 // of its own (FxInstances.h), so two Delays or two Reverbs no longer share a
-// delay line. The engine reads its knobs through the processor's getParam:
-// while an instance runs, getParam answers with that instance's own values
-// (readParam's per-thread override), so the effect code is the same for both.
+// delay line. The engine reads its knobs through its FxHost; the processor's
+// answers with getParam, which, while an instance runs, gives that instance's
+// own values (readParam's per-thread override), so the code is the same for both.
 //
 // Included at the end of PluginProcessor.h (it is a nested class and needs the
 // processor's ParamRef, BlockRamp and FxRamp).
+// What an engine reads from whatever runs it: its knobs (by ID), the mod
+// matrix's FX destinations, the EQ's settings, and the clock and buffers the
+// effects share. The processor's (ProcessorFxHost) answers exactly as the
+// processor did before the engine had a host; ilanaModule's FX boxes give
+// each box its own.
+struct IlanaSynthAudioProcessor::FxHost
+{
+    FxHost (double& sampleRate, std::atomic<double>& bpm, std::atomic<double>& ppq, std::atomic<bool>& playing,
+            juce::Random& random, juce::AudioBuffer<float>& dry, int& drySamples, int& chunkStart,
+            std::array<ParamRef, 16>& tapSteps, std::array<ParamRef, 16>& gateSteps, std::atomic<int>& euclidStep)
+        : currentSampleRate (sampleRate), currentBpm (bpm), hostPpq (ppq), hostPlaying (playing),
+          lfoRandom (random), liveDry (dry), liveInputSamples (drySamples), fxChunkStart (chunkStart),
+          tapStepIds (tapSteps), gateStepIds (gateSteps), euclidDisplayStep (euclidStep)
+    {
+    }
+    virtual ~FxHost() = default;
+
+    virtual float getParam (const char* id) const = 0;
+    virtual float getParam (const ParamRef& ref) const = 0;
+    virtual float getFxMod (Mod::Destination destination, float depth) const = 0;
+    virtual EqSettings getEqSettings() const = 0;
+
+    double& currentSampleRate;
+    std::atomic<double>& currentBpm;
+    std::atomic<double>& hostPpq;
+    std::atomic<bool>& hostPlaying;
+    juce::Random& lfoRandom;
+    juce::AudioBuffer<float>& liveDry;
+    int& liveInputSamples;
+    int& fxChunkStart;
+    std::array<ParamRef, 16>& tapStepIds;
+    std::array<ParamRef, 16>& gateStepIds;
+    std::atomic<int>& euclidDisplayStep;
+};
+
 class IlanaSynthAudioProcessor::FxEngine
 {
 public:
-    explicit FxEngine (IlanaSynthAudioProcessor& ownerToUse)
-        : owner (ownerToUse),
-          currentSampleRate (ownerToUse.currentSampleRate),
-          currentBpm (ownerToUse.currentBpm),
-          hostPpq (ownerToUse.hostPpq),
-          hostPlaying (ownerToUse.hostPlaying),
-          lfoRandom (ownerToUse.lfoRandom),
-          liveDry (ownerToUse.liveDry),
-          liveInputSamples (ownerToUse.liveInputSamples),
-          fxChunkStart (ownerToUse.fxChunkStart),
-          tapStepIds (ownerToUse.tapStepIds),
-          gateStepIds (ownerToUse.gateStepIds),
-          euclidDisplayStep (ownerToUse.euclidDisplayStep)
+    explicit FxEngine (FxHost& hostToUse)
+        : host (hostToUse),
+          currentSampleRate (hostToUse.currentSampleRate),
+          currentBpm (hostToUse.currentBpm),
+          hostPpq (hostToUse.hostPpq),
+          hostPlaying (hostToUse.hostPlaying),
+          lfoRandom (hostToUse.lfoRandom),
+          liveDry (hostToUse.liveDry),
+          liveInputSamples (hostToUse.liveInputSamples),
+          fxChunkStart (hostToUse.fxChunkStart),
+          tapStepIds (hostToUse.tapStepIds),
+          gateStepIds (hostToUse.gateStepIds),
+          euclidDisplayStep (hostToUse.euclidDisplayStep)
     {
     }
 
@@ -57,7 +92,7 @@ public:
 private:
     friend class IlanaSynthAudioProcessor;
 
-    IlanaSynthAudioProcessor& owner;
+    FxHost& host;
     double& currentSampleRate;
     std::atomic<double>& currentBpm;
     std::atomic<double>& hostPpq;
@@ -70,10 +105,10 @@ private:
     std::array<ParamRef, 16>& gateStepIds;
     std::atomic<int>& euclidDisplayStep;
 
-    float getParam (const char* id) const { return owner.getParam (id); }
-    float getParam (const ParamRef& ref) const { return owner.getParam (ref); }
-    float getFxMod (Mod::Destination destination, float depth) const { return owner.getFxMod (destination, depth); }
-    EqSettings getEqSettings() const { return owner.getEqSettings(); }
+    float getParam (const char* id) const { return host.getParam (id); }
+    float getParam (const ParamRef& ref) const { return host.getParam (ref); }
+    float getFxMod (Mod::Destination destination, float depth) const { return host.getFxMod (destination, depth); }
+    EqSettings getEqSettings() const { return host.getEqSettings(); }
 
     void processAmp (juce::AudioBuffer<float>& buffer);
     void processDrive (juce::AudioBuffer<float>& buffer);
