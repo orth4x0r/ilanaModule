@@ -189,6 +189,19 @@ void runPresetTuningTest()
             }
         }
 
+        // Modal Bowed plays its own vibrato (its VIBRATO knob, which is
+        // osc_hammer_hard): since the 2026-12-06 refit to Spitfire's solo
+        // strings it swings as wide as the players do (up to ~38 cents).
+        for (const auto* prefix : OscillatorIds::prefixes)
+        {
+            const juce::String p (prefix);
+            if (processor.apvts.getRawParameterValue (p + "_on")->load() > 0.5f
+                && (int) processor.apvts.getRawParameterValue (p + "_mode")->load() == 1
+                && (int) processor.apvts.getRawParameterValue (p + "_excite")->load() == (int) KarplusStrong::Excite::ModalBowed
+                && processor.apvts.getRawParameterValue (p + "_hammer_hard")->load() > 0.0f)
+                pitchModulated = true;
+        }
+
         const auto tolerance = pitchModulated ? 60.0 : 30.0;
 
         if (cents > tolerance)
