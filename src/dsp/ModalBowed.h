@@ -1498,13 +1498,19 @@ private:
         for (int i = 0; i < ModalBowedNotes::tableCount; ++i)
             tableWeight[i] = noteRow[i] == nullptr ? 0.0 : noteWeight[i] * ModalBowedTables::sizeWeight (ModalBowedNotes::tables[i], u, ModalBowedBodies::cello);
         // (2026-12-06, the pizzicato's tables: weighed by SIZE the same way)
-        auto pizzDb = 0.0, roomDb = 0.0, roomWeight = 0.0;   // (2026-12-07: and its room's dB, by the same weights)
+        auto pizzDb = 0.0, roomDb = 0.0, roomWeight = 0.0, roomLowK = 0.0, roomHighK = 0.0;   // (2026-12-07: and its room's dB and decays, by the same weights)
         for (int i = 0; i < ModalBowedNotes::pizzTableCount; ++i)
         {
             pizzWeight[i] = pizzRow[i] == nullptr ? 0.0 : pizzNoteWeight[i] * ModalBowedTables::sizeWeight (ModalBowedNotes::pizzTables[i], u, ModalBowedBodies::cello);
             if (pizzWeight[i] > 0.0)
+            {
                 pizzDb += pizzWeight[i] * (double) pizzRow[i]->outputDb, roomDb += pizzWeight[i] * (double) pizzRow[i]->roomDb, roomWeight += pizzWeight[i];
+                roomLowK += pizzWeight[i] * (double) pizzRow[i]->roomLow, roomHighK += pizzWeight[i] * (double) pizzRow[i]->roomHigh;
+            }
         }
+        const auto lowK = (float) (plucked && roomWeight > 0.0 ? roomLowK / roomWeight : 1.0), highK = (float) (plucked && roomWeight > 0.0 ? roomHighK / roomWeight : 1.0);
+        if (lowK != pizzRoomLow || highK != pizzRoomHigh)
+            pizzRoomLow = lowK, pizzRoomHigh = highK, updateRoom (false);
         pizzRoom = plucked && roomWeight > 0.0 && roomDb / roomWeight > -59.0 ? (float) (juce::jmin (1.0, roomWeight) * std::pow (10.0, roomDb / roomWeight / 20.0)) : 0.0f;
         // (Round 11, the violin's) The residual layers' weight (their table's,
         // when the note's loops are built), their level (faded out toward
@@ -1866,8 +1872,8 @@ private:
             const auto roomSize = juce::jlimit (1.0, ModalBowedBodies::cello, fittedSize());
             const auto giant = beyondFit().giant;
             const auto longer = giant > 0.0 ? 1.0 / (1.0 + giantRoomLonger * giant) : 1.0;
-            const auto lowDecay = roomLowDecay * std::pow (roomSize, roomLowSizeSlope) * longer;
-            const auto highDecay = roomHighDecay * std::pow (roomSize, roomHighSizeSlope) * longer;
+            const auto lowDecay = roomLowDecay * std::pow (roomSize, roomLowSizeSlope) * longer * pizzRoomLow;     // (2026-12-07: a pluck's
+            const auto highDecay = roomHighDecay * std::pow (roomSize, roomHighSizeSlope) * longer * pizzRoomHigh;  // own, by its tables)
             const auto feed = std::pow (10.0, -lowDecay * seconds / 20.0);
             const auto extra = juce::jmax (0.0, highDecay - lowDecay) * seconds; // (dB more per pass at 4 kHz)
             const auto c = (std::pow (10.0, extra / 10.0) - 1.0) / (2.0 * (1.0 - std::cos (juce::MathConstants<double>::twoPi * 4000.0 / sampleRate)));
@@ -2492,6 +2498,6 @@ private:
     std::vector<float> roomBuffer;   // (the four lines end to end)
     alignas (16) float roomLow[roomLines] {}, roomFeed[roomLines] {}, roomPole[roomLines] {};
     int roomLength[roomLines] {}, roomStart[roomLines] {}, roomAt[roomLines] {};
-    float roomReturn = 0.0f, pizzRoom = 0.0f;   // (pizzRoom: the pluck's room against roomReturn, 0 off)
+    float roomReturn = 0.0f, pizzRoom = 0.0f, pizzRoomLow = 1.0f, pizzRoomHigh = 1.0f;   // (the pluck's room against roomReturn, 0 off; its decays' factors)
     double roomScale = 0.0;
 };
