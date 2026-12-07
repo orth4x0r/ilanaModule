@@ -123,6 +123,20 @@ std::string catalogJson()
             params.add (juce::var (q));
         }
         o->setProperty ("params", params);
+        if (! k.sections.empty())
+        {
+            juce::Array<juce::var> secs;
+            for (auto& sec : k.sections)
+            {
+                auto* so = new juce::DynamicObject();
+                so->setProperty ("title", juce::String (sec.title));
+                juce::Array<juce::var> ids;
+                for (auto& id : sec.params) ids.add (juce::String (id));
+                so->setProperty ("params", ids);
+                secs.add (juce::var (so));
+            }
+            o->setProperty ("sections", secs);
+        }
         kinds.add (juce::var (o));
     }
     auto* root = new juce::DynamicObject();

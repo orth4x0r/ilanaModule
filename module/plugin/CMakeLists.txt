@@ -6,8 +6,14 @@ set(ILANA_MODULE_UI_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/ModuleEditor.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Canvas.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/BoxView.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/BoxPictures.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/FxPicture.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/GroupView.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/LibraryPopup.cpp"
 )
+
+# ilanaSynth's FX pictures include its processor header, which names the plugin.
+set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/FxPicture.cpp" PROPERTIES COMPILE_DEFINITIONS "JucePlugin_Name=\"ilanaModule\"")
 
 juce_add_plugin(ilanaModule
     COMPANY_NAME "Ilana Audio"

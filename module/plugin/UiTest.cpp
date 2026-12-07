@@ -4,11 +4,16 @@
 // pictures of the window.
 #include "BoxView.h"
 #include "GroupLibrary.h"
+#include "GroupView.h"
+#include "LibraryPopup.h"
+#include "BoxPictures.h"
+#include "FxPicture.h"
 #include "ModuleEditor.h"
 
 #include <juce_gui_extra/juce_gui_extra.h>
 
 #include <cstdio>
+#include <map>
 
 using namespace ilm;
 
@@ -341,6 +346,104 @@ int main (int argc, char** argv)
             canvas.fitAll();
             snapshot (*editor, folder, "9-toolbox-west-body");
         }
+        // Blueprint-style: a reroute dot on a cable, dragged; compact parts.
+        {
+            Patch fresh;
+            proc.applyPatch (fresh);
+            canvas.refresh();
+            const int n = canvas.addBox ("notes_in", { 0.0f, 0.0f });
+            const int osc = canvas.addBox ("wavetable", { 420.0f, 0.0f });
+            const int z = canvas.addBox ("z1", { 840.0f, 60.0f });
+            const int sh = canvas.addBox ("sh", { 900.0f, 1000.0f });
+            const int lfo = canvas.addBox ("lfo", { 420.0f, 1000.0f });
+            const int out = canvas.addBox ("out", { 1300.0f, 0.0f });
+            canvas.connect (n, "notes", osc, "notes");
+            canvas.connect (osc, "out", z, "in");
+            canvas.connect (z, "out", out, "in");
+            canvas.connect (lfo, "out", sh, "in");
+            int cable = -1;
+            const auto& cs = proc.getPatch().cables;
+            for (size_t i = 0; i < cs.size(); ++i)
+                if (cs[i].fromId == z) cable = (int) i;
+            canvas.addReroute (cable, { 1150.0f, 260.0f });
+            const auto hit = canvas.rerouteAt ({ 1150.0f, 260.0f });
+            check (cable >= 0 && proc.getPatch().cables[(size_t) cable].via.size() == 1 && hit.first == cable && hit.second == 0,
+                   "double-click on a cable adds a reroute dot that can be grabbed");
+            bool compact = false;
+            for (int i = 0; i < canvas.getWorld().getNumChildComponents(); ++i)
+                if (auto* v = dynamic_cast<BoxView*> (canvas.getWorld().getChildComponent (i)); v != nullptr && v->getId() == sh)
+                    compact = v->isCompact() && v->cardArea().getWidth() < BoxView::cardWidth;
+            check (compact, "a part with no knobs is a compact card");
+            canvas.fitAll();
+            snapshot (*editor, folder, "11-blueprint");
+
+            // Blueprint round 2: Alt+click a port cuts its cables; comment colours; type to search.
+            const auto before = proc.getPatch().cables.size();
+            canvas.cutPort (lfo, "out", true);
+            check (proc.getPatch().cables.size() == before - 1, "Alt+click on a port cuts its cables");
+            canvas.connect (lfo, "out", sh, "in");
+            const int gid = canvas.groupBoxes ({ z, out }, "Output");
+            canvas.setGroupColour (gid, GroupView::palette()[1].argb);
+            Patch back;
+            std::string err;
+            Patch::fromJson (proc.getPatch().toJson(), back, err);
+            check (gid != 0 && back.groups.size() == 1 && back.groups[0].colour == GroupView::palette()[1].argb,
+                   "a group's comment colour is saved with the patch");
+            const int gid2 = canvas.groupBoxes ({ lfo, sh }, "Wobble");
+            canvas.setGroupColour (gid2, GroupView::palette()[6].argb);
+            canvas.fitAll();
+            snapshot (*editor, folder, "12-blueprint-comments");
+
+            std::string pickedKind;
+            LibraryPopup popup ({ "My Voice" }, [&pickedKind] (const LibraryPopup::Entry& e) { pickedKind = e.kindId; });
+            popup.setSize (300, 440);
+            popup.getSearch().setText ("rev", false);
+            popup.setFilter ("rev"); // the field posts its change; no message loop here
+            bool reverb = false, headers = false;
+            for (auto& e : popup.getEntries()) { reverb = reverb || e.kindId == "fx_reverb"; headers = headers || e.header; }
+            check (reverb && ! headers, "typing \"rev\" in the library finds Reverb (no category headers while searching)");
+            snapshot (popup, folder, "12-library-search");
+            check (popup.pickFirst() && ! pickedKind.empty(), "Enter takes the first match (" + pickedKind + ")");
+            popup.getSearch().setText ("my voice", false);
+            popup.setFilter ("my voice"); // the field posts its change; no message loop here
+            check (! popup.getEntries().empty() && popup.getEntries()[0].savedGroup == "My Voice", "saved groups are found by name");
+        }
+
+        // Every box has a picture and sections (ilana 2026-12-07): all kinds
+        // on one canvas, in rows by category.
+        {
+            juce::Image img (juce::Image::ARGB, 200, 80, true);
+            juce::Graphics g (img);
+            std::string missing;
+            static const char* const own[] { "wavetable", "env", "lfo", "filter", "fm", "mseg", "notes_in" };
+            for (auto& k : catalog())
+            {
+                const bool ownPicture = std::find_if (std::begin (own), std::end (own), [&] (const char* o) { return k.id == o; }) != std::end (own);
+                const bool fx = makeFxPicture (k, juce::Colours::orange) != nullptr;
+                const bool drawn = paintBoxPicture (g, { 0, 0, 200, 80 }, k, [&k] (const std::string& pid)
+                {
+                    const int i = k.paramIndex (pid);
+                    return i >= 0 ? k.params[(size_t) i].def : 0.0f;
+                }, juce::Colours::orange);
+                if (! ownPicture && ! fx && ! drawn) missing += " " + k.id;
+            }
+            check (missing.empty(), "every box kind has a picture" + (missing.empty() ? std::string() : " (missing:" + missing + ")"));
+
+            // Pictures of every kind, six to a picture (10-1, 10-2, ...).
+            std::vector<std::string> ids;
+            for (auto& k : catalog()) ids.push_back (k.id);
+            for (size_t first = 0, page = 1; first < ids.size(); first += 6, ++page)
+            {
+                Patch fresh;
+                proc.applyPatch (fresh);
+                canvas.refresh();
+                for (size_t i = first; i < std::min (ids.size(), first + 6); ++i)
+                    canvas.addBox (ids[i], { 380.0f * (float) (i - first), 0.0f });
+                canvas.fitAll();
+                snapshot (*editor, folder, "10-every-box-" + std::to_string (page));
+            }
+        }
+
         proc.editorBeingDeleted (editor.get());
     }
 

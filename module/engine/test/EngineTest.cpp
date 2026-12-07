@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <map>
 #include <vector>
 
 using namespace ilm;
@@ -136,6 +137,20 @@ void testCatalog()
     bool ids = true;
     for (auto& k : catalog()) ids = ids && k.create != nullptr && findKind (k.id) == &k;
     check (ids, "every kind has a factory and is found by id");
+    bool sectionsOk = true, allSectioned = true;
+    for (auto& k : catalog())
+    {
+        std::map<std::string, int> seen;
+        for (auto& sec : k.sections)
+            for (auto& id : sec.params)
+            {
+                if (k.paramIndex (id) < 0) { sectionsOk = false; std::printf ("  %s: section %s names %s\n", k.id.c_str(), sec.title.c_str(), id.c_str()); }
+                if (++seen[id] > 1) { sectionsOk = false; std::printf ("  %s: %s in two sections\n", k.id.c_str(), id.c_str()); }
+            }
+        for (auto& p : k.params)
+            if (! k.params.empty() && seen.count (p.id) == 0) { allSectioned = false; std::printf ("  %s: %s in no section\n", k.id.c_str(), p.id.c_str()); }
+    }
+    check (sectionsOk && allSectioned, "card sections: every knob in exactly one section, every name a knob");
     check (Tables::count() > 100 && Tables::names().size() == (size_t) Tables::count(), "factory wavetables listed");
     const auto* env = findKind ("env");
     const auto& attack = env->params[(size_t) env->paramIndex ("attack")];
@@ -153,6 +168,14 @@ void testJson()
     std::string error;
     const bool ok = Patch::fromJson (json, back, error);
     check (ok && back.toJson() == json && back.nextId == d.p.nextId, "patch JSON round trip");
+    {
+        Patch r = d.p;
+        r.cables.front().via = { { 120.0f, 40.0f }, { 300.0f, -20.0f } };
+        Patch rb;
+        std::string err;
+        check (Patch::fromJson (r.toJson(), rb, err) && rb.cables.front().via.size() == 2 && rb.cables.front().via[1][1] == -20.0f,
+               "a cable's reroute dots survive the patch file");
+    }
     Patch bad;
     check (! Patch::fromJson ("{\"format\": 99}", bad, error), "a newer patch format is refused");
 }

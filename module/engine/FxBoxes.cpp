@@ -221,6 +221,7 @@ void addFxKinds (std::vector<KindDef>& c)
         k.id = spec.id;
         k.name = spec.name;
         k.category = "Effects";
+        k.fxType = spec.type;
         k.group = juce::String (spec.group).toUpperCase().toStdString();
         k.inputs = { audioIn };
         k.outputs = { audioOut };

@@ -1,0 +1,455 @@
+// ilanaModule: the pictures of the boxes that had none (ilana 2026-12-07:
+// "all ilanamodules need visualizations, similar to the og synth"). Each is
+// drawn from the box's knobs, in ilanaSynth's display style (DisplayStyle.h:
+// the trace, its soft area, quiet grid lines, a caption). The effect boxes
+// use ilanaSynth's own FX pictures instead (BoxView, FxDisplay).
+#include "BoxPictures.h"
+
+#include "dsp/BodyTuning.h"
+#include "gui/DisplayStyle.h"
+#include "gui/IlanaLookAndFeel.h"
+
+#include <cmath>
+
+namespace ilm
+{
+using namespace IlanaTheme;
+
+namespace
+{
+constexpr float twoPi = juce::MathConstants<float>::twoPi;
+
+struct Plot
+{
+    juce::Graphics& g;
+    juce::Rectangle<float> r;
+    juce::Colour tint;
+
+    // A curve y = f(t), t in 0..1 across, y from lo (bottom) to hi (top).
+    juce::Path curve (const std::function<float (float)>& f, float lo, float hi, int n = 120) const
+    {
+        juce::Path p;
+        for (int i = 0; i <= n; ++i)
+        {
+            const float t = (float) i / (float) n;
+            const auto pt = at (t, juce::jlimit (lo, hi, f (t)), lo, hi);
+            if (i == 0) p.startNewSubPath (pt); else p.lineTo (pt);
+        }
+        return p;
+    }
+    juce::Point<float> at (float t, float v, float lo, float hi) const
+    {
+        return { r.getX() + t * r.getWidth(), r.getBottom() - (v - lo) / (hi - lo) * r.getHeight() };
+    }
+    void trace (const juce::Path& p, float baseY, juce::Colour c) const
+    {
+        IlanaTrace::paintArea (g, p, c, baseY, r.getX(), r.getRight());
+        IlanaTrace::paintTrace (g, p, c);
+    }
+    void line (const juce::Path& p, juce::Colour c, float w = 1.5f) const
+    {
+        g.setColour (c);
+        g.strokePath (p, juce::PathStrokeType (w, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+    void hline (float v, float lo, float hi) const
+    {
+        g.setColour (Ui::line);
+        const float y = at (0, v, lo, hi).y;
+        g.fillRect (juce::Rectangle<float> (r.getX(), y, r.getWidth(), 1.0f));
+    }
+    void caption (const juce::String& left, const juce::String& right = {}) const
+    {
+        // Above the plot (the picture's top 12 px are the caption's).
+        const auto f = font (TextSize::tiny, true).withKerningFactor (0.06f);
+        g.setFont (f);
+        g.setColour (Ui::text3);
+        auto row = juce::Rectangle<float> (r.getX(), r.getY() - 12.0f, r.getWidth(), 11.0f);
+        if (right.isNotEmpty())
+        {
+            const auto w = (float) juce::GlyphArrangement::getStringWidthInt (f, right) + 2.0f;
+            g.drawText (right, row.removeFromRight (w), juce::Justification::topRight, false);
+            row.removeFromRight (6.0f);
+        }
+        g.drawText (left, row, juce::Justification::topLeft, true);
+    }
+    void bar (float t0, float t1, float v, float lo, float hi, juce::Colour c) const
+    {
+        const auto top = at (t0, v, lo, hi), base = at (t1, juce::jlimit (lo, hi, 0.0f), lo, hi);
+        g.setColour (c);
+        auto box = juce::Rectangle<float> (top, base);
+        if (box.getWidth() > 4.0f) box = box.reduced (1.0f, 0.0f);
+        else box = box.withSizeKeepingCentre (juce::jmax (2.5f, box.getWidth()), box.getHeight());
+        g.fillRoundedRectangle (box, 1.0f);
+    }
+};
+
+juce::String noteName (int key)
+{
+    static const char* names[] { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+    return juce::String (names[((key % 12) + 12) % 12]) + juce::String (key / 12 - 2);
+}
+
+// The folder's transfer (dsp/WestCoast.h: cascaded sine folds) for the picture.
+float fold (float x, float amount, float symmetry, int stages)
+{
+    float y = x + symmetry * 0.5f;
+    const float g = 1.0f + amount * 6.0f;
+    for (int s = 0; s < stages; ++s) y = std::sin (juce::MathConstants<float>::halfPi * g * y / (float) (s + 1) * (s == 0 ? 1.0f : 1.6f));
+    return y;
+}
+} // namespace
+
+bool paintBoxPicture (juce::Graphics& g, juce::Rectangle<float> r, const KindDef& kind,
+                      const std::function<float (const std::string&)>& value, juce::Colour tint)
+{
+    const Plot p { g, r.withTrimmedTop (12.0f), tint };
+    const Plot full { g, r, tint };
+    const auto& id = kind.id;
+    auto choiceName = [&] (const char* param)
+    {
+        const int i = kind.paramIndex (param);
+        if (i < 0) return juce::String();
+        const auto& def = kind.params[(size_t) i];
+        const int c = juce::jlimit (0, (int) def.choices.size() - 1, (int) std::lround (value (param) - def.min));
+        return def.choices.empty() ? juce::String() : juce::String (def.choices[(size_t) c]).toUpperCase();
+    };
+
+    if (id == "vca")
+    {
+        // In to out: a line whose slope is the gain.
+        const float gain = value ("gain");
+        p.hline (0.0f, -1.1f, 1.1f);
+        p.trace (p.curve ([gain] (float t) { return (t * 2.0f - 1.0f) * gain; }, -1.1f, 1.1f), p.at (0, 0, -1.1f, 1.1f).y, tint);
+        p.caption ("IN / OUT", juce::String (juce::roundToInt (gain * 100.0f)) + " %");
+        return true;
+    }
+    if (id == "mix" || id == "macros")
+    {
+        const bool macros = id == "macros";
+        const int n = macros ? 8 : 4;
+        for (int i = 0; i < n; ++i)
+        {
+            const float v = value ((macros ? "macro" : "level") + std::to_string (i + 1));
+            const float t0 = (float) i / (float) n, t1 = (float) (i + 1) / (float) n;
+            p.bar (t0 + 0.02f, t1 - 0.02f, 1.0f, 0.0f, 1.0f, Ui::line);
+            p.bar (t0 + 0.02f, t1 - 0.02f, juce::jmax (0.02f, v), 0.0f, 1.0f, tint.withAlpha (0.85f));
+        }
+        p.caption (macros ? "MACROS " + choiceName ("bank") : juce::String ("LEVELS"));
+        return true;
+    }
+    if (id == "out")
+    {
+        const float level = value ("level");
+        p.bar (0.0f, 1.0f, 1.0f, 0.0f, 1.0f, Ui::line);
+        g.setColour (tint.withAlpha (0.85f));
+        const auto meter = juce::Rectangle<float> (p.r.getX(), p.r.getCentreY() - 6.0f, p.r.getWidth() * level, 12.0f);
+        g.fillRoundedRectangle (meter, 3.0f);
+        p.caption ("TO " + choiceName ("bus"), juce::String (juce::Decibels::toString (juce::Decibels::gainToDecibels (level), 1)));
+        return true;
+    }
+    if (id == "midi_out")
+    {
+        g.setColour (tint);
+        g.setFont (font (TextSize::large, true));
+        g.drawText ("CH " + juce::String ((int) value ("channel")), r, juce::Justification::centred, false);
+        p.caption ("MIDI OUT");
+        return true;
+    }
+    if (id == "seq")
+    {
+        // The steps as bars around ROOT; past STEPS dimmed.
+        const int steps = (int) value ("steps");
+        for (int s = 0; s < 16; ++s)
+        {
+            const float v = value ("step" + std::to_string (s + 1));
+            const float t0 = (float) s / 16.0f, t1 = (float) (s + 1) / 16.0f;
+            p.bar (t0 + 0.006f, t1 - 0.006f, v == 0.0f ? 0.8f : v, -24.0f, 24.0f, tint.withAlpha (s < steps ? 0.85f : 0.2f));
+        }
+        p.caption ("STEPS", "ROOT " + noteName ((int) value ("root")));
+        return true;
+    }
+    if (id == "euclid")
+    {
+        // The ring of steps, hits lit (as the trance gate's EUCLID).
+        const int steps = juce::jmax (1, (int) value ("steps")), pulses = (int) value ("pulses"), rotate = (int) value ("rotate");
+        const auto c = r.getCentre().translated (0.0f, 4.0f);
+        const float radius = juce::jmin (r.getWidth(), r.getHeight() - 8.0f) * 0.42f;
+        for (int s = 0; s < steps; ++s)
+        {
+            const int i = ((s - rotate) % steps + steps) % steps;
+            const bool hit = pulses > 0 && (i * juce::jmin (pulses, steps)) % steps < juce::jmin (pulses, steps);
+            const float a = twoPi * (float) s / (float) steps - juce::MathConstants<float>::halfPi;
+            const auto pt = c.translated (std::cos (a) * radius, std::sin (a) * radius);
+            g.setColour (hit ? tint : Ui::line);
+            g.fillEllipse (juce::Rectangle<float> (hit ? 7.0f : 5.0f, hit ? 7.0f : 5.0f).withCentre (pt));
+        }
+        p.caption (juce::String (pulses) + " IN " + juce::String (steps), noteName ((int) value ("note")));
+        return true;
+    }
+    if (id == "west")
+    {
+        // Left: the folder's transfer. Right: the gate's strike and fall.
+        const auto left = p.r.withWidth (p.r.getWidth() * 0.5f - 4.0f), right = p.r.withTrimmedLeft (p.r.getWidth() * 0.5f + 4.0f);
+        const Plot pl { g, left, tint }, pr { g, right, tint };
+        const float amt = value ("fold"), sym = value ("symmetry");
+        const int stages = (int) value ("stages");
+        pl.hline (0.0f, -1.1f, 1.1f);
+        pl.trace (pl.curve ([=] (float t) { return fold (t * 2.0f - 1.0f, amt, sym, stages); }, -1.1f, 1.1f), pl.at (0, 0, -1.1f, 1.1f).y, tint);
+        const float decay = value ("decay"), open = value ("open");
+        pr.trace (pr.curve ([=] (float t)
+        {
+            const float sec = t * 1.2f;
+            const float lit = sec < 0.012f ? sec / 0.012f : std::exp (-(sec - 0.012f) / (0.2f * decay) * (1.0f + 0.5f * sec));
+            return juce::jmax (open, lit);
+        }, 0.0f, 1.05f), right.getBottom(), tint.brighter (0.25f));
+        p.caption ("FOLD", "GATE " + choiceName ("mode"));
+        return true;
+    }
+    if (id == "body")
+    {
+        // The modes on a log frequency axis: bars by strength (Classic: the
+        // three tuned lines and their harmonics).
+        const int type = (int) value ("type");
+        const float lo = std::log (40.0f), hi = std::log (12000.0f);
+        auto xFor = [&] (float hz) { return juce::jlimit (0.0f, 1.0f, (std::log (hz) - lo) / (hi - lo)); };
+        const float base = 220.0f * std::exp2 (value ("offset") / 12.0f) * std::exp2 (std::round ((0.5f - value ("size")) * 24.0f) / 12.0f);
+        if (type == 0)
+        {
+            static const float ratios[] { 1.0f, 1.5f, 2.0f };
+            for (float ratio : ratios)
+                for (int h = 1; h <= 8; ++h)
+                {
+                    const float x = xFor (base * ratio * (float) h);
+                    p.bar (x - 0.004f, x + 0.004f, (0.4f + 0.6f * value ("decay")) / std::sqrt ((float) h), 0.0f, 1.05f, tint.withAlpha (0.8f));
+                }
+        }
+        else
+        {
+            const auto& shape = BodyTuning::shapes[(size_t) juce::jlimit (0, 4, type - 1)];
+            const float root = shape.fixedPitch ? shape.ratio[0] * std::exp2 (std::round ((0.5f - value ("size")) * 24.0f) / 12.0f) : base;
+            const int modes = (int) value ("quality") <= 0 ? 4 : (int) value ("quality") == 1 ? 6 : 8;
+            for (int m = 0; m < modes; ++m)
+            {
+                const float hz = shape.fixedPitch ? root * shape.ratio[(size_t) m] / shape.ratio[0] : root * shape.ratio[(size_t) m];
+                const float x = xFor (hz);
+                const float h = juce::jlimit (0.06f, 1.0f, std::pow (shape.gain[(size_t) m], 0.35f) * (0.5f + 0.5f * value ("decay")));
+                p.bar (x - 0.01f, x + 0.01f, h, 0.0f, 1.05f, tint.withAlpha (0.85f));
+            }
+        }
+        p.caption (choiceName ("type"), juce::String (juce::roundToInt (value ("amount") * 100.0f)) + " % WET");
+        return true;
+    }
+    if (id == "math")
+    {
+        const int op = (int) value ("op");
+        const float b = value ("b"), gain = value ("gain"), offset = value ("offset");
+        p.hline (0.0f, -2.2f, 2.2f);
+        p.trace (p.curve ([=] (float t)
+        {
+            const float x = t * 2.0f - 1.0f;
+            float y = 0.0f;
+            switch (op) { case 0: y = x + b; break; case 1: y = x - b; break; case 2: y = x * b; break; case 3: y = juce::jmin (x, b); break;
+                          case 4: y = juce::jmax (x, b); break; case 5: y = std::abs (x); break; case 6: y = -x; break; default: y = (x + 1.0f) * 0.5f; }
+            return y * gain + offset;
+        }, -2.2f, 2.2f), p.at (0, 0, -2.2f, 2.2f).y, tint);
+        p.caption ("A " + choiceName ("op").fromFirstOccurrenceOf ("A", false, false).trim());
+        return true;
+    }
+    if (id == "xfade")
+    {
+        const float mix = value ("mix");
+        const bool power = (int) value ("law") == 1;
+        auto ga = [power] (float m) { return power ? std::cos (m * juce::MathConstants<float>::halfPi) : 1.0f - m; };
+        auto gb = [power] (float m) { return power ? std::sin (m * juce::MathConstants<float>::halfPi) : m; };
+        p.line (p.curve (ga, 0.0f, 1.05f), tint.withAlpha (0.6f));
+        p.line (p.curve (gb, 0.0f, 1.05f), tint.brighter (0.3f));
+        g.setColour (Ui::text2);
+        g.fillRect (juce::Rectangle<float> (p.r.getX() + mix * p.r.getWidth() - 0.5f, p.r.getY(), 1.5f, p.r.getHeight()));
+        p.caption ("A", "B");
+        return true;
+    }
+    if (id == "quantize")
+    {
+        // A slow ramp in, the scale's steps out.
+        static const bool scales[8][12] {
+            { 1,1,1,1,1,1,1,1,1,1,1,1 }, { 1,0,1,0,1,1,0,1,0,1,0,1 }, { 1,0,1,1,0,1,0,1,1,0,1,0 }, { 1,0,1,1,0,1,0,1,0,1,1,0 },
+            { 1,1,0,1,0,1,0,1,1,0,1,0 }, { 1,0,1,0,1,0,0,1,0,1,0,0 }, { 1,0,0,1,0,1,0,1,0,0,1,0 }, { 1,0,1,1,0,1,0,1,1,0,0,1 } };
+        const int sc = juce::jlimit (0, 7, (int) value ("scale")), root = (int) value ("root");
+        p.line (p.curve ([] (float t) { return t * 12.0f; }, 0.0f, 12.5f), Ui::line, 1.0f);
+        p.trace (p.curve ([=] (float t)
+        {
+            const float st = t * 12.0f;
+            int best = 0; float dist = 99.0f;
+            for (int k = -1; k <= 13; ++k)
+                if (scales[sc][((k - root) % 12 + 12) % 12] && std::abs ((float) k - st) < dist) { dist = std::abs ((float) k - st); best = k; }
+            return (float) best;
+        }, 0.0f, 12.5f, 240), p.r.getBottom(), tint);
+        p.caption (choiceName ("root") + " " + choiceName ("scale"));
+        return true;
+    }
+    if (id == "sh" || id == "slew")
+    {
+        static const float steps[] { 0.2f, -0.6f, 0.8f, -0.1f, 0.5f, -0.8f, 0.3f, 0.65f };
+        auto stepped = [] (float t) { return steps[juce::jlimit (0, 7, (int) (t * 8.0f))]; };
+        if (id == "sh")
+        {
+            p.line (p.curve ([] (float t) { return std::sin (t * twoPi * 1.3f) * 0.9f; }, -1.1f, 1.1f), Ui::line, 1.0f);
+            p.trace (p.curve (stepped, -1.1f, 1.1f, 400), p.at (0, 0, -1.1f, 1.1f).y, tint);
+            p.caption ("HOLD", "ON TRIGGER");
+            return true;
+        }
+        const float rise = value ("rise"), fall = value ("fall"), span = 2.0f; // seconds across
+        p.line (p.curve (stepped, -1.1f, 1.1f, 400), Ui::line, 1.0f);
+        juce::Path out;
+        float y = steps[0];
+        const int n = 400;
+        for (int i = 0; i <= n; ++i)
+        {
+            const float t = (float) i / (float) n, x = stepped (t);
+            const float tau = x > y ? rise : fall;
+            y += (x - y) * (1.0f - std::exp (-(span / (float) n) / juce::jmax (1.0e-4f, tau)));
+            const auto pt = p.at (t, y, -1.1f, 1.1f);
+            if (i == 0) out.startNewSubPath (pt); else out.lineTo (pt);
+        }
+        p.trace (out, p.at (0, 0, -1.1f, 1.1f).y, tint);
+        p.caption ("RISE / FALL");
+        return true;
+    }
+    if (id == "delay_line" || id == "z1")
+    {
+        // The impulse and its echoes on a time line.
+        const bool z1 = id == "z1";
+        const float ms = z1 ? 0.0f : value ("time"), fb = z1 ? 0.0f : value ("feedback");
+        const float span = z1 ? 1.0f : juce::jmax (ms * 6.0f, 20.0f);
+        p.hline (0.0f, -1.05f, 1.05f);
+        p.bar (0.0f, 0.012f, 1.0f, -1.05f, 1.05f, Ui::text2);
+        if (z1) p.bar (0.5f, 0.512f, 1.0f, -1.05f, 1.05f, tint);
+        else
+        {
+            float amp = value ("mix");
+            for (int k = 1; k <= 8 && amp > 0.02f; ++k)
+            {
+                const float t = ms * (float) k / span;
+                if (t > 1.0f) break;
+                p.bar (t, t + 0.012f, amp, -1.05f, 1.05f, tint.withAlpha (0.9f));
+                amp *= fb;
+            }
+        }
+        p.caption (z1 ? juce::String ("ONE SAMPLE LATER") : juce::String ("ECHOES"), z1 ? juce::String() : juce::String (ms, ms < 10.0f ? 1 : 0) + " ms");
+        return true;
+    }
+    if (id == "logic")
+    {
+        // The truth table: A across, B down, lit where the output is 1.
+        const int op = (int) value ("op");
+        const auto grid = p.r.withSizeKeepingCentre (juce::jmin (p.r.getWidth(), p.r.getHeight() * 2.2f), p.r.getHeight());
+        g.setFont (font (TextSize::tiny, true));
+        for (int a = 0; a < 2; ++a)
+            for (int b = 0; b < 2; ++b)
+            {
+                bool out = false;
+                switch (op) { case 0: out = a && b; break; case 1: out = a || b; break; case 2: out = a != b; break; case 3: out = ! (a && b); break; default: out = ! a; }
+                const auto cell = juce::Rectangle<float> (grid.getX() + grid.getWidth() * 0.5f * (float) a, grid.getY() + grid.getHeight() * 0.5f * (float) b,
+                                                          grid.getWidth() * 0.5f, grid.getHeight() * 0.5f).reduced (2.0f);
+                g.setColour (out ? tint.withAlpha (0.8f) : Ui::line);
+                g.fillRoundedRectangle (cell, 3.0f);
+                g.setColour (out ? Ui::bg : Ui::text3);
+                g.drawText (juce::String (a) + " " + juce::String (b), cell, juce::Justification::centred, false);
+            }
+        p.caption (choiceName ("op"));
+        return true;
+    }
+    if (id == "compare")
+    {
+        const float b = value ("b"), h = value ("hysteresis");
+        p.line (p.curve ([] (float t) { return std::sin (t * twoPi) * 0.9f; }, -1.1f, 1.1f), Ui::line, 1.0f);
+        g.setColour (tint.withAlpha (0.12f));
+        g.fillRect (juce::Rectangle<float> (p.at (0, b + h, -1.1f, 1.1f), p.at (1, b - h, -1.1f, 1.1f)));
+        bool high = false;
+        p.trace (p.curve ([&] (float t)
+        {
+            const float x = std::sin (t * twoPi) * 0.9f;
+            high = high ? x > b - h : x > b + h;
+            return high ? 1.0f : -1.0f;
+        }, -1.1f, 1.1f, 300), p.at (0, -1.0f, -1.1f, 1.1f).y, tint);
+        p.caption ("A > B", juce::String (b, 2));
+        return true;
+    }
+    if (id == "onepole" || id == "svf")
+    {
+        // The magnitude responses (dB over a log frequency axis).
+        const float fc = value ("cutoff");
+        const float q = id == "svf" ? 0.5f / juce::jmax (0.02f, 1.0f - 0.99f * value ("reso")) : 0.0f;
+        auto freq = [] (float t) { return 20.0f * std::pow (1000.0f, t); };
+        auto db = [] (float m) { return juce::Decibels::gainToDecibels (juce::jmax (1.0e-4f, m)); };
+        const float lo = -36.0f, hi = 18.0f;
+        if (id == "onepole")
+        {
+            const bool high = (int) value ("mode") == 1;
+            p.trace (p.curve ([=] (float t) { const float x = freq (t) / fc; return db (high ? x / std::sqrt (1.0f + x * x) : 1.0f / std::sqrt (1.0f + x * x)); }, lo, hi),
+                     p.r.getBottom(), tint);
+            p.caption (choiceName ("mode") + " PASS", juce::String (juce::roundToInt (fc)) + " Hz");
+            return true;
+        }
+        const juce::Colour shades[] { tint, tint.withRotatedHue (0.08f), tint.withRotatedHue (0.16f), Ui::text3 };
+        for (int k = 3; k >= 0; --k)
+        {
+            const auto path = p.curve ([=] (float t)
+            {
+                const float x = freq (t) / fc, re = 1.0f - x * x, im = x / q, den = std::sqrt (re * re + im * im);
+                const float m = k == 0 ? 1.0f / den : k == 1 ? (x / q) / den : k == 2 ? x * x / den : std::abs (re) / den;
+                return db (m);
+            }, lo, hi);
+            if (k == 0) p.trace (path, p.r.getBottom(), shades[0]); else p.line (path, shades[k].withAlpha (0.8f));
+        }
+        p.caption ("LOW BAND HIGH NOTCH", juce::String (juce::roundToInt (fc)) + " Hz");
+        return true;
+    }
+    if (id == "aw_fx")
+    {
+        // Its five knobs as bars, the algorithm's name over them.
+        for (int k = 0; k < 5; ++k)
+        {
+            const float t0 = (float) k / 5.0f, t1 = (float) (k + 1) / 5.0f;
+            p.bar (t0 + 0.03f, t1 - 0.03f, 1.0f, 0.0f, 1.0f, Ui::line);
+            p.bar (t0 + 0.03f, t1 - 0.03f, juce::jmax (0.02f, value ("k" + std::to_string (k + 1))), 0.0f, 1.0f, tint.withAlpha (0.85f));
+        }
+        p.caption (choiceName ("algorithm"), juce::String (juce::roundToInt (value ("mix") * 100.0f)) + " % WET");
+        return true;
+    }
+    if (id == "fx_trance_gate")
+    {
+        // The gate's steps (as ilanaSynth's GATE card's bars).
+        const int steps = (int) value ("fx_gate_steps");
+        for (int k = 0; k < 16; ++k)
+        {
+            const float t0 = (float) k / 16.0f, t1 = (float) (k + 1) / 16.0f;
+            p.bar (t0 + 0.005f, t1 - 0.005f, 1.0f, 0.0f, 1.0f, Ui::line);
+            p.bar (t0 + 0.005f, t1 - 0.005f, juce::jmax (0.02f, value ("fx_gate_step" + std::to_string (k + 1))), 0.0f, 1.0f,
+                   tint.withAlpha (k < steps ? 0.85f : 0.2f));
+        }
+        p.caption ("STEPS", juce::String (juce::roundToInt (value ("fx_gate_mix") * 100.0f)) + " % WET");
+        return true;
+    }
+    if (id == "fx_eq")
+    {
+        // The three bands' curve (low shelf, mid bell, high shelf), +-18 dB.
+        const float lf = value ("fx_eq_low_freq"), lg = value ("fx_eq_low_gain"), mf = value ("fx_eq_mid_freq"), mg = value ("fx_eq_mid_gain");
+        const float mq = value ("fx_eq_mid_q"), hf = value ("fx_eq_high_freq"), hg = value ("fx_eq_high_gain");
+        p.hline (0.0f, -20.0f, 20.0f);
+        p.trace (p.curve ([=] (float t)
+        {
+            const float f = 20.0f * std::pow (1000.0f, t);
+            const float low = lg / (1.0f + (f / lf) * (f / lf));
+            const float high = hg * (f / hf) * (f / hf) / (1.0f + (f / hf) * (f / hf));
+            const float oct = std::log2 (f / mf);
+            const float mid = mg * std::exp (-oct * oct * mq * 1.4f);
+            return low + mid + high;
+        }, -20.0f, 20.0f), p.at (0, 0, -20.0f, 20.0f).y, tint);
+        p.caption ("EQ", "+-18 dB");
+        return true;
+    }
+    juce::ignoreUnused (full);
+    return false;
+}
+} // namespace ilm

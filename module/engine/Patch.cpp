@@ -81,6 +81,7 @@ int Patch::insert (const Patch& part, float x, float y)
         if (newId.count (c.fromId) == 0 || newId.count (c.toId) == 0) continue;
         c.fromId = newId[c.fromId];
         c.toId = newId[c.toId];
+        for (auto& v : c.via) { v[0] += x - left; v[1] += y - top; }
         cables.push_back (std::move (c));
     }
     int firstGroup = 0;
@@ -179,6 +180,12 @@ std::string Patch::toJson() const
         o->setProperty ("to_port", juce::String (c.toPort));
         o->setProperty ("depth", c.depth);
         o->setProperty ("reduce", reduceName (c.reduce));
+        if (! c.via.empty())
+        {
+            juce::Array<juce::var> pts;
+            for (auto& v : c.via) pts.add (juce::Array<juce::var> { v[0], v[1] });
+            o->setProperty ("via", pts);
+        }
         cs.add (juce::var (o));
     }
     root->setProperty ("cables", cs);
@@ -195,6 +202,7 @@ std::string Patch::toJson() const
             for (int id : g.members) members.add (id);
             o->setProperty ("members", members);
             o->setProperty ("folded", g.folded);
+            if (g.colour != 0) o->setProperty ("colour", juce::String::toHexString ((juce::int64) g.colour));
             o->setProperty ("x", g.x);
             o->setProperty ("y", g.y);
             gs.add (juce::var (o));
@@ -250,6 +258,9 @@ bool Patch::fromJson (const std::string& json, Patch& out, std::string& error)
             c.toPort = v.getProperty ("to_port", "").toString().toStdString();
             c.depth = (float) v.getProperty ("depth", 1.0);
             c.reduce = reduceFrom (v.getProperty ("reduce", "newest").toString());
+            if (auto* pts = v.getProperty ("via", {}).getArray())
+                for (auto& pt : *pts)
+                    if (pt.isArray() && pt.size() == 2) c.via.push_back ({ (float) pt[0], (float) pt[1] });
             p.cables.push_back (std::move (c));
         }
     if (auto* gs = root.getProperty ("groups", {}).getArray())
@@ -261,6 +272,7 @@ bool Patch::fromJson (const std::string& json, Patch& out, std::string& error)
             if (auto* members = v.getProperty ("members", {}).getArray())
                 for (auto& id : *members) g.members.push_back ((int) id);
             g.folded = (bool) v.getProperty ("folded", false);
+            g.colour = (uint32_t) v.getProperty ("colour", "0").toString().getHexValue64();
             g.x = (float) (double) v.getProperty ("x", 0.0);
             g.y = (float) (double) v.getProperty ("y", 0.0);
             maxId = std::max (maxId, g.id);

@@ -1,10 +1,12 @@
 // ilanaModule: one box on the canvas, drawn as an ilanaSynth card: tinted
 // card, identity tag, title, the PER NOTE / ONCE pill, a picture of what the
-// box does, then its knobs in a 3 column grid (menus for word choices).
+// box does, then its knobs in titled sections (ilanaSynth's card sections),
+// each a 3 column grid under its menus.
 // Inputs sit on the left edge, outputs on the right, named outside the card.
 #pragma once
 
 #include "Canvas.h"
+#include "FxPicture.h"
 
 namespace ilm
 {
@@ -13,10 +15,12 @@ class BoxView : public juce::Component
 public:
     static constexpr int side = 70;      // room either side of the card for port names
     static constexpr int cardWidth = 216;
+    static constexpr int compactWidth = 170; // a part with no knobs (Blueprint's small pure nodes)
     static constexpr int header = 38;
-    static constexpr int picture = 62;
+    static constexpr int picture = 84; // big enough to read (ilana: big graphs)
     static constexpr int knobCell = 64;  // ring + name
     static constexpr int menuRow = 30;
+    static constexpr int sectionTitle = 20; // a section's name between rules (ilanaSynth's group label)
 
     BoxView (Canvas& canvas, const ModuleState& state);
     ~BoxView() override;
@@ -44,6 +48,7 @@ public:
     juce::Point<float> modPortPos (int param) const; // local; for a knob without a port, the knob
     int modPortAt (juce::Point<float> local) const;  // param index, or -1
     bool isPerNote() const { return perNote; }
+    bool isCompact() const { return kind->params.empty(); }
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -69,7 +74,17 @@ private:
     std::vector<std::pair<int, float>> modulated;
     int contentHeight = 0;
     void updateSize();
-    int menuRows = 0, knobRows = 0;
+    // The card's sections (KindDef::sections), each with its controls (indices
+    // into `controls`), menus first, then knobs three to a row.
+    struct Section
+    {
+        juce::String title;
+        std::vector<int> controls;
+        juce::Rectangle<int> titleArea;
+    };
+    std::vector<Section> sections;
+    std::unique_ptr<FxPicture> fxPicture; // an effect box: ilanaSynth's own FX picture
+    void layoutSections();
     bool hasPicture = false;
 
     enum class Drag { None, Port, Move } dragging = Drag::None;

@@ -8,7 +8,7 @@ each pass moves the scalar up by a step on every note, renders, then down, and e
 best of the three; the step halves after both. Each scalar starts from the table's value, or where
 the table has none from the engine's own (DEFAULTS, blended by SIZE as ModalBowed's at()).
 
-    python3 solo_scalars.py <inst> [rounds]      (SOLO_RENDER: this fit's own renderer)
+    python3 solo_scalars.py <inst> [rounds] [--knots|--onknots]   (SOLO_RENDER: this fit's own renderer; rk_rl / rk_on)
 
 The score is look.py's on the fit seeds; the result is checked on held-out seeds afterwards.
 Each note's loudness is put back (out_db) after the search, as solo_fit.py does.
@@ -39,6 +39,25 @@ DEFAULTS = {
 ORDER = ("rdrop_db", "tail_db", "fade_db", "ring", "rel_s", "ob_db", "swell_s", "hum_k", "hiss_db")
 
 
+# (round 3, 2026-12-07) the residual layers' release knots (rk_rl [layer][knot], dB on each layer at
+# knotReleaseSeconds after the let-go), each searched as its own scalar: what is left of the releases is the noise
+# under the fundamental that does not fall with the note (the layers' fixed let-go)
+KNOTS = tuple(("rk_rl", l, k) for l in range(3) for k in range(5))
+ON_KNOTS = tuple(("rk_on", l, k) for l in range(3) for k in range(6))   # (and their onset knots, knotOnSeconds)
+KNOT_STEP, KNOT_LO, KNOT_HI = 4.0, -40.0, 30.0
+
+
+def get(row, key):
+    return row[key[0]][key[1]][key[2]] if isinstance(key, tuple) else row[key]
+
+
+def put(row, key, v):
+    if isinstance(key, tuple):
+        row[key[0]][key[1]][key[2]] = v
+    else:
+        row[key] = v
+
+
 def default(key, inst):
     v, c = DEFAULTS[key][:2]
     t = min(1.0, max(0.0, math.log(solo.SIZE[inst]) / math.log(2.1)))
@@ -46,6 +65,8 @@ def default(key, inst):
 
 
 def moved(value, key, sign, scale):
+    if isinstance(key, tuple):
+        return float(min(KNOT_HI, max(KNOT_LO, value + sign * KNOT_STEP * scale)))
     _, _, step, mult, lo, hi = DEFAULTS[key]
     v = value * step ** (sign * scale) if mult else value + sign * step * scale
     return float(min(hi, max(lo, v)))
@@ -59,31 +80,33 @@ def scores(inst, midis, tab):
     return {m: res[m]["total"] for m in midis}, takes
 
 
-def fit(inst, rounds=2):
+def fit(inst, rounds=2, order=ORDER):
     tab = F.load(inst)
     notes = tab["notes"]
     midis = [m for m in solo.notes(inst) if str(m) in notes]
-    for key in ORDER:
+    for key in order:
         for row in notes.values():
-            if key not in row:
+            if isinstance(key, tuple):
+                row.setdefault(key[0], [[0.0] * (6 if key[0] == "rk_on" else 5) for _ in range(3)])
+            elif key not in row:
                 row[key] = round(default(key, inst), 5)
     best, _ = scores(inst, midis, tab)
     print("start %.3f" % np.mean(list(best.values())), flush=True)
     for r in range(rounds):
         scale = 0.5 ** r
-        for key in ORDER:
-            base = {m: notes[str(m)][key] for m in midis}
+        for key in order:
+            base = {m: get(notes[str(m)], key) for m in midis}
             for sign in (1, -1):
                 trial = copy.deepcopy(tab)
                 for m in midis:
-                    trial["notes"][str(m)][key] = round(moved(base[m], key, sign, scale), 5)
+                    put(trial["notes"][str(m)], key, round(moved(base[m], key, sign, scale), 5))
                 got, _ = scores(inst, midis, trial)
                 for m in midis:
                     if got[m] < best[m] - 0.02:
                         best[m] = got[m]
-                        notes[str(m)][key] = trial["notes"][str(m)][key]
-            print("round %d %-8s %.3f (moved %d)" % (r, key, np.mean(list(best.values())),
-                                                     sum(notes[str(m)][key] != base[m] for m in midis)), flush=True)
+                        put(notes[str(m)], key, get(trial["notes"][str(m)], key))
+            print("round %d %-8s %.3f (moved %d)" % (r, str(key), np.mean(list(best.values())),
+                                                     sum(get(notes[str(m)], key) != base[m] for m in midis)), flush=True)
     # the notes outside the references (none today) copy their neighbour's; loudness back as before
     target = F.levels_before(inst, midis)
     F.save(inst, tab)
@@ -98,4 +121,4 @@ def fit(inst, rounds=2):
 
 
 if __name__ == "__main__":
-    fit(sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 2)
+    fit(sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 2, KNOTS if "--knots" in sys.argv else ON_KNOTS if "--onknots" in sys.argv else ORDER)

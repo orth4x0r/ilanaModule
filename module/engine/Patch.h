@@ -5,6 +5,7 @@
 
 #include <map>
 #include <array>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -32,6 +33,9 @@ struct Cable
     std::string toPort;       // an input port id, or "param:<id>" for a knob
     float depth = 1.0f;       // audio: gain; to a knob: -1..1 of its range
     Reduce reduce = Reduce::Newest;
+    // Reroute dots the cable passes through, in order (canvas only; after
+    // Blueprint's reroute nodes).
+    std::vector<std::array<float, 2>> via;
 
     bool toParam() const { return toPort.rfind ("param:", 0) == 0; }
     std::string paramId() const { return toParam() ? toPort.substr (6) : std::string(); }
@@ -50,6 +54,7 @@ struct BoxGroup
     std::vector<int> members;
     bool folded = false;
     float x = 0, y = 0;       // where the folded card sits
+    uint32_t colour = 0;      // comment-box tint (ARGB); 0 = the default grey
 };
 
 struct Patch

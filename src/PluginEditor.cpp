@@ -3489,7 +3489,7 @@ void IlanaSynthAudioProcessorEditor::loadPreset()
                                .getChildFile ("ilanaSynth Presets");
     directory.createDirectory();
 
-    fileChooser = std::make_unique<juce::FileChooser> ("Load preset", directory, "*.ilanapreset;*.vital");
+    fileChooser = std::make_unique<juce::FileChooser> ("Load preset", directory, "*.ilanapreset;*.vital;*.SerumPreset");
 
     juce::Component::SafePointer<IlanaSynthAudioProcessorEditor> safeThis (this);
 
@@ -3502,7 +3502,7 @@ void IlanaSynthAudioProcessorEditor::loadPreset()
                                   if (! file.existsAsFile() || safeThis == nullptr)
                                       return;
 
-                                  if (file.hasFileExtension ("vital"))
+                                  if (file.hasFileExtension ("vital") || file.hasFileExtension ("SerumPreset"))
                                       safeThis->importVitalFiles ({ file });
                                   else
                                       safeThis->loadPresetFile (file);
@@ -3563,7 +3563,7 @@ bool IlanaSynthAudioProcessorEditor::isInterestedInFileDrag (const juce::StringA
 {
     for (const auto& path : files)
         if (path.endsWithIgnoreCase (".syx") || path.endsWithIgnoreCase (".ilanapreset") || path.endsWithIgnoreCase (".vital")
-            || isAudioDrop (path))
+            || path.endsWithIgnoreCase (".SerumPreset") || isAudioDrop (path))
             return true;
 
     return false;
@@ -3617,7 +3617,7 @@ void IlanaSynthAudioProcessorEditor::filesDropped (const juce::StringArray& file
 {
     if (std::none_of (files.begin(), files.end(), [] (const juce::String& path)
                       { return path.endsWithIgnoreCase (".syx") || path.endsWithIgnoreCase (".ilanapreset")
-                               || path.endsWithIgnoreCase (".vital"); }))
+                               || path.endsWithIgnoreCase (".vital") || path.endsWithIgnoreCase (".SerumPreset"); }))
     {
         dropAudioAnywhere (files, { x, y });
         return;
@@ -3630,10 +3630,10 @@ void IlanaSynthAudioProcessorEditor::filesDropped (const juce::StringArray& file
             return; // one bank at a time: the confirm names it
         }
 
-    // Vital presets: all of them import, then the first loads (1.1).
+    // Vital and Serum 2 presets: all of them import, then the first loads (1.1).
     juce::Array<juce::File> vital;
     for (const auto& path : files)
-        if (path.endsWithIgnoreCase (".vital"))
+        if (path.endsWithIgnoreCase (".vital") || path.endsWithIgnoreCase (".SerumPreset"))
             vital.add (juce::File (path));
     if (! vital.isEmpty())
     {
