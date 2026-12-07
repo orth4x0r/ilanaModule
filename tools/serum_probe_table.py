@@ -8,6 +8,7 @@ from probe_lib import juce_b64, dec
 D = sys.argv[1].rstrip('/') + '/'; OUT = sys.argv[2]
 KNOWN_STR = {'VoiceFilter0.kParamType': 'MgL12', 'VoiceFilter1.kParamType': 'MgL12'}
 def comp(b):
+    if b[:8] == b'XferJson': return dec(b)[1]
     mag, n = struct.unpack_from('<II', b, 0); x = b[8:8+n].decode('utf8', 'replace')
     m = re.search('<IComponent>([^<]*)</IComponent>', x)
     return dec(juce_b64(m.group(1)))[1]
@@ -33,8 +34,8 @@ while off < len(st):
 nsteps = max(s for r in res.values() for s in r if s < 1000) + 1
 print('steps', nsteps, file=sys.stderr)
 rows = []; seen = set()
-for p in params:
-    i = int(p[0]); dpos = float(p[3]); r = res.get(i, {})
+for row, p in enumerate(params):
+    i = int(p[0]) if p[0].isdigit() else row; dpos = float(p[3]); r = res.get(i, {})
     keys = set()
     for s, d in r.items():
         if s < 1000: keys |= set(d)
@@ -55,7 +56,9 @@ for p in params:
         rows.append((path, dpos, [0.0] * 21, KNOWN_STR.get(path, ''))); seen.add(path); continue
     vals = [float(v) if isinstance(v, (int, float)) else None for v in vals]
     pos = [s / (nsteps - 1) for s in range(nsteps)]
-    if isinstance(near, (int, float)):
+    # step 1000 is the default nudged by 1e-4; at an end (0 or 1) the line
+    # through the two nearest steps is closer
+    if isinstance(near, (int, float)) and 0.0 < dpos < 1.0:
         defv = float(near)
     else:
         known = [(x, v) for x, v in zip(pos, vals) if v is not None]

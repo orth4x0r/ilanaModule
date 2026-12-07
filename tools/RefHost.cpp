@@ -18,6 +18,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_formats/juce_audio_formats.h>
+#include <juce_cryptography/juce_cryptography.h>
 #include <fstream>
 #include <map>
 #include <iostream>
@@ -207,8 +208,15 @@ namespace presets
         const auto meta = juce::JSON::parse (juce::String::fromUTF8 (bytes + 17, (int) jsonSize));
         auto* object = new juce::DynamicObject();
         object->setProperty ("component", "processor");
-        for (const auto* key : { "hash", "product", "productVersion", "url", "vendor", "version" })
-            object->setProperty (key, meta[key]);
+        // The hash is the md5 of the zstd frame; files made by hand often have none.
+        const auto bodyStart = 17 + (size_t) jsonSize + 8;
+        const auto hash = bodyStart <= preset.getSize() ? juce::MD5 (bytes + bodyStart, preset.getSize() - bodyStart).toHexString() : juce::String();
+        object->setProperty ("hash", hash);
+        for (const auto* key : { "product", "productVersion", "url", "vendor", "version" })
+            if (meta.hasProperty (key))
+                object->setProperty (key, meta[key]);
+            else if (current.hasProperty (key))
+                object->setProperty (key, current[key]);
         if (currentVersion)
             for (const auto* key : { "productVersion", "version" })
                 if (current.hasProperty (key))
@@ -222,6 +230,20 @@ namespace presets
         state.append (json.toRawUTF8(), size);
         state.append (bytes + 17 + jsonSize, preset.getSize() - 17 - jsonSize);
         return state;
+    }
+
+    // The md5 of Serum's saved processor state, to see whether a load took.
+    juce::String stateHash (juce::AudioPluginInstance& plugin)
+    {
+        juce::MemoryBlock state;
+        plugin.getStateInformation (state);
+        auto xml = juce::AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize());
+        auto* component = xml != nullptr ? xml->getChildByName ("IComponent") : nullptr;
+        if (component == nullptr)
+            return juce::MD5 (state).toHexString();
+        juce::MemoryBlock data;
+        data.fromBase64Encoding (component->getAllSubText());
+        return juce::MD5 (data).toHexString();
     }
 
     std::vector<float> parameterValues (juce::AudioPluginInstance& plugin)
@@ -276,6 +298,7 @@ namespace presets
             plugin.setStateInformation (initState.getData(), (int) initState.getSize());
             settle (plugin);
             const auto before = parameterValues (plugin);
+            const auto hashBefore = stateHash (plugin);
 
             const auto state = way == 2 ? preset : serumState (preset, currentMeta, way == 1);
             if (state.isEmpty())
@@ -290,7 +313,11 @@ namespace presets
             int moved = 0;
             for (size_t i = 0; i < before.size() && i < after.size(); ++i)
                 moved += std::abs (before[i] - after[i]) > 1.0e-6f ? 1 : 0;
-            if (moved > 0)
+            const auto hashAfter = stateHash (plugin);
+            if (working < 0)
+                std::cout << "serum: tried " << ways[way] << ": " << moved << " host parameters moved, state "
+                          << (hashAfter != hashBefore ? "changed" : "unchanged") << std::endl;
+            if (moved > 0 || hashAfter != hashBefore)
             {
                 if (working != way)
                     std::cout << "serum: presets load as " << ways[way] << " (" << moved << " host parameters moved)" << std::endl;

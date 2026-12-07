@@ -57,6 +57,7 @@
 #include "processor/FxPatch.h"
 
 namespace PatchGraph { class Graph; class Runner; }
+namespace vitalimport { struct Conversion; }
 
 class IlanaSynthAudioProcessor : public juce::AudioProcessor,
                                  private juce::AsyncUpdater
