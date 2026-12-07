@@ -29,6 +29,7 @@ on), and starts the key-off burst at key-up.
 """
 
 import numpy as np
+from scipy.signal import butter, sosfilt
 
 import build_modal_piano as mp
 
@@ -70,94 +71,77 @@ def _peaks(x, rate, centre, n, freqs_hz, f0):
 
 
 def drop_bands(x, rate, keyup, f0, freqs_hz):
-    """[len(RELEASE_BANDS), len(RELEASE_TIMES)] dB; x mono, keyup in s."""
-    freqs_hz = np.asarray([f for f in freqs_hz if 20.0 < f < min(16000.0, 0.45 * rate)], float)
+    """[len(RELEASE_BANDS), len(RELEASE_TIMES)] dB; x mono, keyup in s.
+    Each release band (an octave round its centre) band-passed: its level in
+    short windows after key-up against the held level carried on along the
+    last held second's fall. Under the slot's end floor it carries on along
+    its last measured fall. (Partial peaks in long FFT windows, the first
+    try, smeared the first quarter second: the dampers looked slow.)"""
     out = np.zeros((len(RELEASE_BANDS), len(RELEASE_TIMES)))
-    if len(freqs_hz) == 0:
-        return out
-    n = _window(f0, rate)
-    span = n / rate
-    late, late_floor = _peaks(x, rate, keyup - span / 2 - 0.02, n, freqs_hz, f0)
-    early, _ = _peaks(x, rate, keyup - span / 2 - 0.52, n, freqs_hz, f0)
-    use = late > late_floor + FLOOR_MARGIN
-    if not use.any():
-        return out
-    freqs_hz, late, early = freqs_hz[use], late[use], early[use]
-    slope = np.clip((late - early) / 0.5, -30.0, 0.0)
     taus = np.array(RELEASE_TIMES)
-    measured = np.zeros((len(freqs_hz), len(taus)))
-    bound = np.zeros((len(freqs_hz), len(taus)))
-    heard = np.zeros((len(freqs_hz), len(taus)), bool)
-    for j, tau in enumerate(taus):
-        peak, floor = _peaks(x, rate, keyup + tau, n, freqs_hz, f0)
-        expected = late + slope * (tau + span / 2 + 0.02)
-        measured[:, j] = np.minimum(1.0, peak - expected)
-        bound[:, j] = np.minimum(1.0, floor + FLOOR_MARGIN - expected)
-        heard[:, j] = peak > floor + FLOOR_MARGIN
-    # A point under the floor: between its heard neighbours (past the last,
-    # along the last heard fall), never over what the floor allows.
-    drops = np.zeros_like(measured)
-    for i in range(len(freqs_hz)):
-        h = np.where(heard[i])[0]
-        if len(h) == 0:
-            drops[i] = bound[i]
+    end = len(x) / rate
+    for b, c in enumerate(RELEASE_BANDS):
+        lo, hi = c / np.sqrt(2), min(c * np.sqrt(2), 0.45 * rate)
+        if lo >= hi:
+            out[b] = out[b - 1] if b else 0.0
             continue
-        t_h = np.concatenate([[0.0], taus[h]])
-        d_h = np.concatenate([[0.0], measured[i, h]])
-        fall = min(0.0, (d_h[-1] - d_h[-2]) / max(1e-3, t_h[-1] - t_h[-2]))
-        line = np.interp(taus, t_h, d_h)
-        past = taus > t_h[-1]
-        line[past] = d_h[-1] + fall * (taus[past] - t_h[-1])
-        drops[i] = np.where(heard[i], measured[i], np.minimum(line, bound[i]))
-    drops = np.maximum(drops, -120.0)
-    weight = 10 ** (np.maximum(late - late.max(), -60.0) / 20)
-    pos = np.log2(freqs_hz / RELEASE_BANDS[0])
-    total = np.zeros((len(RELEASE_BANDS), len(RELEASE_TIMES)))
-    norm = np.zeros(len(RELEASE_BANDS))
-    for i, p in enumerate(pos):
-        p = float(np.clip(p, 0.0, len(RELEASE_BANDS) - 1.0))
-        b = min(int(p), len(RELEASE_BANDS) - 2)
-        a = p - b
-        for band, w in ((b, 1.0 - a), (b + 1, a)):
-            total[band] += w * weight[i] * drops[i]
-            norm[band] += w * weight[i]
-    filled = np.where(norm > 1e-6)[0]
-    for band in range(len(RELEASE_BANDS)):
-        src = band if norm[band] > 1e-6 else filled[np.argmin(np.abs(filled - band))]
-        out[band] = total[src] / norm[src]
+        y = sosfilt(butter(4, [lo, hi], "bandpass", fs=rate, output="sos"), x)
+        level = lambda a, z: 10 * np.log10(np.mean(y[max(0, int(a * rate)):int(z * rate)] ** 2) + 1e-20)
+        held = level(keyup - 0.6, keyup - 0.1)
+        early = level(keyup - 1.6, keyup - 1.1)
+        slope = float(np.clip((held - early) / 1.0, -30.0, 0.0))
+        floor = level(end - 0.5, end - 0.05) + 3.0
+        drops, last_t, last_d, fall, gone = [], 0.0, 0.0, 0.0, False
+        for tau in taus:
+            w = float(np.clip(0.6 * tau, 0.02, 0.15))
+            now = level(keyup + tau - w / 2, keyup + tau + w / 2)
+            expected = held + slope * (tau + 0.35)
+            if not gone and now > floor:
+                d = min(1.0, now - expected)
+                if tau > last_t:
+                    fall = min(0.0, (d - last_d) / (tau - last_t))
+                last_t, last_d = tau, d
+                drops.append(d)
+            else:
+                gone = True
+                drops.append(min(last_d + fall * (tau - last_t), floor - expected))
+        out[b] = np.maximum(np.array(drops), -120.0)
     return out
 
 
 def keyoff(x, rate, keyup):
-    """(burst dB [bands], fall dB/s [bands]) in the noise levels' measure."""
-    size, hop = 512, 128
+    """(level dB [bands], fall dB/s [bands]) in the noise levels' measure:
+    per noise band, what key-up adds over the steady noise before it, as a
+    level at key-up and a fall, fitted (in dB) over the first second. The
+    felt's thump rings the board and the open strings for most of a second
+    at 20-40 dB/s, not a click (the first try fitted 80 ms: 100-1400 dB/s)."""
+    size, hop = 1024, 256
     win = np.hanning(size)
     freq = np.fft.rfftfreq(size, 1 / rate)
-    lo = int((keyup - 0.25) * rate)
-    hi = int((keyup + KEYOFF_SPAN + 0.02) * rate)
+    lo = int((keyup - 0.4) * rate)
+    hi = int((keyup + 1.1) * rate)
     seg = x[max(0, lo):hi]
     times = np.array([(max(0, lo) + i + size / 2) / rate - keyup for i in range(0, len(seg) - size + 1, hop)])
     spectra = [np.abs(np.fft.rfft(seg[i:i + size] * win)) ** 2 for i in range(0, len(seg) - size + 1, hop)]
     burst = np.full(len(mp.NOISE_BANDS), -160.0)
     fall = np.zeros(len(mp.NOISE_BANDS))
     for band, (blo, bhi) in enumerate(mp.NOISE_BANDS):
-        k = (freq >= blo) & (freq < min(bhi, rate / 2))
+        k = (freq >= max(blo, 30.0)) & (freq < min(bhi, rate / 2))
         if not k.any() or len(spectra) == 0:
             continue
         var = np.array([2 * sp[k].sum() / (size * (win ** 2).sum()) for sp in spectra])
-        before = var[(times > -0.22) & (times < -0.03)]
+        before = var[(times > -0.35) & (times < -0.03)]
         if len(before) == 0:
             continue
         steady = float(np.median(before))
         excess = var - steady
-        good = (times >= 0.0) & (times < KEYOFF_SPAN) & (excess > 0.25 * steady)
-        if good.sum() < 2:
+        good = (times >= 0.02) & (times < 1.0) & (excess > 0.5 * steady)
+        if good.sum() < 3:
             continue
         y = 10 * np.log10(excess[good])
-        slope, at0 = np.polyfit(times[good], y, 1, w=np.sqrt(excess[good] / excess[good].max()))
-        decay = float(np.clip(-slope, 30.0, 4000.0))
-        at_peak = float(y.max())
-        level = min(at0, at_peak + 3.0)
+        slope, at0 = np.polyfit(times[good], y, 1)
+        decay = float(np.clip(-slope, 10.0, 4000.0))
+        level = min(at0, float(y.max()) + 3.0)
         k_band = 16384 / 6 / np.log(2) * 2 * (bhi - blo) / rate
         burst[band] = level - 10 * np.log10(k_band)
         fall[band] = decay
