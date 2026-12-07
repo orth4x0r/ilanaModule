@@ -4,11 +4,14 @@
 // usage: ilanaRefHost <plugin.vst3> <output folder> <name> [note:velocity ...]
 //        ilanaRefHost --presets <plugin.vst3> <preset folder> <output folder>
 //        ilanaRefHost --train <ilanaSynth.vst3> <preset folder>...
+//        ilanaRefHost --probe <plugin.vst3> <output folder>
 // The second form loads each .vital preset and renders the preset critic's
 // test phrases (see tools/preset_critic.py), as reference renders.
 // The third plays every .ilanapreset in the folders (and the init sound)
 // through ilanaSynth, writing nothing: the training run of a profile-guided
 // build (tools/pgo-windows.ps1).
+// The fourth writes every parameter's name, default and display text, and
+// the saved state with each one moved (see probe::run; Serum 2 import).
 // Each note is held for 4 s and released for 1 s at 48 kHz, written as
 // <name>.v<velocity>.n<note>.wav (mono, 24-bit). The default notes are
 // 40, 60 and 84 at velocities 40 and 120.
@@ -278,6 +281,67 @@ namespace presets
     }
 }
 
+
+namespace probe
+{
+    // ilanaRefHost --probe <plugin.vst3> <out folder>
+    // For the Serum 2 import (src/serumimport): Serum 2 saves only the
+    // settings that differ from their defaults, and some as 0-1 positions.
+    // This writes every host parameter's name, default, steps and display
+    // text at 11 positions (params.tsv), and the plugin's saved state at
+    // Init (init.bin) and with each parameter moved to 0, 0.5 and 1 on its
+    // own (states.bin: records of u32 parameter, u32 step 0-2, u32 size,
+    // then the bytes of JUCE's host state). Comparing a moved state with
+    // Init names the setting a parameter writes and its stored values.
+    void writeU32 (juce::OutputStream& out, std::uint32_t value) { out.writeInt ((int) value); }
+
+    int run (juce::AudioPluginInstance& plugin, const juce::File& folder)
+    {
+        folder.createDirectory();
+        juce::MemoryBlock init;
+        plugin.getStateInformation (init);
+        folder.getChildFile ("init.bin").replaceWithData (init.getData(), init.getSize());
+
+        auto params = plugin.getParameters();
+        juce::String table ("index\tname\tlabel\tdefault\tsteps\tdiscrete\tautomatable\ttext0\ttext1\ttext2\ttext3\ttext4\ttext5\ttext6\ttext7\ttext8\ttext9\ttext10\n");
+        auto statesFile = folder.getChildFile ("states.bin");
+        statesFile.deleteFile();
+        juce::FileOutputStream states (statesFile);
+        const auto limit = juce::SystemStats::getEnvironmentVariable ("ILANA_PROBE_LIMIT", "100000").getIntValue();
+        for (int i = 0; i < params.size() && i < limit; ++i)
+        {
+            auto* parameter = params[i];
+            const auto original = parameter->getValue();
+            table << i << "\t" << parameter->getName (128) << "\t" << parameter->getLabel() << "\t" << parameter->getDefaultValue()
+                  << "\t" << parameter->getNumSteps() << "\t" << (parameter->isDiscrete() ? 1 : 0) << "\t" << (parameter->isAutomatable() ? 1 : 0);
+            for (int k = 0; k <= 10; ++k)
+                table << "\t" << parameter->getText ((float) k / 10.0f, 64).replaceCharacters ("\t\n", "  ");
+            table << "\n";
+
+            const float positions[] { 0.0f, 0.5f, 1.0f };
+            for (std::uint32_t step = 0; step < 3; ++step)
+            {
+                parameter->setValueNotifyingHost (positions[step]);
+                idle (plugin, 2, false);
+                juce::MemoryBlock state;
+                plugin.getStateInformation (state);
+                writeU32 (states, (std::uint32_t) i);
+                writeU32 (states, step);
+                writeU32 (states, (std::uint32_t) state.getSize());
+                states.write (state.getData(), state.getSize());
+            }
+            parameter->setValueNotifyingHost (original);
+            idle (plugin, 2, false);
+            if (i % 200 == 0)
+                std::cout << i << " / " << params.size() << std::endl;
+        }
+        states.flush();
+        folder.getChildFile ("params.tsv").replaceWithText (table);
+        std::cout << "probed " << juce::jmin (limit, params.size()) << " parameters" << std::endl;
+        return 0;
+    }
+}
+
 namespace train
 {
     // JUCE's VST3 host wraps the plugin's own state (for ilanaSynth, the
@@ -368,7 +432,8 @@ int main (int argc, char* argv[])
     juce::ScopedJuceInitialiser_GUI juce;
     const auto presetMode = argc >= 5 && juce::String (argv[1]) == "--presets";
     const auto trainMode = argc >= 3 && juce::String (argv[1]) == "--train";
-    if (presetMode || trainMode)
+    const auto probeMode = argc >= 4 && juce::String (argv[1]) == "--probe";
+    if (presetMode || trainMode || probeMode)
     {
         juce::VST3PluginFormat vst3;
         juce::OwnedArray<juce::PluginDescription> types;
@@ -387,6 +452,12 @@ int main (int argc, char* argv[])
         plugin->prepareToPlay (sampleRate, blockSize);
         plugin->setNonRealtime (true);
         idle (*plugin, 300);
+        if (probeMode)
+        {
+            const auto result = probe::run (*plugin, juce::File::getCurrentWorkingDirectory().getChildFile (juce::String (argv[3])));
+            plugin->releaseResources();
+            return result;
+        }
         if (trainMode)
         {
             juce::StringArray folders;
