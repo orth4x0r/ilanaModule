@@ -1,0 +1,447 @@
+// ilanaModule slice 1 boxes, each a thin adapter over ilanaSynth's own DSP:
+// WavetableOscillator, FilterUnit (all 39 models), TensionAdsr, the LFO shapes
+// and the Airwindows module. Plus the plumbing boxes (Notes In, VCA, Mix, Out).
+#include "Module.h"
+#include "Tables.h"
+
+#include "dsp/FilterUnit.h"
+#include "dsp/LfoShape.h"
+#include "dsp/TensionAdsr.h"
+#include "dsp/WavetableOscillator.h"
+#include "dsp/airwindows/AirwindowsModule.h"
+#include "dsp/airwindows/Registry.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace ilm
+{
+namespace
+{
+std::vector<std::string> toStrings (const juce::StringArray& a)
+{
+    std::vector<std::string> out;
+    for (auto& s : a) out.push_back (s.toStdString());
+    return out;
+}
+
+ParamDef knob (std::string id, std::string name, float mn, float mx, float def, std::string unit = {}, bool log = false)
+{
+    ParamDef p;
+    p.id = std::move (id); p.name = std::move (name);
+    p.min = mn; p.max = mx; p.def = def; p.unit = std::move (unit); p.logScale = log;
+    return p;
+}
+
+ParamDef choice (std::string id, std::string name, std::vector<std::string> choices, int def)
+{
+    ParamDef p;
+    p.id = std::move (id); p.name = std::move (name);
+    p.kind = ParamKind::Choice;
+    p.choices = std::move (choices);
+    p.min = 0; p.max = (float) std::max<size_t> (1, p.choices.size()) - 1.0f; p.def = (float) def;
+    return p;
+}
+
+ParamDef toggle (std::string id, std::string name, bool def)
+{
+    ParamDef p;
+    p.id = std::move (id); p.name = std::move (name);
+    p.kind = ParamKind::Toggle; p.min = 0; p.max = 1; p.def = def ? 1.0f : 0.0f;
+    return p;
+}
+
+const NoteInfo* noteFor (const ProcessArgs& a, int port)
+{
+    if (port >= 0 && a.connected[port] && a.notesIn[port] != nullptr) return a.notesIn[port];
+    return a.voiceNote;
+}
+
+// ---------------------------------------------------------------- Notes In
+// The voice group's source: MIDI from the host. Its outputs are the voice's
+// note (for oscillators, envelopes) and plain signals of it.
+class NotesInModule : public Module
+{
+public:
+    void prepare (double) override {}
+    void process (const ProcessArgs& a) override
+    {
+        const auto* note = a.voiceNote;
+        const float gate = note != nullptr && note->gate ? 1.0f : 0.0f;
+        const float vel = note != nullptr ? note->velocity : 0.0f;
+        const float key = note != nullptr && note->note >= 0 ? (float) (note->note - 60) / 60.0f : 0.0f;
+        // Output 0 is the notes stream itself (the engine hands it on).
+        std::fill_n (a.modOut[1], a.n, gate);
+        std::fill_n (a.modOut[2], a.n, vel);
+        std::fill_n (a.modOut[3], a.n, key);
+    }
+};
+
+// ---------------------------------------------------------------- Wavetable osc
+class WavetableModule : public Module
+{
+public:
+    enum { pTable, pPos, pWarp, pWarpAmt, pOct, pSemi, pFine, pUnison, pDetune, pSpread, pLevel, pFm };
+    static constexpr int maxLanes = 8;
+
+    void prepare (double sr) override
+    {
+        for (auto& o : lanes) o.setSampleRate (sr);
+        reset();
+    }
+    void warm (const float* params) override { Tables::warm ((int) params[pTable]); }
+    void reset() override
+    {
+        for (int l = 0; l < maxLanes; ++l)
+            lanes[(size_t) l].resetPhase (std::fmod (0.618034 * l, 1.0));
+    }
+    void process (const ProcessArgs& a) override
+    {
+        const auto* table = Tables::get ((int) a.param (pTable));
+        float* L = a.audioOut[0][0];
+        float* R = a.audioOut[0][1];
+        if (table == nullptr) { std::fill_n (L, a.n, 0.0f); std::fill_n (R, a.n, 0.0f); return; }
+
+        const auto* note = noteFor (a, 0);
+        const double baseHz = note != nullptr && note->note >= 0 ? note->hz : 130.8128; // C3 without a note
+
+        const int lanesUsed = std::clamp ((int) a.param (pUnison), 1, maxLanes);
+        const float detune = a.param (pDetune);
+        const float spread = a.param (pSpread);
+        const float fmAmt = a.param (pFm);
+        const float* fmL = a.audioIn[1][0];
+        const float* fmR = a.audioIn[1][1];
+        const bool fm = a.connected[1] && fmAmt > 0.0f;
+
+        // Pitch and warp are per step (64 samples max), smooth enough for
+        // knob moves; audio-rate pitch belongs on the FM input.
+        const double ratio = std::pow (2.0, a.param (pOct) + a.param (pSemi) / 12.0 + a.param (pFine) / 1200.0);
+        for (int l = 0; l < lanesUsed; ++l)
+        {
+            auto& o = lanes[(size_t) l];
+            o.setWavetable (table);
+            const double offset = lanesUsed > 1 ? ((double) l / (lanesUsed - 1) * 2.0 - 1.0) : 0.0;
+            o.setFrequency (baseHz * ratio * std::pow (2.0, offset * detune * 50.0 / 1200.0));
+            o.setWarp ((int) a.param (pWarp), a.param (pWarpAmt));
+        }
+
+        const float gainPerLane = 1.0f / std::sqrt ((float) lanesUsed);
+        for (int i = 0; i < a.n; ++i)
+        {
+            const float pos = a.paramAt (pPos, i);
+            const float level = a.paramAt (pLevel, i);
+            float sl = 0.0f, sr = 0.0f;
+            const double pm = fm ? (double) fmAmt * 0.5 * (fmL[i] + fmR[i]) : 0.0;
+            for (int l = 0; l < lanesUsed; ++l)
+            {
+                auto& o = lanes[(size_t) l];
+                o.setFramePosition (pos);
+                const float s = o.getNextSample (pm);
+                const float pan = lanesUsed > 1 ? ((float) l / (lanesUsed - 1) * 2.0f - 1.0f) * spread : 0.0f;
+                sl += s * (1.0f - std::max (0.0f, pan));
+                sr += s * (1.0f + std::min (0.0f, pan));
+            }
+            L[i] = sl * gainPerLane * level;
+            R[i] = sr * gainPerLane * level;
+        }
+    }
+private:
+    std::array<WavetableOscillator, maxLanes> lanes;
+};
+
+// ---------------------------------------------------------------- Filter
+class FilterModule : public Module
+{
+public:
+    enum { pType, pCutoff, pReso, pMorph, pDrive, pSlope };
+    void prepare (double sr) override
+    {
+        sampleRate = sr;
+        left.prepare (sr);
+        right.prepare (sr);
+    }
+    void reset() override { left.reset(); right.reset(); }
+    void process (const ProcessArgs& a) override
+    {
+        const int type = (int) a.param (pType);
+        const bool slope = a.param (pSlope) > 0.5f;
+        left.setType (type, slope);
+        right.setType (type, slope);
+        left.setDrive (a.param (pDrive));
+        right.setDrive (a.param (pDrive));
+        const float* inL = a.audioIn[0][0];
+        const float* inR = a.audioIn[0][1];
+        float* outL = a.audioOut[0][0];
+        float* outR = a.audioOut[0][1];
+        // Coefficients every 16 samples, as ilanaSynth's voices do.
+        for (int start = 0; start < a.n; start += 16)
+        {
+            const int len = std::min (16, a.n - start);
+            const auto c = FilterUnit::makeCoefficients (type, sampleRate,
+                                                         std::clamp ((double) a.paramAt (pCutoff, start), 16.0, sampleRate * 0.45),
+                                                         a.paramAt (pReso, start), a.paramAt (pMorph, start));
+            left.setCoefficients (c);
+            right.setCoefficients (c);
+            left.processBlock (inL + start, outL + start, len);
+            right.processBlock (inR + start, outR + start, len);
+        }
+    }
+private:
+    double sampleRate = 48000.0;
+    FilterUnit left, right;
+};
+
+// ---------------------------------------------------------------- Envelope
+class EnvModule : public Module
+{
+public:
+    enum { pA, pD, pS, pR, pCurve };
+    void prepare (double sr) override { env.setSampleRate (sr); env.reset(); }
+    void reset() override { env.reset(); wasGate = false; }
+    bool holdsVoice() const override { return true; }
+    bool voiceActive() const override { return env.isActive(); }
+    void process (const ProcessArgs& a) override
+    {
+        TensionAdsr::Parameters p;
+        p.attack = a.param (pA); p.decay = a.param (pD); p.sustain = a.param (pS); p.release = a.param (pR);
+        p.curve = a.param (pCurve);
+        env.setParameters (p);
+        const auto* note = noteFor (a, 0);
+        const bool gate = note != nullptr && note->gate;
+        if (note != nullptr && note->started && gate) env.noteOn();
+        else if (gate && ! wasGate) env.noteOn();
+        else if (! gate && wasGate) env.noteOff();
+        wasGate = gate;
+        float* out = a.modOut[0];
+        for (int i = 0; i < a.n; ++i) out[i] = env.getNextSample();
+    }
+private:
+    TensionAdsr env;
+    bool wasGate = false;
+};
+
+// ---------------------------------------------------------------- LFO
+class LfoModule : public Module
+{
+public:
+    enum { pRate, pShape, pRetrig, pPhase };
+    void prepare (double sr) override { sampleRate = sr; reset(); }
+    void reset() override { phase = 0.0; held = 0.0f; }
+    void process (const ProcessArgs& a) override
+    {
+        const auto* note = noteFor (a, 0);
+        if (a.param (pRetrig) > 0.5f && note != nullptr && note->started) phase = a.param (pPhase);
+        const int shape = (int) a.param (pShape);
+        float* out = a.modOut[0];
+        for (int i = 0; i < a.n; ++i)
+        {
+            const double inc = a.paramAt (pRate, i) / sampleRate;
+            const double before = phase;
+            phase += inc;
+            if (phase >= 1.0) phase -= std::floor (phase);
+            if (shape == LfoShapes::SampleHold)
+            {
+                if (phase < before || held == 0.0f) held = random.nextFloat() * 2.0f - 1.0f;
+                out[i] = held;
+            }
+            else out[i] = lfoShapeValue (shape, phase);
+        }
+    }
+private:
+    double sampleRate = 48000.0, phase = 0.0;
+    float held = 0.0f;
+    juce::Random random { 0x1e7 }; // its own generator (ilanaSynth's randomness rule)
+};
+
+// ---------------------------------------------------------------- VCA / Mix / Out
+class VcaModule : public Module
+{
+public:
+    void prepare (double) override {}
+    void process (const ProcessArgs& a) override
+    {
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < a.n; ++i)
+                a.audioOut[0][c][i] = a.audioIn[0][c][i] * a.paramAt (0, i);
+    }
+};
+
+class MixModule : public Module
+{
+public:
+    void prepare (double) override {}
+    void process (const ProcessArgs& a) override
+    {
+        for (int c = 0; c < 2; ++c)
+        {
+            float* out = a.audioOut[0][c];
+            std::fill_n (out, a.n, 0.0f);
+            for (int p = 0; p < 4; ++p)
+                if (a.connected[p])
+                    for (int i = 0; i < a.n; ++i) out[i] += a.audioIn[p][c][i] * a.paramAt (p, i);
+        }
+    }
+};
+
+class OutModule : public Module
+{
+public:
+    void prepare (double) override {}
+    void process (const ProcessArgs& a) override
+    {
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < a.n; ++i)
+                a.audioOut[0][c][i] = a.audioIn[0][c][i] * a.paramAt (0, i);
+    }
+};
+
+// ---------------------------------------------------------------- Airwindows FX
+class AirwindowsBox : public Module
+{
+public:
+    void prepare (double sr) override
+    {
+        fx.prepare (sr, maxChunk);
+        fx.preload (0);
+    }
+    void warm (const float* params) override { fx.preload ((int) params[0]); }
+    void reset() override { fx.reset(); }
+    void process (const ProcessArgs& a) override
+    {
+        float* L = a.audioOut[0][0];
+        float* R = a.audioOut[0][1];
+        std::copy_n (a.audioIn[0][0], a.n, L);
+        std::copy_n (a.audioIn[0][1], a.n, R);
+        const std::array<float, 5> knobs { a.param (1), a.param (2), a.param (3), a.param (4), a.param (5) };
+        fx.process (L, R, a.n, (int) a.param (0), knobs, a.param (6));
+    }
+private:
+    airwindows::Module fx;
+};
+
+std::vector<std::string> airwindowsNames()
+{
+    std::vector<std::string> names;
+    for (const auto& info : airwindows::registry())
+        names.push_back (std::string (info.category) + " / " + info.name);
+    return names;
+}
+
+std::vector<KindDef> buildCatalog()
+{
+    std::vector<KindDef> c;
+    const PortDef audioIn { "in", "In", PortType::Audio }, audioOut { "out", "Out", PortType::Audio };
+    const PortDef notesIn { "notes", "Notes", PortType::Notes };
+
+    {
+        KindDef k; k.id = "notes_in"; k.name = "Notes In"; k.category = "Notes";
+        k.outputs = { { "notes", "Notes", PortType::Notes }, { "gate", "Gate", PortType::Mod },
+                      { "velocity", "Velocity", PortType::Mod }, { "key", "Key", PortType::Mod } };
+        k.params = { knob ("voices", "Voices", 1, (float) maxVoices, 16), knob ("channel", "Channel", 0, 16, 0) };
+        k.params[0].kind = ParamKind::Choice; k.params[1].kind = ParamKind::Choice;
+        for (int v = 1; v <= maxVoices; ++v) k.params[0].choices.push_back (std::to_string (v));
+        k.params[0].min = 1; k.params[0].max = (float) maxVoices;
+        k.params[1].choices.push_back ("All");
+        for (int ch = 1; ch <= 16; ++ch) k.params[1].choices.push_back (std::to_string (ch));
+        k.runMode = RunMode::PerNoteOnly;
+        k.create = [] { return std::make_unique<NotesInModule>(); };
+        c.push_back (k);
+    }
+    {
+        KindDef k; k.id = "wavetable"; k.name = "Wavetable"; k.category = "Oscillators";
+        k.inputs = { notesIn, { "fm", "FM", PortType::Audio } };
+        k.outputs = { audioOut };
+        k.params = { choice ("table", "Table", Tables::names(), 0), knob ("pos", "Position", 0, 1, 0),
+                     choice ("warp", "Warp", toStrings (Warp::getNames()), 0), knob ("warp_amt", "Warp", 0, 1, 0),
+                     knob ("oct", "Octave", -4, 4, 0), knob ("semi", "Semi", -12, 12, 0), knob ("fine", "Fine", -100, 100, 0, "ct"),
+                     knob ("unison", "Unison", 1, 8, 1), knob ("detune", "Detune", 0, 1, 0.2f), knob ("spread", "Spread", 0, 1, 0.5f),
+                     knob ("level", "Level", 0, 1, 0.7f), knob ("fm_amt", "FM", 0, 4, 0) };
+        k.params[4].kind = k.params[5].kind = k.params[7].kind = ParamKind::Choice;
+        for (int v = -4; v <= 4; ++v) k.params[4].choices.push_back (std::to_string (v));
+        k.params[4].min = -4; k.params[4].max = 4;
+        for (int v = -12; v <= 12; ++v) k.params[5].choices.push_back (std::to_string (v));
+        k.params[5].min = -12; k.params[5].max = 12;
+        for (int v = 1; v <= 8; ++v) k.params[7].choices.push_back (std::to_string (v));
+        k.params[7].min = 1; k.params[7].max = 8;
+        k.runMode = RunMode::PerNoteDefault;
+        k.create = [] { return std::make_unique<WavetableModule>(); };
+        c.push_back (k);
+    }
+    {
+        KindDef k; k.id = "filter"; k.name = "Filter"; k.category = "Filters";
+        k.inputs = { audioIn }; k.outputs = { audioOut };
+        k.params = { choice ("type", "Type", toStrings (FilterType::getNames()), 0),
+                     knob ("cutoff", "Cutoff", 20, 20000, 2000, "Hz", true), knob ("reso", "Resonance", 0, 1, 0.2f),
+                     knob ("morph", "Morph", 0, 1, 0), knob ("drive", "Drive", 0, 1, 0), toggle ("slope24", "24 dB", false) };
+        k.runMode = RunMode::PerNoteDefault;
+        k.create = [] { return std::make_unique<FilterModule>(); };
+        c.push_back (k);
+    }
+    {
+        KindDef k; k.id = "env"; k.name = "Envelope"; k.category = "Modulators";
+        k.inputs = { notesIn }; k.outputs = { { "out", "Out", PortType::Mod } };
+        k.params = { knob ("attack", "Attack", 0, 10, 0.005f, "s", true), knob ("decay", "Decay", 0, 10, 0.3f, "s", true),
+                     knob ("sustain", "Sustain", 0, 1, 0.7f), knob ("release", "Release", 0, 20, 0.3f, "s", true),
+                     knob ("curve", "Curve", -1, 1, 0) };
+        k.params[0].min = 0.0005f; k.params[1].min = 0.001f; k.params[3].min = 0.001f; // log knobs need a floor
+        k.runMode = RunMode::PerNoteDefault;
+        k.create = [] { return std::make_unique<EnvModule>(); };
+        c.push_back (k);
+    }
+    {
+        KindDef k; k.id = "lfo"; k.name = "LFO"; k.category = "Modulators";
+        k.inputs = { notesIn }; k.outputs = { { "out", "Out", PortType::Mod } };
+        k.params = { knob ("rate", "Rate", 0.01f, 50, 1, "Hz", true),
+                     choice ("shape", "Shape", { "Sine", "Triangle", "Saw Up", "Saw Down", "Square", "S&H" }, 0),
+                     toggle ("retrig", "Retrigger", true), knob ("phase", "Phase", 0, 1, 0) };
+        k.runMode = RunMode::OnceDefault;
+        k.create = [] { return std::make_unique<LfoModule>(); };
+        c.push_back (k);
+    }
+    {
+        KindDef k; k.id = "vca"; k.name = "VCA"; k.category = "Utility";
+        k.inputs = { audioIn }; k.outputs = { audioOut };
+        k.params = { knob ("gain", "Gain", 0, 1, 1) };
+        k.runMode = RunMode::PerNoteDefault;
+        k.create = [] { return std::make_unique<VcaModule>(); };
+        c.push_back (k);
+    }
+    {
+        KindDef k; k.id = "mix"; k.name = "Mix"; k.category = "Utility";
+        k.inputs = { { "in1", "In 1", PortType::Audio }, { "in2", "In 2", PortType::Audio },
+                     { "in3", "In 3", PortType::Audio }, { "in4", "In 4", PortType::Audio } };
+        k.outputs = { audioOut };
+        k.params = { knob ("level1", "Level 1", 0, 1, 1), knob ("level2", "Level 2", 0, 1, 1),
+                     knob ("level3", "Level 3", 0, 1, 1), knob ("level4", "Level 4", 0, 1, 1) };
+        k.runMode = RunMode::OnceDefault;
+        k.create = [] { return std::make_unique<MixModule>(); };
+        c.push_back (k);
+    }
+    {
+        KindDef k; k.id = "aw_fx"; k.name = "Airwindows"; k.category = "Effects";
+        k.inputs = { audioIn }; k.outputs = { audioOut };
+        k.params = { choice ("algorithm", "Algorithm", airwindowsNames(), 0),
+                     knob ("k1", "A", 0, 1, 0.5f), knob ("k2", "B", 0, 1, 0.5f), knob ("k3", "C", 0, 1, 0.5f),
+                     knob ("k4", "D", 0, 1, 0.5f), knob ("k5", "E", 0, 1, 0.5f), knob ("mix", "Mix", 0, 1, 1) };
+        k.runMode = RunMode::OnceDefault;
+        k.create = [] { return std::make_unique<AirwindowsBox>(); };
+        c.push_back (k);
+    }
+    {
+        KindDef k; k.id = "out"; k.name = "Out"; k.category = "Outputs";
+        k.inputs = { audioIn }; k.outputs = { audioOut };
+        k.params = { knob ("level", "Level", 0, 1, 0.8f) };
+        k.runMode = RunMode::OnceOnly;
+        k.create = [] { return std::make_unique<OutModule>(); };
+        c.push_back (k);
+    }
+    return c;
+}
+} // namespace
+
+const std::vector<KindDef>& catalog()
+{
+    static const std::vector<KindDef> c = buildCatalog();
+    return c;
+}
+} // namespace ilm

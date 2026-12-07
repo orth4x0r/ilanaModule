@@ -1,0 +1,63 @@
+// ilanaModule: a patch is plain data. Boxes with ids that never change,
+// cables between their ports, and each box's knob values. Saved as JSON,
+// versioned from day one.
+#pragma once
+
+#include <map>
+#include <string>
+#include <vector>
+
+namespace ilm
+{
+// How a per-note signal is reduced when it lands somewhere that runs once
+// (or in another voice group). ilana: "the menu is important".
+enum class Reduce { Newest = 0, Loudest, Average };
+
+struct ModuleState
+{
+    int id = 0;               // stable: never reused inside a patch
+    std::string kind;         // a catalog id
+    bool perNote = true;      // PER NOTE or ONCE
+    std::map<std::string, float> params; // knob values (missing = the default)
+    float x = 0, y = 0;       // canvas position
+    std::string label;        // the user's name for the box, empty = the kind's
+};
+
+struct Cable
+{
+    int fromId = 0;
+    std::string fromPort;     // an output port id
+    int toId = 0;
+    std::string toPort;       // an input port id, or "param:<id>" for a knob
+    float depth = 1.0f;       // audio: gain; to a knob: -1..1 of its range
+    Reduce reduce = Reduce::Newest;
+
+    bool toParam() const { return toPort.rfind ("param:", 0) == 0; }
+    std::string paramId() const { return toParam() ? toPort.substr (6) : std::string(); }
+    bool sameEnds (const Cable& o) const
+    {
+        return fromId == o.fromId && fromPort == o.fromPort && toId == o.toId && toPort == o.toPort;
+    }
+};
+
+struct Patch
+{
+    static constexpr int formatVersion = 1;
+    std::string name;
+    std::vector<ModuleState> modules;
+    std::vector<Cable> cables;
+    int nextId = 1;
+
+    int add (const std::string& kind, float x = 0, float y = 0); // returns the new id (catalog default run mode)
+    ModuleState* find (int id);
+    const ModuleState* find (int id) const;
+    void remove (int id);    // and its cables
+    bool connect (int fromId, const std::string& fromPort, int toId, const std::string& toPort,
+                  float depth = 1.0f, Reduce reduce = Reduce::Newest);
+    void disconnect (int fromId, const std::string& fromPort, int toId, const std::string& toPort);
+    void set (int id, const std::string& param, float value);
+
+    std::string toJson() const;
+    static bool fromJson (const std::string& json, Patch& out, std::string& error);
+};
+} // namespace ilm

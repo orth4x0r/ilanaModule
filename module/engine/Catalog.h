@@ -1,0 +1,69 @@
+// ilanaModule: the module catalog. Every kind of box, its ports and knobs,
+// in one machine-readable list (catalogJson() writes it out), so the canvas,
+// the patch file and later the MCP server all read the same description.
+//
+// Rules (ilanaSynth's): a kind's id, its port ids and its param ids are never
+// renamed once a patch may hold them; new ones are appended.
+#pragma once
+
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace ilm
+{
+class Module;
+
+enum class PortType
+{
+    Audio, // stereo audio (two channels)
+    Notes, // a note stream: pitch, velocity, gate per voice
+    Mod    // one control signal at audio rate (ENV 0..1, LFO -1..1, ...)
+};
+
+struct PortDef
+{
+    std::string id, name;
+    PortType type = PortType::Audio;
+};
+
+enum class ParamKind { Continuous, Choice, Toggle };
+
+struct ParamDef
+{
+    std::string id, name;
+    float min = 0.0f, max = 1.0f, def = 0.0f;
+    ParamKind kind = ParamKind::Continuous;
+    bool logScale = false;                // modulation moves it in octaves (cutoff, rate)
+    std::vector<std::string> choices;     // Choice: min 0, max choices-1
+    std::string unit;
+
+    float normalise (float value) const;   // 0..1, in the knob's own feel
+    float denormalise (float norm) const;  // back, rounded for choices and toggles
+};
+
+// Where a box may run. Fixed kinds can't be switched by the user.
+enum class RunMode { PerNoteDefault, OnceDefault, PerNoteOnly, OnceOnly };
+
+struct KindDef
+{
+    std::string id, name, category;
+    std::vector<PortDef> inputs, outputs;
+    std::vector<ParamDef> params;
+    RunMode runMode = RunMode::PerNoteDefault;
+    std::function<std::unique_ptr<Module>()> create;
+
+    bool defaultPerNote() const { return runMode == RunMode::PerNoteDefault || runMode == RunMode::PerNoteOnly; }
+    bool canSwitch() const { return runMode == RunMode::PerNoteDefault || runMode == RunMode::OnceDefault; }
+    int inputIndex (const std::string& portId) const;
+    int outputIndex (const std::string& portId) const;
+    int paramIndex (const std::string& paramId) const;
+};
+
+const std::vector<KindDef>& catalog();
+const KindDef* findKind (const std::string& id);
+
+// The whole catalog as JSON (kinds, ports, params, choices): for tools and Claude.
+std::string catalogJson();
+} // namespace ilm
