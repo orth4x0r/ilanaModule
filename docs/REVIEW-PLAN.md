@@ -31,7 +31,7 @@ The old "Next, in order" list (steps 1-51) is done; its record is in [REVIEW-PLA
 RC 1.0 ([RC-1.0-CHECKLIST.md](RC-1.0-CHECKLIST.md); its file still shows the gates, HIGH-bug and version/tag boxes open): as of 2026-12-03 only the unit-test rerun on her PC and the git tag on 5b85d0b are left (main has moved on since; the tag still goes there).
 
 1.1 roadmap, state on 2026-12-04:
-- Done: V Vital preset import (#312), 3a mid-note SIZE sweeps (#314), the leftovers (sample browser and SoundFont loads off the window's thread, the SOURCE race: #315), Modal Engine K1-K3 (#313). K3b (knobs on the piano and guitar measurements) is in review.
+- Done: V Vital preset import (#312), Serum 2 preset import (format read; branch claude/project-thread-l7zu2h), 3a mid-note SIZE sweeps (#314), the leftovers (sample browser and SoundFont loads off the window's thread, the SOURCE race: #315), Modal Engine K1-K3 (#313). K3b (knobs on the piano and guitar measurements) is in review.
 - Open, in roadmap order:
   - 2: a bug round from her play list, plus the Windows self-hosted runner ([SELF-HOSTED-RUNNER.md](SELF-HOSTED-RUNNER.md); needs about 15 minutes of her time on her PC).
   - 3b: a second fitted anchor for guitar and piano. Needs reference renders from her.

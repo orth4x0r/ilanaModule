@@ -259,8 +259,12 @@ struct Converter
         set (p + "_mode", 0.0f);
         const auto wt = v + "/WTOsc" + juce::String (o);
         const auto m = module (wt);
-        const auto rel = m["relativePathToWT"].toString();
-        auto frames = loadTable (rel, (int) m.getProperty ("numFrames", 0));
+        // No path: Serum's own default table. Some presets start it with "/".
+        auto rel = m["relativePathToWT"].toString().replaceCharacter ('\\', '/').trimCharactersAtStart ("/");
+        const auto defaultTable = rel.isEmpty();
+        if (defaultTable)
+            rel = "S2 Tables/Default Shapes.wav";
+        auto frames = loadTable (rel, defaultTable ? 0 : (int) m.getProperty ("numFrames", 0));
         if (frames.empty())
         {
             note ("Oscillator " + oscName (o) + "'s wavetable \"" + rel + "\" was not found in Serum's Tables folder: it plays the Init saw.");
@@ -517,7 +521,7 @@ struct Converter
             {
                 // ilanaSynth's sub: one or two octaves down.
                 set ("subosc_on", 1.0f);
-                map (s, "kParamVolume", Kind::Param, "subosc_level", 0, 1.0f, [] (float r) { return juce::jlimit (0.0f, 1.0f, r); });
+                map (s, "kParamVolume", Kind::Param, "subosc_level", 0, 1.0f, [] (float r) { return juce::jlimit (0.0f, 1.0f, r * subScale()); });
                 set ("sub_octave", octave == -1 ? 0.0f : 1.0f);
                 set ("sub_shape", shape == "kSquare" || shape == "kPulse" || shape == "kRoundRect" ? 1.0f : shape == "kSaw" ? 2.0f : 0.0f);
                 if (shape == "kTriangle" || shape == "kPulse" || shape == "kRoundRect")
@@ -532,7 +536,7 @@ struct Converter
                 set ("osc4_mode", 0.0f);
                 set ("osc4_table", (float) juce::jmax (0, table));
                 set ("osc4_frame", shape == "kSaw" ? 0.0f : shape == "kSquare" || shape == "kPulse" || shape == "kRoundRect" ? 0.34f : 0.0f);
-                map (s, "kParamVolume", Kind::Explicit, "osc4_level", explicitDest ("Osc4 Level"), 1.0f, [] (float r) { return juce::jlimit (0.0f, 1.0f, r); });
+                map (s, "kParamVolume", Kind::Explicit, "osc4_level", explicitDest ("Osc4 Level"), 1.0f, [] (float r) { return juce::jlimit (0.0f, 1.0f, r * subScale()); });
                 set ("osc4_semi", (float) juce::jlimit (-24, 24, octave * 12 + (int) std::lround (num (s, "kParamCoarsePit"))));
                 set ("osc4_pan", juce::jlimit (-1.0f, 1.0f, num (s, "kParamPan") / 50.0f));
                 set ("osc4_unison", 1.0f);
@@ -544,13 +548,19 @@ struct Converter
     }
 
     bool subOnOsc4 = false;
-    static float noiseScale() { return cal ("noiseScale", 1.0f); }
+    static float noiseScale() { return cal ("noiseScale", 0.25f); }
 
     // ---- Filters ------------------------------------------------------------------
     // Serum's filter names to ilanaSynth's types: { type, 24 dB slope }.
+    // 6 dB filters (MgL6, L6, H6 ...) play as 12 dB ones (cutoff moved, below).
+    bool sixDb = false;
+    // A 12 dB filter meets a 6 dB one at fc around 1 kHz (the middle of what
+    // a note's harmonics span) when its cutoff is sqrt (fc x 1 kHz).
+    static float sixDbCutoff (float hz, bool six) { return six ? std::sqrt (hz * cal ("sixDbMeet", 1000.0f)) : hz; }
     std::pair<int, bool> filterType (const juce::String& name, bool& usesVar)
     {
         usesVar = false;
+        sixDb = name.endsWith ("6") && ! name.endsWith ("36");
         auto slope24 = name.endsWith ("24") || name.endsWith ("18");
         const auto starts = [&] (const char* s) { return name.startsWith (s); };
         if (starts ("MgL") || name == "PZ_SVF" || name == "ZDF_A" || name == "L6" || name == "L12" || name == "L18" || name == "L24")
@@ -601,8 +611,12 @@ struct Converter
             const auto [type, slope24] = filterType (str (v, "kParamType", "MgL12"), usesVar);
             set (p + "_type", (float) type);
             set (p + "_slope", slope24 ? 1.0f : 0.0f);
+            // Key track: Serum's cutoff follows the note from a lower note than
+            // ilanaSynth's (60), so the cutoff here is raised by the difference.
+            const auto keyShift = on (v, "kParamKeyTrack") ? std::exp2 ((60.0f - keyTrackPivot()) / 12.0f) : 1.0f;
+            const bool six = sixDb;
             map (v, "kParamFreq", Kind::ExplicitOctaves, p + "_cutoff", explicitDest (f == 0 ? "Filter1 Cutoff" : "Filter2 Cutoff"), Mod::Range::cutoffOctaves,
-                 [] (float r) { return juce::jlimit (20.0f, 20000.0f, hzFromFilterFreq (r)); });
+                 [keyShift, six] (float r) { return juce::jlimit (20.0f, 20000.0f, sixDbCutoff (hzFromFilterFreq (r), six) * keyShift); });
             map (v, "kParamReso", Kind::Explicit, p + "_reso", explicitDest (f == 0 ? "Filter1 Reso" : "Filter2 Reso"), 1.0f,
                  [] (float r) { return juce::jlimit (0.0f, 1.0f, r / 100.0f * resoScale()); });
             map (v, "kParamDrive", Kind::Explicit, p + "_drive", explicitDest (f == 0 ? "Filter1 Drive" : "Filter2 Drive"), 9.0f,
@@ -655,6 +669,12 @@ struct Converter
         }
     }
 
+    // From Serum's renders (calibration presets, tools/serum_ab.py): its key
+    // track follows from about note 33; its sub plays 8 dB and its noise
+    // 12 dB below what the same level gives here.
+    static float keyTrackPivot() { return cal ("keyTrackPivot", 33.0f); }
+    static float driveTrim() { return cal ("driveTrim", 1.0f); }
+    static float subScale() { return cal ("subScale", 0.39f); }
     static float resoScale() { return cal ("resoScale", 0.9f); }
     static float driveScale() { return cal ("driveScale", 4.0f); }
 
@@ -815,15 +835,14 @@ struct Converter
         if (on (v, "kParamRate10x")) beats /= 10.0f;
         return beats;
     }
-    // Free rate: not probed (the probe runs synced); a guess over the knob.
+    // Free rate: the stored RATE is the rate in Hz (Serum's renders: knob
+    // 0.5 stores 6.25 and runs at 6.25 Hz, 0.75 stores 31.6 and runs at 31.6 Hz).
     float freeHz (const juce::String& v, float rate) const
     {
-        auto hz = std::exp2 (knobOfRate (rate) * lfoFreeSpan() + lfoFreeBottom());
+        auto hz = rate;
         if (on (v, "kParamRate10x")) hz *= 10.0f;
         return hz;
     }
-    static float lfoFreeBottom() { return cal ("lfoFreeBottom", -6.0f); }
-    static float lfoFreeSpan() { return cal ("lfoFreeSpan", 11.0f); }
 
     // ---- Modulation ---------------------------------------------------------------
     // Serum's source numbers (found by statistics over the factory presets
@@ -1006,6 +1025,12 @@ struct Converter
                 if (type > 0)
                 {
                     set ("fx_slot" + juce::String (slot), (float) type);
+                    // The FX filter has no mix of its own: the slot's blend is its MIX.
+                    if (type == 42)
+                    {
+                        const auto wet = fx (entry["FXFilter"], "kParamWet", 100.0f);
+                        set ("fx_slot" + juce::String (slot) + "_mix", juce::jlimit (0.0f, 1.0f, wet / 100.0f));
+                    }
                     fxTypes.push_back ({ slot, type });
                     used.insert (type);
                     ++slot;
@@ -1045,6 +1070,20 @@ struct Converter
                     return 3;
                 }
                 if (! once (2, "distortion")) return 0;
+                // Serum keeps its distortion's level (an init saw through it is
+                // about as loud at any drive); this one gets louder, by this much
+                // over Serum's renders (dB at drive 0, 25, 50, 100; tube mode, with
+                // the other modes' difference at 50 added).
+                {
+                    const auto drive = juce::jlimit (0.0f, 100.0f, fx (e, "kParamDrive", 25.0f));
+                    static const float at[] = { 6.0f, 17.6f, 18.0f, 14.2f, 10.3f };
+                    const auto x = drive / 25.0f;
+                    const auto i = juce::jlimit (0, 3, (int) x);
+                    auto excess = at[i] + (at[i + 1] - at[i]) * (x - (float) i);
+                    excess += mode == "kHardClip" ? 1.5f : mode == "kTapeSat" ? -3.5f : mode == "kXShaperAsym" || mode == "kXShaper" ? 4.0f
+                              : mode == "kSinFold" || mode == "kLinFold" ? -11.4f : 0.0f;
+                    levelTrim -= excess * mix (fx (e, "kParamWet", 100.0f)) * driveTrim();
+                }
                 set ("fx_drive_on", 1.0f);
                 set ("fx_drive_amount", juce::jlimit (1.0f, 20.0f, 1.0f + fx (e, "kParamDrive", 25.0f) / 100.0f * 19.0f));
                 set ("fx_drive_mix", mix (fx (e, "kParamWet", 100.0f)));
@@ -1152,10 +1191,12 @@ struct Converter
                 if (! once (42, "FX filter")) return 0;
                 const auto e = entry["FXFilter"];
                 bool usesVar = false;
-                const auto [t, slope24] = filterType (fxs (e, "kParamType", "MgL12"), usesVar);
+                // The effect's filter defaults to MgL6 (the one type no preset
+                // stores there), the voice filters to MgL12.
+                const auto [t, slope24] = filterType (fxs (e, "kParamType", "MgL6"), usesVar);
                 set ("fx_filter_type", (float) t);
                 set ("fx_filter_slope", slope24 ? 1.0f : 0.0f);
-                set ("fx_filter_cutoff", juce::jlimit (20.0f, 20000.0f, hzFromFilterFreq (fx (e, "kParamFreq", 0.5f))));
+                set ("fx_filter_cutoff", juce::jlimit (20.0f, 20000.0f, sixDbCutoff (hzFromFilterFreq (fx (e, "kParamFreq", 0.5f)), sixDb)));
                 set ("fx_filter_reso", juce::jlimit (0.0f, 1.0f, fx (e, "kParamReso", 10.0f) / 100.0f * resoScale()));
                 set ("fx_filter_drive", juce::jlimit (1.0f, 10.0f, 1.0f + fx (e, "kParamDrive", 0.0f) / 100.0f * driveScale()));
                 if (usesVar)
@@ -1231,7 +1272,7 @@ struct Converter
         set ("master", juce::jlimit (-60.0f, 12.0f, db + volumeOffset() + levelTrim));
         set ("output_trim", 0.0f);
     }
-    static float volumeOffset() { return cal ("volumeOffset", 0.0f); }
+    static float volumeOffset() { return cal ("volumeOffset", 10.0f); }
 
     void apply()
     {
