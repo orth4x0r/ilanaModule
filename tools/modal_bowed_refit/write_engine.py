@@ -333,11 +333,11 @@ ptabs = [json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
 pfades = sim.size_fades(ptabs) if ptabs else []
 out += ["    // (2026-12-06) The pizzicato's tables (pizz_<inst>.json, solo_pizz.py, Spitfire Solo Strings' Short Pizzicato): per",
         "    // note gainDb (dB on each partial's share), lossAdd (1/s on each partial's loss, the loss held at 0.3 or more) and",
-        "    // outputDb (dB on the note). Read at note-on by the nearest MIDI note, weighed by SIZE as the bowed tables. Plucked only.",
+        "    // outputDb (dB on the note), roomDb (2026-12-07: the room under the pluck, dB against the bowed note's; -60 dry). Read at note-on by the nearest MIDI note, weighed by SIZE as the bowed tables. Plucked only.",
         "    struct PizzRow",
         "    {",
         "        float gainDb[partials] {}, lossAdd[partials] {};",
-        "        float outputDb = 0.0f;",
+        "        float outputDb = 0.0f, roomDb = -60.0f;   // (2026-12-07: roomDb, the room under the pluck against the bowed note's; -60 dry)",
         "    };",
         "    struct PizzTable",
         "    {",
@@ -355,7 +355,7 @@ for k, (inst, tab) in enumerate(zip(PIZZ, ptabs)):
     for n in range(tab["first"], tab["last"] + 1):
         row = tab["notes"][str(n)]
         assert len(row["gain_db"]) <= 64 and len(row["loss_add"]) <= 64
-        out.append("        { %s, %s, %sf }, // %d" % (floats(row["gain_db"], 6), floats(row["loss_add"], 6), number(row.get("out_db", 0.0), 6), n))
+        out.append("        { %s, %s, %sf, %sf }, // %d" % (floats(row["gain_db"], 6), floats(row["loss_add"], 6), number(row.get("out_db", 0.0), 6), number(row.get("room_db", -60.0), 6), n))
     out.append("    };")
     pentries.append("{ %s, %d, %d, %s, %d, %sPizz, %s, %s }" % (number(tab["size"]), tab["first"], tab["last"], "true" if tab["hold_below"] else "false",
                                                              tab["fade_above"], inst, number(pfades[k][0]), number(pfades[k][1])))

@@ -36,6 +36,6 @@ RC 1.0 ([RC-1.0-CHECKLIST.md](RC-1.0-CHECKLIST.md); its file still shows the gat
   - 2: a bug round from her play list, plus the Windows self-hosted runner ([SELF-HOSTED-RUNNER.md](SELF-HOSTED-RUNNER.md); needs about 15 minutes of her time on her PC).
   - 3b: a second fitted anchor for guitar and piano. Needs reference renders from her.
   - K4 (body from a dropped WAV), K6 (fitted piano and guitar parts, ends in a blind vote), K5 + 5 (preset pack in her taste, 20-30 presets).
-  - 4: strings round 2 on a close-mic reference, at most 2 rounds: round 1 done 2026-12-06 on her Spitfire Solo Strings renders (violin, viola, cello, double bass; long and pizzicato; HANDOFF.md). A second round only if her A/B asks for one.
+  - 4: strings round 2 on a close-mic reference, at most 2 rounds: round 1 done 2026-12-06 on her Spitfire Solo Strings renders (violin, viola, cello, double bass; long and pizzicato; HANDOFF.md). Round 2 (the last) done 2026-12-07 after her "we gonna need like 6 rounds more?" (my answer: one more, not 6): the note scalars and a room under the pluck (README round 17). Item 4 closed.
   - Serum 2 import: a stretch goal only.
 - Settled by the modal engines: the old physical-modelling overhaul's Phases 2 (fits to real recordings) and 3 (real-instrument behaviour) were done as Modal Piano, Modal Guitar and Modal Bowed; the kit (K1-K6) replaces roadmap item 3c.
