@@ -7,7 +7,6 @@
 3021 src/PluginProcessor.cpp
 3520 tools/Snapshot.cpp
 3269 src/gui/pages/FxPage.cpp
-2957 src/processor/Effects.cpp
 2921 src/PresetLibrary.h
 2683 src/gui/PresetPanel.h
 2660 src/gui/IlanaLookAndFeel.h
