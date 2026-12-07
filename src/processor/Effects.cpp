@@ -5,6 +5,32 @@
 #include "../dsp/airwindows/DelaySync.h"
 #include "../SafeXml.h"
 
+// The FX engines' host here: the processor's own knobs, mod and clock
+// (FxEngine.h). Defined here (as the rack is), not in the header, so that FxEngine.cpp, which
+// other hosts link, never refers to the processor.
+struct IlanaSynthAudioProcessor::ProcessorFxHost final : FxHost
+{
+    explicit ProcessorFxHost (IlanaSynthAudioProcessor& ownerToUse)
+        : FxHost (ownerToUse.currentSampleRate, ownerToUse.currentBpm, ownerToUse.hostPpq, ownerToUse.hostPlaying,
+                  ownerToUse.lfoRandom, ownerToUse.liveDry, ownerToUse.liveInputSamples, ownerToUse.fxChunkStart,
+                  ownerToUse.tapStepIds, ownerToUse.gateStepIds, ownerToUse.euclidDisplayStep),
+          owner (ownerToUse)
+    {
+    }
+
+    float getParam (const char* id) const override { return owner.getParam (id); }
+    float getParam (const ParamRef& ref) const override { return owner.getParam (ref); }
+    float getFxMod (Mod::Destination destination, float depth) const override { return owner.getFxMod (destination, depth); }
+    EqSettings getEqSettings() const override { return owner.getEqSettings(); }
+
+    IlanaSynthAudioProcessor& owner;
+};
+
+std::unique_ptr<IlanaSynthAudioProcessor::FxHost> IlanaSynthAudioProcessor::makeFxHost()
+{
+    return std::make_unique<ProcessorFxHost> (*this);
+}
+
 // The rack. PATCHER on: the slots as the nodes of the patcher's graph
 // (processEffectsPatched). Otherwise the rack's routing (fx_routing): SERIES,
 // each effect feeds the next one (as every patch before it was added);

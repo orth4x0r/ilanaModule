@@ -1932,6 +1932,7 @@ private:
     // a slot that is its own instance of an effect runs on its own engine.
     // (Before the engines: they read through it until the last one is gone.)
     struct ProcessorFxHost;
+    std::unique_ptr<FxHost> makeFxHost(); // (Effects.cpp, where ProcessorFxHost is)
     std::unique_ptr<FxHost> fxHost;
     std::unique_ptr<FxEngine> fxMain;
     std::array<std::atomic<FxEngine*>, (size_t) numFxSlots> slotEngines {}; // null: the shared engine
