@@ -16,6 +16,7 @@ using namespace IlanaTheme;
 const juce::Colour notesColour { 0xff9be15d };
 const juce::Colour perNoteColour { 0xfff2b83d };
 const juce::Colour onceColour { 0xff3fc7e8 };
+const juce::Colour modColour { 0xff9aa7ff };
 
 bool numericChoices (const ParamDef& p)
 {
@@ -98,6 +99,17 @@ public:
             arc.addCentredArc (c.x, c.y, radius, radius, 0.0f, juce::jmin (a0, a1), juce::jmax (a0, a1), true);
             g.setColour (colour);
             g.strokePath (arc, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+        // A modulated knob: a thin outer arc from the value as far as the
+        // cables can move it, in the mod colour.
+        if ((bool) getProperties().getWithDefault ("modOn", false))
+        {
+            const float depth = (float) getProperties().getWithDefault ("modDepth", 0.0f);
+            const float m1 = juce::jlimit (start, end, a1 + depth * (end - start));
+            juce::Path mod;
+            mod.addCentredArc (c.x, c.y, radius + 4.0f, radius + 4.0f, 0.0f, juce::jmin (a1, m1), juce::jmax (a1, m1) + 0.001f, true);
+            g.setColour (modColour);
+            g.strokePath (mod, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
         const auto dot = c + juce::Point<float> (std::sin (a1), -std::cos (a1)) * radius;
         g.setColour (Ui::text);
@@ -215,9 +227,51 @@ void BoxView::build()
     for (auto& c : controls) (c->knob ? knobs : menus)++;
     menuRows = menus;
     knobRows = (knobs + 2) / 3;
-    const int h = header + (hasPicture ? picture + 8 : 0) + menuRows * menuRow + knobRows * knobCell + 10;
-    const int portRows = juce::jmax ((int) kind->inputs.size(), (int) kind->outputs.size());
-    setSize (cardWidth + 2 * side, juce::jmax (h, header + 16 + portRows * 26));
+    contentHeight = header + (hasPicture ? picture + 8 : 0) + menuRows * menuRow + knobRows * knobCell + 10;
+    updateSize();
+}
+
+void BoxView::updateSize()
+{
+    const int portRows = juce::jmax ((int) (kind->inputs.size() + modulated.size()) + (modulated.empty() ? 0 : 1), (int) kind->outputs.size());
+    setSize (cardWidth + 2 * side, juce::jmax (contentHeight, header + 16 + portRows * 26));
+}
+
+void BoxView::setModulated (const std::vector<std::pair<int, float>>& paramDepths)
+{
+    modulated = paramDepths;
+    for (auto& c : controls)
+        if (c->knob)
+        {
+            float depth = 0.0f;
+            bool on = false;
+            for (auto& [p, d] : modulated)
+                if (p == c->param) { depth += d; on = true; }
+            c->comp->getProperties().set ("modDepth", on ? depth : 0.0f);
+            c->comp->getProperties().set ("modOn", on);
+            c->comp->repaint();
+        }
+    updateSize();
+    repaint();
+}
+
+juce::Point<float> BoxView::modPortPos (int param) const
+{
+    for (size_t k = 0; k < modulated.size(); ++k)
+        if (modulated[k].first == param)
+        {
+            // Under the inputs, after a small gap.
+            const auto p = inputPos ((int) kind->inputs.size() + (int) k);
+            return p.translated (0.0f, kind->inputs.empty() ? 0.0f : 10.0f);
+        }
+    return knobCentre (param);
+}
+
+int BoxView::modPortAt (juce::Point<float> p) const
+{
+    for (auto& [param, d] : modulated)
+        if (p.getDistanceFrom (modPortPos (param)) < 11.0f) return param;
+    return -1;
 }
 
 void BoxView::sync (const ModuleState& state)
@@ -403,6 +457,19 @@ void BoxView::paint (juce::Graphics& g)
         g.setColour (Ui::text3);
         g.drawText (juce::String (def.name).toUpperCase(), juce::Rectangle<float> (p.x + 10.0f, p.y - 7.0f, side - 10.0f, 14.0f), juce::Justification::centredLeft, false);
     }
+    // Modulation ports: a small diamond-ish ring, named "> KNOB".
+    for (auto& [param, depth] : modulated)
+    {
+        const auto p = modPortPos (param);
+        g.setColour (Ui::bg);
+        g.fillEllipse (juce::Rectangle<float> (13.0f, 13.0f).withCentre (p));
+        g.setColour (modColour);
+        g.drawEllipse (juce::Rectangle<float> (11.0f, 11.0f).withCentre (p), 2.2f);
+        g.fillEllipse (juce::Rectangle<float> (4.0f, 4.0f).withCentre (p));
+        g.setFont (font (TextSize::tiny, true));
+        g.drawText (juce::String (juce::CharPointer_UTF8 ("\xe2\x86\x92 ")) + juce::String (kind->params[(size_t) param].name).toUpperCase(),
+                    juce::Rectangle<float> (p.x - side - 4.0f, p.y - 7.0f, side - 6.0f, 14.0f), juce::Justification::centredRight, false);
+    }
 }
 
 void BoxView::paintPicture (juce::Graphics& g, juce::Rectangle<float> r)
@@ -519,7 +586,7 @@ void BoxView::paintPicture (juce::Graphics& g, juce::Rectangle<float> r)
 bool BoxView::hitTest (int x, int y)
 {
     const auto p = juce::Point<float> ((float) x, (float) y);
-    return cardArea().contains (p) || inputAt (p) >= 0 || outputAt (p) >= 0;
+    return cardArea().contains (p) || inputAt (p) >= 0 || outputAt (p) >= 0 || modPortAt (p) >= 0;
 }
 
 void BoxView::mouseDown (const juce::MouseEvent& e)
@@ -536,6 +603,12 @@ void BoxView::mouseDown (const juce::MouseEvent& e)
     {
         dragging = Drag::Port;
         canvas.portPressed (*this, in, false, e);
+        return;
+    }
+    if (const int mp = modPortAt (p); mp >= 0 && ! e.mods.isPopupMenu())
+    {
+        dragging = Drag::Port;
+        canvas.modPortPressed (*this, mp, e);
         return;
     }
     if (e.mods.isPopupMenu()) { boxMenu(); return; }

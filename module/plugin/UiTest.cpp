@@ -131,6 +131,14 @@ int main (int argc, char** argv)
         check (canvas.connect (lfo, "out", osc, "param:pos") && findCable (proc.getPatch(), lfo, "param:pos", osc) != nullptr,
                "a cable onto a knob");
         check (! canvas.connect (lfo, "out", osc, "notes"), "a modulation cable can't go into a notes input");
+        for (int i = 0; i < world.getNumChildComponents(); ++i)
+            if (auto* v = dynamic_cast<BoxView*> (world.getChildComponent (i)); v != nullptr && v->getId() == osc)
+            {
+                const int pos = v->getKind().paramIndex ("pos");
+                const auto port = v->modPortPos (pos);
+                check (std::abs (port.x - v->cardArea().getX()) < 0.5f && v->modPortAt (port) == pos,
+                       "a modulated knob gets its own named port on the box's left edge");
+            }
 
         canvas.togglePerNote (filter);
         check (! proc.getPatch().find (filter)->perNote, "PER NOTE -> ONCE");

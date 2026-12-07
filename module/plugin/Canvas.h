@@ -54,6 +54,7 @@ public:
     CanvasHost& getHost() { return host; }
     juce::Component& getWorld();
     void portPressed (BoxView& box, int port, bool output, const juce::MouseEvent& e);
+    void modPortPressed (BoxView& box, int param, const juce::MouseEvent& e);
     void portDragged (const juce::MouseEvent& e);
     void portReleased (const juce::MouseEvent& e);
     void boxSelected (int id);

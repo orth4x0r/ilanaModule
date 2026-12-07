@@ -3,6 +3,7 @@
 
 #include "gui/IlanaLookAndFeel.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace ilm
@@ -32,10 +33,11 @@ struct Canvas::World : public juce::Component
         setInterceptsMouseClicks (false, true);
         setSize (worldSize, worldSize);
     }
-    void paint (juce::Graphics& g) override { paintCables (g, false); }
+    // (Modulation cables land on their box's mod ports, so every cable runs
+    // under the boxes now.)
+    void paint (juce::Graphics& g) override { paintCables (g, false); paintCables (g, true); }
     void paintOverChildren (juce::Graphics& g) override
     {
-        paintCables (g, true);
         if (canvas.drag.active)
         {
             juce::Point<float> a, b;
@@ -141,6 +143,17 @@ void Canvas::refresh()
         }
         auto& v = *it->second;
         v.sync (m);
+        std::vector<std::pair<int, float>> mods;
+        for (auto& c : patch.cables)
+            if (c.toId == m.id && c.toParam())
+            {
+                const int pi = v.getKind().paramIndex (c.paramId());
+                if (pi < 0) continue;
+                auto found = std::find_if (mods.begin(), mods.end(), [pi] (auto& e) { return e.first == pi; });
+                if (found == mods.end()) mods.push_back ({ pi, c.depth });
+                else found->second += c.depth;
+            }
+        v.setModulated (mods);
         v.setTopLeftPosition ((int) m.x, (int) m.y);
     }
     for (auto it = views.begin(); it != views.end();)
@@ -220,7 +233,7 @@ juce::Point<float> Canvas::inputPoint (int id, const std::string& port) const
     if (it == views.end()) return {};
     const auto& v = *it->second;
     if (port.rfind ("param:", 0) == 0)
-        return v.getPosition().toFloat() + v.knobCentre (v.getKind().paramIndex (port.substr (6)));
+        return v.getPosition().toFloat() + v.modPortPos (v.getKind().paramIndex (port.substr (6)));
     return v.getPosition().toFloat() + v.inputPos (juce::jmax (0, v.getKind().inputIndex (port)));
 }
 
@@ -231,8 +244,7 @@ juce::Path Canvas::cablePath (const Cable& c) const
     juce::Path p;
     const float dx = juce::jmax (40.0f, std::abs (b.x - a.x) * 0.5f);
     p.startNewSubPath (a);
-    if (c.toParam()) p.cubicTo (a.translated (dx, 0.0f), b.translated (0.0f, -60.0f), b);
-    else p.cubicTo (a.translated (dx, 0.0f), b.translated (-dx, 0.0f), b);
+    p.cubicTo (a.translated (dx, 0.0f), b.translated (-dx, 0.0f), b);
     return p;
 }
 
@@ -316,7 +328,7 @@ void Canvas::mouseDrag (const juce::MouseEvent& e)
         next.cables[(size_t) depthCable].depth = juce::jlimit (-1.0f, 1.0f, depthStart - (float) e.getDistanceFromDragStartY() / 120.0f);
         // The cable keeps its state and glides to the new depth.
         host.applyEdit (next, "depth");
-        world->repaint();
+        refresh();
         return;
     }
     if (panning)
@@ -399,7 +411,7 @@ bool Canvas::connect (int fromId, const std::string& fromPort, int toId, const s
     if (toPort.rfind ("param:", 0) == 0) depth = 0.5f;
     if (! next.connect (fromId, fromPort, toId, toPort, depth)) return false;
     const bool ok = host.applyEdit (next, "connect");
-    world->repaint();
+    refresh();
     return ok;
 }
 
@@ -516,7 +528,7 @@ void Canvas::cableMenu (int index)
             for (auto& cc : next.cables)
                 if (cc.sameEnds (c)) cc.reduce = (Reduce) (r - 10);
         safe->host.applyEdit (next, r == 1 ? "delete cable" : "reduce");
-        safe->world->repaint();
+        safe->refresh();
     });
 }
 
@@ -552,6 +564,31 @@ void Canvas::portPressed (BoxView& box, int port, bool output, const juce::Mouse
             }
     }
     world->repaint();
+}
+
+void Canvas::modPortPressed (BoxView& box, int param, const juce::MouseEvent& e)
+{
+    // Grabbing a mod port picks up its newest cable from the source.
+    const auto& patch = host.currentPatch();
+    const auto target = "param:" + box.getKind().params[(size_t) param].id;
+    for (int i = (int) patch.cables.size(); --i >= 0;)
+    {
+        const auto c = patch.cables[(size_t) i];
+        if (c.toId != box.getId() || c.toPort != target) continue;
+        auto* src = findView (c.fromId);
+        if (src == nullptr) break;
+        Patch next = patch;
+        next.disconnect (c.fromId, c.fromPort, c.toId, c.toPort);
+        host.applyEdit (next, "unplug");
+        drag = {};
+        drag.active = true;
+        drag.boxId = c.fromId;
+        drag.port = src->getKind().outputIndex (c.fromPort);
+        drag.fromOutput = true;
+        drag.end = e.getEventRelativeTo (world.get()).position;
+        refresh();
+        return;
+    }
 }
 
 void Canvas::portDragged (const juce::MouseEvent& e)
@@ -604,6 +641,8 @@ void Canvas::finishConnection (juce::Point<float> w)
         const auto local = w - target->getPosition().toFloat();
         if (const int in = target->inputAt (local); in >= 0)
             connect (drag.boxId, out.id, target->getId(), target->getKind().inputs[(size_t) in].id);
+        else if (const int mp = target->modPortAt (local); mp >= 0 && out.type != PortType::Notes)
+            connect (drag.boxId, out.id, target->getId(), "param:" + target->getKind().params[(size_t) mp].id);
         else if (const int knob = target->knobAt (local); knob >= 0 && out.type != PortType::Notes)
             connect (drag.boxId, out.id, target->getId(), "param:" + target->getKind().params[(size_t) knob].id);
         return;
