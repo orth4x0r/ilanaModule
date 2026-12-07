@@ -1,6 +1,7 @@
 #include "BoxView.h"
 #include "Tables.h"
 
+#include "dsp/FmAlgorithms.h"
 #include "dsp/LfoShape.h"
 #include "dsp/Wavetable.h"
 #include "gui/IlanaLookAndFeel.h"
@@ -160,7 +161,8 @@ BoxView::BoxView (Canvas& c, const ModuleState& state) : canvas (c), id (state.i
         const auto it = state.params.find (p.id);
         values[p.id] = it != state.params.end() ? it->second : p.def;
     }
-    hasPicture = kind->id == "wavetable" || kind->id == "filter" || kind->id == "env" || kind->id == "lfo" || kind->id == "notes_in";
+    hasPicture = kind->id == "wavetable" || kind->id == "filter" || kind->id == "env" || kind->id == "lfo" || kind->id == "notes_in"
+              || kind->id == "fm" || kind->id == "mseg";
     build();
 }
 
@@ -558,6 +560,61 @@ void BoxView::paintPicture (juce::Graphics& g, juce::Rectangle<float> r)
         path.closeSubPath();
         g.setColour (tint.withAlpha (0.16f));
         g.fillPath (path);
+    }
+    else if (kind->id == "fm")
+    {
+        // One cycle of the carrier's wave at these ratios and levels (feedback left out).
+        const auto& algos = FmAlgorithms::all();
+        const auto& algo = algos[(size_t) juce::jlimit (0, (int) algos.size() - 1, (int) value ("algorithm"))];
+        const int ops = juce::jmin (algo.numOperators, 6);
+        float ratio[6], level[6];
+        for (int k = 0; k < 6; ++k)
+        {
+            ratio[k] = value ("ratio" + std::to_string (k + 1));
+            level[k] = value ("level" + std::to_string (k + 1));
+        }
+        float norm = 0.0f;
+        for (const int c : algo.carriers) norm += c < 6 ? level[c] : 0.0f;
+        norm = juce::jmax (0.05f, norm);
+        plot ([&] (float t)
+        {
+            double pm[6] {};
+            float mix = 0.0f;
+            for (int k = ops - 1; k >= 0; --k)
+            {
+                const float v = (float) std::sin (juce::MathConstants<double>::twoPi * ((double) t * ratio[k] + pm[k]));
+                for (const auto& route : algo.routes)
+                    if (route.first == k && route.second < 6) pm[route.second] += 2.0 * (double) (level[k] * v);
+                if (std::find (algo.carriers.begin(), algo.carriers.end(), k) != algo.carriers.end()) mix += level[k] * v;
+            }
+            return mix / norm;
+        }, -1.15f, 1.15f);
+    }
+    else if (kind->id == "mseg")
+    {
+        float levels[4], times[4], total = 0.0f;
+        for (int k = 0; k < 4; ++k)
+        {
+            levels[k] = value ("level" + std::to_string (k + 1));
+            times[k] = juce::jmax (0.01f, value ("time" + std::to_string (k + 1)));
+            total += times[k];
+        }
+        const bool loop = value ("loop") > 0.5f;
+        plot ([&] (float t)
+        {
+            float at = 0.0f;
+            for (int k = 0; k < 4; ++k)
+            {
+                const float d = times[k] / total;
+                if (t < at + d || k == 3)
+                {
+                    const float to = k < 3 ? levels[k + 1] : (loop ? levels[0] : levels[3]);
+                    return levels[k] + (to - levels[k]) * juce::jlimit (0.0f, 1.0f, (t - at) / juce::jmax (1e-4f, d));
+                }
+                at += d;
+            }
+            return levels[3];
+        }, -1.15f, 1.15f);
     }
     else if (kind->id == "notes_in")
     {

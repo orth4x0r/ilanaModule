@@ -305,6 +305,10 @@ function (ilana_engine_tool name engine source)
     set_target_properties(${name} PROPERTIES EXCLUDE_FROM_ALL TRUE)
 endfunction()
 
+# ilanaModule: writes module/engine/FxKinds.inc from the parameter layout.
+ilana_engine_tool(ilmFxCatalogGen ilanaEngineTest module/tools/FxCatalogGen.cpp)
+target_link_libraries(ilmFxCatalogGen PRIVATE ilanaFonts)
+
 if (ILANA_CLAP)
     FetchContent_Declare(clap-juce-extensions
         GIT_REPOSITORY https://github.com/free-audio/clap-juce-extensions.git

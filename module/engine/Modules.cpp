@@ -327,6 +327,13 @@ std::vector<std::string> airwindowsNames()
     return names;
 }
 
+} // namespace
+
+void addFxKinds (std::vector<KindDef>& c);
+void addSynthKinds (std::vector<KindDef>& c);
+
+namespace
+{
 std::vector<KindDef> buildCatalog()
 {
     std::vector<KindDef> c;
@@ -427,6 +434,8 @@ std::vector<KindDef> buildCatalog()
         k.create = [] { return std::make_unique<AirwindowsBox>(); };
         c.push_back (k);
     }
+    addSynthKinds (c); // FM and MSEG (SynthBoxes.cpp)
+    addFxKinds (c);    // every ilanaSynth effect (FxBoxes.cpp)
     {
         KindDef k; k.id = "out"; k.name = "Out"; k.category = "Outputs";
         k.inputs = { audioIn }; k.outputs = { audioOut };

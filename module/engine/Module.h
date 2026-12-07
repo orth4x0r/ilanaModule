@@ -12,7 +12,7 @@ namespace ilm
 constexpr int maxChunk = 64;  // samples per step; a feedback cable is one step late (the loop guard)
 constexpr int maxVoices = 32; // per voice group
 constexpr int maxPorts = 8;   // inputs or outputs of one box
-constexpr int maxParams = 24; // knobs of one box
+constexpr int maxParams = 32; // knobs of one box (the Delay has 31)
 
 // One voice's note, as a Notes cable carries it.
 struct NoteInfo

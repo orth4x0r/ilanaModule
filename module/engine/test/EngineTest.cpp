@@ -390,6 +390,135 @@ void benchCpu()
 }
 } // namespace
 
+// Slice 3: every ilanaSynth effect as a box. Each plays a held note through
+// it: never NaN, never runs away; most change the sound (some wait for a
+// trigger or a tempo, so they may pass the note through).
+size_t residentKb()
+{
+    juce::File status ("/proc/self/status");
+    for (auto& line : juce::StringArray::fromLines (status.loadFileAsString()))
+        if (line.startsWith ("VmRSS:")) return (size_t) line.fromFirstOccurrenceOf (":", false, false).trim().getLargeIntValue();
+    return 0;
+}
+
+void testFxBoxes()
+{
+    int kinds = 0, changed = 0, silent = 0;
+    std::string bad;
+    Render dry;
+    {
+        Engine e;
+        e.prepare (sr, block);
+        Patch p;
+        const int n = p.add ("notes_in"), o = p.add ("wavetable"), out = p.add ("out");
+        p.connect (n, "notes", o, "notes");
+        p.connect (o, "out", out, "in");
+        p.set (o, "table", 1.0f);
+        build (e, p);
+        dry = play (e, 1.0, [] (int64_t pos, std::vector<MidiEvent>& ev) { if (pos == 0) ev.push_back (on (57)); });
+    }
+    const auto before = residentKb();
+    for (const auto& k : catalog())
+    {
+        if (k.id.rfind ("fx_", 0) != 0) continue;
+        ++kinds;
+        Engine e;
+        e.prepare (sr, block);
+        Patch p;
+        const int n = p.add ("notes_in"), o = p.add ("wavetable"), fx = p.add (k.id), out = p.add ("out");
+        p.connect (n, "notes", o, "notes");
+        p.connect (o, "out", fx, "in");
+        p.connect (fx, "out", out, "in");
+        p.set (o, "table", 1.0f);
+        if (! build (e, p)) { bad += " " + k.id + "(build)"; continue; }
+        auto r = play (e, 1.0, [] (int64_t pos, std::vector<MidiEvent>& ev) { if (pos == 0) ev.push_back (on (57)); });
+        if (! r.finite() || r.peak() > 8.0f) bad += " " + k.id + "(peak " + std::to_string (r.peak()) + ")";
+        if (r.rms (4800, 48000) < 1e-3f) ++silent;
+        float diff = 0;
+        for (size_t i = 0; i < r.l.size(); ++i) diff = std::max (diff, std::abs (r.l[i] - dry.l[i]));
+        if (diff > 1e-3f) ++changed;
+    }
+    check (kinds >= 41, "every ilanaSynth effect is a box (" + std::to_string (kinds) + ")");
+    check (bad.empty(), "effect boxes: no NaN, no runaway" + (bad.empty() ? std::string() : ":" + bad));
+    check (changed >= kinds - 6, "effect boxes change the sound (" + std::to_string (changed) + " of " + std::to_string (kinds)
+                                     + ", " + std::to_string (silent) + " silent)");
+    const auto after = residentKb();
+    std::printf ("  (memory after running every effect box once: %+.1f MB)\n", ((double) after - (double) before) / 1024.0);
+}
+
+void testFxBoxMemory()
+{
+    Engine e;
+    e.prepare (sr, block);
+    Patch p;
+    const int n = p.add ("notes_in"), o = p.add ("wavetable"), out = p.add ("out");
+    p.connect (n, "notes", o, "notes");
+    int last = o;
+    for (int k = 0; k < 8; ++k)
+    {
+        const int fx = p.add ("fx_delay");
+        p.connect (last, "out", fx, "in");
+        last = fx;
+    }
+    p.connect (last, "out", out, "in");
+    const auto before = residentKb();
+    check (build (e, p), "eight Delay boxes in a row build");
+    const auto mb = ((double) residentKb() - (double) before) / 1024.0;
+    std::printf ("  (one ONCE effect box: about %.1f MB)\n", mb / 8.0);
+    check (mb / 8.0 < 40.0, "an effect box stays under 40 MB");
+}
+
+// FM: a 2-Op Stack with the modulator at 0 plays a sine at the note's pitch;
+// turning the modulator up adds partials (the waveform's steps grow).
+void testFm()
+{
+    Engine e;
+    e.prepare (sr, block);
+    Patch p;
+    const int n = p.add ("notes_in"), fm = p.add ("fm"), out = p.add ("out");
+    p.connect (n, "notes", fm, "notes");
+    p.connect (fm, "out", out, "in");
+    p.set (fm, "level2", 0.0f);
+    check (build (e, p), "FM box builds");
+    auto sine = play (e, 0.5, [] (int64_t pos, std::vector<MidiEvent>& ev) { if (pos == 0) ev.push_back (on (57)); });
+    const auto hz = sine.crossingsHz (4800, 24000);
+    check (std::abs (hz - 220.0) < 4.0, "FM: carrier alone at the note's pitch (" + std::to_string (hz) + " Hz)");
+    p.set (fm, "level2", 0.8f);
+    build (e, p);
+    auto bright = play (e, 0.5, [] (int64_t pos, std::vector<MidiEvent>& ev) { if (pos == 0) ev.push_back (on (57)); });
+    check (bright.finite() && bright.maxStep (4800, 24000) > sine.maxStep (4800, 24000) * 1.5f,
+           "FM: the modulator brightens it");
+    p.set (fm, "algorithm", 15.0f); // DX7 32: six carriers
+    p.set (fm, "feedback", 1.0f);
+    build (e, p);
+    auto six = play (e, 0.5, [] (int64_t pos, std::vector<MidiEvent>& ev) { if (pos == 0) ev.push_back (on (57)); });
+    check (six.finite() && six.peak() < 4.0f && six.rms (4800, 24000) > 0.05f, "FM: six operators with feedback stay bounded");
+}
+
+// MSEG on a VCA's gain: the level follows the shape (rises then falls).
+void testMseg()
+{
+    Engine e;
+    e.prepare (sr, block);
+    Patch p;
+    const int n = p.add ("notes_in"), o = p.add ("wavetable"), v = p.add ("vca"), m = p.add ("mseg"), out = p.add ("out");
+    p.connect (n, "notes", o, "notes");
+    p.connect (n, "notes", m, "notes");
+    p.connect (o, "out", v, "in");
+    p.connect (v, "out", out, "in");
+    p.set (o, "table", 1.0f);
+    p.set (v, "gain", 0.0f);
+    p.set (m, "level4", 0.0f);
+    p.set (m, "loop", 0.0f);
+    p.connect (m, "out", v, "param:gain", 1.0f);
+    check (build (e, p), "MSEG patch builds");
+    auto r = play (e, 1.2, [] (int64_t pos, std::vector<MidiEvent>& ev) { if (pos == 0) ev.push_back (on (57)); });
+    // Rate 1 Hz, four equal segments 0 -> 1 -> 0 -> -1(set 0) : loudest near 0.25 s, quiet at 0.5 s.
+    const float peakZone = r.rms (10000, 14000), low = r.rms (23000, 25000), start = r.rms (0, 1500);
+    check (r.finite() && peakZone > low * 3.0f && peakZone > start * 3.0f,
+           "MSEG shapes the level (" + std::to_string (start) + " / " + std::to_string (peakZone) + " / " + std::to_string (low) + ")");
+}
+
 int main()
 {
     testCatalog();
@@ -403,6 +532,10 @@ int main()
     testFeedback();
     testStealing();
     testPerNoteSwitch();
+    testFxBoxes();
+    testFxBoxMemory();
+    testFm();
+    testMseg();
     benchCpu();
     std::printf ("\n%d checks, %d failed\n%s\n", checks, failures, failures == 0 ? "ALL ENGINE TESTS PASSED" : "ENGINE TESTS FAILED");
     return failures == 0 ? 0 : 1;

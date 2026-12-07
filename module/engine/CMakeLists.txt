@@ -21,6 +21,9 @@ set(ILANA_MODULE_ENGINE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/Tables.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Modules.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Engine.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/FxBoxes.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SynthBoxes.cpp"
+    "${PROJECT_SOURCE_DIR}/src/processor/FxEngine.cpp"
     "${PROJECT_SOURCE_DIR}/src/dsp/Wavetable.cpp"
     "${PROJECT_SOURCE_DIR}/src/dsp/TableFactory.cpp"
     "${PROJECT_SOURCE_DIR}/src/dsp/airwindows/Registry.cpp"
@@ -28,6 +31,10 @@ set(ILANA_MODULE_ENGINE_SOURCES
 # The plugin compiles these itself (a static library after the plugin's
 # shared code would leave JUCE symbols unresolved at link time).
 set(ILANA_MODULE_ENGINE_SOURCES ${ILANA_MODULE_ENGINE_SOURCES} PARENT_SCOPE)
+# ilanaSynth's processor header (the FX engine is nested in it) names the
+# plugin; the plugin target defines this itself.
+set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/FxBoxes.cpp" "${PROJECT_SOURCE_DIR}/src/processor/FxEngine.cpp"
+    PROPERTIES COMPILE_DEFINITIONS "JucePlugin_Name=\"ilanaModule\"")
 add_library(ilanaModuleEngine STATIC ${ILANA_MODULE_ENGINE_SOURCES})
 target_include_directories(ilanaModuleEngine PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/src")
 target_compile_definitions(ilanaModuleEngine PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
