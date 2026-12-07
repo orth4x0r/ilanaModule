@@ -404,7 +404,7 @@ void IlanaSynthAudioProcessorEditor::showPresetMenu()
     menu.addItem (8, "Reset preset level  (" + presetLevelText() + ")", presetLevelText() != "0.0 dB");
     menu.addSeparator();
     menu.addItem (6, "Import DX7 / Dexed bank (.syx)...");
-    menu.addItem (9, "Import Vital presets (.vital)...");
+    menu.addItem (9, "Import Vital / Serum 2 presets (.vital, .SerumPreset)...");
 
     menu.showMenuAsync (IlanaTheme::menuOptions (&moreButton),
                         [safeThis = juce::Component::SafePointer<IlanaSynthAudioProcessorEditor> (this)] (int result)
@@ -930,11 +930,14 @@ void IlanaSynthAudioProcessorEditor::chooseSyxFile()
                               });
 }
 
-// The preset menu's Vital import: one or more .vital files.
+// The preset menu's Vital / Serum 2 import: one or more .vital or
+// .SerumPreset files (Serum's own preset folder first, when it is there).
 void IlanaSynthAudioProcessorEditor::chooseVitalFiles()
 {
-    fileChooser = std::make_unique<juce::FileChooser> ("Import Vital presets",
-                                                       juce::File::getSpecialLocation (juce::File::userDocumentsDirectory), "*.vital");
+    auto start = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
+    if (const auto serum = start.getChildFile ("Xfer").getChildFile ("Serum 2 Presets").getChildFile ("Presets"); serum.isDirectory())
+        start = serum;
+    fileChooser = std::make_unique<juce::FileChooser> ("Import Vital or Serum 2 presets", start, "*.vital;*.SerumPreset");
     fileChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
                                   | juce::FileBrowserComponent::canSelectMultipleItems,
                               [safeThis = juce::Component::SafePointer<IlanaSynthAudioProcessorEditor> (this)] (const juce::FileChooser& chooser)
@@ -944,13 +947,17 @@ void IlanaSynthAudioProcessorEditor::chooseVitalFiles()
                               });
 }
 
-// Converts and saves every file (Vital/ in the user presets), then says what
-// did not carry over exactly; "Load it" loads the first one.
+// Converts and saves every file (Vital/ or Serum/ in the user presets), then
+// says what did not carry over exactly; "Load it" loads the first one.
 void IlanaSynthAudioProcessorEditor::importVitalFiles (const juce::Array<juce::File>& files)
 {
     juce::String message;
     juce::File first;
-    const auto count = processorRef.importVitalFiles (files, message, &first);
+    const auto count = processorRef.importPresetFiles (files, message, &first);
+    const bool serum = first.getParentDirectory().getFileName() == "Serum"
+                       || (count == 0 && ! files.isEmpty() && files[0].hasFileExtension ("SerumPreset"));
+    const juce::String from = serum ? "Serum" : "Vital";
+    const juce::String reportExtension = serum ? "serum-import.txt" : "vital-import.txt";
 
     if (presetPanel != nullptr)
         presetPanel->refresh();
@@ -962,10 +969,10 @@ void IlanaSynthAudioProcessorEditor::importVitalFiles (const juce::Array<juce::F
     else if (files.size() == 1)
     {
         juce::StringArray lines;
-        if (first.withFileExtension ("vital-import.txt").existsAsFile())
-            first.withFileExtension ("vital-import.txt").readLines (lines);
+        if (first.withFileExtension (reportExtension).existsAsFile())
+            first.withFileExtension (reportExtension).readLines (lines);
         lines.removeEmptyStrings();
-        body = "Saved in your presets under Vital.";
+        body = "Saved in your presets under " + from + ".";
         if (lines.isEmpty())
             body << " Everything carried over.";
         else
@@ -974,12 +981,12 @@ void IlanaSynthAudioProcessorEditor::importVitalFiles (const juce::Array<juce::F
             for (int i = 0; i < lines.size() && i < 6; ++i)
                 body << "\n- " << lines[i];
             if (lines.size() > 6)
-                body << "\n(" << (lines.size() - 6) << " more in " << first.withFileExtension ("vital-import.txt").getFileName() << " beside the preset)";
+                body << "\n(" << (lines.size() - 6) << " more in " << first.withFileExtension (reportExtension).getFileName() << " beside the preset)";
         }
     }
     else
-        body = juce::String (count) + " presets saved in your presets under Vital. " + juce::String (report.size())
-               + " needed approximations: each one has a .vital-import.txt beside it that lists them.";
+        body = juce::String (count) + " presets saved in your presets under " + from + ". " + juce::String (report.size())
+               + " needed approximations: each one has a ." + reportExtension + " beside it that lists them.";
 
     ConfirmOverlay::Choices choices;
     choices.confirmText = count > 0 ? "Load it" : "OK";
@@ -990,7 +997,7 @@ void IlanaSynthAudioProcessorEditor::importVitalFiles (const juce::Array<juce::F
 
     const auto title = count == 0 ? juce::String ("Nothing imported")
                        : files.size() == 1 ? "Imported " + first.getFileNameWithoutExtension()
-                                           : "Imported " + juce::String (count) + " Vital presets";
+                                           : "Imported " + juce::String (count) + " " + from + " presets";
     confirmOverlay.ask (title, body, choices,
                         [safeThis = juce::Component::SafePointer<IlanaSynthAudioProcessorEditor> (this), first] (bool load, bool)
                         {

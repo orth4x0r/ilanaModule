@@ -622,6 +622,7 @@ Third-party parts keep their own licences:
 - [JUCE](https://juce.com) (fetched at build time) and clap-juce-extensions
 - [Airwindows](https://github.com/airwindows/airwindows) algorithms by Chris Johnson (MIT)
 - MTS-ESP client by ODDSound (ISC-style permissive licence, `src/thirdparty/mts-esp/LICENSE`)
+- [zstd](https://github.com/facebook/zstd) 1.5.7 decoder (BSD), fetched at build time, for reading Serum 2 presets
 - AKWF wavetables and VCSL samples (CC0), Manrope typeface (OFL)
 - The built-in Surge pack wavetables are the third-party packs that ship with [Surge XT](https://surge-synthesizer.github.io), by their authors (listed in `content/wavetables/Surge Packs/SOURCES.md`); they are here for personal use only
 - The DX7 operator engine is a port of the open-source msfa engine (as used in Dexed); the ROM and Dexed voice banks are Yamaha factory voices
