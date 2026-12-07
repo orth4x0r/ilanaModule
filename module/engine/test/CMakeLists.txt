@@ -1,0 +1,4 @@
+juce_add_console_app(ilanaModuleEngineTest PRODUCT_NAME "ilanaModuleEngineTest")
+target_sources(ilanaModuleEngineTest PRIVATE EngineTest.cpp)
+target_link_libraries(ilanaModuleEngineTest PRIVATE ilanaModuleEngine)
+ilana_big_stack (ilanaModuleEngineTest)

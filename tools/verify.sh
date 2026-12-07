@@ -37,7 +37,7 @@ if [ ! -f build/CMakeCache.txt ]; then
 fi
 jobs="${ILANA_JOBS:-$(nproc 2> /dev/null || sysctl -n hw.ncpu 2> /dev/null || echo 4)}"
 # Only what the steps below run; the other dev tools are EXCLUDE_FROM_ALL.
-cmake --build build --parallel "$jobs" --target ilanaSynth_VST3 ilanaSynthFX_VST3 ilanaTableTest ilanaFxTest ilanaSnapshot ilanaFingerprint ilanaModuleEngineTest
+cmake --build build --parallel "$jobs" --target ilanaSynth_VST3 ilanaSynthFX_VST3 ilanaTableTest ilanaFxTest ilanaSnapshot ilanaFingerprint ilanaModuleEngineTest ilanaModuleUiTest ilanaModule_VST3
 if [ "$all" = 1 ]; then
     step "Build the other dev tools"
     cmake --build build --parallel "$jobs"
@@ -57,9 +57,14 @@ step "GUI headers compile on their own"
 JOBS="$jobs" tools/check_headers.sh | tail -1
 
 step "ilanaModule engine tests"
-build/module/engine/ilanaModuleEngineTest_artefacts/Release/ilanaModuleEngineTest > build/module-engine-test.txt 2>&1 \
+build/module/engine/test/ilanaModuleEngineTest_artefacts/Release/ilanaModuleEngineTest > build/module-engine-test.txt 2>&1 \
     || { grep -E "FAIL" build/module-engine-test.txt | head -40; tail -5 build/module-engine-test.txt; exit 1; }
 grep -E "^cpu|PASSED" build/module-engine-test.txt
+
+step "ilanaModule canvas tests"
+run_gui build/module/plugin/ilanaModuleUiTest_artefacts/Release/ilanaModuleUiTest > build/module-ui-test.txt 2>&1 \
+    || { grep -E "FAIL" build/module-ui-test.txt | head -40; tail -5 build/module-ui-test.txt; exit 1; }
+tail -1 build/module-ui-test.txt
 
 step "Unit tests"
 ILANA_CI=1 build/ilanaTableTest_artefacts/Release/ilanaTableTest | tee build/table-test.txt | grep -E "^FAIL|TESTS" || true
