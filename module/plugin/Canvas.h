@@ -63,6 +63,9 @@ public:
     void setFolded (int groupId, bool folded);
     void ungroup (int groupId);
     void renameGroup (int groupId, const std::string& name);
+    // The library: a group saved as a file; a saved group dropped in as a copy.
+    bool saveGroupToLibrary (int groupId, std::string& savedAs);
+    bool insertSavedGroup (const std::string& name, juce::Point<float> worldAt);
     void moveGroup (int groupId, juce::Point<float> delta);
     void previewGroupMove (int groupId, juce::Point<float> delta); // while dragging (no edit yet)
     int groupOf (int boxId) const; // 0 = none

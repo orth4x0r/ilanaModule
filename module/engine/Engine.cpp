@@ -618,6 +618,10 @@ void Engine::handleEvent (Plan& plan, const MidiEvent& e)
         if (kind.id != "notes_in") continue;
         const int channel = (int) g.shared->target[kind.paramIndex ("channel")].load (std::memory_order_relaxed);
         if (channel != 0 && channel != e.channel) continue;
+        // KEY LOW / HIGH: two Notes In boxes with different ranges split the keyboard.
+        const int lo = (int) g.shared->target[kind.paramIndex ("low")].load (std::memory_order_relaxed);
+        const int hi = (int) g.shared->target[kind.paramIndex ("high")].load (std::memory_order_relaxed);
+        if (e.type == MidiEvent::NoteOn && e.value > 0.0f && (e.note < lo || e.note > hi)) continue;
         if (e.type == MidiEvent::NoteOn && e.value > 0.0f) startNote (plan, gi, e.note, e.value);
         else releaseNote (plan, gi, e.note);
     }

@@ -1,6 +1,8 @@
 // ilanaModule engine tests (step 1, slice 1). Headless: builds patches, plays
 // MIDI into the engine and checks what comes out.
 #include "Engine.h"
+#include "GroupLibrary.h"
+#include "Module.h"
 #include "Tables.h"
 
 #include <juce_core/juce_core.h>
@@ -637,6 +639,265 @@ void testMacros()
     check (quiet.rms (4800, 14000) < 0.002f && loud.rms (4800, 14000) > 0.05f, "macro 3 on a VCA's gain opens it");
 }
 
+// Runs one box on its own, outside the engine, for `n` samples (n <= maxChunk
+// per call, repeated). `mod` / `audio` give the inputs per sample (empty =
+// not cabled). Returns output port `outPort`'s left channel (or mod values).
+struct BoxRun
+{
+    const KindDef* kind;
+    std::unique_ptr<Module> m;
+    std::vector<float> params;
+    NoteInfo note;
+    explicit BoxRun (const char* id) : kind (findKind (id)), m (kind->create())
+    {
+        for (auto& pd : kind->params) params.push_back (pd.def);
+        m->prepare (sr);
+        m->reset();
+        note.note = 60; note.gate = true; note.velocity = 0.8f;
+    }
+    void set (const char* id, float v) { params[(size_t) kind->paramIndex (id)] = v; }
+    // mod[port](i), audio[port](i) -> value; returns outputs [port] over all samples.
+    std::vector<std::vector<float>> run (int total, const std::vector<std::function<float (int)>>& in, bool audioOut)
+    {
+        const int nOut = (int) kind->outputs.size(), nIn = (int) kind->inputs.size();
+        std::vector<std::vector<float>> result ((size_t) nOut);
+        std::vector<std::vector<float>> inBuf ((size_t) nIn, std::vector<float> (maxChunk)), outBuf ((size_t) nOut * 2, std::vector<float> (maxChunk));
+        std::vector<float> zero (maxChunk, 0.0f);
+        for (int start = 0; start < total; start += maxChunk)
+        {
+            const int n = std::min (maxChunk, total - start);
+            const float* modIn[maxPorts] {}; const float* audioCh[maxPorts][2] {}; const float* const* audioPtrs[maxPorts] {};
+            bool connected[maxPorts] {};
+            for (int p = 0; p < nIn; ++p)
+            {
+                connected[p] = p < (int) in.size() && in[(size_t) p] != nullptr;
+                for (int i = 0; i < n; ++i) inBuf[(size_t) p][(size_t) i] = connected[p] ? in[(size_t) p] (start + i) : 0.0f;
+                modIn[p] = inBuf[(size_t) p].data();
+                audioCh[p][0] = audioCh[p][1] = inBuf[(size_t) p].data();
+                audioPtrs[p] = audioCh[p];
+            }
+            float* modOut[maxPorts] {}; float* audioOutCh[maxPorts][2] {}; float* const* audioOutPtrs[maxPorts] {};
+            for (int p = 0; p < nOut; ++p)
+            {
+                modOut[p] = outBuf[(size_t) p * 2].data();
+                audioOutCh[p][0] = outBuf[(size_t) p * 2].data();
+                audioOutCh[p][1] = outBuf[(size_t) p * 2 + 1].data();
+                audioOutPtrs[p] = audioOutCh[p];
+            }
+            const float* curves[maxParams] {};
+            ProcessArgs a;
+            a.n = n; a.sampleRate = sr; a.voice = 0;
+            note.started = start == 0;
+            a.voiceNote = &note;
+            a.audioIn = audioPtrs; a.modIn = modIn; a.connected = connected;
+            a.audioOut = audioOutPtrs; a.modOut = modOut;
+            a.paramStart = params.data(); a.paramCurve = curves;
+            m->process (a);
+            for (int p = 0; p < nOut; ++p)
+                result[(size_t) p].insert (result[(size_t) p].end(), outBuf[(size_t) p * 2].begin(), outBuf[(size_t) p * 2].begin() + n);
+        }
+        (void) audioOut;
+        return result;
+    }
+};
+
+double rmsOf (const std::vector<float>& v, size_t from)
+{
+    double s = 0;
+    for (size_t i = from; i < v.size(); ++i) s += v[i] * v[i];
+    return std::sqrt (s / (double) std::max<size_t> (1, v.size() - from));
+}
+
+// The toolbox's small parts, each on its own.
+void testToolbox()
+{
+    auto c = [] (float v) { return std::function<float (int)> ([v] (int) { return v; }); };
+    {
+        BoxRun b ("math");
+        b.set ("op", 2.0f); b.set ("b", 0.5f); b.set ("offset", 0.1f);
+        auto out = b.run (64, { c (0.6f) }, false);
+        check (std::abs (out[0].back() - 0.4f) < 1e-5f, "math: A x B (knob B) + offset");
+    }
+    {
+        BoxRun b ("xfade");
+        b.set ("law", 0.0f); b.set ("mix", 0.25f);
+        auto out = b.run (64, { c (1.0f), c (0.0f) }, true);
+        check (std::abs (out[0].back() - 0.75f) < 1e-5f, "crossfade: linear 25% toward B");
+    }
+    {
+        BoxRun b ("quantize");
+        b.set ("scale", 1.0f); // major from C
+        auto out = b.run (64, { c (6.2f / 60.0f) }, false); // F# -> F or G: nearest is G (7)? 6.2 is closer to 7 than 5
+        check (std::abs (out[0].back() * 60.0f - 7.0f) < 1e-3f, "quantizer: 6.2 st snaps to G in C major");
+    }
+    {
+        BoxRun b ("sh");
+        auto trig = std::function<float (int)> ([] (int i) { return (i % 100) < 50 ? 1.0f : 0.0f; });
+        auto ramp = std::function<float (int)> ([] (int i) { return (float) i; });
+        auto out = b.run (300, { ramp, trig }, false);
+        check (out[0][150] == 100.0f && out[0][99] == 0.0f, "sample & hold: takes the input on the trigger's rise");
+    }
+    {
+        BoxRun b ("slew");
+        b.set ("rise", 0.01f);
+        auto out = b.run ((int) (sr * 0.01), { c (1.0f) }, false);
+        check (std::abs (out[0].back() - 0.632f) < 0.02f, "slew: one time constant reaches 63%");
+    }
+    {
+        BoxRun b ("logic");
+        b.set ("op", 2.0f); // XOR
+        auto out = b.run (64, { c (1.0f), c (0.0f) }, false);
+        check (out[0].back() == 1.0f, "logic: 1 XOR 0 = 1");
+        BoxRun cmp ("compare");
+        auto o2 = cmp.run (64, { c (0.3f), c (0.6f) }, false);
+        check (o2[0].back() == 0.0f, "comparator: 0.3 > 0.6 is 0");
+    }
+    {
+        BoxRun b ("delay_line");
+        b.set ("time", 1.0f); b.set ("mix", 1.0f); // 48 samples
+        auto impulse = std::function<float (int)> ([] (int i) { return i == 0 ? 1.0f : 0.0f; });
+        auto out = b.run (128, { impulse }, true);
+        int at = -1;
+        for (int i = 0; i < 128; ++i) if (std::abs (out[0][(size_t) i]) > 0.5f && at < 0) at = i;
+        check (at == 48 && std::abs (out[0][48] - 1.0f) < 1e-4f, "delay line: 1 ms = 48 samples later (" + std::to_string (at) + ")");
+        BoxRun z ("z1");
+        auto oz = z.run (64, { impulse }, true);
+        check (oz[0][1] == 1.0f && oz[0][0] == 0.0f, "1-sample delay");
+    }
+    {
+        auto sine = [] (double hz) { return std::function<float (int)> ([hz] (int i) { return (float) std::sin (2.0 * M_PI * hz * i / sr); }); };
+        BoxRun lp ("onepole");
+        lp.set ("cutoff", 200.0f);
+        const double low = rmsOf (lp.run (9600, { sine (50) }, true)[0], 4800), high = rmsOf (lp.run (9600, { sine (5000) }, true)[0], 4800);
+        check (low > 0.6 && high < 0.04, "1-pole low: passes 50 Hz, cuts 5 kHz");
+        BoxRun svf ("svf");
+        svf.set ("cutoff", 1000.0f); svf.set ("reso", 0.0f);
+        auto o = svf.run (9600, { sine (8000) }, true);
+        check (rmsOf (o[0], 4800) < 0.05 && rmsOf (o[2], 4800) > 0.6, "SVF: low cuts 8 kHz, high passes it");
+    }
+}
+
+// The Euclid sequencer's pattern and the Notes In key split.
+void testEuclidAndSplit()
+{
+    int hits = 0;
+    std::string pattern;
+    auto hit = [] (int i) { return (i * 3) % 8 < 3; }; // E(3,8)
+    for (int i = 0; i < 8; ++i) { hits += hit (i); pattern += hit (i) ? "x" : "."; }
+    check (hits == 3 && pattern == "x..x..x.", "euclid: 3 in 8 is x..x..x. (" + pattern + ")");
+
+    Engine e;
+    e.prepare (sr, block);
+    Patch p;
+    const int eu = p.add ("euclid"), mo = p.add ("midi_out");
+    p.connect (eu, "notes", mo, "notes");
+    p.set (eu, "pulses", 3.0f);
+    p.set (eu, "steps", 8.0f);
+    check (build (e, p), "euclid patch builds");
+    std::vector<float> L (block), R (block);
+    float* chans[2] = { L.data(), R.data() };
+    MidiEvent midi[64];
+    int ons = 0;
+    for (int64_t pos = 0; pos < (int64_t) sr * 2; pos += block) // 2 s at 120 BPM 1/16 = 16 steps = 2 bars of 8
+    {
+        e.setTransport (120.0, (double) pos / sr * 2.0, true);
+        int count = 0;
+        e.process (chans, block, nullptr, 0, 2, midi, &count, 64);
+        for (int k = 0; k < count; ++k) ons += midi[k].type == MidiEvent::NoteOn ? 1 : 0;
+    }
+    // The last block runs past 2 s, so step 17 (a hit: step 1 of bar 3) plays too.
+    check (ons == 7, "euclid: 3 of 8 steps play (" + std::to_string (ons) + " notes in 17 steps)");
+
+    // Two Notes In boxes split at C4: each plays only its half.
+    Engine s;
+    s.prepare (sr, block);
+    Patch q;
+    const int lo = q.add ("notes_in"), hi = q.add ("notes_in"), oLo = q.add ("wavetable"), oHi = q.add ("wavetable"), out = q.add ("out"), out2 = q.add ("out");
+    q.set (lo, "high", 59.0f);
+    q.set (hi, "low", 60.0f);
+    q.set (out2, "bus", 1.0f);
+    q.connect (lo, "notes", oLo, "notes"); q.connect (hi, "notes", oHi, "notes");
+    q.set (oLo, "table", 1.0f); q.set (oHi, "table", 1.0f);
+    q.connect (oLo, "out", out, "in"); q.connect (oHi, "out", out2, "in");
+    check (build (s, q), "key split patch builds");
+    std::vector<std::vector<float>> ch (4, std::vector<float> (block));
+    float* c4[4];
+    for (int k = 0; k < 4; ++k) c4[k] = ch[(size_t) k].data();
+    MidiEvent low = on (48);
+    double mainE = 0, auxE = 0;
+    for (int b = 0; b < 10; ++b)
+    {
+        s.process (c4, block, b == 0 ? &low : nullptr, b == 0 ? 1 : 0, 4);
+        for (float x : ch[0]) mainE += x * x;
+        for (float x : ch[2]) auxE += x * x;
+    }
+    check (mainE > 1.0 && auxE < 1.0e-9, "key split: C3 plays only the low Notes In's oscillator");
+}
+
+// WEST and BODY on ilanaSynth's DSP.
+void testWestAndBody()
+{
+    auto sine = std::function<float (int)> ([] (int i) { return 0.5f * (float) std::sin (2.0 * M_PI * 220.0 * i / sr); });
+    {
+        BoxRun w ("west");
+        auto out = w.run ((int) sr, { sine }, true);
+        const double early = rmsOf (std::vector<float> (out[0].begin() + 240, out[0].begin() + 4800), 0);
+        const double late = rmsOf (std::vector<float> (out[0].begin() + 38400, out[0].end()), 0);
+        float gateMax = 0; for (float g : out[1]) gateMax = std::max (gateMax, g);
+        check (early > 0.05 && late < early * 0.05 && gateMax > 0.3f, "WEST: a strike opens the gate, then it closes (early " + std::to_string (early) + ", late " + std::to_string (late) + ")");
+    }
+    {
+        BoxRun b ("body");
+        b.set ("strike", 1.0f); b.set ("amount", 1.0f); b.set ("decay", 0.6f);
+        auto out = b.run ((int) (sr * 0.5), {}, true);
+        bool finite = true; for (float x : out[0]) finite = finite && std::isfinite (x);
+        check (finite && rmsOf (std::vector<float> (out[0].begin(), out[0].begin() + 4800), 0) > 0.001, "BODY: STRIKE rings a bar with no input");
+        BoxRun cl ("body");
+        cl.set ("type", 0.0f); cl.set ("amount", 1.0f);
+        auto o2 = cl.run ((int) (sr * 0.3), { sine }, true);
+        finite = true; for (float x : o2[0]) finite = finite && std::isfinite (x);
+        check (finite && rmsOf (o2[0], 4800) > 0.05, "BODY: Classic resonates its input");
+    }
+}
+
+// A group saved to the library and dropped back in as a copy.
+void testGroupLibrary()
+{
+    const auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ilm-group-lib-test");
+    tmp.deleteRecursively();
+    GroupLibrary::setFolder (tmp.getFullPathName().toStdString());
+    Patch p;
+    const int n = p.add ("notes_in", 0, 0), o = p.add ("wavetable", 200, 40), f = p.add ("filter", 400, 40), out = p.add ("out", 600, 0);
+    p.connect (n, "notes", o, "notes");
+    p.connect (o, "out", f, "in");
+    p.connect (f, "out", out, "in");
+    p.set (f, "cutoff", 900.0f);
+    BoxGroup g; g.id = p.nextId++; g.name = "My Voice"; g.members = { o, f }; g.x = 200; g.y = 40;
+    p.groups.push_back (g);
+    const Patch part = p.extractGroup (g.id);
+    check (part.modules.size() == 2 && part.cables.size() == 1 && part.groups.size() == 1, "extract group: its 2 boxes and the 1 cable between them");
+    std::string a, b;
+    const bool saved = GroupLibrary::save (part, a) && GroupLibrary::save (part, b);
+    check (saved && a == "My Voice" && b == "My Voice 2" && GroupLibrary::names().size() == 2, "library: saved twice = My Voice, My Voice 2");
+    Patch loaded;
+    check (GroupLibrary::load ("My Voice", loaded) && loaded.modules.size() == 2, "library: loads back");
+    const auto before = p.modules.size();
+    const int ng = p.insert (loaded, 1000, 500);
+    bool moved = true, cutoff = false;
+    for (size_t i = before; i < p.modules.size(); ++i)
+    {
+        moved = moved && p.modules[i].x >= 1000 && p.modules[i].y >= 500 && p.modules[i].id != o && p.modules[i].id != f;
+        if (p.modules[i].kind == "filter") cutoff = std::abs (p.modules[i].params["cutoff"] - 900.0f) < 1e-3f;
+    }
+    const auto* ins = [&]() -> const BoxGroup* { for (auto& gg : p.groups) if (gg.id == ng) return &gg; return nullptr; }();
+    check (p.modules.size() == before + 2 && p.cables.size() == 4 && moved && cutoff && ins != nullptr && ins->members.size() == 2,
+           "insert: a copy under new ids at the drop point, cable and knobs kept, in its own group");
+    Engine e;
+    e.prepare (sr, block);
+    check (build (e, p), "the patch with the inserted group builds");
+    tmp.deleteRecursively();
+}
+
 int main()
 {
     testCatalog();
@@ -657,6 +918,10 @@ int main()
     testSequencer();
     testBuses();
     testMacros();
+    testToolbox();
+    testEuclidAndSplit();
+    testWestAndBody();
+    testGroupLibrary();
     benchCpu();
     std::printf ("\n%d checks, %d failed\n%s\n", checks, failures, failures == 0 ? "ALL ENGINE TESTS PASSED" : "ENGINE TESTS FAILED");
     return failures == 0 ? 0 : 1;

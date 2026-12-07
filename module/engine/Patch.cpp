@@ -4,6 +4,7 @@
 #include <juce_core/juce_core.h>
 
 #include <algorithm>
+#include <map>
 
 namespace ilm
 {
@@ -40,6 +41,66 @@ void Patch::remove (int id)
     for (auto& g : groups)
         g.members.erase (std::remove (g.members.begin(), g.members.end(), id), g.members.end());
     groups.erase (std::remove_if (groups.begin(), groups.end(), [] (auto& g) { return g.members.empty(); }), groups.end());
+}
+
+Patch Patch::extractGroup (int groupId) const
+{
+    Patch part;
+    const BoxGroup* group = nullptr;
+    for (auto& g : groups)
+        if (g.id == groupId) group = &g;
+    if (group == nullptr) return part;
+    part.name = group->name;
+    for (int id : group->members)
+        if (const auto* m = find (id)) part.modules.push_back (*m);
+    auto inside = [group] (int id) { return std::find (group->members.begin(), group->members.end(), id) != group->members.end(); };
+    for (auto& c : cables)
+        if (inside (c.fromId) && inside (c.toId)) part.cables.push_back (c);
+    part.groups.push_back (*group);
+    for (auto& m : part.modules) part.nextId = std::max (part.nextId, m.id + 1);
+    part.nextId = std::max (part.nextId, group->id + 1);
+    return part;
+}
+
+int Patch::insert (const Patch& part, float x, float y)
+{
+    if (part.modules.empty()) return 0;
+    float left = part.modules.front().x, top = part.modules.front().y;
+    for (auto& m : part.modules) { left = std::min (left, m.x); top = std::min (top, m.y); }
+    std::map<int, int> newId;
+    for (auto m : part.modules)
+    {
+        newId[m.id] = nextId;
+        m.id = nextId++;
+        m.x += x - left;
+        m.y += y - top;
+        modules.push_back (std::move (m));
+    }
+    for (auto c : part.cables)
+    {
+        if (newId.count (c.fromId) == 0 || newId.count (c.toId) == 0) continue;
+        c.fromId = newId[c.fromId];
+        c.toId = newId[c.toId];
+        cables.push_back (std::move (c));
+    }
+    int firstGroup = 0;
+    for (auto g : part.groups)
+    {
+        int gid = nextId++;
+        for (auto& other : groups) gid = std::max (gid, other.id + 1);
+        nextId = std::max (nextId, gid + 1);
+        g.id = gid;
+        std::vector<int> members;
+        for (int id : g.members)
+            if (newId.count (id) != 0) members.push_back (newId[id]);
+        g.members = std::move (members);
+        g.x += x - left;
+        g.y += y - top;
+        if (g.members.empty()) continue;
+        if (firstGroup == 0) firstGroup = g.id;
+        groups.push_back (std::move (g));
+    }
+    return firstGroup;
 }
 
 bool Patch::connect (int fromId, const std::string& fromPort, int toId, const std::string& toPort, float depth, Reduce reduce)

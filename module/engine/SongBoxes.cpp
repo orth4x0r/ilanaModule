@@ -52,10 +52,14 @@ std::vector<std::string> numbers (int from, int to)
 constexpr int numSteps = 16;
 constexpr double rateBeats[] { 1.0, 0.5, 1.0 / 3.0, 0.25, 1.0 / 6.0, 0.125 };
 
-class SequencerModule final : public Module
+// The clock part of every step sequencer: steps on the beat grid (with
+// swing), a note per playing step, held for GATE of a step. A subclass says
+// which steps play and their pitch.
+class StepSource : public Module
 {
 public:
-    enum { pVoices, pSteps, pRate, pGate, pSwing, pRoot, pDensity, pVelocity, pStep0 };
+    struct Layout { int steps, rate, gate, swing, velocity; };
+    explicit StepSource (Layout l) : layout (l) {}
 
     void prepare (double) override {}
     void reset() override {}
@@ -79,7 +83,7 @@ public:
         {
             if (count < max) out[count++] = { note, velocity };
         };
-        const int rate = std::clamp ((int) a.params[pRate], 0, (int) std::size (rateBeats) - 1);
+        const int rate = std::clamp ((int) a.params[layout.rate], 0, (int) std::size (rateBeats) - 1);
         const double stepBeats = rateBeats[rate];
         const double b0 = a.beat;
         const double b1 = b0 + (double) a.n * a.bpm / (60.0 * a.sampleRate);
@@ -90,9 +94,9 @@ public:
             lastStep = (long long) std::ceil (b0 / stepBeats - 1.0e-9) - 1;
         lastStepBeats = stepBeats;
 
-        const int steps = std::clamp ((int) a.params[pSteps], 1, numSteps);
-        const double swing = std::clamp ((double) a.params[pSwing], 0.0, 0.75);
-        const double gate = std::clamp ((double) a.params[pGate], 0.02, 1.0);
+        const int steps = std::clamp ((int) a.params[layout.steps], 1, numSteps);
+        const double swing = std::clamp ((double) a.params[layout.swing], 0.0, 0.75);
+        const double gate = std::clamp ((double) a.params[layout.gate], 0.02, 1.0);
         for (;;)
         {
             const long long next = lastStep + 1;
@@ -109,22 +113,66 @@ public:
                 emit (held, 0.0f);
                 held = -1;
             }
-            if (random.nextFloat() >= a.params[pDensity]) continue;
             const int index = (int) (((next % steps) + steps) % steps);
-            const int pitch = std::clamp ((int) std::lround (a.params[pRoot] + std::round (a.params[pStep0 + index])), 0, 127);
-            emit (pitch, std::clamp (a.params[pVelocity], 0.01f, 1.0f));
-            held = pitch;
+            float velocity = std::clamp (a.params[layout.velocity], 0.01f, 1.0f);
+            const int pitch = stepNote (index, steps, a.params, velocity);
+            if (pitch < 0) continue;
+            emit (std::clamp (pitch, 0, 127), velocity);
+            held = std::clamp (pitch, 0, 127);
             offBeat = at + gate * stepBeats;
         }
         lastBeat = b1;
         return count;
     }
 
+protected:
+    // The note step `index` (of `steps`) plays, or -1 for a rest.
+    virtual int stepNote (int index, int steps, const float* params, float& velocity) = 0;
+    juce::Random random { 1 };
+
 private:
+    Layout layout;
     long long lastStep = LLONG_MIN;
     double lastStepBeats = 0.0, lastBeat = 0.0, offBeat = 0.0;
     int held = -1;
-    juce::Random random { 1 };
+};
+
+class SequencerModule final : public StepSource
+{
+public:
+    enum { pVoices, pSteps, pRate, pGate, pSwing, pRoot, pDensity, pVelocity, pStep0 };
+    SequencerModule() : StepSource ({ pSteps, pRate, pGate, pSwing, pVelocity }) {}
+protected:
+    int stepNote (int index, int, const float* p, float&) override
+    {
+        if (random.nextFloat() >= p[pDensity]) return -1;
+        return (int) std::lround (p[pRoot] + std::round (p[pStep0 + index]));
+    }
+};
+
+// EUCLID: PULSES hits spread as evenly as they go over STEPS (Bjorklund's
+// pattern, by the bucket rule), turned by ROTATE. ACCENT raises the first hit.
+class EuclidModule final : public StepSource
+{
+public:
+    enum { pVoices, pSteps, pPulses, pRotate, pRate, pGate, pSwing, pNote, pVelocity, pAccent };
+    EuclidModule() : StepSource ({ pSteps, pRate, pGate, pSwing, pVelocity }) {}
+
+    static bool hit (int index, int steps, int pulses, int rotate)
+    {
+        pulses = std::clamp (pulses, 0, steps);
+        if (pulses == 0) return false;
+        const int i = ((index - rotate) % steps + steps) % steps;
+        return (i * pulses) % steps < pulses;
+    }
+protected:
+    int stepNote (int index, int steps, const float* p, float& velocity) override
+    {
+        if (! hit (index, steps, (int) p[pPulses], (int) p[pRotate])) return -1;
+        if (((index - (int) p[pRotate]) % steps + steps) % steps == 0)
+            velocity = std::clamp (velocity + p[pAccent], 0.01f, 1.0f);
+        return (int) std::lround (p[pNote]);
+    }
 };
 
 class MacrosModule final : public Module
@@ -178,6 +226,23 @@ void addSongKinds (std::vector<KindDef>& c)
         k.runMode = RunMode::PerNoteOnly;
         k.noteSource = true;
         k.create = [] { return std::make_unique<SequencerModule>(); };
+        c.push_back (k);
+    }
+    {
+        KindDef k; k.id = "euclid"; k.name = "Euclid"; k.category = "Notes";
+        k.outputs = { { "notes", "Notes", PortType::Notes }, { "gate", "Gate", PortType::Mod },
+                      { "velocity", "Velocity", PortType::Mod }, { "key", "Key", PortType::Mod } };
+        k.params = { songChoice ("voices", "Voices", numbers (1, maxVoices), 3, 1.0f),
+                     songChoice ("steps", "Steps", numbers (1, numSteps), numSteps, 1.0f),
+                     songChoice ("pulses", "Pulses", numbers (0, numSteps), 5),
+                     songChoice ("rotate", "Rotate", numbers (0, numSteps - 1), 0),
+                     songChoice ("rate", "Rate", { "1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32" }, 3),
+                     songKnob ("gate", "Gate", 0.02f, 1.0f, 0.5f), songKnob ("swing", "Swing", 0.0f, 0.75f, 0.0f),
+                     songKnob ("note", "Note", 24, 96, 36), songKnob ("velocity", "Velocity", 0, 1, 0.7f),
+                     songKnob ("accent", "Accent", 0, 1, 0.3f) };
+        k.runMode = RunMode::PerNoteOnly;
+        k.noteSource = true;
+        k.create = [] { return std::make_unique<EuclidModule>(); };
         c.push_back (k);
     }
     {
