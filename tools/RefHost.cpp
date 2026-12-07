@@ -192,6 +192,39 @@ namespace presets
         return true;
     }
 
+    // Serum 2's hosted state is a .SerumPreset's own bytes (both start
+    // "XferJson"), so a preset file goes into IComponent as it is.
+    bool loadSerumPreset (juce::AudioPluginInstance& plugin, const juce::File& file)
+    {
+        juce::MemoryBlock preset;
+        if (! file.loadFileAsData (preset) || preset.getSize() < 17 || std::memcmp (preset.getData(), "XferJson", 8) != 0)
+            return false;
+        juce::MemoryBlock hostState;
+        plugin.getStateInformation (hostState);
+        auto xml = juce::AudioProcessor::getXmlFromBinary (hostState.getData(), (int) hostState.getSize());
+        auto* component = xml != nullptr ? xml->getChildByName ("IComponent") : nullptr;
+        if (component == nullptr)
+            return false;
+        component->deleteAllTextElements();
+        component->addTextElement (preset.toBase64Encoding());
+        juce::MemoryBlock newState;
+        juce::AudioProcessor::copyXmlToBinary (*xml, newState);
+        plugin.setStateInformation (newState.getData(), (int) newState.getSize());
+        return true;
+    }
+
+    // Serum's factory names start with a category code ("BA - Wobble").
+    juce::String categoryForSerum (const juce::String& fileName)
+    {
+        static const std::pair<const char*, const char*> map[] { { "BA", "Bass" }, { "808", "Bass" }, { "LD", "Lead" }, { "PD", "Pad" },
+                                                                 { "KY", "Keys" }, { "PL", "Pluck" }, { "BL", "Keys" }, { "SY", "Lead" } };
+        const auto code = fileName.upToFirstOccurrenceOf (" - ", false, false).trim();
+        for (const auto& [from, to] : map)
+            if (code == from)
+                return to;
+        return {};
+    }
+
     // ilanaRefHost --presets <plugin.vst3> <preset folder> <out folder>
     // Loads every .vital file (the plugin's state is the preset's JSON) and
     // renders the critic's phrases into <out>/<n>/, with an index.csv.
@@ -200,7 +233,7 @@ namespace presets
         folder.createDirectory();
         std::ofstream index (folder.getChildFile ("index.csv").getFullPathName().toStdString());
         index << "index,name,category,home_note,macro1,macro2,macro3,macro4\n";
-        auto files = presetFolder.findChildFiles (juce::File::findFiles, true, "*.vital;*.fxp");
+        auto files = presetFolder.findChildFiles (juce::File::findFiles, true, "*.vital;*.fxp;*.SerumPreset");
         files.sort();
 
         // Each file's category; at most ILANA_REF_LIMIT (40) per category,
@@ -212,7 +245,8 @@ namespace presets
             {
                 const auto category = file.hasFileExtension ("vital")
                                           ? categoryFor (juce::JSON::parse (file.loadFileAsString()).getProperty ("preset_style", "").toString())
-                                          : categoryForFolder (file.getParentDirectory().getFileName());
+                                      : file.hasFileExtension ("SerumPreset") ? categoryForSerum (file.getFileName())
+                                                                              : categoryForFolder (file.getParentDirectory().getFileName());
                 if (juce::StringArray { "Bass", "Pad", "Lead", "Keys", "Pluck" }.contains (category))
                     byCategory[category].push_back (file);
             }
@@ -228,8 +262,9 @@ namespace presets
         int count = 0;
         for (const auto& [file, category] : chosen)
         {
-            const auto loaded = file.hasFileExtension ("vital") ? loadVitalPreset (plugin, file.loadFileAsString())
-                                                                : loadSurgePatch (plugin, file);
+            const auto loaded = file.hasFileExtension ("vital")         ? loadVitalPreset (plugin, file.loadFileAsString())
+                                : file.hasFileExtension ("SerumPreset") ? loadSerumPreset (plugin, file)
+                                                                        : loadSurgePatch (plugin, file);
             if (! loaded)
             {
                 std::cout << "could not load " << file.getFileName() << std::endl;
@@ -289,11 +324,27 @@ namespace probe
     // settings that differ from their defaults, and some as 0-1 positions.
     // This writes every host parameter's name, default, steps and display
     // text at 11 positions (params.tsv), and the plugin's saved state at
-    // Init (init.bin) and with each parameter moved to 0, 0.5 and 1 on its
-    // own (states.bin: records of u32 parameter, u32 step 0-2, u32 size,
-    // then the bytes of JUCE's host state). Comparing a moved state with
-    // Init names the setting a parameter writes and its stored values.
+    // Init (init.bin, JUCE's host state) and with each parameter moved on
+    // its own (states.bin: records of u32 parameter, u32 step, u32 size,
+    // then the plugin's own state; steps below). Comparing a moved state
+    // with Init names the setting a parameter writes and its stored values.
     void writeU32 (juce::OutputStream& out, std::uint32_t value) { out.writeInt ((int) value); }
+
+    // The plugin's own state (JUCE's VST3 host keeps it in IComponent, in
+    // JUCE's base64); the whole host state when it isn't there.
+    juce::MemoryBlock componentState (juce::AudioPluginInstance& plugin)
+    {
+        juce::MemoryBlock state;
+        plugin.getStateInformation (state);
+        if (auto xml = juce::AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize()))
+            if (auto* component = xml->getChildByName ("IComponent"))
+            {
+                juce::MemoryBlock data;
+                if (data.fromBase64Encoding (component->getAllSubText()))
+                    return data;
+            }
+        return state;
+    }
 
     int run (juce::AudioPluginInstance& plugin, const juce::File& folder)
     {
@@ -303,11 +354,12 @@ namespace probe
         folder.getChildFile ("init.bin").replaceWithData (init.getData(), init.getSize());
 
         auto params = plugin.getParameters();
-        juce::String table ("index\tname\tlabel\tdefault\tsteps\tdiscrete\tautomatable\ttext0\ttext1\ttext2\ttext3\ttext4\ttext5\ttext6\ttext7\ttext8\ttext9\ttext10\n");
+        juce::String table ("index\tname\tlabel\tdefault\tsteps\tdiscrete\tautomatable\ttext0\ttext1\ttext2\ttext3\ttext4\ttext5\ttext6\ttext7\ttext8\ttext9\ttext10\ttextDefault\n");
         auto statesFile = folder.getChildFile ("states.bin");
         statesFile.deleteFile();
         juce::FileOutputStream states (statesFile);
         const auto limit = juce::SystemStats::getEnvironmentVariable ("ILANA_PROBE_LIMIT", "100000").getIntValue();
+        const auto steps = juce::jlimit (1, 101, juce::SystemStats::getEnvironmentVariable ("ILANA_PROBE_STEPS", "3").getIntValue());
         for (int i = 0; i < params.size() && i < limit; ++i)
         {
             auto* parameter = params[i];
@@ -316,15 +368,21 @@ namespace probe
                   << "\t" << parameter->getNumSteps() << "\t" << (parameter->isDiscrete() ? 1 : 0) << "\t" << (parameter->isAutomatable() ? 1 : 0);
             for (int k = 0; k <= 10; ++k)
                 table << "\t" << parameter->getText ((float) k / 10.0f, 64).replaceCharacters ("\t\n", "  ");
-            table << "\n";
+            table << "\t" << parameter->getText (parameter->getDefaultValue(), 64).replaceCharacters ("\t\n", "  ") << "\n";
 
-            const float positions[] { 0.0f, 0.5f, 1.0f };
-            for (std::uint32_t step = 0; step < 3; ++step)
+            // Positions 0..1 in ILANA_PROBE_STEPS steps (3: 0, 0.5, 1), then
+            // just beside the default (step 1000): a setting at its default
+            // is left out of the state, one a hair away is written.
+            std::vector<std::pair<std::uint32_t, float>> positions;
+            for (int k = 0; k < steps; ++k)
+                positions.push_back ({ (std::uint32_t) k, steps == 1 ? 0.0f : (float) k / (float) (steps - 1) });
+            const auto def = parameter->getDefaultValue();
+            positions.push_back ({ 1000u, def < 0.999f ? def + 1.0e-4f : def - 1.0e-4f });
+            for (const auto& [step, position] : positions)
             {
-                parameter->setValueNotifyingHost (positions[step]);
+                parameter->setValueNotifyingHost (position);
                 idle (plugin, 2, false);
-                juce::MemoryBlock state;
-                plugin.getStateInformation (state);
+                const auto state = componentState (plugin);
                 writeU32 (states, (std::uint32_t) i);
                 writeU32 (states, step);
                 writeU32 (states, (std::uint32_t) state.getSize());
