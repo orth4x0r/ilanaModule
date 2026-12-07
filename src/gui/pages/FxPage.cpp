@@ -68,6 +68,8 @@ FxPage::FxPage (IlanaSynthAudioProcessor& p)
       reverbDamping (p.apvts, "fx_reverb_damping", "DAMPING"),
       reverbWidth (p.apvts, "fx_reverb_width", "WIDTH"),
       reverbMix (p.apvts, "fx_reverb_mix", "MIX"),
+      reverbBass (p.apvts, "fx_reverb_bass", "BASS"),
+      reverbPreDelay (p.apvts, "fx_reverb_predelay", "PRE-DELAY"),
       // Q1's dry-stays-dry mode (review 7, I7-4): the DX7 voices' SPACE.
       // Says what it does to MIX: the wet goes on top of the dry, and MIX
       // then reads WET (UI review 8, V8-33).
@@ -157,7 +159,7 @@ FxPage::FxPage (IlanaSynthAudioProcessor& p)
             delayPitch, delayWow, delayPingPong, tapsOn, tapsPattern, tapsMix,
             stutterOn, stutterDiv, stutterMix,
             smearOn, smearSize, smearDensity, smearMix, freezeOn, freezeMix,
-            reverbOn, reverbType, reverbSize, reverbDamping, reverbWidth, reverbMix, reverbKeepDry,
+            reverbOn, reverbType, reverbSize, reverbDamping, reverbWidth, reverbMix, reverbKeepDry, reverbBass, reverbPreDelay,
             flangerRate, flangerDepth, flangerFeedback, flangerMix,
             dimRate, dimDepth, dimMix,
             gateDiv, gatePattern, gateSteps, gateSwing, gateLength, gateSmooth, gateMix,
@@ -191,7 +193,7 @@ FxPage::FxPage (IlanaSynthAudioProcessor& p)
     slotGroups.push_back ({ &stutterOn, &stutterDiv, &stutterMix, &stutterReverse, &stutterPitch });
     slotGroups.push_back ({ &smearOn, &smearSize, &smearDensity, &smearMix });
     slotGroups.push_back ({ &freezeOn, &freezeMix });
-    slotGroups.push_back ({ &reverbOn, &reverbType, &reverbSize, &reverbDamping, &reverbWidth, &reverbKeepDry, &reverbMix });
+    slotGroups.push_back ({ &reverbOn, &reverbType, &reverbSize, &reverbDamping, &reverbBass, &reverbPreDelay, &reverbWidth, &reverbKeepDry, &reverbMix });
     slotGroups.push_back ({ &flangerRate, &flangerDepth, &flangerFeedback, &flangerMix });
     slotGroups.push_back ({ &dimRate, &dimDepth, &dimMix });
     slotGroups.push_back ({ &gateDiv, &gatePattern, &gateSteps, &gateSwing, &gateLength, &gateSmooth, &gateMix });
@@ -1542,6 +1544,9 @@ void FxPage::updateVisibility ()
             control->setAlpha (1.0f);
         }
 
+    reverbNaturalShown = shown[13] && (int) processorRef.apvts.getRawParameterValue ("fx_reverb_type")->load() == 7;
+    reverbBass.setVisible (reverbNaturalShown);
+    reverbPreDelay.setVisible (reverbNaturalShown);
     updateAirwindowsKnobs (shown[30]);
     for (int c = 0; c < (int) awCategories.size(); ++c)
         updateCategoryKnobs (c, shown[(size_t) (airwindows::firstCategoryFxType + c)]);
@@ -1713,7 +1718,8 @@ std::vector<juce::Component*> FxPage::rowItems (const std::vector<juce::Componen
     {
         auto* toggle = dynamic_cast<ToggleControl*> (item);
 
-        if (isAirwindowsType (type) && ! item->isVisible())
+        // (The reverb's BASS and PRE-DELAY only on its Natural type: updateVisibility.)
+        if ((isAirwindowsType (type) || type == 13) && ! item->isVisible())
             continue;
 
         // (AW Delay's SYNC is a setting beside its DIV, not the card's switch.)
@@ -2800,6 +2806,12 @@ void FxPage::timerCallback ()
         dirty = updateModuleDimming() || dirty;
         if (const auto mixName = reverbKeepDry.getButton().getToggleState() ? "WET" : "MIX"; reverbMix.getLabelText() != mixName)
             reverbMix.setLabelText (mixName);
+        // (The reverb's TYPE moved to or from Natural: its BASS and PRE-DELAY come or go.)
+        if (reverbBass.isVisible() != (reverbSize.isVisible() && (int) processorRef.apvts.getRawParameterValue ("fx_reverb_type")->load() == 7))
+        {
+            updateVisibility();
+            resized();
+        }
     }
     // The rail's gain readouts and the info wells' meters follow the audio.
     railTicks += ticks;

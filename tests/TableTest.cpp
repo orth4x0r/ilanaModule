@@ -102,6 +102,7 @@ void timedRun (const char* name, Suite&& suite)
 #include "FilterPairTests.inc"
 #include "CpuPassTests.inc"
 #include "CpuRound3Tests.inc"
+#include "RoomReverbTests.inc"
 #include "StressTests.inc"
 #include "OscRoutingTests.inc"
 #include "OscSlotTests.inc"
@@ -247,6 +248,7 @@ int main()
             { "manifest", [] { runParamManifestTests(); } },
             { "stress", [] { runStressTests(); } },
             { "cpu3", [] { runCpuRound3Tests(); } },
+            { "room", [] { runRoomReverbTests(); } },
             { "cpupass", [] { runCpuPassTests(); } },
             { "filterpair", [] { runFilterPairTests(); } },
             { "physmod", [] { runPhysModTests(); } },
@@ -609,6 +611,7 @@ int main()
     timedRun ("runFilterPairTests", [] { runFilterPairTests(); });
     timedRun ("runCpuPassTests", [] { runCpuPassTests(); });
     timedRun ("runCpuRound3Tests", [] { runCpuRound3Tests(); });
+    timedRun ("runRoomReverbTests", [] { runRoomReverbTests(); });
     timedRun ("runStressTests", [] { runStressTests(); });
     timedRun ("runSampleTempoTests", [] { runSampleTempoTests(); });
     timedRun ("runSamplerTests", [] { runSamplerTests(); });
