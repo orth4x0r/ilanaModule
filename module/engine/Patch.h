@@ -72,6 +72,13 @@ struct Patch
     void disconnect (int fromId, const std::string& fromPort, int toId, const std::string& toPort);
     void set (int id, const std::string& param, float value);
 
+    // A group as a patch of its own (its boxes, the cables between them, the
+    // group): what the library saves. Empty when there is no such group.
+    Patch extractGroup (int groupId) const;
+    // Adds another patch's boxes, cables and groups under new ids, moved so
+    // its top-left box lands at (x, y). Returns the new group's id (0 = none).
+    int insert (const Patch& part, float x, float y);
+
     std::string toJson() const;
     static bool fromJson (const std::string& json, Patch& out, std::string& error);
 };

@@ -156,6 +156,7 @@ void GroupView::menu()
     juce::PopupMenu m;
     m.addItem (1, folded ? "Open" : "Fold");
     m.addItem (2, "Rename...");
+    m.addItem (4, "Save to library");
     m.addSeparator();
     m.addItem (3, "Ungroup");
     juce::Component::SafePointer<GroupView> safe (this);
@@ -167,6 +168,14 @@ void GroupView::menu()
     {
         if (r == 1) cv->setFolded (groupId, ! wasFolded);
         if (r == 3) cv->ungroup (groupId);
+        if (r == 4)
+        {
+            std::string savedAs;
+            const bool ok = cv->saveGroupToLibrary (groupId, savedAs);
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::NoIcon, ok ? "Saved to the library" : "Not saved",
+                                                    ok ? juce::String ("\"" + savedAs + "\" is in the library under SAVED GROUPS.")
+                                                       : juce::String ("The group could not be written to the Groups folder."));
+        }
         if (r == 2 && safe != nullptr)
         {
             auto* box = new juce::AlertWindow ("Rename group", {}, juce::MessageBoxIconType::NoIcon, safe.getComponent());

@@ -1,6 +1,7 @@
 // ilanaModule engine tests (step 1, slice 1). Headless: builds patches, plays
 // MIDI into the engine and checks what comes out.
 #include "Engine.h"
+#include "GroupLibrary.h"
 #include "Module.h"
 #include "Tables.h"
 
@@ -859,6 +860,44 @@ void testWestAndBody()
     }
 }
 
+// A group saved to the library and dropped back in as a copy.
+void testGroupLibrary()
+{
+    const auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ilm-group-lib-test");
+    tmp.deleteRecursively();
+    GroupLibrary::setFolder (tmp.getFullPathName().toStdString());
+    Patch p;
+    const int n = p.add ("notes_in", 0, 0), o = p.add ("wavetable", 200, 40), f = p.add ("filter", 400, 40), out = p.add ("out", 600, 0);
+    p.connect (n, "notes", o, "notes");
+    p.connect (o, "out", f, "in");
+    p.connect (f, "out", out, "in");
+    p.set (f, "cutoff", 900.0f);
+    BoxGroup g; g.id = p.nextId++; g.name = "My Voice"; g.members = { o, f }; g.x = 200; g.y = 40;
+    p.groups.push_back (g);
+    const Patch part = p.extractGroup (g.id);
+    check (part.modules.size() == 2 && part.cables.size() == 1 && part.groups.size() == 1, "extract group: its 2 boxes and the 1 cable between them");
+    std::string a, b;
+    const bool saved = GroupLibrary::save (part, a) && GroupLibrary::save (part, b);
+    check (saved && a == "My Voice" && b == "My Voice 2" && GroupLibrary::names().size() == 2, "library: saved twice = My Voice, My Voice 2");
+    Patch loaded;
+    check (GroupLibrary::load ("My Voice", loaded) && loaded.modules.size() == 2, "library: loads back");
+    const auto before = p.modules.size();
+    const int ng = p.insert (loaded, 1000, 500);
+    bool moved = true, cutoff = false;
+    for (size_t i = before; i < p.modules.size(); ++i)
+    {
+        moved = moved && p.modules[i].x >= 1000 && p.modules[i].y >= 500 && p.modules[i].id != o && p.modules[i].id != f;
+        if (p.modules[i].kind == "filter") cutoff = std::abs (p.modules[i].params["cutoff"] - 900.0f) < 1e-3f;
+    }
+    const auto* ins = [&]() -> const BoxGroup* { for (auto& gg : p.groups) if (gg.id == ng) return &gg; return nullptr; }();
+    check (p.modules.size() == before + 2 && p.cables.size() == 4 && moved && cutoff && ins != nullptr && ins->members.size() == 2,
+           "insert: a copy under new ids at the drop point, cable and knobs kept, in its own group");
+    Engine e;
+    e.prepare (sr, block);
+    check (build (e, p), "the patch with the inserted group builds");
+    tmp.deleteRecursively();
+}
+
 int main()
 {
     testCatalog();
@@ -882,6 +921,7 @@ int main()
     testToolbox();
     testEuclidAndSplit();
     testWestAndBody();
+    testGroupLibrary();
     benchCpu();
     std::printf ("\n%d checks, %d failed\n%s\n", checks, failures, failures == 0 ? "ALL ENGINE TESTS PASSED" : "ENGINE TESTS FAILED");
     return failures == 0 ? 0 : 1;

@@ -3,6 +3,7 @@
 // ONCE, undo, redo, delete). With a folder argument it also writes PNG
 // pictures of the window.
 #include "BoxView.h"
+#include "GroupLibrary.h"
 #include "ModuleEditor.h"
 
 #include <juce_gui_extra/juce_gui_extra.h>
@@ -284,6 +285,61 @@ int main (int argc, char** argv)
             canvas.setFolded (group, false);
             canvas.fitAll();
             snapshot (*editor, folder, "8-open-group");
+
+            // Slice 5: the group saved to the library and dropped back in.
+            const auto lib = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ilm-ui-group-lib");
+            lib.deleteRecursively();
+            GroupLibrary::setFolder (lib.getFullPathName().toStdString());
+            std::string savedAs;
+            const bool saved = canvas.saveGroupToLibrary (group, savedAs);
+            const auto boxesBefore = proc.getPatch().modules.size();
+            const bool inserted = saved && canvas.insertSavedGroup (savedAs, { 0.0f, 3400.0f });
+            check (saved && inserted && proc.getPatch().groups.size() == 2 && proc.getPatch().modules.size() == boxesBefore + voice.size(),
+                   "a group saved to the library drops back in as a copy (" + savedAs + ")");
+            lib.deleteRecursively();
+        }
+
+        // Slice 5: toolbox parts, Euclid, WEST and BODY on a fresh canvas.
+        {
+            Patch fresh;
+            proc.applyPatch (fresh);
+            canvas.refresh();
+            const int eu = canvas.addBox ("euclid", { 0.0f, 0.0f });
+            const int osc = canvas.addBox ("wavetable", { 400.0f, 0.0f });
+            const int west = canvas.addBox ("west", { 800.0f, 0.0f });
+            const int body = canvas.addBox ("body", { 1200.0f, 0.0f });
+            const int svf = canvas.addBox ("svf", { 1600.0f, 0.0f });
+            const int out = canvas.addBox ("out", { 2000.0f, 0.0f });
+            const int lfo = canvas.addBox ("lfo", { 0.0f, 600.0f });
+            const int quant = canvas.addBox ("quantize", { 400.0f, 600.0f });
+            const int slew = canvas.addBox ("slew", { 800.0f, 600.0f });
+            const bool wired = canvas.connect (eu, "notes", osc, "notes") && canvas.connect (eu, "notes", west, "notes")
+                            && canvas.connect (eu, "notes", body, "notes") && canvas.connect (osc, "out", west, "in")
+                            && canvas.connect (west, "out", body, "in") && canvas.connect (body, "out", svf, "in")
+                            && canvas.connect (svf, "low", out, "in") && canvas.connect (lfo, "out", quant, "in")
+                            && canvas.connect (quant, "out", slew, "in") && canvas.connect (slew, "out", body, "param:size");
+            check (wired, "Euclid -> Wavetable -> WEST -> BODY -> SVF -> Out, LFO -> Quantizer -> Slew on BODY's size: all wire");
+            juce::AudioBuffer<float> buffer (2, 512);
+            juce::MidiBuffer midi;
+            double sum = 0;
+            bool finite = true;
+            for (int b = 0; b < 200; ++b)
+            {
+                buffer.clear();
+                midi.clear();
+                proc.processBlock (buffer, midi);
+                for (int ch = 0; ch < 2; ++ch)
+                    for (int i = 0; i < 512; ++i)
+                    {
+                        const float v = buffer.getSample (ch, i);
+                        finite = finite && std::isfinite (v);
+                        sum += (double) v * v;
+                    }
+            }
+            const auto rms = (float) std::sqrt (sum / (200.0 * 1024.0));
+            check (finite && rms > 0.001f, "the Euclid / WEST / BODY patch plays on its own (rms " + std::to_string (rms) + ")");
+            canvas.fitAll();
+            snapshot (*editor, folder, "9-toolbox-west-body");
         }
         proc.editorBeingDeleted (editor.get());
     }

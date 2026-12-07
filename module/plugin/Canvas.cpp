@@ -1,6 +1,7 @@
 #include "Canvas.h"
 #include "BoxView.h"
 #include "GroupView.h"
+#include "GroupLibrary.h"
 
 #include "gui/IlanaLookAndFeel.h"
 
@@ -320,6 +321,22 @@ void Canvas::renameGroup (int groupId, const std::string& name)
         if (g.id == groupId) g.name = name;
     host.applyEdit (next, "rename group");
     refresh();
+}
+
+bool Canvas::saveGroupToLibrary (int groupId, std::string& savedAs)
+{
+    return GroupLibrary::save (host.currentPatch().extractGroup (groupId), savedAs);
+}
+
+bool Canvas::insertSavedGroup (const std::string& name, juce::Point<float> worldAt)
+{
+    Patch part;
+    if (! GroupLibrary::load (name, part)) return false;
+    Patch next = host.currentPatch();
+    next.insert (part, worldAt.x, worldAt.y);
+    const bool ok = host.applyEdit (next, "add saved group");
+    refresh();
+    return ok;
 }
 
 void Canvas::moveGroup (int groupId, juce::Point<float> delta)
@@ -753,11 +770,25 @@ void Canvas::showLibrary (juce::Point<float> worldAt, std::function<void (const 
             menu.addSubMenu (group, sub);
         }
     }
+    // Saved groups (only when the pick lands a box on the canvas, not when it
+    // finishes a cable or an insert, which need one box).
+    constexpr int savedBase = 100000;
+    const auto saved = picked ? std::vector<std::string>() : GroupLibrary::names();
+    if (! saved.empty())
+    {
+        menu.addSectionHeader ("SAVED GROUPS");
+        for (size_t i = 0; i < saved.size(); ++i) menu.addItem (savedBase + (int) i, saved[i]);
+    }
     juce::Component::SafePointer<Canvas> safe (this);
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(),
-                        [safe, ids, worldAt, picked] (int r)
+                        [safe, ids, saved, worldAt, picked] (int r)
     {
         if (safe == nullptr || r <= 0) return;
+        if (r >= savedBase)
+        {
+            safe->insertSavedGroup (saved[(size_t) (r - savedBase)], worldAt);
+            return;
+        }
         const auto& kind = ids[(size_t) r - 1];
         if (picked) picked (kind);
         else safe->addBox (kind, worldAt);
