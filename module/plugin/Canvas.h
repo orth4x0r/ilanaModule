@@ -63,6 +63,10 @@ public:
     void setFolded (int groupId, bool folded);
     void ungroup (int groupId);
     void renameGroup (int groupId, const std::string& name);
+    // Reroute dots (Blueprint): double-click a cable to add one, drag it,
+    // double-click it away. rerouteAt = { cable index, dot index } or -1s.
+    void addReroute (int cable, juce::Point<float> world);
+    std::pair<int, int> rerouteAt (juce::Point<float> world) const;
     // The library: a group saved as a file; a saved group dropped in as a copy.
     bool saveGroupToLibrary (int groupId, std::string& savedAs);
     bool insertSavedGroup (const std::string& name, juce::Point<float> worldAt);
@@ -127,6 +131,7 @@ private:
     juce::Point<float> panStart;
     bool panning = false;
     int depthCable = -1;
+    int rerouteCable = -1, rerouteIndex = -1; // a reroute dot being dragged
     float depthStart = 0.0f;
     int selected = 0;
     DragCable drag;

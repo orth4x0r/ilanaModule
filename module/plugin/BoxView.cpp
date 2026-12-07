@@ -1,5 +1,6 @@
 #include "BoxView.h"
 #include "BoxPictures.h"
+#include "PinStyle.h"
 #include "Tables.h"
 
 #include "dsp/FmAlgorithms.h"
@@ -308,7 +309,7 @@ void BoxView::layoutSections()
 void BoxView::updateSize()
 {
     const int portRows = juce::jmax ((int) (kind->inputs.size() + modulated.size()) + (modulated.empty() ? 0 : 1), (int) kind->outputs.size());
-    setSize (cardWidth + 2 * side, juce::jmax (contentHeight, header + 16 + portRows * 26));
+    setSize ((isCompact() ? compactWidth : cardWidth) + 2 * side, juce::jmax (contentHeight, header + 16 + portRows * 26));
 }
 
 void BoxView::setModulated (const std::vector<std::pair<int, float>>& paramDepths)
@@ -436,6 +437,8 @@ juce::Point<float> BoxView::knobCentre (int param) const
 juce::Rectangle<float> BoxView::pillArea() const
 {
     const auto c = cardArea();
+    // A compact part's PER NOTE / ONCE is a small round tag (its title needs the room).
+    if (isCompact()) return { c.getRight() - 30.0f, c.getY() + 9.0f, 20.0f, 20.0f };
     return { c.getRight() - 84.0f, c.getY() + 9.0f, 74.0f, 20.0f };
 }
 
@@ -491,7 +494,7 @@ void BoxView::paint (juce::Graphics& g)
 
     // Header: tag, name, PER NOTE / ONCE.
     auto head = card.toNearestInt().withHeight (header).reduced (12, 0);
-    paintCardTitle (g, head.withTrimmedRight (90), juce::String (kind->name).toUpperCase(), tint);
+    paintCardTitle (g, head.withTrimmedRight (isCompact() ? 26 : 90), juce::String (kind->name).toUpperCase(), tint);
     const auto pill = pillArea();
     const auto pc = perNote ? perNoteColour : onceColour;
     const bool fixed = ! kind->canSwitch();
@@ -500,7 +503,7 @@ void BoxView::paint (juce::Graphics& g)
     g.setColour (pc.withAlpha (fixed ? 0.35f : 0.8f));
     g.drawRoundedRectangle (pill.reduced (0.5f), 10.0f, 1.0f);
     g.setFont (font (TextSize::tiny, true).withKerningFactor (0.06f));
-    g.drawText (perNote ? "PER NOTE" : "ONCE", pill, juce::Justification::centred, false);
+    g.drawText (isCompact() ? (perNote ? "N" : "1") : (perNote ? "PER NOTE" : "ONCE"), pill, juce::Justification::centred, false);
 
     if (hasPicture && fxPicture == nullptr)
     {
@@ -544,17 +547,21 @@ void BoxView::paint (juce::Graphics& g)
             g.drawText (juce::String (name).toUpperCase(), c->labelArea, juce::Justification::centredTop, false);
         }
 
-    // Ports: a ring on the card edge, named outside it.
-    auto portColour = [tint] (PortType t) { return t == PortType::Notes ? notesColour : t == PortType::Mod ? tint.brighter (0.2f) : juce::Colours::white; };
+    // Ports (Blueprint style): coloured by type, filled when plugged in,
+    // named outside the card.
+    const auto& patch = canvas.getHost().currentPatch();
+    auto plugged = [&patch, this] (bool input, const std::string& port)
+    {
+        for (auto& c : patch.cables)
+            if (input ? (c.toId == id && c.toPort == port) : (c.fromId == id && c.fromPort == port)) return true;
+        return false;
+    };
     g.setFont (font (TextSize::tiny).withStyle ("Italic"));
     for (int i = 0; i < (int) kind->inputs.size(); ++i)
     {
         const auto p = inputPos (i);
         const auto& def = kind->inputs[(size_t) i];
-        g.setColour (Ui::bg);
-        g.fillEllipse (juce::Rectangle<float> (13.0f, 13.0f).withCentre (p));
-        g.setColour (portColour (def.type));
-        g.drawEllipse (juce::Rectangle<float> (11.0f, 11.0f).withCentre (p), 2.2f);
+        PinStyle::paint (g, p, def.type, plugged (true, def.id), Ui::bg);
         g.setColour (Ui::text3);
         g.drawText (juce::String (def.name).toUpperCase(), juce::Rectangle<float> (p.x - side, p.y - 7.0f, side - 10.0f, 14.0f), juce::Justification::centredRight, false);
     }
@@ -563,10 +570,7 @@ void BoxView::paint (juce::Graphics& g)
     {
         const auto p = outputPos (i);
         const auto& def = kind->outputs[(size_t) i];
-        g.setColour (Ui::bg);
-        g.fillEllipse (juce::Rectangle<float> (13.0f, 13.0f).withCentre (p));
-        g.setColour (portColour (def.type).interpolatedWith (tint, def.type == PortType::Audio ? 0.6f : 0.0f));
-        g.drawEllipse (juce::Rectangle<float> (11.0f, 11.0f).withCentre (p), 2.2f);
+        PinStyle::paint (g, p, def.type, plugged (false, def.id), Ui::bg);
         g.setColour (Ui::text3);
         g.drawText (juce::String (def.name).toUpperCase(), juce::Rectangle<float> (p.x + 10.0f, p.y - 7.0f, side - 10.0f, 14.0f), juce::Justification::centredLeft, false);
     }

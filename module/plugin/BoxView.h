@@ -15,6 +15,7 @@ class BoxView : public juce::Component
 public:
     static constexpr int side = 70;      // room either side of the card for port names
     static constexpr int cardWidth = 216;
+    static constexpr int compactWidth = 170; // a part with no knobs (Blueprint's small pure nodes)
     static constexpr int header = 38;
     static constexpr int picture = 84; // big enough to read (ilana: big graphs)
     static constexpr int knobCell = 64;  // ring + name
@@ -47,6 +48,7 @@ public:
     juce::Point<float> modPortPos (int param) const; // local; for a knob without a port, the knob
     int modPortAt (juce::Point<float> local) const;  // param index, or -1
     bool isPerNote() const { return perNote; }
+    bool isCompact() const { return kind->params.empty(); }
 
     void paint (juce::Graphics&) override;
     void resized() override;

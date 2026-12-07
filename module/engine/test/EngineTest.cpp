@@ -168,6 +168,14 @@ void testJson()
     std::string error;
     const bool ok = Patch::fromJson (json, back, error);
     check (ok && back.toJson() == json && back.nextId == d.p.nextId, "patch JSON round trip");
+    {
+        Patch r = d.p;
+        r.cables.front().via = { { 120.0f, 40.0f }, { 300.0f, -20.0f } };
+        Patch rb;
+        std::string err;
+        check (Patch::fromJson (r.toJson(), rb, err) && rb.cables.front().via.size() == 2 && rb.cables.front().via[1][1] == -20.0f,
+               "a cable's reroute dots survive the patch file");
+    }
     Patch bad;
     check (! Patch::fromJson ("{\"format\": 99}", bad, error), "a newer patch format is refused");
 }

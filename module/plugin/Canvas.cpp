@@ -2,6 +2,7 @@
 #include "BoxView.h"
 #include "GroupView.h"
 #include "GroupLibrary.h"
+#include "PinStyle.h"
 
 #include "gui/IlanaLookAndFeel.h"
 
@@ -65,7 +66,9 @@ struct Canvas::World : public juce::Component
             const float dx = juce::jmax (40.0f, std::abs (b.x - a.x) * 0.5f);
             p.startNewSubPath (a);
             p.cubicTo (a.translated (dx, 0.0f), b.translated (-dx, 0.0f), b);
-            g.setColour (accent().withAlpha (0.9f));
+            const auto& kind = canvas.findView (canvas.drag.boxId)->getKind();
+            const auto type = canvas.drag.fromOutput ? kind.outputs[(size_t) canvas.drag.port].type : kind.inputs[(size_t) canvas.drag.port].type;
+            g.setColour (PinStyle::colour (type).withAlpha (0.9f));
             g.strokePath (p, juce::PathStrokeType (2.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
     }
@@ -80,7 +83,7 @@ struct Canvas::World : public juce::Component
             if (from == nullptr || canvas.findView (c.toId) == nullptr) continue;
             const auto path = canvas.cablePath (c);
             const auto type = outType (patch, c.fromId, c.fromPort);
-            const auto colour = type == PortType::Notes ? notesColour : from->colour();
+            const auto colour = PinStyle::colour (type); // (by what it carries, as Blueprint's wires)
             const bool strands = canvas.runsPerNote (c.fromId) && type != PortType::Mod && ! c.toParam();
             if (c.toParam())
             {
@@ -116,6 +119,15 @@ struct Canvas::World : public juce::Component
                 g.strokePath (path, juce::PathStrokeType (6.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
                 g.setColour (colour);
                 g.strokePath (path, juce::PathStrokeType (type == PortType::Notes ? 2.0f : 3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            }
+            // Reroute dots.
+            for (auto& v : c.via)
+            {
+                const auto dot = juce::Rectangle<float> (12.0f, 12.0f).withCentre ({ v[0], v[1] });
+                g.setColour (Ui::bg);
+                g.fillEllipse (dot.expanded (1.5f));
+                g.setColour (colour);
+                g.fillEllipse (dot.reduced (1.5f));
             }
         }
     }
@@ -475,11 +487,52 @@ juce::Path Canvas::cablePath (const Cable& c) const
 {
     const auto a = outputPoint (c.fromId, c.fromPort);
     const auto b = inputPoint (c.toId, c.toPort);
+    // Through its reroute dots, each leg leaving and arriving level (Blueprint).
+    std::vector<juce::Point<float>> pts { a };
+    for (auto& v : c.via) pts.push_back ({ v[0], v[1] });
+    pts.push_back (b);
     juce::Path p;
-    const float dx = juce::jmax (40.0f, std::abs (b.x - a.x) * 0.5f);
     p.startNewSubPath (a);
-    p.cubicTo (a.translated (dx, 0.0f), b.translated (-dx, 0.0f), b);
+    for (size_t i = 1; i < pts.size(); ++i)
+    {
+        const auto from = pts[i - 1], to = pts[i];
+        const float dx = juce::jmax (c.via.empty() ? 40.0f : 20.0f, std::abs (to.x - from.x) * 0.5f);
+        p.cubicTo (from.translated (dx, 0.0f), to.translated (-dx, 0.0f), to);
+    }
     return p;
+}
+
+std::pair<int, int> Canvas::rerouteAt (juce::Point<float> w) const
+{
+    const auto& patch = host.currentPatch();
+    for (int i = (int) patch.cables.size(); --i >= 0;)
+    {
+        const auto& c = patch.cables[(size_t) i];
+        if (hiddenCable (c)) continue;
+        for (int k = 0; k < (int) c.via.size(); ++k)
+            if (juce::Point<float> (c.via[(size_t) k][0], c.via[(size_t) k][1]).getDistanceFrom (w) < 9.0f) return { i, k };
+    }
+    return { -1, -1 };
+}
+
+void Canvas::addReroute (int cable, juce::Point<float> w)
+{
+    Patch next = host.currentPatch();
+    if (cable < 0 || cable >= (int) next.cables.size()) return;
+    auto& c = next.cables[(size_t) cable];
+    // In order along the cable: after every dot that comes before the click.
+    const auto path = cablePath (c);
+    juce::Point<float> nearest;
+    const float at = path.getNearestPoint (w, nearest);
+    size_t index = 0;
+    for (; index < c.via.size(); ++index)
+    {
+        juce::Point<float> np;
+        if (path.getNearestPoint ({ c.via[index][0], c.via[index][1] }, np) > at) break;
+    }
+    c.via.insert (c.via.begin() + (long) index, { w.x, w.y });
+    host.applyEdit (next, "add reroute");
+    refresh();
 }
 
 int Canvas::cableAt (juce::Point<float> w, float tolerance) const
@@ -534,6 +587,22 @@ void Canvas::mouseDown (const juce::MouseEvent& e)
         showLibrary (w);
         return;
     }
+    if (const auto [rc, rk] = rerouteAt (w); rc >= 0)
+    {
+        // A reroute dot: drag it, double-click it away.
+        if (e.getNumberOfClicks() > 1)
+        {
+            Patch next = host.currentPatch();
+            auto& via = next.cables[(size_t) rc].via;
+            via.erase (via.begin() + rk);
+            host.applyEdit (next, "remove reroute");
+            refresh();
+            return;
+        }
+        rerouteCable = rc;
+        rerouteIndex = rk;
+        return;
+    }
     if (const int h = handleAt (w); h >= 0)
     {
         depthCable = h;
@@ -548,7 +617,13 @@ void Canvas::mouseDown (const juce::MouseEvent& e)
         }
         return;
     }
-    if (e.getNumberOfClicks() > 1) { showLibrary (w); return; }
+    if (e.getNumberOfClicks() > 1)
+    {
+        // On a cable: a reroute dot there (Blueprint); on the canvas: the library.
+        if (const int c = cableAt (w, 6.0f / juce::jmin (1.0f, zoom)); c >= 0) { addReroute (c, w); return; }
+        showLibrary (w);
+        return;
+    }
     boxSelected (0);
     if (e.mods.isShiftDown())
     {
@@ -564,6 +639,16 @@ void Canvas::mouseDown (const juce::MouseEvent& e)
 
 void Canvas::mouseDrag (const juce::MouseEvent& e)
 {
+    if (rerouteCable >= 0)
+    {
+        auto next = host.currentPatch();
+        if (rerouteCable >= (int) next.cables.size() || rerouteIndex >= (int) next.cables[(size_t) rerouteCable].via.size()) return;
+        const auto w = toWorld (e.position);
+        next.cables[(size_t) rerouteCable].via[(size_t) rerouteIndex] = { w.x, w.y };
+        host.applyEdit (next, "move reroute");
+        world->repaint();
+        return;
+    }
     if (depthCable >= 0)
     {
         auto next = host.currentPatch();
@@ -600,6 +685,7 @@ void Canvas::mouseUp (const juce::MouseEvent&)
     }
     if (depthCable >= 0) host.knobGestureEnded();
     depthCable = -1;
+    rerouteCable = rerouteIndex = -1;
     panning = false;
 }
 

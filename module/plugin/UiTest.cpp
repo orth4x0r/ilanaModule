@@ -344,6 +344,38 @@ int main (int argc, char** argv)
             canvas.fitAll();
             snapshot (*editor, folder, "9-toolbox-west-body");
         }
+        // Blueprint-style: a reroute dot on a cable, dragged; compact parts.
+        {
+            Patch fresh;
+            proc.applyPatch (fresh);
+            canvas.refresh();
+            const int n = canvas.addBox ("notes_in", { 0.0f, 0.0f });
+            const int osc = canvas.addBox ("wavetable", { 420.0f, 0.0f });
+            const int z = canvas.addBox ("z1", { 840.0f, 60.0f });
+            const int sh = canvas.addBox ("sh", { 840.0f, 420.0f });
+            const int lfo = canvas.addBox ("lfo", { 420.0f, 700.0f });
+            const int out = canvas.addBox ("out", { 1300.0f, 0.0f });
+            canvas.connect (n, "notes", osc, "notes");
+            canvas.connect (osc, "out", z, "in");
+            canvas.connect (z, "out", out, "in");
+            canvas.connect (lfo, "out", sh, "in");
+            int cable = -1;
+            const auto& cs = proc.getPatch().cables;
+            for (size_t i = 0; i < cs.size(); ++i)
+                if (cs[i].fromId == z) cable = (int) i;
+            canvas.addReroute (cable, { 1150.0f, 260.0f });
+            const auto hit = canvas.rerouteAt ({ 1150.0f, 260.0f });
+            check (cable >= 0 && proc.getPatch().cables[(size_t) cable].via.size() == 1 && hit.first == cable && hit.second == 0,
+                   "double-click on a cable adds a reroute dot that can be grabbed");
+            bool compact = false;
+            for (int i = 0; i < canvas.getWorld().getNumChildComponents(); ++i)
+                if (auto* v = dynamic_cast<BoxView*> (canvas.getWorld().getChildComponent (i)); v != nullptr && v->getId() == sh)
+                    compact = v->isCompact() && v->cardArea().getWidth() < BoxView::cardWidth;
+            check (compact, "a part with no knobs is a compact card");
+            canvas.fitAll();
+            snapshot (*editor, folder, "11-blueprint");
+        }
+
         // Every box has a picture and sections (ilana 2026-12-07): all kinds
         // on one canvas, in rows by category.
         {

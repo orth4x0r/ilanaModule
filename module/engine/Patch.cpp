@@ -81,6 +81,7 @@ int Patch::insert (const Patch& part, float x, float y)
         if (newId.count (c.fromId) == 0 || newId.count (c.toId) == 0) continue;
         c.fromId = newId[c.fromId];
         c.toId = newId[c.toId];
+        for (auto& v : c.via) { v[0] += x - left; v[1] += y - top; }
         cables.push_back (std::move (c));
     }
     int firstGroup = 0;
@@ -179,6 +180,12 @@ std::string Patch::toJson() const
         o->setProperty ("to_port", juce::String (c.toPort));
         o->setProperty ("depth", c.depth);
         o->setProperty ("reduce", reduceName (c.reduce));
+        if (! c.via.empty())
+        {
+            juce::Array<juce::var> pts;
+            for (auto& v : c.via) pts.add (juce::Array<juce::var> { v[0], v[1] });
+            o->setProperty ("via", pts);
+        }
         cs.add (juce::var (o));
     }
     root->setProperty ("cables", cs);
@@ -250,6 +257,9 @@ bool Patch::fromJson (const std::string& json, Patch& out, std::string& error)
             c.toPort = v.getProperty ("to_port", "").toString().toStdString();
             c.depth = (float) v.getProperty ("depth", 1.0);
             c.reduce = reduceFrom (v.getProperty ("reduce", "newest").toString());
+            if (auto* pts = v.getProperty ("via", {}).getArray())
+                for (auto& pt : *pts)
+                    if (pt.isArray() && pt.size() == 2) c.via.push_back ({ (float) pt[0], (float) pt[1] });
             p.cables.push_back (std::move (c));
         }
     if (auto* gs = root.getProperty ("groups", {}).getArray())
