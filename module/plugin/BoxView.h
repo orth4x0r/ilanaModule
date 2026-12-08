@@ -56,6 +56,9 @@ public:
     bool isCompact() const { return kind->params.empty(); }
     int knobColumns() const { return knobCols; }
     bool smallPill() const;
+    // An effect's On switch lives on the card's title dot (accent = on, grey = off).
+    int powerControl = -1;
+    juce::Rectangle<float> powerArea() const;
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -125,6 +128,8 @@ private:
     // Sections laid out in lines: small knob-only sections (up to 4) share a
     // line side by side (ilana: one knob shouldn't take a whole section row).
     std::vector<std::vector<int>> packLines (int cols, int innerW) const;
+    struct Control;
+    bool pairsWith (const Control& c, int innerW) const;
     int linesHeight (const std::vector<std::vector<int>>& lines, int cols) const;
     std::unique_ptr<FxPicture> fxPicture; // an effect box: ilanaSynth's own FX picture
     void layoutSections();
