@@ -53,11 +53,14 @@ private:
     std::unique_ptr<Canvas> canvas;
     std::unique_ptr<PerformView> perform;
     juce::TextButton performTab { "PERFORM" }, patchTab { "PATCH" };
-    juce::TextButton undoButton { "UNDO" }, redoButton { "REDO" }, fitButton { "FIT" }, importButton { "IMPORT" }, mcpButton { "MCP" }, scenesButton { "SCENES" };
+    juce::TextButton undoButton { "UNDO" }, redoButton { "REDO" }, fitButton { "FIT" }, importButton { "IMPORT" }, mcpButton { "MCP" }, scenesButton { "SCENES" }, mutateButton { "MUTATE" };
     void mcpClicked();
 public:
     // SCENES: the panel (a call-out under the button); tests open it directly.
     void showScenes();
+    void showMutate();
+    // A panel changed the patch: the canvas redraws its boxes after this event.
+    void refreshCanvasSoon();
     // PERFORM / PATCH tabs.
     void showPerform (bool perform);
     bool isPerforming() const;

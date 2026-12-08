@@ -91,6 +91,18 @@ struct SceneControl
     std::vector<SceneStep> steps;
 };
 
+// MUTATE (identity feature 7): how far a mutation moves knobs, the locked
+// knobs ("<box id>.<knob>", "<box id>.*" = the whole box) and DRIFT: the free
+// knobs wander slowly while the patch plays (Engine).
+struct MutateSettings
+{
+    float amount = 0.15f;      // 0..1 of a knob's travel
+    bool drift = false;
+    float driftAmount = 0.1f;  // 0..1 of a knob's travel
+    float driftRate = 0.05f;   // Hz, how fast the wander turns
+    std::vector<std::string> locks;
+};
+
 struct Patch
 {
     static constexpr int formatVersion = 2; // 2: Wavetable DETUNE in cents (was 0..1 = 0..50 ct)
@@ -102,6 +114,7 @@ struct Patch
     std::array<float, numMacros> macros {}; // the plugin's macro knobs, 0..1
     std::vector<Scene> scenes;
     SceneControl sceneControl;
+    MutateSettings mutate;
     int nextId = 1;
 
     int add (const std::string& kind, float x = 0, float y = 0); // returns the new id (catalog default run mode)

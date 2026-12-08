@@ -10,6 +10,7 @@
 #include "FxPicture.h"
 #include "ModuleEditor.h"
 #include "ScenesPanel.h"
+#include "MutatePanel.h"
 #include "CodePanel.h"
 #include <thread>
 #include <atomic>
@@ -513,6 +514,31 @@ int main (int argc, char** argv)
             const float rms = renderRms (proc, 0.6, { 60 });
             check (rms > 0.005f && std::isfinite (rms), "the imported E.PIANO 1 plays (rms " + std::to_string (rms) + ")");
             snapshot (*editor, folder, "16-import");
+        }
+
+        // MUTATE: eight versions, audition one, back to the start.
+        {
+            Patch fresh;
+            proc.applyPatch (fresh);
+            canvas.refresh();
+            const int n = canvas.addBox ("notes_in", { 0.0f, 0.0f });
+            const int o = canvas.addBox ("wavetable", { 380.0f, 0.0f });
+            const int f = canvas.addBox ("filter", { 760.0f, 0.0f });
+            const int out = canvas.addBox ("out", { 1140.0f, 0.0f });
+            canvas.connect (n, "notes", o, "notes");
+            canvas.connect (o, "out", f, "in");
+            canvas.connect (f, "out", out, "in");
+            const auto start = proc.getPatch().toJson();
+            MutatePanel panel (*editor);
+            panel.makeVariations();
+            panel.audition (2);
+            const bool changed = proc.getPatch().toJson() != start && proc.getPatch().cables.size() == 3;
+            panel.back();
+            check (panel.numVariations() == 8 && changed && proc.getPatch().toJson() == start,
+                   "MUTATE: eight versions, one heard, BACK returns to the start");
+            editor->addChildComponent (panel);
+            snapshot (panel, folder, "26-mutate");
+            editor->removeChildComponent (&panel);
         }
 
         // PERFORM: macros in use, scenes and Throw pads on one page.

@@ -1,5 +1,6 @@
 #include "ModuleEditor.h"
 #include "ScenesPanel.h"
+#include "MutatePanel.h"
 
 #include "ImportIlana.h"
 #include "gui/IlanaLookAndFeel.h"
@@ -29,7 +30,9 @@ ModuleEditor::ModuleEditor (ModuleProcessor& p) : juce::AudioProcessorEditor (p)
     }
     performTab.onClick = [this] { showPerform (true); };
     patchTab.onClick = [this] { showPerform (false); };
-    for (auto* b : { &undoButton, &redoButton, &fitButton, &importButton, &mcpButton, &scenesButton }) addAndMakeVisible (*b);
+    for (auto* b : { &undoButton, &redoButton, &fitButton, &importButton, &mcpButton, &scenesButton, &mutateButton }) addAndMakeVisible (*b);
+    mutateButton.setTooltip ("Mutate: eight nearby versions of the patch (knobs and mod depths, never cables), and DRIFT");
+    mutateButton.onClick = [this] { showMutate(); };
     scenesButton.setTooltip ("Scenes: store the patch's knobs and cable depths, morph them with a macro or play them on a timeline in bars");
     scenesButton.onClick = [this] { showScenes(); };
     mcpButton.onClick = [this] { mcpClicked(); };
@@ -66,9 +69,23 @@ ModuleEditor::ModuleEditor (ModuleProcessor& p) : juce::AudioProcessorEditor (p)
     showPerform (PerformView::hasSomething (processor.getPatch()));
 }
 
+void ModuleEditor::showMutate()
+{
+    auto panel = std::make_unique<MutatePanel> (*this);
+    panel->onEdited = [this] { refreshCanvasSoon(); };
+    juce::CallOutBox::launchAsynchronously (std::move (panel), mutateButton.getBounds(), this);
+}
+
+void ModuleEditor::refreshCanvasSoon()
+{
+    juce::Component::SafePointer<ModuleEditor> safe (this);
+    juce::MessageManager::callAsync ([safe] { if (safe != nullptr) safe->canvas->refresh(); });
+}
+
 void ModuleEditor::showPerform (bool on)
 {
     if (on) perform->refresh();
+    else canvas->refresh(); // (the page may have recalled a scene)
     perform->setVisible (on);
     canvas->setVisible (! on);
     performTab.setToggleState (on, juce::dontSendNotification);
@@ -103,7 +120,7 @@ void ModuleEditor::paint (juce::Graphics& g)
     g.setFont (font (TextSize::label));
     if (! isPerforming())
     g.drawText (juce::String (juce::CharPointer_UTF8 ("right-click: add a box  \xc2\xb7  drag from a port: cable  \xc2\xb7  drop a box on a cable: insert  \xc2\xb7  ctrl+wheel: zoom  \xc2\xb7  shift-drag: pick boxes, ctrl+G: group")),
-                head.withTrimmedLeft (366).withTrimmedRight (470), juce::Justification::centredLeft, true);
+                head.withTrimmedLeft (366).withTrimmedRight (560), juce::Justification::centredLeft, true);
     g.setColour (Ui::text2);
     g.setFont (font (TextSize::body, false, true));
     if (! isPerforming())
@@ -123,6 +140,8 @@ void ModuleEditor::resized()
     if (! performing) { importButton.setBounds (head.removeFromRight (78)); head.removeFromRight (6); }
     scenesButton.setBounds (head.removeFromRight (84));
     head.removeFromRight (6);
+    mutateButton.setBounds (head.removeFromRight (84));
+    head.removeFromRight (6);
     mcpButton.setBounds (head.removeFromRight (mcpButton.getToggleState() ? 120 : 64));
     canvas->setBounds (getLocalBounds().withTrimmedTop (headerHeight));
     perform->setBounds (canvas->getBounds());
@@ -135,6 +154,7 @@ void ModuleEditor::resized()
 void ModuleEditor::showScenes()
 {
     auto panel = std::make_unique<ScenesPanel> (*this);
+    panel->onEdited = [this] { refreshCanvasSoon(); };
     juce::CallOutBox::launchAsynchronously (std::move (panel), scenesButton.getBounds(), this); // (inside the window: its look)
 }
 

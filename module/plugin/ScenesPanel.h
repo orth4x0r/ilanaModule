@@ -27,6 +27,8 @@ public:
     void remove (int scene);
     void setSource (int source, int macro);
     void addStep();
+    // After each edit (the editor refreshes the canvas).
+    std::function<void()> onEdited;
 
 private:
     void edit (const std::function<void (Patch&)>& change, const juce::String& what);

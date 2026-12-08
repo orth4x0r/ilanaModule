@@ -259,6 +259,21 @@ std::string Patch::toJson() const
         ctl->setProperty ("steps", steps);
         root->setProperty ("scene_control", juce::var (ctl));
     }
+    {
+        const MutateSettings fresh;
+        if (mutate.amount != fresh.amount || mutate.drift || mutate.driftAmount != fresh.driftAmount || mutate.driftRate != fresh.driftRate || ! mutate.locks.empty())
+        {
+            auto* mo = new juce::DynamicObject();
+            mo->setProperty ("amount", mutate.amount);
+            mo->setProperty ("drift", mutate.drift);
+            mo->setProperty ("drift_amount", mutate.driftAmount);
+            mo->setProperty ("drift_rate", mutate.driftRate);
+            juce::Array<juce::var> locks;
+            for (auto& l : mutate.locks) locks.add (juce::String (l));
+            mo->setProperty ("locks", locks);
+            root->setProperty ("mutate", juce::var (mo));
+        }
+    }
     return juce::JSON::toString (juce::var (root)).toStdString();
 }
 
@@ -375,6 +390,15 @@ bool Patch::fromJson (const std::string& json, Patch& out, std::string& error)
             for (auto& st : *steps)
                 p.sceneControl.steps.push_back ({ (int) st.getProperty ("scene", 0), (float) (double) st.getProperty ("bars", 4.0),
                                                   (bool) st.getProperty ("glide", false) });
+    }
+    if (auto mo = root.getProperty ("mutate", {}); mo.isObject())
+    {
+        p.mutate.amount = juce::jlimit (0.0f, 1.0f, (float) (double) mo.getProperty ("amount", 0.15));
+        p.mutate.drift = (bool) mo.getProperty ("drift", false);
+        p.mutate.driftAmount = juce::jlimit (0.0f, 1.0f, (float) (double) mo.getProperty ("drift_amount", 0.1));
+        p.mutate.driftRate = juce::jlimit (0.001f, 10.0f, (float) (double) mo.getProperty ("drift_rate", 0.05));
+        if (auto* locks = mo.getProperty ("locks", {}).getArray())
+            for (auto& l : *locks) p.mutate.locks.push_back (l.toString().toStdString());
     }
     p.nextId = std::max ((int) root.getProperty ("next_id", 1), maxId + 1);
     out = std::move (p);
