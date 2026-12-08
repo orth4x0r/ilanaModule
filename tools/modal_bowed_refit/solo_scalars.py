@@ -24,6 +24,7 @@ import solo
 import solo_fit as F
 
 FIT_SEEDS = (0.37, 0.71)
+OBJ = os.environ.get("LONG_OBJ", "db")   # (2026-12-07, round 4: "total" the picture score, "db" tools/db_error.py)
 # key: (engine's violin value, cello value, step, multiplicative, low, high)
 DEFAULTS = {
     "rdrop_db": (3.092, 0.0, 3.0, False, -6.0, 30.0),       # the let-go's quick drop (dB)
@@ -77,7 +78,7 @@ def scores(inst, midis, tab):
     F.rebuild()
     takes = solo.render(inst, midis, FIT_SEEDS)
     res = solo.score(inst, takes=takes, midis=midis)
-    return {m: res[m]["total"] for m in midis}, takes
+    return {m: res[m][OBJ] for m in midis}, takes
 
 
 def fit(inst, rounds=2, order=ORDER):

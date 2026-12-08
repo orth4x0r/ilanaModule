@@ -686,7 +686,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout IlanaSynthAudioProcessor::cr
     addFloat ("fx_delay_time_r", "Delay Time R", 1.0f, 2000.0f, 500.0f, 0.4f);
     addFloat ("fx_delay_duck", "Delay Duck", 0.0f, 1.0f, 0.0f);
 
-    addChoice ("fx_reverb_type", "Reverb Type", { "Room", "Hall", "Plate", "Shimmer", "Spring", "Gated", "IR" }, 0);
+    addChoice ("fx_reverb_type", "Reverb Type", { "Room", "Hall", "Plate", "Shimmer", "Spring", "Gated", "IR", "Natural" }, 0);
 
     addChoice ("fx_amp_mode", "Amp Mode", { "Tube", "Fuzz", "Clean" }, 0);
     addFloat ("fx_amp_drive", "Amp Drive", 1.0f, 20.0f, 4.0f);
@@ -1530,6 +1530,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout IlanaSynthAudioProcessor::cr
         addFloat (prefix + "_mp_odd_even", name + " Modal Kit Odd Even", -1.0f, 1.0f, 0.0f);
         addFloat (prefix + "_mp_attack", name + " Modal Kit Attack", 0.0f, 1.0f, 1.0f);
     }
+
+    // The reverb's Natural type (2026-12-07, RoomReverb.h; append only): its
+    // lows' decay against its mids' (0.5 = the same) and a pre-delay (0 to
+    // 250 ms). Only the Natural type reads BASS; PRE-DELAY is the Natural
+    // type's too (0: none, as every older patch).
+    addFloat ("fx_reverb_bass", "Reverb Bass Decay", 0.0f, 1.0f, 0.5f);
+    addFloat ("fx_reverb_predelay", "Reverb Pre-Delay", 0.0f, 1.0f, 0.0f);
 
     return layout;
 }

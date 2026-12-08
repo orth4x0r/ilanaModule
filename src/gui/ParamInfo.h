@@ -358,6 +358,18 @@ inline juce::String modalSize (const juce::String&, float factor)
 {
     return juce::String (juce::CharPointer_UTF8 ("\xc3\x97")) + juce::String (factor, 2);
 }
+// The Natural reverb's BASS (the lows' decay against the mids', x0.5 to x2)
+// and PRE-DELAY (0 to 250 ms).
+inline juce::String reverbBass (const juce::String&, float v)
+{
+    return juce::String (juce::CharPointer_UTF8 ("\xc3\x97")) + juce::String (std::pow (2.0f, 2.0f * v - 1.0f), 2);
+}
+
+inline juce::String reverbPreDelay (const juce::String&, float v)
+{
+    return juce::String (juce::roundToInt (v * 250.0f)) + " ms";
+}
+
 inline juce::String modalScale (const juce::String&, float factor)
 {
     return juce::String (juce::CharPointer_UTF8 ("\xc3\x97")) + juce::String (factor, 2);
@@ -528,6 +540,8 @@ inline const ValueRow valueRows[] {
     { ends ("_fb_gain|_fb_distance"), Unit::percent },
     { ends ("_modal_size"), ValueTexts::modalSize },
     { ends ("_modal_scale"), ValueTexts::modalScale },
+    { is ("fx_reverb_bass"), ValueTexts::reverbBass },
+    { is ("fx_reverb_predelay"), ValueTexts::reverbPreDelay },
 
     { ends ("_pan"), ValueTexts::pan },
     { ends ("_string_excite_pos"), ValueTexts::autoAtZero },
@@ -1137,7 +1151,9 @@ inline const HelpRow helpRows[] {
     { starts ("fx_comp_"), "Dry/wet blend." },
     { is ("fx_haas_delay"), "Delays the right channel: width without chorus." },
     { is ("fx_haas_mix"), "How much of the delayed side you hear." },
-    { is ("fx_reverb_type"), "Room, Hall, Plate, Shimmer, Spring, Gated, or IR (load your own impulse)." },
+    { is ("fx_reverb_type"), "Room, Hall, Plate, Shimmer, Spring, Gated, IR (load your own impulse), or Natural (a room whose lows, mids and highs each ring their own time)." },
+    { is ("fx_reverb_bass"), "Natural: how long the lows ring against the mids (middle: the same)." },
+    { is ("fx_reverb_predelay"), "Natural: a gap before the room answers, up to 250 ms." },
     { is ("fx_stutter_reverse"), "Plays the captured loop backwards." },
     { is ("fx_stutter_pitch"), "Pitches the captured loop up or down, tape style." },
     { is ("fx_feedback_amount"), "How much of the loop feeds back into itself." },

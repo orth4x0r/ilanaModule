@@ -23,6 +23,12 @@ import numpy as np
 import solo
 import look
 import solo_fit as F
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import db_error
+
+# (2026-12-07, round 4) what the searches go by: "total" (the picture score) or "db" (tools/db_error.py's mean dB
+# from Spitfire at each instant, ilana: "lets measure in db")
+OBJ = os.environ.get("PIZZ_OBJ", "db")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SR = solo.SR
@@ -60,13 +66,17 @@ def level_profile(x, f0, n):
     return F.pmean(L[:, (t > 0.03) & (t < 0.08)], 1)
 
 
-TERMS = ("attack", "decay", "plevel", "total")
+TERMS = ("attack", "decay", "plevel", "total", "db")
 
 
 def score(inst, takes=None, midis=None):
     midis = midis or solo.notes(inst, "pizz")
     takes = takes or solo.render(inst, midis, SEEDS, "pizz")
-    return {m: pizz_dist(solo.ref(inst, m, "pizz"), takes[m][0], solo.f0(m)) for m in midis}
+    out = {}
+    for m in midis:
+        out[m] = pizz_dist(solo.ref(inst, m, "pizz"), takes[m][0], solo.f0(m))
+        out[m]["db"] = db_error.error(solo.ref_stereo(inst, m, "pizz"), takes[m][0])["mean"]
+    return out
 
 
 def summary(res):
@@ -90,12 +100,34 @@ def decay_slopes(t, L, start, top):
     return out
 
 
-def measure(x, midi):
+def early_slopes(t, L, start):
+    """(2026-12-07, round 4) Each partial's decay (dB a second) while it is still clear of its floor: a line from
+    its loudest frame (0.02 to 0.12 s) until it falls 30 dB, or to 10 dB over its floor (the 10th percentile of
+    its last 0.8 s: Spitfire's room and recording), whichever comes first. decay_slopes went on into that
+    floor and read its slow tail as the partial's decay, so the upper partials were left ringing. nan where
+    under 3 frames are left."""
+    out = np.full(L.shape[0], np.nan)
+    for i in range(L.shape[0]):
+        floor = np.percentile(L[i, t > t[-1] - 0.8], 10)
+        w = (t >= 0.02) & (t <= 0.12)
+        k0 = np.flatnonzero(w)[np.argmax(L[i, w])]
+        stop = max(floor + 10.0, L[i, k0] - 30.0)
+        k1 = k0
+        while k1 + 1 < len(t) and L[i, k1 + 1] > stop and t[k1 + 1] < 1.5:
+            k1 += 1
+        if k1 - k0 < 2:
+            continue
+        out[i] = np.polyfit(t[k0:k1 + 1], L[i, k0:k1 + 1], 1)[0]
+    return out
+
+
+def measure(x, midi, early=False):
     f0 = solo.f0(midi)
     n = modes_of(midi)
     t, L = F.tracks(x, f0, n)
     start = F.pmean(L[:, (t > 0.03) & (t < 0.08)], 1)
-    return dict(start=start, slope=decay_slopes(t, L, start, start.max()), loud=loudness(x))
+    slope = early_slopes(t, L, start) if early else decay_slopes(t, L, start, start.max())
+    return dict(start=start, slope=slope, loud=loudness(x))
 
 
 def loudness(y):
@@ -221,7 +253,16 @@ def fit_room(inst):
 ROOM_KEYS = {"room_db": (-14.0, 3.0, False, -60.0, 6.0), "room_low": (0.6, 1.4, True, 0.1, 3.0), "room_high": (0.25, 1.4, True, 0.05, 3.0)}
 
 
-def fit_room2(inst, rounds=2):
+# (2026-12-07, round 4) the body under the pluck: dB on its resonators, a factor on their widths (wider = damped
+# sooner), dB on the direct path
+BODY_KEYS = {"body_db": (0.0, 4.0, False, -40.0, 12.0), "body_wide": (1.0, 1.6, True, 0.2, 10.0), "direct_db": (0.0, 4.0, False, -40.0, 12.0)}
+
+
+# (2026-12-07, round 4) the finger's snap: dB the partials fall at 2 kHz (0 off), its time constant (ms), its tilt
+SNAP_KEYS = {"snap_db": (0.0, 8.0, False, 0.0, 60.0), "snap_ms": (15.0, 1.6, True, 2.0, 300.0), "snap_tilt": (1.0, 0.5, False, 0.0, 3.0)}
+
+
+def fit_room2(inst, rounds=2, keys=None):
     """Each note's room_db, room_low and room_high (factors on the room's low and high decay rates) searched as
     solo_scalars.py does: one at a time for every note at once, a step up, a step down, each note keeps its best,
     the step halved for the next round. The loudness (out_db) back to before after."""
@@ -229,8 +270,9 @@ def fit_room2(inst, rounds=2):
     tab = json.load(open(path))
     notes = tab["notes"]
     midis = [m for m in solo.notes(inst, "pizz") if str(m) in notes]
+    keys = keys or ROOM_KEYS
     for row in notes.values():
-        for k, (start, *_rest) in ROOM_KEYS.items():
+        for k, (start, *_rest) in keys.items():
             if k not in row or (k == "room_db" and row[k] <= -59.0):
                 row[k] = start
 
@@ -238,13 +280,13 @@ def fit_room2(inst, rounds=2):
         F.dump(tab, path)
         F.rebuild()
         res = score(inst, solo.render(inst, midis, SEEDS, "pizz"), midis)
-        return {m: res[m]["total"] for m in midis}
+        return {m: res[m][OBJ] for m in midis}
 
     best = run()
     print("start %.3f" % np.mean(list(best.values())), flush=True)
     for r in range(rounds):
         scale = 0.5 ** r
-        for k, (_, step, mult, lo, hi) in ROOM_KEYS.items():
+        for k, (_, step, mult, lo, hi) in keys.items():
             base = {m: notes[str(m)][k] for m in midis}
             for sign in (1, -1):
                 for m in midis:
@@ -271,22 +313,62 @@ def fit_room2(inst, rounds=2):
     return tab
 
 
-def refine(inst, passes=3):
+def update_traj(row, midi, rx, ex, step=0.7):
+    """(2026-12-07, round 4) Each partial's gain and loss from its level against Spitfire's over time, room and
+    all (the dB measure hears them together): the gap at 0.03-0.08 s moves the gain; how the gap grows by
+    0.12-0.5 s (frames where Spitfire's partial is 6 dB or more over its floor) moves the loss."""
+    f0 = solo.f0(midi)
+    n = modes_of(midi)
+    k = min(len(rx), len(ex))
+    rx, ex = rx[:k], ex[:k]
+    t, R = F.tracks(rx, f0, n)
+    _, E = F.tracks(ex, f0, n)
+    a = (t > 0.03) & (t < 0.08)
+    dA = F.pmean(R[:, a], 1) - F.pmean(E[:, a], 1)
+    lr = F.pmean(R[:, a], 1)
+    pw = 10 ** ((lr - lr.max()) / 10)
+    off = np.sum(pw * dA) / np.sum(pw)
+    g = np.zeros(64)
+    g[:len(row.get("gain_db", []))] = row.get("gain_db", [])
+    la = np.zeros(64)
+    la[:len(row.get("loss_add", []))] = row.get("loss_add", [])
+    for i in range(n):
+        if lr[i] < lr.max() - 60:
+            continue
+        g[i] = float(np.clip(g[i] + step * (dA[i] - off), -60.0, 40.0))
+        floor = np.percentile(R[i, t > t[-1] - 0.8], 10)
+        b = (t > 0.12) & (t < 0.5) & (R[i] > floor + 6.0)
+        if b.sum() < 3:
+            b = (t > 0.08) & (t < 0.2) & (R[i] > floor + 3.0)
+            if b.sum() < 2:
+                continue
+        dB = np.mean(R[i, b] - E[i, b])
+        dt = np.mean(t[b]) - 0.055
+        la[i] = la[i] + step * float(np.clip((dA[i] - dB) / (dt * 8.686), -60.0, 60.0))
+    row["gain_db"] = [round(float(v), 4) for v in np.trim_zeros(g, "b")] or [0.0]
+    row["loss_add"] = [round(float(v), 4) for v in np.trim_zeros(la, "b")] or [0.0]
+
+
+def refine(inst, passes=3, early=False, traj=False):
     """(2026-12-07, round 3) More passes of update_row on the table as it is (the room on now), each note keeping a
     pass only where its score improves; the loudness (out_db) back to before after each."""
     path = os.path.join(HERE, "pizz_%s.json" % inst)
     tab = json.load(open(path))
     midis = [m for m in solo.notes(inst, "pizz") if str(m) in tab["notes"]]
-    refs = {m: measure(solo.ref(inst, m, "pizz"), m) for m in midis}
+    refs = {m: measure(solo.ref(inst, m, "pizz"), m, early) for m in midis}
+    rx = {m: solo.ref(inst, m, "pizz") for m in midis}
     target = levels_before(inst, midis)
     takes = solo.render(inst, midis, SEEDS, "pizz")
     res = score(inst, takes, midis)
-    best = {m: res[m]["total"] for m in midis}
+    best = {m: res[m][OBJ] for m in midis}
     print("start %.3f" % np.mean(list(best.values())), flush=True)
     for p in range(passes):
         old = json.loads(json.dumps(tab["notes"]))
         for m in midis:
-            update_row(tab["notes"][str(m)], m, refs[m], measure(takes[m][0], m))
+            if traj:
+                update_traj(tab["notes"][str(m)], m, rx[m], takes[m][0])
+            else:
+                update_row(tab["notes"][str(m)], m, refs[m], measure(takes[m][0], m, early))
         F.dump(tab, path)
         F.rebuild()
         takes = solo.render(inst, midis, SEEDS, "pizz")
@@ -298,8 +380,8 @@ def refine(inst, passes=3):
         takes = solo.render(inst, midis, SEEDS, "pizz")
         res = score(inst, takes, midis)
         for m in midis:
-            if res[m]["total"] < best[m]:
-                best[m] = res[m]["total"]
+            if res[m][OBJ] < best[m]:
+                best[m] = res[m][OBJ]
             else:
                 tab["notes"][str(m)] = old[str(m)]
         F.dump(tab, path)
@@ -316,9 +398,15 @@ if __name__ == "__main__":
             print(m, " ".join("%s %.2f" % (k, r[k]) for k in TERMS))
         print("MEAN", " ".join("%s %.3f" % kv for kv in summary(res).items()))
     elif sys.argv[1] == "refine":
-        refine(sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else 3)
+        refine(sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else 3, "--early" in sys.argv, "--traj" in sys.argv)
     elif sys.argv[1] == "room2":
-        fit_room2(sys.argv[2])
+        fit_room2(sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else 2)
+    elif sys.argv[1] == "body":
+        fit_room2(sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else 3, BODY_KEYS)
+    elif sys.argv[1] == "snap":
+        fit_room2(sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else 3, SNAP_KEYS)
+    elif sys.argv[1] == "all":
+        fit_room2(sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else 3, {**SNAP_KEYS, **BODY_KEYS, **ROOM_KEYS})
     elif sys.argv[1] == "room":
         fit_room(sys.argv[2])
     elif sys.argv[1] == "fit":

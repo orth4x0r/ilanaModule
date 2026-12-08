@@ -572,6 +572,8 @@ private:
     ToggleControl reverbOn;
     ComboControl reverbType;
     KnobControl reverbSize, reverbDamping, reverbWidth, reverbMix;
+    KnobControl reverbBass, reverbPreDelay; // (the Natural type only)
+    bool reverbNaturalShown = false;
     ToggleControl reverbKeepDry;
     KnobControl flangerRate, flangerDepth, flangerFeedback, flangerMix;
     KnobControl dimRate, dimDepth, dimMix;

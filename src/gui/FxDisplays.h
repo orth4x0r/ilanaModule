@@ -1004,7 +1004,7 @@ private:
     // ---- Reverb: the tail's decay over time, lows and highs ----
     void paintReverb (juce::Graphics& g)
     {
-        const auto reverbType = juce::jlimit (0, 6, (int) param ("fx_reverb_type"));
+        const auto reverbType = juce::jlimit (0, 7, (int) param ("fx_reverb_type"));
         const auto plot = plotArea();
 
         if (reverbType == 6)
@@ -1033,8 +1033,15 @@ private:
         const auto highFeedback = feedback * (1.0f - d1) / (1.0f + d1);
         constexpr auto loopSeconds = 0.0312f;
         const auto rt60 = [] (float gain) { return 60.0f / juce::jmax (0.01f, -20.0f * std::log10 (gain)) * loopSeconds; };
-        const auto lowTime = rt60 (feedback);
-        const auto highTime = rt60 (highFeedback);
+        auto lowTime = rt60 (feedback);
+        auto highTime = rt60 (highFeedback);
+        if (reverbType == 7)
+        {
+            // Natural (RoomReverb.h): the lows' and highs' own decay times.
+            const auto mid = RoomReverb::decaySeconds (param ("fx_reverb_size"));
+            lowTime = mid * std::pow (2.0f, 2.0f * param ("fx_reverb_bass") - 1.0f);
+            highTime = mid / (1.0f + 7.0f * param ("fx_reverb_damping"));
+        }
         const auto gated = reverbType == 5;
         const auto shownTime = gated ? 0.6f : juce::jmax (0.5f, lowTime * 1.1f);
 
@@ -2247,7 +2254,7 @@ private:
                                                  "fx_ott_amount", "fx_ott_mix", "fx_limit_ceiling" };
         static const char* const delayIds[] { "fx_delay_time", "fx_delay_time_r", "fx_delay_sync", "fx_delay_div", "fx_delay_feedback",
                                               "fx_delay_pingpong", "fx_taps_on", "fx_taps_pattern", "fx_taps_mix", "fx_delay_mix" };
-        static const char* const reverbIds[] { "fx_reverb_type", "fx_reverb_size", "fx_reverb_damping" };
+        static const char* const reverbIds[] { "fx_reverb_type", "fx_reverb_size", "fx_reverb_damping", "fx_reverb_bass" };
         static const char* const vowelIds[] { "fx_vowel_morph", "fx_vowel_mix" };
         static const char* const combIds[] { "fx_comb_freq", "fx_comb_feedback", "fx_comb_mix" };
         static const char* const chorusIds[] { "fx_chorus_rate", "fx_chorus_depth", "fx_chorus_mix" };

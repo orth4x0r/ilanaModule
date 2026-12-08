@@ -89,6 +89,17 @@ public:
     // from what this engine holds (an empty path: none, IR plays dry).
     void syncReverbIr (const juce::String& path);
 
+    // Live readings for a picture (any thread): what the processor's display
+    // getters read, for a host that runs its own engines (ilanaModule's boxes).
+    float compressorGain() const { return compGainReduction.load(); }
+    float limiterGain() const { return limiterGainReduction.load(); }
+    float ottGain (int band) const { return ottBandGain[(size_t) juce::jlimit (0, 2, band)].load(); }
+    float vocoderBand (int band) const
+    {
+        return juce::isPositiveAndBelow (band, (int) vocoderBandDisplay.size()) ? vocoderBandDisplay[(size_t) band].load() : 0.0f;
+    }
+    void freezeBandLevels (std::array<float, SpectralFreeze::numBands>& out) const { freeze.getBands (out); }
+
 private:
     friend class IlanaSynthAudioProcessor;
 
@@ -190,6 +201,7 @@ private:
     juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Linear> delayLine { 96000 };
     juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Linear> combLine { 96000 };
     FreeverbFast reverb; // juce::Reverb, bit for bit, without the divisions
+    RoomReverb naturalRoom; // (the Natural type, RoomReverb.h)
 
     GranularPitchShift tapeShift[2];
     GranularPitchShift shimmerShift[2];

@@ -285,9 +285,13 @@ def save(inst, tab):
 
 
 def rebuild():
-    """The header from every table, then this fit's own renderer (SOLO_RENDER)."""
-    subprocess.run([sys.executable, os.path.join(HERE, "write_engine.py"), "--notes"], check=True, stdout=subprocess.DEVNULL)
-    subprocess.run([BUILD, solo.SOLO_RENDER], check=True)
+    """The header from every table, then this fit's own renderer (SOLO_RENDER). (Under a lock: fits of other
+    instruments at once share the header.)"""
+    import fcntl
+    with open("/tmp/modal_bowed_rebuild.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        subprocess.run([sys.executable, os.path.join(HERE, "write_engine.py"), "--notes"], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run([BUILD, solo.SOLO_RENDER], check=True)
 
 
 def levels_before(inst, midis):
