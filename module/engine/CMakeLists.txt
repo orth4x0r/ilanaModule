@@ -26,11 +26,14 @@ set(ILANA_MODULE_ENGINE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/SongBoxes.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/ToolBoxes.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/ShapeBoxes.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/PhysicalBoxes.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/GroupLibrary.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Sections.cpp"
     "${PROJECT_SOURCE_DIR}/src/processor/FxEngine.cpp"
     "${PROJECT_SOURCE_DIR}/src/dsp/Wavetable.cpp"
     "${PROJECT_SOURCE_DIR}/src/dsp/TableFactory.cpp"
+    "${PROJECT_SOURCE_DIR}/src/dsp/ModalPianoTable.cpp"
+    "${PROJECT_SOURCE_DIR}/src/dsp/ModalEngineParts.cpp"
     "${PROJECT_SOURCE_DIR}/src/dsp/airwindows/Registry.cpp"
 )
 # The plugin compiles these itself (a static library after the plugin's
@@ -44,7 +47,7 @@ add_library(ilanaModuleEngine STATIC ${ILANA_MODULE_ENGINE_SOURCES})
 target_include_directories(ilanaModuleEngine PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/src")
 target_compile_definitions(ilanaModuleEngine PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
 target_link_libraries(ilanaModuleEngine PUBLIC
-    juce::juce_dsp juce::juce_audio_formats juce::juce_audio_utils juce::juce_recommended_config_flags)
+    juce::juce_dsp juce::juce_audio_formats juce::juce_audio_utils juce::juce_recommended_config_flags ilanaWavetables)
 set_target_properties(ilanaModuleEngine PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # The test lives in its own folder so JUCE's module sources compile there.

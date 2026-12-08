@@ -409,6 +409,38 @@ int main (int argc, char** argv)
             check (! popup.getEntries().empty() && popup.getEntries()[0].savedGroup == "My Voice", "saved groups are found by name");
         }
 
+        // Step 1c: the Physical boxes (String, Electric Piano, Modal, Modal Engine).
+        {
+            Patch fresh;
+            proc.applyPatch (fresh);
+            canvas.refresh();
+            const int n = canvas.addBox ("notes_in", { 0.0f, 0.0f });
+            const int out = canvas.addBox ("out", { 1800.0f, 0.0f });
+            int x = 0;
+            for (const char* id : { "string", "epiano", "modal", "modal_engine" })
+            {
+                const int b = canvas.addBox (id, { 380.0f + 360.0f * (float) (x % 4), 0.0f });
+                canvas.connect (n, "notes", b, "notes");
+                canvas.connect (b, "out", out, "in");
+                ++x;
+            }
+            juce::AudioBuffer<float> buffer (2, 512);
+            juce::MidiBuffer midi;
+            double sum = 0;
+            for (int b = 0; b < 60; ++b)
+            {
+                buffer.clear();
+                midi.clear();
+                if (b == 0) midi.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100), 0);
+                proc.processBlock (buffer, midi);
+                for (int i = 0; i < 512; ++i) sum += (double) buffer.getSample (0, i) * buffer.getSample (0, i);
+            }
+            const auto rms = (float) std::sqrt (sum / (60.0 * 512.0));
+            check (rms > 0.01f && std::isfinite (rms), "String + Electric Piano + Modal + Modal Engine play a note (rms " + std::to_string (rms) + ")");
+            canvas.fitAll();
+            snapshot (*editor, folder, "13-physical");
+        }
+
         // Every box has a picture and sections (ilana 2026-12-07): all kinds
         // on one canvas, in rows by category.
         {
