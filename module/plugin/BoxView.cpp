@@ -166,7 +166,8 @@ std::pair<std::string, int> stepOf (const std::string& id)
 {
     size_t d = id.size();
     while (d > 0 && std::isdigit ((unsigned char) id[d - 1])) --d;
-    if (d == id.size() || d < 4 || id.compare (d - 4, 4, "step") != 0) return { {}, 0 };
+    // (any numbered run: "step3", "vel3", "gate3"; build() keeps runs of 8 or more)
+    if (d == id.size() || d == 0) return { {}, 0 };
     return { id.substr (0, d), std::atoi (id.c_str() + d) };
 }
 } // namespace
@@ -589,7 +590,9 @@ void BoxView::layoutSections()
 void BoxView::updateSize()
 {
     const int portRows = juce::jmax ((int) (kind->inputs.size() + modulated.size()) + (modulated.empty() ? 0 : 1), (int) kind->outputs.size());
-    setSize ((isCompact() ? compactWidth : knobCols == 4 ? wideCardWidth : cardWidth) + 2 * side, juce::jmax (contentHeight, header + 16 + portRows * 26));
+    // (a compact part grows to fit its title: MODAL ENGINE ROOM never shrinks)
+    const int compactW = juce::jmax (compactWidth, (int) std::ceil (juce::GlyphArrangement::getStringWidth (cardTitleFont(), juce::String (userLabel.empty() ? kind->name : userLabel).toUpperCase())) + 24 + 14 + 34);
+    setSize ((isCompact() ? compactW : knobCols == 4 ? wideCardWidth : cardWidth) + 2 * side, juce::jmax (contentHeight, header + 16 + portRows * 26));
 }
 
 void BoxView::setModulated (const std::vector<std::pair<int, float>>& paramDepths)
@@ -874,19 +877,21 @@ void BoxView::resized()
         }
         int k = 0, n = 0;
         for (int ci : sec.controls) n += controls[(size_t) ci]->knob ? 1 : 0;
-        // A section shorter than one full row sits centred (3 knobs in a 4 wide card).
-        const int rowX = innerX + (n < cols ? (cols - n) * cell / 2 : 0);
+        // Rows as even as they can be (5 knobs read 3 + 2, not 4 + 1), each centred.
+        const int rows = juce::jmax (1, (n + cols - 1) / cols), perRow = juce::jmax (1, (n + rows - 1) / rows);
         for (int ci : sec.controls)
         {
             auto& c = controls[(size_t) ci];
             if (! c->knob) continue;
-            const int col = k % cols, row = k / cols;
+            const int col = k % perRow, row = k / perRow;
+            const int inRow = juce::jmin (perRow, n - row * perRow);
+            const int rowX = innerX + (cols - inRow) * cell / 2;
             const auto cellArea = juce::Rectangle<int> (rowX + col * cell, y + row * knobCell, cell, knobCell);
             c->comp->setBounds (cellArea.withHeight (46).reduced (4, 0));
             c->labelArea = cellArea.withTrimmedTop (46).withHeight (16);
             ++k;
         }
-        y += (k + cols - 1) / cols * knobCell;
+        y += (k + perRow - 1) / perRow * knobCell;
     }
 }
 

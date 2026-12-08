@@ -362,8 +362,8 @@ void addDx7Kinds (std::vector<KindDef>& c)
     for (int op = 1; op <= 6; ++op)
         k.params.push_back (param ("op" + std::to_string (op), "Op " + std::to_string (op), 0, 1, 0.5f));
     k.params.push_back (param ("lfo_rate", "LFO Rate +", -99, 99, 0));
-    k.params.push_back (param ("pmd", "Pitch Depth +", -99, 99, 0));
-    k.params.push_back (param ("amd", "Amp Depth +", -99, 99, 0));
+    k.params.push_back (param ("pmd", "Pitch +", -99, 99, 0));
+    k.params.push_back (param ("amd", "Amp +", -99, 99, 0));
     // A smooth pitch offset for modulation (SEMI steps).
     k.params.push_back (param ("pitch", "Pitch", -48, 48, 0, "st"));
     for (int op = 1; op <= 6; ++op)

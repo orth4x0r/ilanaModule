@@ -744,7 +744,7 @@ void addSongKinds (std::vector<KindDef>& c)
                      songChoice ("count", "Notes", numbers (1, 8), 2, 1.0f), songChoice ("range", "Range", numbers (1, 24), 11, 1.0f),
                      songChoice ("direction", "Direction", { "Up", "Down", "Both" }, 2),
                      songKnob ("spread", "Spread", 0, 2000, 0, "ms"), songKnob ("chance", "Chance", 0, 1, 1),
-                     songKnob ("velocity", "Velocity Random", 0, 1, 0.3f),
+                     songKnob ("velocity", "Vel Random", 0, 1, 0.3f),
                      songChoice ("strum", "Strum", { "Off", "Up", "Down" }, 0), songKnob ("strum_time", "Strum Time", 2, 250, 30, "ms"),
                      songChoice ("scale", "Scale", { "Off", "Major", "Minor", "Dorian", "Phrygian", "Lydian", "Mixolydian", "Locrian",
                                                      "Harm. Minor", "Mel. Minor", "Maj. Penta", "Min. Penta", "Blues", "Whole Tone", "Hirajoshi", "Phryg. Dom." }, 0),
