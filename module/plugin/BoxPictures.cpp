@@ -4,6 +4,8 @@
 // the trace, its soft area, quiet grid lines, a caption). The effect boxes
 // use ilanaSynth's own FX pictures instead (BoxView, FxDisplay).
 #include "BoxPictures.h"
+#include "Capture.h"
+#include "dsp/SamplePlayer.h"
 
 #include "Tables.h"
 
@@ -684,6 +686,31 @@ bool paintBoxPicture (juce::Graphics& g, juce::Rectangle<float> r, const KindDef
             return juce::jmax (open, lit);
         }, 0.0f, 1.05f), right.getBottom(), tint.brighter (0.25f));
         p.caption ("FOLD", "GATE " + choiceName ("mode"));
+        return true;
+    }
+    if (id == "capture")
+    {
+        // The slot's latest take as a min/max outline (empty until something is captured).
+        const int slot = juce::jlimit (0, Capture::numSlots - 1, (int) value ("slot"));
+        p.hline (0.0f, -1.05f, 1.05f);
+        juce::String right = choiceName ("length");
+        if (const auto* take = Capture::current (slot); take != nullptr && take->buffer.getNumSamples() > 0)
+        {
+            const int n = take->buffer.getNumSamples(), columns = juce::jmax (1, (int) p.r.getWidth());
+            float peak = 1.0e-6f;
+            for (int c = 0; c < take->buffer.getNumChannels(); ++c) peak = juce::jmax (peak, take->buffer.getMagnitude (c, 0, n));
+            g.setColour (tint.withAlpha (0.8f));
+            for (int x = 0; x < columns; ++x)
+            {
+                const int a = x * n / columns, b = juce::jmax (a + 1, (x + 1) * n / columns);
+                float lo = 0.0f, hi = 0.0f;
+                for (int i = a; i < b && i < n; ++i) { const float v = take->buffer.getSample (0, i) / peak; lo = juce::jmin (lo, v); hi = juce::jmax (hi, v); }
+                const auto top = p.at ((float) x / (float) columns, hi, -1.05f, 1.05f), bottom = p.at ((float) x / (float) columns, lo, -1.05f, 1.05f);
+                g.fillRect (juce::Rectangle<float> (top.x, top.y, 1.0f, juce::jmax (1.0f, bottom.y - top.y)));
+            }
+            right = juce::String ((double) n / take->sampleRate, 2) + " S";
+        }
+        p.caption ("CAPTURE " + juce::String (slot + 1) + (value ("record") > 0.5f ? "  REC" : ""), right);
         return true;
     }
     if (id == "modal_body")

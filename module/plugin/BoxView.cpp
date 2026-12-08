@@ -1,4 +1,5 @@
 #include "BoxView.h"
+#include "Capture.h"
 #include "CodePanel.h"
 #include "compiler/Split.h"
 #include "SampleCache.h"
@@ -1216,6 +1217,16 @@ void BoxView::boxMenu()
     if (kind->canSwitch()) m.addItem (1, perNote ? "Run once (summed)" : "Run per note");
     m.addItem (2, "Duplicate");
     if (canvas.canSplitBox (id)) m.addItem (6, "Split open (advanced)");
+    if (kind->id == "wavetable")
+    {
+        // CAPTURE: play a slot's latest take as frames (or back to the TABLE knob).
+        juce::PopupMenu captures;
+        for (int c = 0; c < Capture::numSlots; ++c)
+            captures.addItem (200 + c, "Capture " + juce::String (c + 1), true, data == Capture::dataForSlot (c));
+        captures.addSeparator();
+        captures.addItem (199, "Off (play the TABLE knob)", Capture::slotFromData (data) >= 0);
+        m.addSubMenu ("Play a capture", captures);
+    }
     m.addSeparator();
     auto pickedNow = canvas.getPicked();
     if (std::find (pickedNow.begin(), pickedNow.end(), id) == pickedNow.end()) pickedNow.push_back (id);
@@ -1229,6 +1240,8 @@ void BoxView::boxMenu()
     const int boxId = id;
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [cv, boxId, safe, pickedNow, inGroup] (int r)
     {
+        if (r == 199) { cv->setBoxData (boxId, ""); return; }
+        if (r >= 200 && r < 200 + Capture::numSlots) { cv->setBoxData (boxId, Capture::dataForSlot (r - 200)); return; }
         if (r == 4) { cv->groupBoxes (pickedNow); return; }
         if (r == 6) { cv->splitBox (boxId); return; }
         if (r == 5) { cv->ungroup (inGroup); return; }
@@ -1319,11 +1332,16 @@ void BoxView::fileMenu()
         m.addItem (1 + f, boxSampleName (d), true, data == d || (data.empty() && f == 0));
     }
     m.addSeparator();
+    juce::PopupMenu captures;
+    for (int c = 0; c < Capture::numSlots; ++c)
+        captures.addItem (200 + c, "Capture " + juce::String (c + 1), true, data == Capture::dataForSlot (c));
+    m.addSubMenu ("Play a capture", captures);
     m.addItem (100, "Load a sample, SF2 or SFZ...");
     juce::Component::SafePointer<BoxView> safe (this);
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&fileButton), [safe] (int r)
     {
         if (safe == nullptr || r == 0) return;
+        if (r >= 200) { safe->canvas.setBoxData (safe->id, Capture::dataForSlot (r - 200)); return; }
         if (r < 100) { safe->canvas.setBoxData (safe->id, "factory:" + std::to_string (r - 1)); return; }
         safe->chooser = std::make_unique<juce::FileChooser> ("Load a sample, SF2 or SFZ", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3;*.sf2;*.sfz");
         safe->chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [safe] (const juce::FileChooser& fc)

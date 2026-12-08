@@ -7,6 +7,7 @@
 // VoiceInternal.h's and Voice::updateUnisonLayout's.
 #include "Module.h"
 #include "Tables.h"
+#include "Capture.h"
 
 #include "dsp/Generative.h"
 #include "dsp/NoiseColours.h"
@@ -67,7 +68,12 @@ public:
         reset();
     }
     void warm (const float* params) override { Tables::warm ((int) params[pTable]); }
-    void setData (const std::string& data) override { own.store (Tables::fromData (data), std::memory_order_release); }
+    void setData (const std::string& data) override
+    {
+        // "capture:N": the latest take of Capture slot N, cut into frames (CAPTURE).
+        captureSlot.store (Capture::slotFromData (data), std::memory_order_release);
+        own.store (captureSlot.load() >= 0 ? nullptr : Tables::fromData (data), std::memory_order_release);
+    }
     void reset() override
     {
         const float rand = lastPhaseRand;
@@ -87,8 +93,9 @@ public:
         float* L = a.audioOut[0][0];
         float* R = a.audioOut[0][1];
         lastPhaseRand = a.param (pPhaseRand);
-        const Wavetable* base = own.load (std::memory_order_acquire);
-        if (base == nullptr) base = Tables::get ((int) a.param (pTable));
+        const int capture = captureSlot.load (std::memory_order_acquire);
+        const Wavetable* base = capture >= 0 ? Capture::table (capture) : own.load (std::memory_order_acquire);
+        if (base == nullptr && capture < 0) base = Tables::get ((int) a.param (pTable));
         if (base == nullptr) { std::fill_n (L, a.n, 0.0f); std::fill_n (R, a.n, 0.0f); return; }
 
         // Spectral warp / blend: the worker's copy once it is built (the plain table until then).
@@ -218,6 +225,7 @@ private:
     NoiseColours::Generator noise;
     float previous = 0.0f, lastPhaseRand = 0.0f, fbHistory = 0.0f, fbFiltered = 0.0f;
     std::atomic<const Wavetable*> own { nullptr };
+    std::atomic<int> captureSlot { -1 };
     juce::Random random { 0x7a6e };
 };
 } // namespace
