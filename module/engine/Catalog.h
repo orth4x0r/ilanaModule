@@ -76,6 +76,11 @@ struct KindDef
 
 const std::vector<KindDef>& catalog();
 const KindDef* findKind (const std::string& id);
+// Whether a knob matters with the box's other settings (Sections.cpp); hidden
+// knobs keep their values and cables.
+bool isParamShown (const KindDef& kind, const std::string& paramId, const std::function<float (const std::string&)>& value);
+// The name a knob shows (the LFO's sim parameters are named per shape).
+std::string paramLabel (const KindDef& kind, int param, const std::function<float (const std::string&)>& value);
 
 // The whole catalog as JSON (kinds, ports, params, choices): for tools and Claude.
 std::string catalogJson();

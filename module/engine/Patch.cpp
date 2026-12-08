@@ -246,6 +246,12 @@ bool Patch::fromJson (const std::string& json, Patch& out, std::string& error)
             if (auto* obj = v.getProperty ("params", {}).getDynamicObject())
                 for (auto& prop : obj->getProperties())
                     m.params[prop.name.toString().toStdString()] = (float) prop.value;
+            if (format < 2 && m.kind == "wavetable")
+            {
+                // Format 1: DETUNE 0..1 spread the outer voices +-50 cents.
+                const auto it = m.params.find ("detune");
+                m.params["detune"] = (it != m.params.end() ? it->second : 0.2f) * 50.0f;
+            }
             if (m.id <= 0) { error = "module without an id"; return false; }
             maxId = std::max (maxId, m.id);
             p.modules.push_back (std::move (m));

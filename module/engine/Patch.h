@@ -60,7 +60,7 @@ struct BoxGroup
 
 struct Patch
 {
-    static constexpr int formatVersion = 1;
+    static constexpr int formatVersion = 2; // 2: Wavetable DETUNE in cents (was 0..1 = 0..50 ct)
     static constexpr int numMacros = 16;
     std::string name;
     std::vector<ModuleState> modules;

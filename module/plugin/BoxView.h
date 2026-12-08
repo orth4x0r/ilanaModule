@@ -7,6 +7,7 @@
 
 #include "Canvas.h"
 #include "FxPicture.h"
+#include "gui/LfoSimView.h"
 
 namespace ilm
 {
@@ -68,6 +69,9 @@ private:
     struct Control;
     void build();
     void paintPicture (juce::Graphics&, juce::Rectangle<float> well);
+    void measure();
+    void relayoutIfNeeded();
+    void relayoutLater();
     juce::Rectangle<float> pillArea() const;
     float value (const std::string& paramId) const;
     void boxMenu();
@@ -83,6 +87,8 @@ private:
     float modNow = 0.0f;
     bool modLive = false;    // the DX7 box's VOICE menu (named after the bank's voices)
     std::string data;                       // the box's file (ModuleState::data)
+    LfoSimPreview simPreview;               // the LFO's simulated shapes (ilanaSynth's picture)
+    double simLastPaint = 0.0;
     juce::TextButton fileButton;            // its name; click: factory sounds or Load
     std::unique_ptr<juce::FileChooser> chooser;
 

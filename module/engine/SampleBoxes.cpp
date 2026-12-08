@@ -137,7 +137,7 @@ protected:
 enum SamplerParam
 {
     pTuned, pRoot, pStart, pEnd, pLoop, pLoopOwn, pLoopStart, pLoopEnd, pXfade, pReverse, pPingPong, pPlayback,
-    pFadeIn, pFadeOut, pStartRand, pStartSafe, pQuality, pUnmapped, pSemi, pFine, pLevel
+    pFadeIn, pFadeOut, pStartRand, pStartSafe, pQuality, pUnmapped, pSemi, pFine, pLevel, pPan
 };
 
 class SamplerModule final : public HasSample
@@ -212,9 +212,10 @@ public:
         {
             float l = 0.0f, r = 0.0f;
             if (player.isActive()) player.process (l, r);
-            const float g = a.paramAt (pLevel, i);
-            outL[i] = l * g;
-            outR[i] = r * g;
+            const float g = a.paramAt (pLevel, i), pan = a.paramAt (pPan, i);
+            const float angle = (std::clamp (pan, -1.0f, 1.0f) * 0.5f + 0.5f) * 1.5707963f; // ilanaSynth's constant-power pan
+            outL[i] = l * g * std::cos (angle);
+            outR[i] = r * g * std::sin (angle);
         }
     }
 
@@ -227,7 +228,7 @@ private:
     bool wasGate = false;
 };
 
-enum GrainParam { gPos, gScan, gFreeze, gSize, gDensity, gSpray, gPitch, gSpread, gReverse, gTuned, gRoot, gSemi, gFine, gLevel };
+enum GrainParam { gPos, gScan, gFreeze, gSize, gDensity, gSpray, gPitch, gSpread, gReverse, gTuned, gRoot, gSemi, gFine, gLevel, gPan };
 
 class GranularModule final : public HasSample
 {
@@ -286,9 +287,10 @@ public:
         {
             float l = 0.0f, r = 0.0f;
             if (run) cloud.process (l, r);
-            const float g = a.paramAt (gLevel, i);
-            outL[i] = l * g;
-            outR[i] = r * g;
+            const float g = a.paramAt (gLevel, i), pan = a.paramAt (gPan, i);
+            const float angle = (std::clamp (pan, -1.0f, 1.0f) * 0.5f + 0.5f) * 1.5707963f; // ilanaSynth's constant-power pan
+            outL[i] = l * g * std::cos (angle);
+            outR[i] = r * g * std::sin (angle);
         }
         if (! run) playing = false;
     }
@@ -337,11 +339,11 @@ void addSampleKinds (std::vector<KindDef>& c)
                      oscKnob ("sample_start_rand", "Rand Start"), oscKnob ("sample_start_safe", "Transient Safe"),
                      oscKnob ("sample_quality", "Quality"), oscKnob ("sample_unmapped", "Outside"),
                      plain ("semi", "Semi", -24, 24, 0, "st"), plain ("fine", "Fine", -100, 100, 0, "ct"),
-                     plain ("level", "Level", 0, 1, 0.8f) };
+                     plain ("level", "Level", 0, 1, 0.8f), plain ("pan", "Pan", -1, 1, 0) };
         k.sections = { { "PLAY", { "sample_playback", "sample_tuned", "sample_root", "sample_reverse", "sample_quality", "sample_unmapped" } },
                        { "RANGE", { "sample_start", "sample_end", "sample_fade_in", "sample_fade_out", "sample_start_rand", "sample_start_safe" } },
                        { "LOOP", { "sample_loop", "sample_pingpong", "sample_loop_own", "sample_loop_start", "sample_loop_end", "sample_loop_xfade" } },
-                       { "OUTPUT", { "semi", "fine", "level" } } };
+                       { "OUTPUT", { "semi", "fine", "level", "pan" } } };
         k.runMode = RunMode::PerNoteDefault;
         k.create = [] { return std::make_unique<SamplerModule>(); };
         c.push_back (k);
@@ -356,11 +358,11 @@ void addSampleKinds (std::vector<KindDef>& c)
                      oscKnob ("grain_pitch", "Pitch Spray"), oscKnob ("grain_spread", "Spread"), oscKnob ("sample_reverse", "Reverse"),
                      oscKnob ("sample_tuned", "Tuned"), oscKnob ("sample_root", "Root"),
                      plain ("semi", "Semi", -24, 24, 0, "st"), plain ("fine", "Fine", -100, 100, 0, "ct"),
-                     plain ("level", "Level", 0, 1, 0.8f) };
+                     plain ("level", "Level", 0, 1, 0.8f), plain ("pan", "Pan", -1, 1, 0) };
         k.sections = { { "WHERE", { "grain_pos", "grain_scan", "grain_freeze", "sample_reverse" } },
                        { "GRAINS", { "grain_size", "grain_density", "grain_spray", "grain_pitch", "grain_spread" } },
                        { "PITCH", { "sample_tuned", "sample_root" } },
-                       { "OUTPUT", { "semi", "fine", "level" } } };
+                       { "OUTPUT", { "semi", "fine", "level", "pan" } } };
         k.runMode = RunMode::PerNoteDefault;
         k.create = [] { return std::make_unique<GranularModule>(); };
         c.push_back (k);

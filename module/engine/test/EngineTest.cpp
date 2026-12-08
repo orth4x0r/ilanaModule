@@ -7,6 +7,8 @@
 #include "Module.h"
 #include "Tables.h"
 
+#include "dsp/WavetableDoc.h"
+
 #include <juce_core/juce_core.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 
@@ -1234,6 +1236,24 @@ void testImportIlana()
             std::printf ("%s\n", r.patch.toJson().c_str());
             for (auto& n : r.notes) std::printf ("  note: %s\n", n.c_str());
         }
+        // ILM_PROBE_IMPORT=<name>: the peak at each audio box's output (the patch cut there).
+        if (const char* probe = std::getenv ("ILM_PROBE_IMPORT"); probe != nullptr && name == probe)
+            for (const auto& m : r.patch.modules)
+            {
+                const auto* k = findKind (m.kind);
+                if (k == nullptr || k->outputs.empty() || k->outputs[0].type != PortType::Audio || m.kind == "out") continue;
+                Patch cut = r.patch;
+                for (auto& o : r.patch.modules) if (o.kind == "out") cut.remove (o.id);
+                const int o2 = cut.add ("out");
+                cut.connect (m.id, "out", o2, "in");
+                Engine pe; pe.prepare (sr, block); build (pe, cut);
+                auto res = play (pe, 3.5, [] (int64_t pos, std::vector<MidiEvent>& ev)
+                {
+                    if (pos == 0) { ev.push_back (on (60)); ev.push_back (on (64)); }
+                    if (pos == block * 60) { ev.push_back (off (60)); ev.push_back (off (64)); }
+                });
+                std::printf ("PROBE %d %s %s peak %.3f tail rms %.4f\n", m.id, m.kind.c_str(), m.label.c_str(), res.peak(), res.rms ((size_t) (2.6 * sr), (size_t) (3.4 * sr)));
+            }
         Engine e;
         e.prepare (sr, block);
         if (! r.ok || ! build (e, r.patch)) { bad += " " + name + (r.error.empty() ? "" : " (" + r.error + ")"); continue; }
@@ -1283,8 +1303,335 @@ void testImportIlana()
     check (! missing.ok && ! missing.error.empty(), "import: a missing file reports an error");
 }
 
-int main()
+
+MidiEvent cc (int number, float value, int sample = 0) { MidiEvent m; m.type = MidiEvent::Controller; m.note = number; m.value = value; m.sample = sample; return m; }
+
+// A plain voice: Notes In -> osc (kind) -> VCA on an envelope -> Out.
+struct Voice1
 {
+    Patch p;
+    int notes, osc, env, vca, out;
+    explicit Voice1 (const char* kind = "wavetable")
+    {
+        notes = p.add ("notes_in"); osc = p.add (kind); env = p.add ("env"); vca = p.add ("vca"); out = p.add ("out");
+        if (findKind (kind)->inputIndex ("notes") >= 0) p.connect (notes, "notes", osc, "notes");
+        p.connect (notes, "notes", env, "notes");
+        p.connect (osc, "out", vca, "in");
+        p.set (vca, "gain", 0.0f);
+        p.connect (env, "out", vca, "param:gain", 1.0f);
+        p.connect (vca, "out", out, "in");
+        p.set (env, "attack", 0.0005f);
+        p.set (env, "sustain", 1.0f);
+        p.set (env, "release", 0.01f);
+    }
+};
+
+// Notes In's MODE, GLIDE, pedal and controller outputs.
+void testVoiceSettings()
+{
+    // Legato: the second key, pressed while the first is held, doesn't
+    // start the envelope again (a 0.3 s attack keeps rising).
+    {
+        Voice1 v;
+        v.p.set (v.notes, "mode", 2.0f);
+        v.p.set (v.env, "attack", 0.3f);
+        Engine e;
+        e.prepare (sr, block);
+        check (build (e, v.p), "legato patch builds");
+        auto r = play (e, 0.6, [] (int64_t pos, std::vector<MidiEvent>& ev)
+        {
+            if (pos == 0) ev.push_back (on (57));
+            if (pos == 9728) ev.push_back (on (64)); // ~0.2 s
+        });
+        const float before = r.rms (8000, 9600), after = r.rms (10400, 12000);
+        check (after > before * 0.9f && r.maxVoices == 1, "legato: one voice, the envelope goes on (" + std::to_string (before) + " -> " + std::to_string (after) + ")");
+        const auto hz = r.crossingsHz (24000, 28800);
+        check (std::abs (hz - 329.6) < 8.0, "legato: plays the new key (" + std::to_string (hz) + " Hz)");
+        auto back = play (e, 0.3, [] (int64_t pos, std::vector<MidiEvent>& ev) { if (pos == 0) ev.push_back (off (64)); });
+        const auto hzBack = back.crossingsHz (4800, 14400);
+        check (std::abs (hzBack - 220.0) < 6.0, "mono: key up returns to the held key (" + std::to_string (hzBack) + " Hz)");
+    }
+    // GLIDE: the pitch slides from A3 to A4 (halfway there after a while, there in the end).
+    {
+        Voice1 v;
+        v.p.set (v.notes, "mode", 1.0f);
+        v.p.set (v.notes, "glide", 0.1f);
+        Engine e;
+        e.prepare (sr, block);
+        build (e, v.p);
+        auto r = play (e, 1.0, [] (int64_t pos, std::vector<MidiEvent>& ev)
+        {
+            if (pos == 0) ev.push_back (on (57));
+            if (pos == 12288) ev.push_back (on (69));
+        });
+        const auto early = r.crossingsHz (12288, 12288 + 2400), late = r.crossingsHz (40000, 48000);
+        check (early > 230.0 && early < 420.0 && std::abs (late - 440.0) < 8.0,
+               "glide: slides to the new pitch (" + std::to_string (early) + " -> " + std::to_string (late) + " Hz)");
+    }
+    // Sustain pedal holds a released key until the pedal comes up.
+    {
+        Voice1 v;
+        Engine e;
+        e.prepare (sr, block);
+        build (e, v.p);
+        auto r = play (e, 0.6, [] (int64_t pos, std::vector<MidiEvent>& ev)
+        {
+            if (pos == 0) { ev.push_back (cc (64, 1.0f)); ev.push_back (on (57)); }
+            if (pos == 4608) ev.push_back (off (57));
+            if (pos == 19968) ev.push_back (cc (64, 0.0f));
+        });
+        check (r.rms (14000, 19000) > 0.05f && r.rms (24000, 28000) < 0.001f, "sustain pedal holds the note, lets go with the pedal");
+    }
+    // Mod wheel and RANDOM outputs move a VCA.
+    {
+        Patch p;
+        const int n = p.add ("notes_in"), osc = p.add ("wavetable"), vca = p.add ("vca"), out = p.add ("out");
+        p.connect (n, "notes", osc, "notes");
+        p.connect (osc, "out", vca, "in");
+        p.set (vca, "gain", 0.0f);
+        p.connect (n, "wheel", vca, "param:gain", 1.0f);
+        p.connect (vca, "out", out, "in");
+        Engine e;
+        e.prepare (sr, block);
+        build (e, p);
+        auto r = play (e, 0.4, [] (int64_t pos, std::vector<MidiEvent>& ev)
+        {
+            if (pos == 0) ev.push_back (on (57));
+            if (pos == 9728) ev.push_back (cc (1, 1.0f));
+        });
+        check (r.rms (2000, 9000) < 0.001f && r.rms (12000, 19000) > 0.05f, "mod wheel output opens a VCA");
+    }
+}
+
+// Envelope DELAY / VELOCITY, Filter KEY TRACK.
+void testEnvAndFilterExtras()
+{
+    {
+        Voice1 v;
+        v.p.set (v.env, "delay", 0.1f);
+        Engine e;
+        e.prepare (sr, block);
+        build (e, v.p);
+        auto r = play (e, 0.3, [] (int64_t pos, std::vector<MidiEvent>& ev) { if (pos == 0) ev.push_back (on (57)); });
+        check (r.rms (0, 4000) < 0.001f && r.rms (6000, 12000) > 0.05f, "envelope DELAY waits before the attack");
+    }
+    {
+        Voice1 v;
+        v.p.set (v.env, "velocity", 1.0f);
+        Engine e;
+        e.prepare (sr, block);
+        build (e, v.p);
+        auto soft = play (e, 0.2, [] (int64_t pos, std::vector<MidiEvent>& ev) { if (pos == 0) ev.push_back (on (57, 0.25f)); });
+        play (e, 0.2, [] (int64_t pos, std::vector<MidiEvent>& ev) { if (pos == 0) ev.push_back (off (57)); });
+        auto loud = play (e, 0.2, [] (int64_t pos, std::vector<MidiEvent>& ev) { if (pos == 0) ev.push_back (on (57, 1.0f)); });
+        const float ratio = loud.rms (2000, 9000) / std::max (1.0e-6f, soft.rms (2000, 9000));
+        check (std::abs (ratio - 4.0f) < 0.4f, "envelope VELOCITY scales the level (x" + std::to_string (ratio) + ")");
+    }
+    {
+        Patch p;
+        const int n = p.add ("notes_in"), osc = p.add ("wavetable"), f = p.add ("filter"), out = p.add ("out");
+        p.connect (n, "notes", osc, "notes");
+        p.connect (osc, "out", f, "in");
+        p.connect (f, "out", out, "in");
+        p.set (osc, "table", 1.0f);
+        p.set (f, "cutoff", 300.0f);
+        Engine e;
+        e.prepare (sr, block);
+        build (e, p);
+        auto plain = play (e, 0.3, [] (int64_t pos, std::vector<MidiEvent>& ev) { if (pos == 0) ev.push_back (on (84)); });
+        play (e, 0.1, [] (int64_t pos, std::vector<MidiEvent>& ev) { if (pos == 0) ev.push_back (off (84)); });
+        p.set (f, "keytrack", 1.0f);
+        build (e, p);
+        auto tracked = play (e, 0.3, [] (int64_t pos, std::vector<MidiEvent>& ev) { if (pos == 0) ev.push_back (on (84)); });
+        check (tracked.rms (4000, 12000) > plain.rms (4000, 12000) * 2.0f, "filter KEY TRACK opens the cutoff up the keyboard");
+    }
+}
+
+// Every LFO shape stays in -1..1 (and moves); SYNC follows the tempo.
+void testLfoShapes()
+{
+    const auto* kind = findKind ("lfo");
+    const int numShapes = (int) kind->params[(size_t) kind->paramIndex ("shape")].choices.size();
+    check (numShapes == 30, "LFO has ilanaSynth's 30 shapes");
+    std::string bad;
+    for (int shape = 0; shape < numShapes; ++shape)
+    {
+        Patch p;
+        const int n = p.add ("notes_in"), osc = p.add ("wavetable"), vca = p.add ("vca"), l = p.add ("lfo"), out = p.add ("out");
+        p.connect (n, "notes", osc, "notes");
+        p.connect (osc, "out", vca, "in");
+        p.connect (vca, "out", out, "in");
+        p.set (vca, "gain", 0.5f);
+        p.connect (l, "out", vca, "param:gain", 0.5f);
+        p.set (l, "shape", (float) shape);
+        p.set (l, "rate", 8.0f);
+        if (shape == 6) p.find (l)->data = "draw:" + std::string ("1,-1,1,-1");
+        Engine e;
+        e.prepare (sr, block);
+        build (e, p);
+        auto r = play (e, 0.5, [] (int64_t pos, std::vector<MidiEvent>& ev) { if (pos == 0) ev.push_back (on (57)); });
+        if (! r.finite() || r.peak() > 1.5f) bad += " " + std::to_string (shape);
+    }
+    check (bad.empty(), "every LFO shape stays bounded:" + (bad.empty() ? std::string (" all") : bad));
+    // SYNC 1/4 at 120 BPM = 2 Hz on a VCA: about 2 square pulses a second.
+    Patch p;
+    const int n = p.add ("notes_in"), osc = p.add ("wavetable"), vca = p.add ("vca"), l = p.add ("lfo"), out = p.add ("out");
+    p.connect (n, "notes", osc, "notes");
+    p.connect (osc, "out", vca, "in");
+    p.connect (vca, "out", out, "in");
+    p.set (vca, "gain", 0.5f);
+    p.connect (l, "out", vca, "param:gain", 0.5f);
+    p.set (l, "shape", 4.0f);
+    p.set (l, "sync", 1.0f);
+    p.set (l, "div", 2.0f);
+    p.set (l, "retrig", 0.0f);
+    Engine e;
+    e.prepare (sr, block);
+    e.setTransport (120.0, 0.0, false);
+    build (e, p);
+    auto r = play (e, 2.0, [] (int64_t pos, std::vector<MidiEvent>& ev) { if (pos == 0) ev.push_back (on (57)); });
+    int edges = 0;
+    bool loud = false;
+    for (size_t i = 0; i + 480 < r.l.size(); i += 480)
+    {
+        const bool nowLoud = r.rms (i, i + 480) > 0.05f;
+        if (nowLoud && ! loud) ++edges;
+        loud = nowLoud;
+    }
+    check (edges >= 3 && edges <= 5, "LFO SYNC 1/4 at 120 BPM pulses twice a second (" + std::to_string (edges) + " in 2 s)");
+}
+
+// The Sub and Noise boxes play; the full Wavetable's unison, tuning, chord,
+// built-in and spectral tables.
+void testOscParts()
+{
+    for (const char* kind : { "sub", "noise" })
+    {
+        Voice1 v (kind);
+        Engine e;
+        e.prepare (sr, block);
+        check (build (e, v.p), std::string (kind) + " box builds");
+        auto r = play (e, 1.0, [] (int64_t pos, std::vector<MidiEvent>& ev) { if (pos == 0) ev.push_back (on (57)); });
+        check (r.finite() && r.rms (4000, 14000) > 0.02f, std::string (kind) + " box sounds");
+        if (std::string (kind) == "sub")
+        {
+            const auto hz = r.crossingsHz (4800, 43200);
+            check (std::abs (hz - 110.0) < 2.0, "sub plays an octave down (" + std::to_string (hz) + " Hz)");
+        }
+    }
+    auto render = [] (const std::function<void (Patch&, int)>& setup, int note = 57)
+    {
+        Voice1 v;
+        setup (v.p, v.osc);
+        Engine e;
+        e.prepare (sr, block);
+        build (e, v.p);
+        return play (e, 0.4, [note] (int64_t pos, std::vector<MidiEvent>& ev) { if (pos == 0) ev.push_back (on (note)); });
+    };
+    auto wide = render ([] (Patch& p, int o) { p.set (o, "unison", 16.0f); p.set (o, "detune", 40.0f); p.set (o, "uni_mode", 1.0f); });
+    check (wide.finite() && wide.peak() < 2.0f && wide.rms (4800, 19000) > 0.05f, "wavetable: 16 unison voices (Hypersaw) play, bounded");
+    double sideL = 0, sideR = 0;
+    for (size_t i = 4800; i < 19000; ++i) { sideL += wide.l[i] * wide.l[i]; sideR += (wide.l[i] - wide.r[i]) * (wide.l[i] - wide.r[i]); }
+    check (sideR > sideL * 0.05, "wavetable: SPREAD makes the unison stereo");
+    auto ratio = render ([] (Patch& p, int o) { p.set (o, "tune", 1.0f); p.set (o, "ratio", 2.0f); });
+    check (std::abs (ratio.crossingsHz (4800, 19000) - 440.0) < 8.0, "wavetable: RATIO 2 plays an octave up");
+    auto fixed = render ([] (Patch& p, int o) { p.set (o, "tune", 2.0f); p.set (o, "fixed_hz", 300.0f); });
+    check (std::abs (fixed.crossingsHz (4800, 19000) - 300.0) < 6.0, "wavetable: FIXED 300 Hz ignores the key");
+    auto builtIn = render ([] (Patch& p, int o) { p.set (o, "table", (float) (Tables::numFactory() + 3)); });
+    check (Tables::count() > Tables::numFactory() && builtIn.rms (4800, 19000) > 0.02f, "wavetable: a built-in pack table plays");
+    Tables::setSpectralSynchronous (true);
+    auto plain = render ([] (Patch& p, int o) { p.set (o, "table", 1.0f); });
+    auto warped = render ([] (Patch& p, int o) { p.set (o, "table", 1.0f); p.set (o, "spectral", 2.0f); p.set (o, "spectral_amt", 0.8f); });
+    Tables::setSpectralSynchronous (false);
+    double diff = 0;
+    for (size_t i = 4800; i < 19000; ++i) diff += std::abs (plain.l[i] - warped.l[i]);
+    check (warped.finite() && diff > 50.0, "wavetable: a spectral warp changes the wave");
+    // A box's own table (a patch table, as the import embeds it).
+    WavetableDoc doc = WavetableDoc::sine();
+    juce::MemoryOutputStream xml;
+    doc.toValueTree().createXml()->writeTo (xml);
+    const std::string data = "doc:" + juce::Base64::toBase64 (xml.getData(), xml.getDataSize()).toStdString();
+    check (Tables::fromData (data) != nullptr, "wavetable: a patch table from the box's data builds");
+}
+
+int main (int argc, char** argv)
+{
+    // --kinds: every non-FX box's ports and knobs, one line each (for the import's mapping).
+    // --render-import <dir>: for each preset in <dir>/index.csv (ilanaPresetRender
+    // with ILANA_RENDER_FILES=content/user-presets), the imported patch's
+    // note.wav and chord.wav as <dir>/<index>/module_note.wav, module_chord.wav,
+    // the same phrases, for an A/B in dB (tools/import_ab.py).
+    if (argc > 2 && std::string (argv[1]) == "--render-import")
+    {
+        const juce::File dir (argv[2]);
+        juce::StringArray rows;
+        rows.addLines (dir.getChildFile ("index.csv").loadFileAsString());
+        const auto presets = std::getenv ("ILM_PRESET_DIR") != nullptr ? juce::File (std::getenv ("ILM_PRESET_DIR"))
+                                                                      : juce::File (__FILE__).getParentDirectory().getChildFile ("../../../content/user-presets");
+        for (int row = 1; row < rows.size(); ++row)
+        {
+            juce::StringArray cols;
+            cols.addTokens (rows[row], ",", "\"");
+            if (cols.size() < 4) continue;
+            const auto index = cols[0].getIntValue();
+            const auto name = cols[1].unquoted();
+            const int home = cols[3].getIntValue();
+            const auto r = importIlanaPreset (presets.getChildFile (name + ".ilanapreset"));
+            if (! r.ok) { std::printf ("%s: %s\n", name.toRawUTF8(), r.error.c_str()); continue; }
+            struct Ev { double t; int note; bool on; float vel; };
+            auto renderTo = [&] (const std::vector<Ev>& evs, const char* file)
+            {
+                Engine e; e.prepare (sr, block); build (e, r.patch);
+                auto out = play (e, 3.5, [&] (int64_t pos, std::vector<MidiEvent>& ev)
+                {
+                    for (auto& x : evs)
+                    {
+                        const auto at = (int64_t) std::llround (x.t * sr);
+                        if (at >= pos && at < pos + block)
+                            ev.push_back (x.on ? on (x.note, x.vel, (int) (at - pos)) : off (x.note, (int) (at - pos)));
+                    }
+                });
+                juce::AudioBuffer<float> buf (2, (int) out.l.size());
+                buf.copyFrom (0, 0, out.l.data(), (int) out.l.size());
+                buf.copyFrom (1, 0, out.r.data(), (int) out.r.size());
+                const auto f = dir.getChildFile (juce::String (index)).getChildFile (file);
+                f.deleteFile();
+                juce::WavAudioFormat wav;
+                if (auto stream = std::unique_ptr<juce::OutputStream> (f.createOutputStream().release()))
+                    if (auto* w = wav.createWriterFor (stream.get(), sr, 2, 24, {}, 0))
+                    {
+                        stream.release();
+                        std::unique_ptr<juce::AudioFormatWriter> writer (w);
+                        writer->writeFromAudioSampleBuffer (buf, 0, buf.getNumSamples());
+                    }
+            };
+            renderTo ({ { 0.0, home, true, 100 / 127.0f }, { 2.0, home, false, 0 } }, "module_note.wav");
+            std::vector<Ev> chord;
+            for (int k : { 0, 4, 7, 12 }) { chord.push_back ({ 0.0, home + k, true, 90 / 127.0f }); chord.push_back ({ 2.0, home + k, false, 0 }); }
+            renderTo (chord, "module_chord.wav");
+            std::vector<Ev> line;
+            const int steps[] { 0, 3, 5, 7, 10, 7, 5, 3 };
+            for (int k = 0; k < 8; ++k) { line.push_back ({ k * 0.25, home + steps[k], true, 100 / 127.0f }); line.push_back ({ k * 0.25 + 0.2, home + steps[k], false, 0 }); }
+            renderTo (line, "module_line.wav");
+            std::printf ("%d %s\n", index, name.toRawUTF8());
+        }
+        return 0;
+    }
+    if (argc > 1 && std::string (argv[1]) == "--kinds")
+    {
+        for (auto& k : catalog())
+        {
+            if (k.fxType != 0) continue;
+            std::printf ("%s [%s] in:", k.id.c_str(), k.name.c_str());
+            for (auto& q : k.inputs) std::printf (" %s", q.id.c_str());
+            std::printf (" out:");
+            for (auto& q : k.outputs) std::printf (" %s", q.id.c_str());
+            std::printf ("\n  params:");
+            for (auto& q : k.params) std::printf (" %s(%g..%g%s)", q.id.c_str(), q.min, q.max, q.kind == ParamKind::Continuous ? "" : "c");
+            std::printf ("\n");
+        }
+        return 0;
+    }
     testCatalog();
     testJson();
     testBadPatches();
@@ -1311,6 +1658,10 @@ int main()
     testGroupLibrary();
     testMeters();
     testDx7();
+    testVoiceSettings();
+    testEnvAndFilterExtras();
+    testLfoShapes();
+    testOscParts();
     testImportIlana();
     benchCpu();
     std::printf ("\n%d checks, %d failed\n%s\n", checks, failures, failures == 0 ? "ALL ENGINE TESTS PASSED" : "ENGINE TESTS FAILED");

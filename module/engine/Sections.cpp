@@ -5,8 +5,11 @@
 // ilanaSynth gave them.
 #include "Catalog.h"
 
+#include <juce_core/juce_core.h>
+
 #include <algorithm>
 #include <cctype>
+#include <cstring>
 #include <map>
 
 namespace ilm
@@ -23,17 +26,33 @@ std::vector<std::string> numbered (const std::string& stem, int from, int to)
 const std::map<std::string, std::vector<SectionDef>>& table()
 {
     static const std::map<std::string, std::vector<SectionDef>> t {
-        { "notes_in", { { "VOICES", { "voices", "channel" } }, { "KEY RANGE", { "low", "high" } } } },
-        { "wavetable", { { "TABLE", { "table", "pos" } }, { "WARP", { "warp", "warp_amt" } },
-                         { "PITCH", { "oct", "semi", "fine" } }, { "UNISON", { "unison", "detune", "spread" } },
-                         { "OUTPUT", { "level", "fm_amt" } } } },
-        { "filter", { { "MODEL", { "type", "slope24" } }, { "FILTER", { "cutoff", "reso", "morph", "drive" } } } },
-        { "env", { { "STAGES", { "attack", "decay", "sustain", "release" } }, { "SHAPE", { "curve" } } } },
-        { "lfo", { { "SHAPE", { "shape", "retrig" } }, { "TIME", { "rate", "phase" } } } },
+        { "notes_in", { { "VOICES", { "voices", "channel", "mode" } }, { "GLIDE", { "glide", "glide_legato", "bend" } },
+                        { "KEY RANGE", { "low", "high" } } } },
+        { "wavetable", { { "TABLE", { "table", "pos", "frame_blend" } },
+                         { "WARP", { "warp", "warp_amt", "warp2", "warp2_amt" } },
+                         { "SPECTRAL", { "spectral", "spectral_amt" } },
+                         { "PITCH", { "oct", "semi", "fine", "pitch", "tune", "ratio", "fixed_hz", "scale", "scale_root" } },
+                         { "UNISON", { "unison", "uni_mode", "chord", "detune", "spread", "uni_blend", "uni_frame", "uni_warp", "phase_rand" } },
+                         { "FM", { "fm_amt", "fm_mode", "feedback", "fb_type" } },
+                         { "OUTPUT", { "level", "pan", "key_level" } } } },
+        { "filter", { { "MODEL", { "type", "slope24" } }, { "FILTER", { "cutoff", "reso", "morph", "drive", "keytrack" } } } },
+        { "env", { { "STAGES", { "delay", "attack", "hold", "decay", "sustain", "release" } },
+                   { "SHAPE", { "curve", "a_curve", "d_curve", "r_curve" } }, { "SCALING", { "velocity", "keyrate" } } } },
+        { "lfo", [] {
+              std::vector<SectionDef> s { { "SHAPE", { "shape", "retrig", "key", "smooth" } },
+                                          { "TIME", { "rate", "sync", "div", "phase" } },
+                                          { "PHYSICS", { "phys_a", "phys_b", "kick" } },
+                                          { "SIM", { "p1", "p2", "p3", "p4", "p5", "p6", "axis", "trigger", "loop", "seed", "stereo" } } };
+              s.push_back ({ "STEPS", numbered ("step", 1, 16) });
+              return s; }() },
         { "vca", { { "AMP", { "gain" } } } },
+        { "sub", { { "WAVE", { "shape", "octave" } }, { "OUTPUT", { "colour", "level" } } } },
+        { "noise", { { "NOISE", { "type", "colour", "level" } } } },
+        { "ring", { { "RING", { "amount" } } } },
+        { "mod_shaper", { { "RANGE", { "source", "polarity", "via_range" } }, { "SHAPE", { "curve" } } } },
         { "mix", { { "LEVELS", { "level1", "level2", "level3", "level4" } } } },
         { "aw_fx", { { "ALGORITHM", { "algorithm" } }, { "KNOBS", { "k1", "k2", "k3", "k4", "k5" } }, { "MIX", { "mix" } } } },
-        { "out", { { "OUTPUT", { "bus", "level" } } } },
+        { "out", { { "OUTPUT", { "bus", "level", "dc_block" } }, { "SOFT CLIP", { "clip", "clip_gain" } } } },
         { "fm", [] {
               std::vector<SectionDef> s { { "ALGORITHM", { "algorithm", "feedback", "level" } }, { "PITCH", { "oct", "semi", "fine" } } };
               s.push_back ({ "RATIOS", numbered ("ratio", 1, 6) });
@@ -49,6 +68,15 @@ const std::map<std::string, std::vector<SectionDef>>& table()
                                           { "NOTES", { "voices", "root", "density", "velocity" } } };
               s.push_back ({ "STEPS", numbered ("step", 1, 16) });
               return s; }() },
+        { "arp", [] {
+              std::vector<SectionDef> s { { "PATTERN", { "pattern", "div", "octaves", "gate", "chance", "scale", "root" } },
+                                          { "VOICES", { "voices", "channel", "low", "high", "mode", "glide", "glide_legato", "bend" } },
+                                          { "STEPS", { "steps" } },
+                                          { "RHYTHM", { "rhythm", "euc_steps", "euc_hits", "euc_rotate" } } };
+              s.push_back ({ "VELOCITY", numbered ("vel", 1, 16) });
+              s.push_back ({ "STEP GATE", numbered ("len", 1, 16) });
+              s.push_back ({ "TRANSPOSE", numbered ("pitch", 1, 16) });
+              return s; }() },
         { "euclid", { { "PATTERN", { "steps", "pulses", "rotate" } }, { "CLOCK", { "rate", "gate", "swing" } },
                       { "NOTE", { "voices", "note", "velocity", "accent" } } } },
         { "macros", { { "BANK", { "bank" } } } },
@@ -56,7 +84,12 @@ const std::map<std::string, std::vector<SectionDef>>& table()
         { "west", { { "FOLDER", { "stages", "fold", "symmetry" } }, { "LOW-PASS GATE", { "mode", "decay", "resonance" } },
                     { "STRIKE", { "strike", "open" } } } },
         { "body", { { "BODY", { "type", "quality", "material", "size", "decay" } }, { "TUNING", { "offset", "keytrack" } },
-                    { "MIX", { "amount", "strike" } } } },
+                    { "MIX", { "amount", "strike", "legacy" } } } },
+        { "acoustic_keys", { { "SOUNDBOARD", { "board", "model", "mix", "tone", "size" } }, { "PEDAL", { "pedal_res", "stretch" } },
+                             { "ACTION NOISE", { "key", "damper", "pedal" } } } },
+        { "sympathetic", { { "STRINGS", { "amount", "decay", "count" } }, { "TUNING", { "manual", "scale", "root" } },
+                           { "NOTES", { "note1", "note2", "note3", "note4", "note5", "note6" } } } },
+        { "loop_guard", { { "LIMIT", { "ceiling" } } } },
         { "math", { { "OPERATION", { "op", "b" } }, { "OUTPUT", { "gain", "offset" } } } },
         { "xfade", { { "CROSSFADE", { "law", "mix" } } } },
         { "quantize", { { "SCALE", { "scale", "root" } } } },
@@ -106,5 +139,92 @@ void addSections (std::vector<KindDef>& c)
         const auto it = table().find (k.id);
         if (it != table().end()) k.sections = it->second;
     }
+}
+} // namespace ilm
+
+// ---------------------------------------------------------------- shown knobs
+#include "dsp/LfoShape.h"
+#include "dsp/LfoSim.h"
+
+namespace ilm
+{
+// Knobs that only matter for some settings (playable first: ilana's depth
+// rule). A hidden knob keeps its value and its cables.
+bool isParamShown (const KindDef& kind, const std::string& id, const std::function<float (const std::string&)>& value)
+{
+    auto v = [&] (const char* p) { return value (p); };
+    if (kind.id == "lfo")
+    {
+        const int shape = (int) v ("shape");
+        const bool sim = LfoSimShapes::isSim (shape);
+        if (id == "rate") return v ("sync") < 0.5f;
+        if (id == "div") return v ("sync") > 0.5f || (sim && (int) v ("trigger") == 2);
+        if (id == "phys_a" || id == "phys_b") return LfoShapes::isPhysics (shape);
+        if (id == "kick") return LfoShapes::isPhysics (shape) || shape == LfoSimShapes::Pendulum;
+        if (id.size() == 2 && id[0] == 'p' && id[1] >= '1' && id[1] <= '6')
+            return sim && LfoSimInfo::get (shape).params[(size_t) (id[1] - '1')].name != nullptr;
+        if (id == "axis") return sim && LfoSimInfo::get (shape).usesAxis;
+        if (id == "loop") return sim && LfoSimInfo::get (shape).usesLoop;
+        if (id == "stereo") return sim && LfoSimInfo::get (shape).usesStereo;
+        if (id == "seed") return sim && LfoSimInfo::get (shape).usesSeed;
+        if (id == "trigger") return sim;
+        if (id.rfind ("step", 0) == 0) return shape == LfoShapes::Steps;
+        return true;
+    }
+    if (kind.id == "wavetable")
+    {
+        const int tune = (int) v ("tune");
+        if (id == "ratio") return tune == 1;
+        if (id == "fixed_hz") return tune == 2;
+        if (id == "scale") return tune == 0;
+        if (id == "scale_root") return tune == 0 && v ("scale") > 0.5f;
+        if (id == "warp_amt") return v ("warp") > 0.5f;
+        if (id == "warp2_amt") return v ("warp2") > 0.5f;
+        if (id == "spectral_amt") return v ("spectral") > 0.5f;
+        if (id == "uni_mode" || id == "chord" || id == "detune" || id == "spread" || id == "uni_blend"
+            || id == "uni_frame" || id == "uni_warp" || id == "phase_rand")
+            return v ("unison") > 1.5f;
+        if (id == "fm_mode") return v ("fm_amt") > 0.0f || v ("feedback") > 0.0f;
+        if (id == "fb_type") return v ("feedback") > 0.0f;
+        return true;
+    }
+    if (kind.id == "string" || kind.id == "epiano" || kind.id == "modal" || kind.id == "modal_engine")
+    {
+        if (id == "uni_mode" || id == "detune" || id == "uni_blend" || id == "spread" || id == "couple")
+            return v ("unison") > 1.5f;
+        return true;
+    }
+    if (kind.id == "notes_in")
+    {
+        if (id == "glide_legato") return v ("mode") > 0.5f;
+        return true;
+    }
+    if (kind.id == "arp")
+    {
+        if (id == "glide_legato") return v ("mode") > 0.5f;
+        if (id == "scale") return (int) v ("pattern") == 8;
+        if (id == "root") return (int) v ("pattern") == 8 && v ("scale") > 0.5f;
+        if (id.rfind ("euc_", 0) == 0) return v ("rhythm") > 0.5f;
+        // The step lanes past STEPS rest unseen.
+        for (const char* lane : { "vel", "len", "pitch" })
+            if (id.rfind (lane, 0) == 0 && id.size() > std::strlen (lane) && std::isdigit ((unsigned char) id[std::strlen (lane)]))
+                return std::stoi (id.substr (std::strlen (lane))) <= (int) v ("steps");
+        return true;
+    }
+    return true;
+}
+
+// The name a knob shows (the LFO's sim parameters are named per shape).
+std::string paramLabel (const KindDef& kind, int param, const std::function<float (const std::string&)>& value)
+{
+    const auto& def = kind.params[(size_t) param];
+    if (kind.id == "lfo" && def.id.size() == 2 && def.id[0] == 'p')
+    {
+        const int shape = (int) value ("shape");
+        if (LfoSimShapes::isSim (shape))
+            if (const char* n = LfoSimInfo::get (shape).params[(size_t) (def.id[1] - '1')].name)
+                return juce::String (n).toLowerCase().toStdString();
+    }
+    return def.name;
 }
 } // namespace ilm

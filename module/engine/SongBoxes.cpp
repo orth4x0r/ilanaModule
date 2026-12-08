@@ -15,6 +15,8 @@
 
 #include <juce_core/juce_core.h>
 
+#include "dsp/Generative.h"
+
 #include <algorithm>
 #include <array>
 #include <climits>
@@ -200,6 +202,263 @@ private:
     std::array<float, 8> smooth {};
 };
 
+
+// ---------------------------------------------------------------- Arpeggiator
+// ilanaSynth's ARP (processor/Sequencers.cpp) as a note source: it hears the
+// host's keys (KEY LOW / HIGH, CHANNEL as Notes In) and plays its own notes
+// from them in its voice group. The sustain pedal latches released keys.
+// While the host plays, steps land on its beat grid; stopped, they count
+// from the first key.
+constexpr double arpDivBeats[] { 4.0, 2.0, 1.0, 0.5, 0.25, 0.125, 2.0 / 3.0, 1.0 / 3.0, 1.0 / 6.0, 0.75, 0.375 };
+
+class ArpModule final : public Module
+{
+public:
+    // (The params after the voice group's own: see addSongKinds.)
+    enum { pVoices, pChannel, pLow, pHigh, pMode, pGlide, pGlideLegato, pBend,
+           pPattern, pDiv, pOctaves, pGate, pChance, pScale, pRoot, pSteps, pVel1, pLen1 = pVel1 + 16, pPitch1 = pLen1 + 16,
+           pRhythm = pPitch1 + 16, pEucSteps, pEucHits, pEucRotate };
+
+    void prepare (double rate) override { sampleRate = rate; }
+    void reset() override {}
+
+    // Per voice: the note's gate, velocity and key and the controllers, as Notes In.
+    void process (const ProcessArgs& a) override
+    {
+        const auto* note = a.voiceNote;
+        std::fill_n (a.modOut[1], a.n, note != nullptr && note->gate ? 1.0f : 0.0f);
+        std::fill_n (a.modOut[2], a.n, note != nullptr ? note->velocity : 0.0f);
+        std::fill_n (a.modOut[3], a.n, note != nullptr && note->note >= 0 ? (float) (note->note - 60) / 60.0f : 0.0f);
+        const MidiControls none;
+        const auto& c = a.controls != nullptr ? *a.controls : none;
+        std::fill_n (a.modOut[4], a.n, note != nullptr ? note->random : 0.0f);
+        std::fill_n (a.modOut[5], a.n, c.wheel);
+        std::fill_n (a.modOut[6], a.n, std::max (c.pressure, note != nullptr ? note->pressure : 0.0f));
+        std::fill_n (a.modOut[7], a.n, c.expression);
+        std::fill_n (a.modOut[8], a.n, c.bend);
+    }
+
+    void keyInput (int note, float velocity) override
+    {
+        const bool wasEmpty = numHeld == 0;
+        if (note < 0)
+        {
+            numHeld = 0;
+            sustained.fill (false);
+        }
+        else if (velocity > 0.0f)
+        {
+            sustained[(size_t) note] = false;
+            if (! isHeld (note))
+            {
+                int k = numHeld++;
+                while (k > 0 && held[(size_t) k - 1] > note) { held[(size_t) k] = held[(size_t) k - 1]; --k; }
+                held[(size_t) k] = note;
+            }
+        }
+        else if (pedalDown) { if (isHeld (note)) sustained[(size_t) note] = true; }
+        else removeHeld (note);
+        keysChanged (wasEmpty);
+    }
+
+    int generateNotes (const NoteGenArgs& a, NoteEvent* out, int max) override
+    {
+        count = 0; outBuf = out; outMax = max;
+        const bool wasEmpty = numHeld == 0;
+        const bool pedal = a.controls != nullptr && a.controls->cc[64] >= 0.5f;
+        if (pedalDown && ! pedal)
+        {
+            for (int k = numHeld; --k >= 0;)
+                if (sustained[(size_t) held[(size_t) k]]) removeHeld (held[(size_t) k]);
+            sustained.fill (false);
+        }
+        pedalDown = pedal;
+        keysChanged (wasEmpty);
+        // A host stop drops every key (a clip whose note-offs never come must not leave the arp running).
+        if (wasPlaying && ! a.playing)
+        {
+            numHeld = 0;
+            releaseSounding();
+            counter = 0; stepIndex = 0; direction = 1;
+        }
+        wasPlaying = a.playing;
+
+        const double bpm = std::max (20.0, a.bpm);
+        beats = arpDivBeats[std::clamp ((int) a.params[pDiv], 0, (int) std::size (arpDivBeats) - 1)];
+        exactStep = 60.0 / bpm * beats * sampleRate;
+        const int samplesPerStep = std::max (16, (int) exactStep);
+        const float gate = std::clamp (a.params[pGate], 0.05f, 1.0f);
+        const int gateSamples = std::max (8, (int) ((float) samplesPerStep * gate));
+        const auto beatAt = [&] (int pos) { return a.beat + (double) pos / sampleRate * (bpm / 60.0); };
+        const auto toNextStep = [&] (int pos)
+        {
+            if (! a.playing || exactStep < 1.0) return samplesPerStep;
+            const double stepPos = beatAt (pos) / beats;
+            double toNext = (1.0 - (stepPos - std::floor (stepPos))) * exactStep;
+            if (toNext < exactStep * 0.25) toNext += exactStep;
+            return std::max (16, (int) std::lround (toNext));
+        };
+
+        int pos = 0;
+        while (pos < a.n)
+        {
+            const bool sounding = numActive > 0;
+            if (sounding && (gateRemaining <= 0 || numHeld == 0)) releaseSounding();
+            if (numHeld == 0) break;
+            if (counter <= 0)
+            {
+                // A step: its number from the host's grid while it plays, else counted.
+                const long long number = a.playing ? (long long) std::llround (beatAt (pos) / beats) : stepCount;
+                ++stepCount;
+                releaseSounding();
+                // EUCLID (ilanaSynth's Euclid in Notes mode): its off-beats rest.
+                if (a.params[pRhythm] > 0.5f)
+                {
+                    const int eSteps = std::clamp ((int) std::lround (a.params[pEucSteps]), 2, 32);
+                    if (! euclidHit ((int) (((number % eSteps) + eSteps) % eSteps), std::clamp ((int) std::lround (a.params[pEucHits]), 0, 32),
+                                     eSteps, std::clamp ((int) std::lround (a.params[pEucRotate]), 0, 31)))
+                    {
+                        gateRemaining = gateSamples;
+                        counter = toNextStep (pos);
+                        continue;
+                    }
+                }
+                const int mode = std::clamp ((int) a.params[pPattern], 0, 8);
+                const int octaves = std::clamp ((int) a.params[pOctaves], 1, 4);
+                const int note = selectNote (mode, octaves, a.params);
+                const float chance = std::clamp (a.params[pChance], 0.0f, 1.0f);
+                bool rest = note < 0 || (chance < 1.0f && random.nextFloat() >= chance);
+                const int steps = std::clamp ((int) std::lround (a.params[pSteps]), 1, 16);
+                const int lane = (int) (((number % steps) + steps) % steps);
+                const float length = a.params[pLen1 + lane];
+                const int velocity = std::clamp ((int) std::lround (a.params[pVel1 + lane]), 1, 127);
+                const int transpose = std::clamp ((int) std::lround (a.params[pPitch1 + lane]), -12, 12);
+                rest = rest || length < 0.005f;
+                int stepGate = gateSamples;
+                if (length != 1.0f) stepGate = std::max (8, (int) ((float) samplesPerStep * gate * length));
+                if (! rest)
+                {
+                    if (mode == 7)
+                        for (int k = 0; k < numChord; ++k) play (std::clamp (chord[(size_t) k] + transpose, 0, 127), velocity);
+                    else play (std::clamp (note + transpose, 0, 127), velocity);
+                }
+                gateRemaining = stepGate;
+                counter = toNextStep (pos);
+            }
+            int advance = std::min (a.n - pos, counter);
+            if (numActive > 0 && gateRemaining > 0) advance = std::min (advance, gateRemaining);
+            advance = std::max (1, advance);
+            counter -= advance;
+            gateRemaining -= advance;
+            pos += advance;
+        }
+        return count;
+    }
+
+private:
+    bool isHeld (int note) const
+    {
+        for (int k = 0; k < numHeld; ++k) if (held[(size_t) k] == note) return true;
+        return false;
+    }
+    void removeHeld (int note)
+    {
+        for (int k = 0; k < numHeld; ++k)
+            if (held[(size_t) k] == note)
+            {
+                for (int j = k; j + 1 < numHeld; ++j) held[(size_t) j] = held[(size_t) j + 1];
+                --numHeld;
+                return;
+            }
+    }
+    // The first key starts the pattern from its top; the last one let go stops it.
+    void keysChanged (bool wasEmpty)
+    {
+        if (numHeld == 0 && ! wasEmpty) { releaseSounding(); counter = 0; }
+        else if (wasEmpty && numHeld > 0) { counter = 0; stepCount = 0; stepIndex = 0; direction = 1; }
+    }
+    void emit (int note, float velocity)
+    {
+        if (outBuf != nullptr && count < outMax) outBuf[count++] = { note, velocity };
+    }
+    void play (int note, int velocity)
+    {
+        emit (note, (float) velocity / 127.0f);
+        if (numActive < (int) active.size()) active[(size_t) numActive++] = note;
+    }
+    void releaseSounding()
+    {
+        for (int k = 0; k < numActive; ++k) emit (active[(size_t) k], 0.0f);
+        numActive = 0;
+        gateRemaining = 0;
+    }
+
+    // ilanaSynth's selectArpNote.
+    int selectNote (int mode, int octaves, const float* params)
+    {
+        const int n = numHeld;
+        if (n == 0) return 60;
+        const int total = n * octaves;
+        const auto valid = [] (int note) { return note <= 127 ? note : -1; };
+        if (mode == 7)
+        {
+            numChord = 0;
+            for (int o = 0; o < octaves; ++o)
+                for (int k = 0; k < n; ++k)
+                    if (held[(size_t) k] + 12 * o <= 127 && numChord < (int) chord.size()) chord[(size_t) numChord++] = held[(size_t) k] + 12 * o;
+            return numChord == 0 ? -1 : chord[0];
+        }
+        if (mode == 3) return valid (held[(size_t) random.nextInt (n)] + 12 * random.nextInt (octaves));
+        if (mode == 8)
+        {
+            const int scale = (int) params[pScale];
+            if (scale <= 0) return valid (held[(size_t) random.nextInt (n)] + 12 * random.nextInt (octaves));
+            const int low = held[0];
+            const int span = std::max (12 * octaves, held[(size_t) n - 1] - low + 1);
+            return valid (Scales::quantize (std::min (127, low + random.nextInt (span)), scale, (int) params[pRoot]));
+        }
+        if (total <= 1) return held[0];
+        int index = 0;
+        switch (mode)
+        {
+            case 2: case 4:
+                stepIndex = std::clamp (stepIndex, 0, total - 1);
+                index = mode == 2 ? stepIndex : total - 1 - stepIndex;
+                stepIndex += direction;
+                if (stepIndex >= total - 1 || stepIndex <= 0) direction = -direction;
+                stepIndex = std::clamp (stepIndex, 0, total - 1);
+                break;
+            case 5:
+                index = (stepIndex % 2 == 0) ? (stepIndex / 2) : (total - 1 - stepIndex / 2);
+                stepIndex = (stepIndex + 1) % total;
+                break;
+            case 6:
+                stepIndex = (stepIndex + (random.nextBool() ? 1 : total - 1)) % total;
+                index = stepIndex;
+                break;
+            default:
+                index = mode == 1 ? total - 1 - (stepIndex % total) : (stepIndex % total);
+                stepIndex = (stepIndex + 1) % total;
+                break;
+        }
+        index = std::clamp (index, 0, total - 1);
+        return valid (held[(size_t) (index % n)] + 12 * (index / n));
+    }
+
+    double sampleRate = 48000.0, beats = 0.5, exactStep = 12000.0;
+    std::array<int, 128> held {};
+    std::array<bool, 128> sustained {};
+    int numHeld = 0;
+    bool pedalDown = false, wasPlaying = false;
+    std::array<int, 64> active {}, chord {};
+    int numActive = 0, numChord = 0;
+    int counter = 0, gateRemaining = 0, stepIndex = 0, direction = 1;
+    long long stepCount = 0;
+    juce::Random random { 0xa49 };
+    NoteEvent* outBuf = nullptr;
+    int count = 0, outMax = 0;
+};
+
 class MidiOutModule final : public Module
 {
 public:
@@ -243,6 +502,46 @@ void addSongKinds (std::vector<KindDef>& c)
         k.runMode = RunMode::PerNoteOnly;
         k.noteSource = true;
         k.create = [] { return std::make_unique<EuclidModule>(); };
+        c.push_back (k);
+    }
+    {
+        // The voice group's own knobs first (as Notes In: the engine reads them by name), then the arp's.
+        KindDef k; k.id = "arp"; k.name = "Arpeggiator"; k.category = "Notes";
+        k.outputs = { { "notes", "Notes", PortType::Notes }, { "gate", "Gate", PortType::Mod },
+                      { "velocity", "Velocity", PortType::Mod }, { "key", "Key", PortType::Mod },
+                      { "random", "Random", PortType::Mod }, { "wheel", "Mod Wheel", PortType::Mod },
+                      { "pressure", "Pressure", PortType::Mod }, { "expression", "Expression", PortType::Mod },
+                      { "bend", "Bend", PortType::Mod } };
+        static const char* names[] { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+        std::vector<std::string> keys;
+        for (int key = 0; key < 128; ++key) keys.push_back (std::string (names[key % 12]) + std::to_string (key / 12 - 2));
+        std::vector<std::string> channels { "All" };
+        for (int ch = 1; ch <= 16; ++ch) channels.push_back (std::to_string (ch));
+        k.params = { songChoice ("voices", "Voices", numbers (1, maxVoices), 8, 1.0f), songChoice ("channel", "Channel", channels, 0),
+                     songChoice ("low", "Key Low", keys, 0), songChoice ("high", "Key High", keys, 127),
+                     songChoice ("mode", "Mode", { "Poly", "Mono", "Legato" }, 0), songKnob ("glide", "Glide", 0, 5, 0, "s"),
+                     songChoice ("glide_legato", "Glide Legato Only", { "Off", "On" }, 0),
+                     songChoice ("bend", "Bend Range", numbers (0, 24), 2),
+                     songChoice ("pattern", "Pattern", { "Up", "Down", "UpDown", "Random", "DownUp", "Converge", "Walk", "Chord", "Scale Random" }, 0),
+                     songChoice ("div", "Rate", { "1/1", "1/2", "1/4", "1/8", "1/16", "1/32", "1/4T", "1/8T", "1/16T", "1/8D", "1/16D" }, 3),
+                     songChoice ("octaves", "Octaves", numbers (1, 4), 1, 1.0f), songKnob ("gate", "Gate", 0.05f, 1.0f, 0.5f),
+                     songKnob ("chance", "Chance", 0, 1, 1),
+                     songChoice ("scale", "Scale", { "Off", "Major", "Minor", "Dorian", "Phrygian", "Lydian", "Mixolydian", "Locrian",
+                                                     "Harm. Minor", "Mel. Minor", "Maj. Penta", "Min. Penta", "Blues", "Whole Tone", "Hirajoshi", "Phryg. Dom." }, 0),
+                     songChoice ("root", "Root", { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, 0),
+                     songChoice ("steps", "Steps", numbers (1, numSteps), numSteps, 1.0f) };
+        k.params[5].skew = 0.35f;
+        for (int s = 1; s <= numSteps; ++s) k.params.push_back (songKnob ("vel" + std::to_string (s), "Velocity " + std::to_string (s), 1, 127, 100));
+        for (int s = 1; s <= numSteps; ++s) k.params.push_back (songKnob ("len" + std::to_string (s), "Gate " + std::to_string (s), 0, 2, 1));
+        for (int s = 1; s <= numSteps; ++s) k.params.push_back (songKnob ("pitch" + std::to_string (s), "Transpose " + std::to_string (s), -12, 12, 0, "st"));
+        // Appended: a Euclid rhythm over the steps (its off-beats rest).
+        k.params.push_back (songChoice ("rhythm", "Rhythm", { "Every Step", "Euclid" }, 0));
+        k.params.push_back (songChoice ("euc_steps", "Euclid Steps", numbers (2, 32), 16, 2.0f));
+        k.params.push_back (songChoice ("euc_hits", "Euclid Hits", numbers (0, 32), 5));
+        k.params.push_back (songChoice ("euc_rotate", "Euclid Rotate", numbers (0, 31), 0));
+        k.runMode = RunMode::PerNoteOnly;
+        k.noteSource = true;
+        k.create = [] { return std::make_unique<ArpModule>(); };
         c.push_back (k);
     }
     {

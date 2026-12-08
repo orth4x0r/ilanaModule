@@ -115,6 +115,73 @@ bool paintBoxPicture (juce::Graphics& g, juce::Rectangle<float> r, const KindDef
         return def.choices.empty() ? juce::String() : juce::String (def.choices[(size_t) c]).toUpperCase();
     };
 
+    if (id == "sub")
+    {
+        // Two cycles of the wave (an octave or two under the note), COLOUR's tanh drive on it.
+        const int shape = (int) value ("shape");
+        const float colour = value ("colour"), level = value ("level");
+        const float drive = 1.0f + 6.0f * colour;
+        p.hline (0.0f, -1.1f, 1.1f);
+        p.trace (p.curve ([=] (float t)
+        {
+            const float ph = std::fmod (t * 2.0f, 1.0f);
+            const float w = shape == 0 ? std::sin (juce::MathConstants<float>::twoPi * ph) : shape == 1 ? (ph < 0.5f ? 1.0f : -1.0f) : 1.0f - 2.0f * ph;
+            return (colour > 0.0005f ? std::tanh (w * drive) / std::tanh (drive) : w) * juce::jmax (0.15f, level);
+        }, -1.1f, 1.1f), p.at (0, 0, -1.1f, 1.1f).y, tint);
+        p.caption (choiceName ("shape") + " " + choiceName ("octave") + " OCT", juce::String (juce::roundToInt (level * 100.0f)) + " %");
+        return true;
+    }
+    if (id == "noise")
+    {
+        // The colour's spectrum: white flat, pink -3 dB / oct, brown -6, blue +3, violet +6, grey a dip; TONE a low-pass.
+        const int type = (int) value ("type");
+        static const float slopes[] { 0.0f, -3.0f, -6.0f, 3.0f, 6.0f, 0.0f };
+        const float slope = slopes[juce::jlimit (0, 5, type)];
+        const float cutoff = 200.0f * std::pow (100.0f, juce::jlimit (0.0f, 1.0f, value ("colour")));
+        p.trace (p.curve ([=] (float t)
+        {
+            const float f = 20.0f * std::pow (1000.0f, t);
+            float db = slope * std::log2 (f / 1000.0f);
+            if (type == 5) db -= 9.0f * std::exp (-std::pow (std::log2 (f / 3000.0f), 2.0f));
+            if (value ("colour") < 0.999f) db -= 10.0f * std::log10 (1.0f + (f / cutoff) * (f / cutoff));
+            return juce::jlimit (-36.0f, 18.0f, db);
+        }, -36.0f, 18.0f), p.at (0, -36.0f, -36.0f, 18.0f).y, tint);
+        p.caption (choiceName ("type") + " NOISE", juce::String (juce::roundToInt (value ("level") * 100.0f)) + " %");
+        return true;
+    }
+    if (id == "ring")
+    {
+        // The carrier (a sine) times 1 - amount + amount * a slower sine: ring at 100 %.
+        const float amount = juce::jlimit (0.0f, 1.0f, value ("amount"));
+        p.hline (0.0f, -1.1f, 1.1f);
+        p.trace (p.curve ([amount] (float t)
+        {
+            const float carrier = std::sin (juce::MathConstants<float>::twoPi * 8.0f * t);
+            const float mod = std::sin (juce::MathConstants<float>::twoPi * 1.0f * t);
+            return carrier * (1.0f - amount + amount * mod);
+        }, -1.1f, 1.1f), p.at (0, 0, -1.1f, 1.1f).y, tint);
+        p.caption ("RING", juce::String (juce::roundToInt (amount * 100.0f)) + " %");
+        return true;
+    }
+    if (id == "mod_shaper")
+    {
+        // In (x) to out (y) after polarity and curve; the drawn remap shows in the curve editor.
+        const int polarity = (int) value ("polarity");
+        const bool bipolarSource = (int) value ("source") == 1;
+        const float curve = value ("curve");
+        const float exponent = std::exp2 (curve * 3.0f);
+        p.hline (0.0f, -1.1f, 1.1f);
+        p.trace (p.curve ([=] (float t)
+        {
+            float v = bipolarSource ? t * 2.0f - 1.0f : t;
+            if ((polarity == 1 || polarity == 3) && bipolarSource) v = 0.5f * (v + 1.0f);
+            else if (polarity == 2 && ! bipolarSource) v = 2.0f * v - 1.0f;
+            if (curve != 0.0f) v = v >= 0.0f ? std::pow (v, exponent) : -std::pow (-v, exponent);
+            return polarity == 3 ? -v : v;
+        }, -1.1f, 1.1f), p.at (0, 0, -1.1f, 1.1f).y, tint);
+        p.caption (choiceName ("polarity"), choiceName ("source"));
+        return true;
+    }
     if (id == "vca")
     {
         // In to out: a line whose slope is the gain.
@@ -167,6 +234,19 @@ bool paintBoxPicture (juce::Graphics& g, juce::Rectangle<float> r, const KindDef
             p.bar (t0 + 0.006f, t1 - 0.006f, v == 0.0f ? 0.8f : v, -24.0f, 24.0f, tint.withAlpha (s < steps ? 0.85f : 0.2f));
         }
         p.caption ("STEPS", "ROOT " + noteName ((int) value ("root")));
+        return true;
+    }
+    if (id == "arp")
+    {
+        // The step velocities as bars; past STEPS dimmed (ilanaSynth's ARP lanes).
+        const int steps = (int) value ("steps");
+        for (int s = 0; s < 16; ++s)
+        {
+            const float v = value ("vel" + std::to_string (s + 1));
+            const float t0 = (float) s / 16.0f, t1 = (float) (s + 1) / 16.0f;
+            p.bar (t0 + 0.006f, t1 - 0.006f, v, 0.0f, 127.0f, tint.withAlpha (s < steps ? 0.85f : 0.2f));
+        }
+        p.caption (choiceName ("pattern").toUpperCase(), choiceName ("div") + " x" + juce::String ((int) value ("octaves")));
         return true;
     }
     if (id == "euclid")
@@ -313,6 +393,46 @@ bool paintBoxPicture (juce::Graphics& g, juce::Rectangle<float> r, const KindDef
         p.caption (choiceName ("type"), juce::String (juce::roundToInt (value ("amount") * 100.0f)) + " % WET");
         return true;
     }
+    if (id == "acoustic_keys")
+    {
+        // Left: the board's ring (TONE tilts it, SIZE stretches it). Right:
+        // the action noises as ticks, the pedal's sympathetic swell behind.
+        const auto left = p.r.withWidth (p.r.getWidth() * 0.5f - 4.0f), right = p.r.withTrimmedLeft (p.r.getWidth() * 0.5f + 4.0f);
+        const Plot pl { g, left, tint }, pr { g, right, tint };
+        const bool on = value ("board") > 0.5f;
+        const float mix = on ? value ("mix") : 0.0f, tone = value ("tone"), size = value ("size");
+        pl.trace (pl.curve ([=] (float t)
+        {
+            const float tilt = 1.0f - (1.0f - tone) * t;
+            return mix * tilt * std::exp (-t * (4.0f - 3.0f * size)) * (0.75f + 0.25f * std::sin (t * 40.0f));
+        }, 0.0f, 1.05f), left.getBottom(), tint);
+        const float res = value ("pedal_res");
+        pr.trace (pr.curve ([=] (float t) { return res * (1.0f - std::exp (-t * 6.0f)) * std::exp (-t * 1.2f); }, 0.0f, 1.05f),
+                  right.getBottom(), tint.withAlpha (0.5f));
+        const float ticks[] { value ("key"), value ("damper"), value ("pedal") };
+        for (int i = 0; i < 3; ++i)
+        {
+            const float x = 0.2f + 0.3f * (float) i;
+            pr.bar (x - 0.02f, x + 0.02f, ticks[i], 0.0f, 1.05f, tint.brighter (0.3f));
+        }
+        p.caption (on ? choiceName ("model") + " BOARD" : juce::String ("NO BOARD"), "KEY DAMP PEDAL");
+        return true;
+    }
+    if (id == "sympathetic")
+    {
+        // The strings as lines across a keyboard span, longer for more decay.
+        const int count = (int) value ("count");
+        const bool manual = value ("manual") > 0.5f;
+        static const int open[] { 0, 7, 12, 16, 19, 24 };
+        for (int s = 0; s < count; ++s)
+        {
+            const float note = manual ? value ("note" + std::to_string (s + 1)) : 48.0f + value ("root") + (float) open[s];
+            const float x = juce::jlimit (0.0f, 1.0f, (note - 36.0f) / 60.0f);
+            p.bar (x - 0.006f, x + 0.006f, (0.3f + 0.7f * value ("decay")) * (0.5f + 0.5f * value ("amount")), 0.0f, 1.05f, tint.withAlpha (0.85f));
+        }
+        p.caption (juce::String (count) + " STRINGS", manual ? juce::String ("NOTES") : choiceName ("scale"));
+        return true;
+    }
     if (id == "math")
     {
         const int op = (int) value ("op");
@@ -447,6 +567,23 @@ bool paintBoxPicture (juce::Graphics& g, juce::Rectangle<float> r, const KindDef
             return high ? 1.0f : -1.0f;
         }, -1.1f, 1.1f, 300), p.at (0, -1.0f, -1.1f, 1.1f).y, tint);
         p.caption ("A > B", juce::String (b, 2));
+        return true;
+    }
+    if (id == "dc_block")
+    {
+        // The 5 Hz high-pass response over 1-1000 Hz.
+        auto db = [] (float m) { return juce::Decibels::gainToDecibels (juce::jmax (1.0e-4f, m)); };
+        p.trace (p.curve ([=] (float t) { const float x = std::pow (1000.0f, t) / 5.0f; return db (x / std::sqrt (1.0f + x * x)); }, -36.0f, 6.0f),
+                 p.r.getBottom(), tint);
+        p.caption ("DC BLOCK", "5 Hz");
+        return true;
+    }
+    if (id == "loop_guard")
+    {
+        // The limiter's transfer: straight up to the ceiling, flat after.
+        const float ceiling = juce::Decibels::decibelsToGain (value ("ceiling"));
+        p.trace (p.curve ([=] (float t) { return juce::jmin (t * 2.0f, ceiling); }, 0.0f, 2.0f), p.r.getBottom(), tint);
+        p.caption ("LIMIT", juce::String (value ("ceiling"), 1) + " dB");
         return true;
     }
     if (id == "onepole" || id == "svf")

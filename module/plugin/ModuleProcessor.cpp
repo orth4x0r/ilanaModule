@@ -104,6 +104,9 @@ void ModuleProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         else if (m.isNoteOff()) { e.type = MidiEvent::NoteOff; e.note = m.getNoteNumber(); }
         else if (m.isAllNotesOff() || m.isAllSoundOff()) e.type = MidiEvent::AllOff;
         else if (m.isPitchWheel()) { e.type = MidiEvent::Bend; e.value = (float) (m.getPitchWheelValue() - 8192) / 8192.0f; }
+        else if (m.isController()) { e.type = MidiEvent::Controller; e.note = m.getControllerNumber(); e.value = (float) m.getControllerValue() / 127.0f; }
+        else if (m.isChannelPressure()) { e.type = MidiEvent::Pressure; e.note = -1; e.value = (float) m.getChannelPressureValue() / 127.0f; }
+        else if (m.isAftertouch()) { e.type = MidiEvent::Pressure; e.note = m.getNoteNumber(); e.value = (float) m.getAfterTouchValue() / 127.0f; }
         else continue;
         if (events.size() < events.capacity()) events.push_back (e);
     }

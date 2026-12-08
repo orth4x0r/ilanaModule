@@ -12,7 +12,9 @@
 #include "Tables.h"
 
 #include "dsp/FmAlgorithms.h"
+#include "dsp/LfoCurve.h"
 #include "dsp/LfoShape.h"
+#include "gui/LfoSimView.h"
 #include "dsp/Wavetable.h"
 #include "gui/IlanaLookAndFeel.h"
 
@@ -336,7 +338,7 @@ void BoxView::build()
                 canvas.getHost().knobMoved (id, pid, values[pid]);
                 repaint();
             };
-            k->onDragEnd = [this] { canvas.getHost().knobGestureEnded(); };
+            k->onDragEnd = [this] { canvas.getHost().knobGestureEnded(); relayoutLater(); };
             ctl->comp = std::move (k);
         }
         else if (def.kind == ParamKind::Toggle)
@@ -350,6 +352,7 @@ void BoxView::build()
                 if (fxPicture != nullptr) fxPicture->set (pid, values[pid]);
                 canvas.getHost().knobMoved (id, pid, values[pid]);
                 canvas.getHost().knobGestureEnded();
+                relayoutLater();
             };
             ctl->comp = std::move (b);
         }
@@ -366,7 +369,7 @@ void BoxView::build()
                 if (fxPicture != nullptr) fxPicture->set (pid, values[pid]);
                 canvas.getHost().knobMoved (id, pid, values[pid]);
                 canvas.getHost().knobGestureEnded();
-                repaint();
+                relayoutLater();
             };
             ctl->comp = std::move (m);
         }
@@ -402,6 +405,13 @@ void BoxView::build()
     }
 
     layoutSections();
+    measure();
+    fillVoiceNames();
+    updateSize();
+}
+
+void BoxView::measure()
+{
     contentHeight = header + (hasPicture ? picture + 8 : 0) + (kind->takesFile ? menuRow : 0) + 10;
     for (auto& sec : sections)
     {
@@ -410,8 +420,24 @@ void BoxView::build()
         for (int ci : sec.controls) (controls[(size_t) ci]->knob ? knobs : ! controls[(size_t) ci]->steps.empty() ? stepRows : menus)++;
         contentHeight += (sec.title.isEmpty() ? 0 : sectionTitle) + menus * menuRow + stepRows * stepRow + (knobs + 2) / 3 * knobCell;
     }
-    fillVoiceNames();
+}
+
+// A setting that shows or hides other knobs (an LFO's shape, a tuning mode)
+// changed: lay the card out again when the shown set differs.
+void BoxView::relayoutIfNeeded()
+{
+    std::vector<bool> before;
+    for (auto& c : controls) before.push_back (c->comp->isVisible());
+    const auto oldSections = sections.size();
+    layoutSections();
+    std::vector<bool> after;
+    for (auto& c : controls) after.push_back (c->comp->isVisible());
+    if (before == after && oldSections == sections.size()) { repaint(); return; }
+    measure();
     updateSize();
+    resized();
+    repaint();
+    canvas.repaint(); // (its cables follow the moved ports)
 }
 
 void BoxView::layoutSections()
@@ -424,6 +450,17 @@ void BoxView::layoutSections()
             if (controls[i]->param == param) return (int) i;
         return -1;
     };
+    // Knobs that don't matter with the other settings are hidden (isParamShown).
+    const auto valueOf = [this] (const std::string& pid) { return value (pid); };
+    for (size_t i = 0; i < controls.size(); ++i)
+    {
+        auto& c = *controls[i];
+        if (c.param < 0) continue;
+        const bool shown = isParamShown (*kind, kind->params[(size_t) c.param].id, valueOf);
+        c.comp->setVisible (shown);
+        if (! shown) { placed[i] = true; c.labelArea = {}; }
+        else if (c.steps.empty()) c.label = paramLabel (*kind, c.param, valueOf);
+    }
     for (auto& def : kind->sections)
     {
         Section sec;
@@ -525,6 +562,7 @@ void BoxView::sync (const ModuleState& state)
         else if (auto* b = dynamic_cast<juce::ToggleButton*> (c->comp.get())) b->setToggleState (v > 0.5f, juce::dontSendNotification);
         else if (auto* m = dynamic_cast<juce::ComboBox*> (c->comp.get())) m->setSelectedItemIndex ((int) std::lround (v - def.min), juce::dontSendNotification);
     }
+    relayoutLater();
     // The Macros box's bank changed: its eight knobs follow (later, not inside the menu's own callback).
     if (kind->id == "macros" && value ("bank") != bankBefore)
     {
@@ -575,7 +613,7 @@ int BoxView::outputAt (juce::Point<float> p) const
 int BoxView::knobAt (juce::Point<float> p) const
 {
     for (auto& c : controls)
-        if (c->param >= 0 && (c->comp->getBounds().toFloat().expanded (4.0f).contains (p) || c->labelArea.toFloat().contains (p)))
+        if (c->param >= 0 && c->comp->isVisible() && (c->comp->getBounds().toFloat().expanded (4.0f).contains (p) || c->labelArea.toFloat().contains (p)))
         {
             if (auto* bars = dynamic_cast<StepBars*> (c->comp.get()))
                 return bars->getParams()[(size_t) bars->barAt (p.x - (float) c->comp->getX())];
@@ -733,7 +771,7 @@ void BoxView::paint (juce::Graphics& g)
         if (! c->knob && ! c->labelArea.isEmpty())
         {
             g.setColour (Ui::text3);
-            g.drawFittedText (shown ((int) ci, kind->params[(size_t) c->param].name), c->labelArea, juce::Justification::centredLeft, 1, 0.8f);
+            g.drawFittedText (shown ((int) ci, c->label.empty() ? kind->params[(size_t) c->param].name : c->label), c->labelArea, juce::Justification::centredLeft, 1, 0.8f);
         }
     }
     for (size_t ci = 0; ci < controls.size(); ++ci)
@@ -742,7 +780,7 @@ void BoxView::paint (juce::Graphics& g)
         if (c->knob)
         {
             g.setColour (Ui::text2);
-            const auto name = c->param >= 0 ? kind->params[(size_t) c->param].name : c->label;
+            const auto name = c->param >= 0 && c->label.empty() ? kind->params[(size_t) c->param].name : c->label;
             g.drawFittedText (shown ((int) ci, name), c->labelArea, juce::Justification::centredTop, 1, 0.8f);
         }
     }
@@ -840,28 +878,74 @@ void BoxView::paintPicture (juce::Graphics& g, juce::Rectangle<float> r)
     {
         const float a = value ("attack"), d = value ("decay"), s = value ("sustain"), rel = value ("release");
         auto shape = [] (float x) { return std::log1p (x * 20.0f); };
-        const float ta = shape (a), td = shape (d), tr = shape (rel), hold = 0.6f;
-        const float total = ta + td + hold + tr;
+        // DELAY and HOLD (ilanaSynth's DAHDSR) as their own flat stretches.
+        const float tdel = shape (value ("delay")), th = shape (value ("hold"));
+        const float ta = shape (a), td = shape (d), tr = shape (rel), sustainHold = 0.6f;
+        const float total = tdel + ta + th + td + sustainHold + tr;
         plot ([=] (float t)
         {
-            const float x = t * total;
+            float x = t * total;
+            if (x < tdel) return 0.0f;
+            x -= tdel;
             if (x < ta) return x / juce::jmax (1e-4f, ta);
-            if (x < ta + td) return 1.0f - (1.0f - s) * (x - ta) / juce::jmax (1e-4f, td);
-            if (x < ta + td + hold) return s;
-            return s * (1.0f - (x - ta - td - hold) / juce::jmax (1e-4f, tr));
+            x -= ta;
+            if (x < th) return 1.0f;
+            x -= th;
+            if (x < td) return 1.0f - (1.0f - s) * x / juce::jmax (1e-4f, td);
+            x -= td;
+            if (x < sustainHold) return s;
+            return s * (1.0f - (x - sustainHold) / juce::jmax (1e-4f, tr));
         }, -0.05f, 1.08f);
     }
     else if (kind->id == "lfo")
     {
         const int shape = (int) value ("shape");
-        plot ([shape] (float t)
+        if (LfoSimShapes::isSim (shape))
         {
+            // ilanaSynth's own picture of a simulated shape (it runs a copy of the simulation).
+            LfoSimSettings sim;
+            sim.shape = shape;
+            for (int k = 0; k < LfoSimInfo::numParams; ++k) sim.p[(size_t) k] = value ("p" + std::to_string (k + 1));
+            sim.axis = (int) value ("axis");
+            sim.loop = value ("loop") > 0.5f;
+            sim.seed = (int) value ("seed");
+            sim.stereo = value ("stereo");
+            const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
+            simPreview.advance (sim, value ("rate"), simLastPaint > 0.0 ? juce::jlimit (0.0, 0.1, now - simLastPaint) : 0.5);
+            simLastPaint = now;
+            simPreview.paint (g, r, sim, tint);
+            return;
+        }
+        float steps[16];
+        for (int k = 0; k < 16; ++k) steps[k] = value ("step" + std::to_string (k + 1));
+        std::vector<float> drawn;
+        if (shape == LfoShapes::Draw || shape == LfoShapes::Curve)
+        {
+            const juce::String text (data);
+            if (shape == LfoShapes::Curve && text.startsWith ("curve:"))
+            {
+                drawn.resize (LfoCurve::tableSize);
+                LfoCurve::fromString (text.substring (6)).renderTable (drawn.data());
+            }
+            else if (shape == LfoShapes::Draw && text.startsWith ("draw:"))
+            {
+                juce::StringArray parts;
+                parts.addTokens (text.substring (5), ",", "");
+                for (auto& part : parts) drawn.push_back (part.getFloatValue());
+            }
+        }
+        plot ([shape, &steps, &drawn] (float t)
+        {
+            const double ph = std::fmod ((double) t * 2.0, 1.0);
             if (shape == LfoShapes::SampleHold)
             {
-                static const float steps[] { 0.3f, -0.7f, 0.9f, -0.2f, 0.5f, -0.9f, 0.1f, 0.7f };
-                return steps[juce::jlimit (0, 7, (int) (t * 8.0f))];
+                static const float holds[] { 0.3f, -0.7f, 0.9f, -0.2f, 0.5f, -0.9f, 0.1f, 0.7f };
+                return holds[juce::jlimit (0, 7, (int) (t * 8.0f))];
             }
-            return lfoShapeValue (shape, std::fmod ((double) t * 2.0, 1.0));
+            if (shape == LfoShapes::Steps) return steps[juce::jlimit (0, 15, (int) (ph * 16.0))];
+            if (shape == LfoShapes::Draw || shape == LfoShapes::Curve)
+                return drawn.empty() ? lfoShapeValue (0, ph) : drawn[(size_t) juce::jlimit (0, (int) drawn.size() - 1, (int) (ph * (double) drawn.size()))];
+            return lfoShapeValue (shape, ph);
         }, -1.15f, 1.15f);
     }
     else if (kind->id == "filter")
@@ -1329,3 +1413,10 @@ void BoxView::paintDx7 (juce::Graphics& g, juce::Rectangle<float> r)
     g.drawLine (area.getX(), area.getBottom() + 1.0f, area.getRight(), area.getBottom() + 1.0f, 1.0f);
 }
 } // namespace ilm
+
+void ilm::BoxView::relayoutLater()
+{
+    // (Not inside a menu's or button's own callback: the card may move it.)
+    juce::Component::SafePointer<BoxView> safe (this);
+    juce::MessageManager::callAsync ([safe] { if (safe != nullptr) safe->relayoutIfNeeded(); });
+}
