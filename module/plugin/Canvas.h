@@ -58,6 +58,8 @@ public:
     // The pill or menu: an effect box asks before it goes PER NOTE (memory).
     void askPerNote (int id);
     bool connect (int fromId, const std::string& fromPort, int toId, const std::string& toPort);
+    // CABLE TOOLS: opens the panel for patch.cables[index] (CableToolsPanel).
+    void showCableTools (int cableIndex);
     void moveBox (int id, juce::Point<float> to); // and drop-on-cable insert
     void showLibrary (juce::Point<float> worldAt, std::function<void (const std::string&)> picked = {});
 
@@ -130,6 +132,9 @@ private:
     int cableAt (juce::Point<float> world, float tolerance) const;
     int handleAt (juce::Point<float> world) const;
     void cableMenu (int cableIndex);
+    // CABLE TOOLS: the badge a shaped wire wears, and the panel behind it.
+    juce::Point<float> badgePoint (const Cable& c) const;
+    int badgeAt (juce::Point<float> world) const;
     void finishConnection (juce::Point<float> world);
     juce::Path cablePath (const Cable& c) const;
     juce::Point<float> outputPoint (int id, const std::string& port) const;
@@ -151,6 +156,7 @@ private:
     int depthCable = -1;
     int rerouteCable = -1, rerouteIndex = -1; // a reroute dot being dragged
     float depthStart = 0.0f;
+    int clickCable = -1, clickStamp = 0; // a plain click on a cable opens its tools
     int selected = 0;
     DragCable drag;
 

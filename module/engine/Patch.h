@@ -26,6 +26,32 @@ struct ModuleState
     std::string data;         // a file the box plays (a sample, SF2, SFZ) or "factory:N"; empty = its default
 };
 
+// CABLE TOOLS (identity feature 8): shaping right on the wire, without a
+// box. In order: polarity, curve, quantize, slew, delay; then the cable's
+// depth (its gain). All at their defaults the cable is a plain wire.
+struct CableTools
+{
+    enum Polarity { normal, invert, unipolar, bipolar, rectify };
+    static constexpr float maxDelayMs = 500.0f, maxSlewMs = 2000.0f;
+    int polarity = normal;
+    float curve = 0.0f;       // -1..1: power 4^curve on |x| (0 = straight)
+    int quantize = 0;         // 0 off, 1 semitones (1/60, Notes In's KEY), 2.. = quantizeSteps()
+    float slewMs = 0.0f;      // 0..2000: a 1-pole glide (on audio: a low-pass)
+    float delayMs = 0.0f;     // 0..500
+    static const std::vector<std::string>& polarityNames();
+    static const std::vector<std::string>& quantizeNames();
+    // The step quantize rounds to (0 = off).
+    float quantizeStep() const;
+    bool active() const { return polarity != normal || curve != 0.0f || quantize != 0 || slewMs > 0.0f || delayMs > 0.0f; }
+    bool operator== (const CableTools& o) const
+    {
+        return polarity == o.polarity && curve == o.curve && quantize == o.quantize && slewMs == o.slewMs && delayMs == o.delayMs;
+    }
+    bool operator!= (const CableTools& o) const { return ! (*this == o); }
+    // A short label for the badge on the wire ("INV CRV ~40ms").
+    std::string badge() const;
+};
+
 struct Cable
 {
     int fromId = 0;
@@ -37,6 +63,7 @@ struct Cable
     // Reroute dots the cable passes through, in order (canvas only; after
     // Blueprint's reroute nodes).
     std::vector<std::array<float, 2>> via;
+    CableTools tools;
 
     bool toParam() const { return toPort.rfind ("param:", 0) == 0; }
     std::string paramId() const { return toParam() ? toPort.substr (6) : std::string(); }

@@ -1,4 +1,5 @@
 #include "Canvas.h"
+#include "CableToolsPanel.h"
 #include "compiler/Split.h"
 #include "BoxView.h"
 #include "GroupView.h"
@@ -130,6 +131,23 @@ struct Canvas::World : public juce::Component
                 g.fillEllipse (dot.expanded (1.5f));
                 g.setColour (colour);
                 g.fillEllipse (dot.reduced (1.5f));
+            }
+            // CABLE TOOLS: a shaped wire wears a badge naming its tools.
+            if (c.tools.active())
+            {
+                const auto text = juce::String (c.tools.badge());
+                const juce::Font font (juce::FontOptions (11.0f, juce::Font::bold));
+                const float w = juce::GlyphArrangement::getStringWidth (font, text) + 12.0f;
+                const auto pill = juce::Rectangle<float> (w, 16.0f).withCentre (canvas.badgePoint (c));
+                g.setColour (Ui::bg);
+                g.fillRoundedRectangle (pill.expanded (1.5f), 8.0f);
+                g.setColour (colour.withAlpha (0.22f));
+                g.fillRoundedRectangle (pill, 8.0f);
+                g.setColour (colour);
+                g.drawRoundedRectangle (pill, 8.0f, 1.2f);
+                g.setColour (Ui::text);
+                g.setFont (font);
+                g.drawText (text, pill, juce::Justification::centred, false);
             }
         }
     }
@@ -635,6 +653,37 @@ int Canvas::handleAt (juce::Point<float> w) const
     return -1;
 }
 
+juce::Point<float> Canvas::badgePoint (const Cable& c) const
+{
+    // The middle; a knob cable's depth dot sits there, so a third of the way along.
+    const auto path = cablePath (c);
+    return path.getPointAlongPath (path.getLength() * (c.toParam() ? 0.33f : 0.5f));
+}
+
+int Canvas::badgeAt (juce::Point<float> w) const
+{
+    const auto& patch = host.currentPatch();
+    for (int i = (int) patch.cables.size(); --i >= 0;)
+    {
+        const auto& c = patch.cables[(size_t) i];
+        if (! c.tools.active() || hiddenCable (c)) continue;
+        const auto at = badgePoint (c);
+        if (std::abs (at.x - w.x) < 30.0f && std::abs (at.y - w.y) < 9.0f) return i;
+    }
+    return -1;
+}
+
+void Canvas::showCableTools (int index)
+{
+    const auto& patch = host.currentPatch();
+    if (index < 0 || index >= (int) patch.cables.size()) return;
+    auto panel = std::make_unique<CableToolsPanel> (host, patch.cables[(size_t) index]);
+    juce::Component::SafePointer<Canvas> safe (this);
+    panel->onEdited = [safe] { if (safe != nullptr) safe->world->repaint(); };
+    const auto at = getMouseXYRelative();
+    juce::CallOutBox::launchAsynchronously (std::move (panel), juce::Rectangle<int> (at.x, at.y, 1, 1), this);
+}
+
 void Canvas::paint (juce::Graphics& g)
 {
     g.fillAll (Ui::bg);
@@ -676,6 +725,9 @@ void Canvas::mouseDown (const juce::MouseEvent& e)
         rerouteIndex = rk;
         return;
     }
+    ++clickStamp;
+    clickCable = -1;
+    if (const int b = badgeAt (w); b >= 0 && e.getNumberOfClicks() == 1) { showCableTools (b); return; }
     if (const int h = handleAt (w); h >= 0)
     {
         depthCable = h;
@@ -698,6 +750,7 @@ void Canvas::mouseDown (const juce::MouseEvent& e)
         return;
     }
     boxSelected (0);
+    if (! e.mods.isShiftDown()) clickCable = cableAt (w, 6.0f / juce::jmin (1.0f, zoom));
     if (e.mods.isShiftDown())
     {
         // Shift-drag on the empty canvas: pick every box the rectangle touches.
@@ -745,8 +798,20 @@ void Canvas::mouseDrag (const juce::MouseEvent& e)
     }
 }
 
-void Canvas::mouseUp (const juce::MouseEvent&)
+void Canvas::mouseUp (const juce::MouseEvent& e)
 {
+    if (clickCable >= 0 && e.getDistanceFromDragStart() < 4)
+    {
+        // A plain click on a cable: its tools, unless a second click makes
+        // it a double-click (a reroute dot).
+        const int stamp = clickStamp, cable = clickCable;
+        juce::Component::SafePointer<Canvas> safe (this);
+        juce::Timer::callAfterDelay (juce::MouseEvent::getDoubleClickTimeout() + 30, [safe, stamp, cable]
+        {
+            if (safe != nullptr && safe->clickStamp == stamp) safe->showCableTools (cable);
+        });
+    }
+    clickCable = -1;
     if (lassoing)
     {
         std::vector<int> ids;
@@ -941,6 +1006,8 @@ void Canvas::cableMenu (int index)
     if (index < 0 || index >= (int) patch.cables.size()) return;
     const auto c = patch.cables[(size_t) index];
     juce::PopupMenu m;
+    m.addItem (2, "Cable tools...");
+    if (c.tools.active()) m.addItem (3, "Plain wire (no tools)");
     m.addItem (1, "Delete cable");
     if (runsPerNote (c.fromId) && outType (patch, c.fromId, c.fromPort) != PortType::Notes)
     {
@@ -953,7 +1020,22 @@ void Canvas::cableMenu (int index)
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [safe, c] (int r)
     {
         if (safe == nullptr || r <= 0) return;
+        if (r == 2)
+        {
+            const auto& cs = safe->host.currentPatch().cables;
+            for (size_t i = 0; i < cs.size(); ++i)
+                if (cs[i].sameEnds (c)) { safe->showCableTools ((int) i); break; }
+            return;
+        }
         Patch next = safe->host.currentPatch();
+        if (r == 3)
+        {
+            for (auto& cc : next.cables)
+                if (cc.sameEnds (c)) cc.tools = {};
+            safe->host.applyEdit (next, "plain wire");
+            safe->refresh();
+            return;
+        }
         if (r == 1) next.disconnect (c.fromId, c.fromPort, c.toId, c.toPort);
         else
             for (auto& cc : next.cables)
