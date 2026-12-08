@@ -100,8 +100,10 @@ public:
                 auto pos = (float) writePos - lineDelay[(size_t) i] - wander;
                 while (pos < 0.0f)
                     pos += (float) lineLength;
-                const auto i0 = (int) pos;
+                auto i0 = (int) pos;
                 const auto frac = pos - (float) i0;
+                if (i0 >= lineLength) // (a hair under 0 plus the length can round up to it)
+                    i0 -= lineLength;
                 const auto i1 = i0 + 1 >= lineLength ? 0 : i0 + 1;
                 const auto& d = delay[(size_t) i];
                 const auto x = d[(size_t) i0] + frac * (d[(size_t) i1] - d[(size_t) i0]);
