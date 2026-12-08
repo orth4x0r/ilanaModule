@@ -1,6 +1,7 @@
 // ilanaModule engine tests (step 1, slice 1). Headless: builds patches, plays
 // MIDI into the engine and checks what comes out.
 #include "Capture.h"
+#include "Mutate.h"
 #include "dsp/SamplePlayer.h"
 #include "Engine.h"
 #include "compiler/Jit.h"
@@ -1647,6 +1648,58 @@ void testScenes()
     check (applied.find (o)->params["level"] == 0.1f, "scenes: recalling a scene puts its knobs back");
 }
 
+
+// MUTATE (identity feature 7): nearby versions move free knobs and mod
+// depths only; locks hold; DRIFT makes the free knobs wander while playing.
+void testMutate()
+{
+    Patch p;
+    const int n = p.add ("notes_in"), o = p.add ("wavetable"), f = p.add ("filter"), out = p.add ("out"), l = p.add ("lfo");
+    p.connect (n, "notes", o, "notes"); p.connect (o, "out", f, "in"); p.connect (f, "out", out, "in");
+    p.connect (n, "notes", l, "notes"); p.connect (l, "out", f, "param:cutoff", 0.3f);
+    p.mutate.locks = { std::to_string (f) + ".reso" };
+    const auto m = mutatePatch (p, 0.2f, 42);
+    bool sameCables = m.cables.size() == p.cables.size(), within = true, moved = false;
+    for (size_t i = 0; i < p.cables.size() && sameCables; ++i) sameCables = m.cables[i].sameEnds (p.cables[i]);
+    for (auto& box : m.modules)
+    {
+        const auto* kind = findKind (box.kind);
+        const auto* before = p.find (box.id);
+        for (auto& def : kind->params)
+        {
+            const float b = before->params.count (def.id) ? before->params.at (def.id) : def.def;
+            const float a = box.params.count (def.id) ? box.params.at (def.id) : def.def;
+            if (std::abs (def.normalise (a) - def.normalise (b)) > 0.2001f) within = false;
+            if (a != b) moved = true;
+        }
+    }
+    const float resoBefore = p.find (f)->params.count ("reso") ? p.find (f)->params.at ("reso") : findKind ("filter")->params[(size_t) findKind ("filter")->paramIndex ("reso")].def;
+    const bool locked = (m.find (f)->params.count ("reso") ? m.find (f)->params.at ("reso") : resoBefore) == resoBefore;
+    const bool outFixed = m.find (out)->params == p.find (out)->params && m.find (n)->params == p.find (n)->params;
+    check (sameCables && within && moved && locked && outFixed && m.cables.back().depth != 0.3f,
+           "mutate: free knobs and mod depths move within AMOUNT; cables, locks, Notes In and Out stay");
+    auto spread = [&] (bool drift)
+    {
+        Patch q;
+        const int qn = q.add ("notes_in"), qo = q.add ("wavetable"), qout = q.add ("out");
+        q.connect (qn, "notes", qo, "notes"); q.connect (qo, "out", qout, "in");
+        q.mutate.drift = drift; q.mutate.driftAmount = 0.5f; q.mutate.driftRate = 3.0f;
+        q.mutate.locks = { std::to_string (qo) + ".pos", std::to_string (qo) + ".pan", std::to_string (qo) + ".detune" };
+        Engine e;
+        e.prepare (sr, block);
+        build (e, q);
+        auto r = play (e, 3.0, [] (int64_t pos, std::vector<MidiEvent>& ev) { if (pos == 0) ev.push_back (on (60)); });
+        float lo = 1e9f, hi = 0;
+        for (int w = 1; w < 12; ++w) { const float v = r.rms ((size_t) (w * 12000), (size_t) (w * 12000 + 6000)); lo = std::min (lo, v); hi = std::max (hi, v); }
+        return hi / std::max (lo, 1.0e-6f);
+    };
+    const float still = spread (false), wander = spread (true);
+    check (still < 1.05f && wander > 1.3f, "mutate: DRIFT makes the knobs wander (rms spread " + std::to_string (still) + " off, " + std::to_string (wander) + " on)");
+    Patch back;
+    std::string err;
+    check (Patch::fromJson (m.toJson(), back, err) && back.mutate.locks.size() == 1, "mutate: the patch file keeps the locks");
+}
+
 void testWestAndBody()
 {
     auto sine = std::function<float (int)> ([] (int i) { return 0.5f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 220.0 * i / sr); });
@@ -2479,6 +2532,7 @@ int main (int argc, char** argv)
         testCapture();
         testThrow();
         testScenes();
+        testMutate();
         std::printf ("\n%d checks, %d failed\n", checks, failures);
         return failures == 0 ? 0 : 1;
     }
@@ -2514,6 +2568,7 @@ int main (int argc, char** argv)
     testCapture();
     testThrow();
     testScenes();
+    testMutate();
     testPhysical();
     testSamples();
     testGroupLibrary();

@@ -1,4 +1,5 @@
 #include "Engine.h"
+#include "Mutate.h"
 
 #include <limits>
 #include "compiler/Jit.h"
@@ -65,6 +66,8 @@ struct Engine::Shared
     std::vector<int> outOffset;    // per output port, inside an instance
     std::unique_ptr<std::atomic<float>[]> target; // knob values (message thread writes)
     std::vector<float> smooth;     // audio thread: where each knob is now, normalised
+    std::vector<float> driftNow, driftTo; // audio thread: MUTATE's DRIFT, each knob's wander (normalised offsets)
+    uint32_t driftSeed = 1;
     std::atomic<float> fade { 0.0f }; // Out boxes: their share of the main out
     std::unique_ptr<GroupState> group; // note sources (Notes In, sequencers)
     std::array<int, maxVoices> midiSent; // MIDI OUT boxes: the note each voice has on (-1: none)
@@ -131,6 +134,7 @@ struct PlanBox
     bool modded[maxParams] {};
     // SCENES: knob p in scene k at [p * numScenes + k]; NaN = every scene agrees (the knob stays free).
     std::vector<float> sceneVals;
+    bool driftable[maxParams] {}; // MUTATE DRIFT: the knobs that wander
 };
 
 struct PlanGroup
@@ -157,6 +161,9 @@ struct Engine::Plan
     double timelineBeats = 0.0;
     int sceneA = 0, sceneB = 0;
     float sceneF = 0.0f;
+    // MUTATE DRIFT (Patch::mutate).
+    bool drift = false;
+    float driftAmount = 0.0f, driftRate = 0.05f;
 };
 
 // ------------------------------------------------------------------ engine
@@ -557,6 +564,27 @@ bool Engine::setPatch (const Patch& original, std::string* error)
                 differs = differs || d[(size_t) k] != d[0];
             }
             if (differs) pc.sceneDepth = std::move (d);
+        }
+    }
+
+    // 6c. MUTATE DRIFT: the free knobs wander (Mutate.h says which).
+    if (original.mutate.drift && original.mutate.driftAmount > 0.0f)
+    {
+        plan->drift = true;
+        plan->driftAmount = original.mutate.driftAmount;
+        plan->driftRate = original.mutate.driftRate;
+        for (auto& box : plan->boxes)
+        {
+            if (box.dying) continue;
+            const auto& kind = *box.shared->kind;
+            for (size_t p = 0; p < kind.params.size() && p < (size_t) maxParams; ++p)
+                box.driftable[p] = mutable_ (kind, kind.params[p]) && ! mutateLocked (original, box.shared->moduleId, kind.params[p].id);
+            if (box.shared->driftNow.size() != kind.params.size())
+            {
+                box.shared->driftNow.assign (kind.params.size(), 0.0f);
+                box.shared->driftTo.assign (kind.params.size(), 0.0f);
+                box.shared->driftSeed = (uint32_t) box.shared->moduleId * 2654435761u + 1u;
+            }
         }
     }
 
@@ -1094,7 +1122,21 @@ void Engine::runBox (Plan& plan, int bi, int n)
                 const float va = sv[plan.sceneA], vb = sv[plan.sceneB];
                 targetValue = def.kind == ParamKind::Continuous ? va + (vb - va) * plan.sceneF : (plan.sceneF < 0.5f ? va : vb);
             }
-        const float targetNorm = def.normalise (targetValue);
+        float targetNorm = def.normalise (targetValue);
+        if (plan.drift && box.driftable[p] && ! box.modded[p] && (size_t) p < s.driftNow.size())
+        {
+            // A slow wander: glide toward a random place within DRIFT AMOUNT, then pick another.
+            auto& now = s.driftNow[(size_t) p];
+            auto& to = s.driftTo[(size_t) p];
+            const float kd = 1.0f - std::exp (-6.2831853f * plan.driftRate * (float) n / (float) sampleRate);
+            now += (to - now) * kd;
+            if (std::abs (to - now) < 0.1f * plan.driftAmount + 1.0e-4f)
+            {
+                s.driftSeed = s.driftSeed * 1664525u + 1013904223u;
+                to = ((float) (s.driftSeed >> 8) / 16777216.0f * 2.0f - 1.0f) * plan.driftAmount;
+            }
+            targetNorm = std::clamp (targetNorm + now, 0.0f, 1.0f);
+        }
         const float s0 = s.smooth[(size_t) p];
         float s1 = def.kind == ParamKind::Continuous ? s0 + (targetNorm - s0) * k : targetNorm;
         if (std::abs (s1 - targetNorm) < 1.0e-5f) s1 = targetNorm;

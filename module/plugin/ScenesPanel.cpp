@@ -99,6 +99,7 @@ void ScenesPanel::edit (const std::function<void (Patch&)>& change, const juce::
     Patch next = host.currentPatch();
     change (next);
     host.applyEdit (next, what);
+    if (onEdited) onEdited();
     juce::Component::SafePointer<ScenesPanel> safe (this);
     juce::MessageManager::callAsync ([safe] { if (safe != nullptr) safe->refresh(); });
 }

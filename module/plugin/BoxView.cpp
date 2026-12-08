@@ -1,5 +1,6 @@
 #include "BoxView.h"
 #include "Capture.h"
+#include "Mutate.h"
 #include "CodePanel.h"
 #include "compiler/Split.h"
 #include "SampleCache.h"
@@ -1227,6 +1228,11 @@ void BoxView::boxMenu()
         captures.addItem (199, "Off (play the TABLE knob)", Capture::slotFromData (data) >= 0);
         m.addSubMenu ("Play a capture", captures);
     }
+    {
+        // MUTATE: lock this box's knobs (and the mod depths into them).
+        const bool locked = mutateLocked (canvas.getHost().currentPatch(), id, "*");
+        m.addItem (7, locked ? "Unlock for Mutate" : "Lock from Mutate");
+    }
     m.addSeparator();
     auto pickedNow = canvas.getPicked();
     if (std::find (pickedNow.begin(), pickedNow.end(), id) == pickedNow.end()) pickedNow.push_back (id);
@@ -1240,6 +1246,17 @@ void BoxView::boxMenu()
     const int boxId = id;
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [cv, boxId, safe, pickedNow, inGroup] (int r)
     {
+        if (r == 7)
+        {
+            Patch next = cv->getHost().currentPatch();
+            const auto key = std::to_string (boxId) + ".*";
+            auto& locks = next.mutate.locks;
+            if (auto it = std::find (locks.begin(), locks.end(), key); it != locks.end()) locks.erase (it);
+            else locks.push_back (key);
+            cv->getHost().applyEdit (next, "mutate lock");
+            cv->refresh();
+            return;
+        }
         if (r == 199) { cv->setBoxData (boxId, ""); return; }
         if (r >= 200 && r < 200 + Capture::numSlots) { cv->setBoxData (boxId, Capture::dataForSlot (r - 200)); return; }
         if (r == 4) { cv->groupBoxes (pickedNow); return; }
