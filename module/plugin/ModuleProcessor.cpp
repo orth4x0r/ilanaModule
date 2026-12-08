@@ -36,6 +36,11 @@ ModuleProcessor::ModuleProcessor()
         const auto jitDir = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("ilanaModule").getChildFile ("jit-cache");
         jitDir.createDirectory();
         jit::setCacheDirectory (jitDir.getFullPathName().toStdString());
+        // Faust's libraries for CODE boxes (import("stdfaust.lib")): tools/build-module.ps1
+        // -Install copies them here; ILANA_FAUST_LIB points elsewhere.
+        auto lib = juce::File (juce::SystemStats::getEnvironmentVariable ("ILANA_FAUST_LIB", {}));
+        if (! lib.isDirectory()) lib = jitDir.getParentDirectory().getChildFile ("faustlibraries");
+        if (lib.getChildFile ("stdfaust.lib").existsAsFile()) jit::setLibraryDirectory (lib.getFullPathName().toStdString());
     }
     applyPatch (defaultPatch());
     startTimerHz (10);

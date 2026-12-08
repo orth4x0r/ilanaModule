@@ -111,6 +111,7 @@ struct BlockProgram
     int notesPort = -1;
     bool keySync = false;                     // PER NOTE: clear at each new note (a part asked)
     std::vector<PartGen::TableSlot> tables;   // the wavetables its parts read (soundfile "s<slot>")
+    std::string partError;                    // a part's own error (a CODE box that doesn't compile)
 };
 
 std::mutex& registryLock()
@@ -471,6 +472,7 @@ std::string blockStatus (const KindDef& kind)
         if (auto it = registry().find (&kind); it != registry().end()) p = it->second.lock();
     }
     if (p == nullptr || p->jit == nullptr) return "";
+    if (! p->partError.empty()) return "ERROR: " + p->partError;
     if (! p->jit->ok()) return "ERROR: " + p->jit->error();
     return p->jit->native() ? "NATIVE" : "INTERP";
 }
@@ -790,10 +792,13 @@ bool buildBlock (const Block& b, const Patch& patch, KindDef& kind, BlockProgram
             return false;
         }
         g.tables = &prog.tables;
+        g.data = m->data;
         for (size_t op = 0; op < mk.outputs.size(); ++op)
             g.tableOut.push_back (mk.outputs[op].type == PortType::Table ? tableOut[{ m->id, (int) op }] : -1);
         mk.part (g);
         prog.keySync = prog.keySync || g.keySync;
+        if (! g.error.empty() && prog.partError.empty())
+            prog.partError = (b.members.size() > 1 ? (m->label.empty() ? mk.name : m->label) + ": " : std::string()) + g.error;
         for (auto& d : g.defs) defs.push_back (d);
         for (size_t op = 0; op < mk.outputs.size(); ++op)
         {
@@ -1344,6 +1349,75 @@ void addToolboxParts (std::vector<KindDef>& c)
     attach (c, "delay_line", delayLinePart);
 }
 
+// ------------------------------------------------------------- CODE box
+// The CODE box (roadmap step 2b): Faust source in the box's data, compiled
+// like a split block. Its program sees freq, gate, vel, k1..k8 and the
+// prelude (SR, PI, TWOPI, wrap); process takes up to four inputs (In L, In R,
+// Mod A, Mod B, in that order) and gives up to three outputs (Out L, Out R,
+// Mod Out; one output plays on both sides). Faust's libraries import when the
+// plugin has them (jit::setLibraryDirectory).
+const std::string& defaultCode()
+{
+    static const std::string c = R"FAUST(// CODE: Faust. You have freq, gate, vel, k1..k8, SR, PI, TWOPI, wrap(x).
+// process takes up to 4 inputs (In L, In R, Mod A, Mod B) and gives up to
+// 3 outputs (Out L, Out R, Mod Out). import("stdfaust.lib"); works too.
+phase = (+(freq / SR) : wrap) ~ _;
+tone = sin(TWOPI * phase) + k2 * sin(2.0 * TWOPI * phase);
+process = tone * gate * (0.05 + 0.4 * k1);
+)FAUST";
+    return c;
+}
+
+namespace
+{
+std::string codeEnvironment (const std::string& user, const std::vector<std::pair<std::string, std::string>>& names)
+{
+    std::string e = "environment {\n";
+    for (auto& [n, v] : names) e += n + " = " + v + ";\n";
+    return e + user + "\n}";
+}
+
+std::string pick (int index, int count) // "(!, _, !)": one of count signals
+{
+    std::string s = "(";
+    for (int i = 0; i < count; ++i) s += (i ? ", " : "") + std::string (i == index ? "_" : "!");
+    return s + ")";
+}
+
+void codePart (PartGen& g)
+{
+    const auto& user = g.data.empty() ? defaultCode() : g.data;
+    std::vector<std::pair<std::string, std::string>> names { { "freq", g.freq }, { "gate", g.gate }, { "vel", g.velocity } };
+    std::vector<std::pair<std::string, std::string>> probeNames { { "freq", "440.0" }, { "gate", "0.0" }, { "vel", "0.0" } };
+    for (int k = 0; k < 8; ++k)
+    {
+        names.push_back ({ "k" + std::to_string (k + 1), g.knob[(size_t) k] });
+        probeNames.push_back ({ "k" + std::to_string (k + 1), "0.5" });
+    }
+    int ins = 0, outs = 0;
+    std::string err;
+    const auto probe = faustPrelude() + "u = " + codeEnvironment (user, probeNames) + ";\nprocess = u.process;\n";
+    if (! jit::probe (probe, ins, outs, err))
+    {
+        // The first line of Faust's message, without the file name it gives.
+        auto line = err.substr (0, err.find ('\n'));
+        if (const auto c = line.rfind ("ERROR : "); c != std::string::npos) line = line.substr (c + 8);
+        g.error = line.empty() ? "it doesn't compile" : line;
+        return;
+    }
+    if (ins > 4) { g.error = "process takes " + std::to_string (ins) + " inputs (most 4: In L, In R, Mod A, Mod B)"; return; }
+    if (outs > 3) { g.error = "process gives " + std::to_string (outs) + " outputs (most 3: Out L, Out R, Mod Out)"; return; }
+    if (outs == 0) return;
+    const auto env = g.def ("u", codeEnvironment (user, names));
+    const std::string feed[4] { g.in[1][0], g.in[1][1], g.in[2][0], g.in[3][0] };
+    std::string args;
+    for (int i = 0; i < ins; ++i) args += (i ? ", " : "") + feed[i];
+    const auto y = g.def ("y", ins > 0 ? "(" + args + ") : " + env + ".process" : env + ".process");
+    auto ch = [&] (int i) { return outs == 1 ? y : "(" + y + " : " + pick (i, outs) + ")"; };
+    g.out = { { ch (0), outs >= 2 ? ch (1) : ch (0) }, { outs >= 3 ? ch (2) : "0.0" } };
+}
+} // namespace
+
 void addPartKinds (std::vector<KindDef>& c)
 {
     KindDef k;
@@ -1425,6 +1499,18 @@ void addPartKinds (std::vector<KindDef>& c)
         t.params = { pknob ("pos", "Position", 0, 1, 0), pknob ("level", "Level", 0, 1, 0.7f), pknob ("pan", "Pan", -1, 1, 0) };
         t.runMode = RunMode::PerNoteDefault;
         t.part = wtReadPart;
+        c.push_back (t);
+    }
+
+    {
+        KindDef t;
+        t.id = "code"; t.name = "Code"; t.category = "Toolbox"; t.group = "CODE";
+        t.inputs = { { "notes", "Notes", PortType::Notes }, { "in", "In", PortType::Audio },
+                     { "mod_a", "Mod A", PortType::Mod }, { "mod_b", "Mod B", PortType::Mod } };
+        t.outputs = { { "out", "Out", PortType::Audio }, { "mod_out", "Mod Out", PortType::Mod } };
+        for (int k = 1; k <= 8; ++k) t.params.push_back (pknob ("k" + std::to_string (k), "K" + std::to_string (k), 0, 1, 0.5f));
+        t.runMode = RunMode::PerNoteDefault;
+        t.part = codePart;
         c.push_back (t);
     }
 }

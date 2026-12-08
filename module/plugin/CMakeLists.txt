@@ -6,6 +6,7 @@ set(ILANA_MODULE_UI_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/ModuleEditor.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Canvas.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/BoxView.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/CodePanel.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/BoxPictures.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/FxPicture.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/GroupView.cpp"

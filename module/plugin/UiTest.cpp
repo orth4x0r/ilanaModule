@@ -9,6 +9,8 @@
 #include "BoxPictures.h"
 #include "FxPicture.h"
 #include "ModuleEditor.h"
+#include "CodePanel.h"
+#include "compiler/Split.h"
 #include "compiler/Jit.h"
 #include "Module.h"
 
@@ -628,13 +630,53 @@ int main (int argc, char** argv)
             snapshot (*editor, folder, "19-split-wavetable");
         }
 
+        // The CODE box: write Faust, APPLY, it plays; a mistake shows Faust's message.
+        {
+            Patch fresh;
+            proc.applyPatch (fresh);
+            canvas.refresh();
+            const int n = canvas.addBox ("notes_in", { 0.0f, 0.0f });
+            const int code = canvas.addBox ("code", { 380.0f, 0.0f });
+            const int out = canvas.addBox ("out", { 760.0f, 0.0f });
+            canvas.connect (n, "notes", code, "notes");
+            canvas.connect (code, "out", out, "in");
+            jit::waitIdle (20000);
+            const float first = renderRms (proc, 0.3, { 57 });
+            CodePanel panel (defaultCode(), [&] (const std::string& text) { canvas.setBoxData (code, text); },
+                             [&] { return editor->boxStatus (code); });
+            panel.setSize (680, 460);
+            {
+                juce::AudioBuffer<float> buffer (2, 512);
+                juce::MidiBuffer midi;
+                midi.addEvent (juce::MidiMessage::allNotesOff (1), 0);
+                for (int b = 0; b < 8; ++b) { proc.processBlock (buffer, midi); midi.clear(); }
+            }
+            panel.applyNow(); // unchanged text: same program
+            const float again = renderRms (proc, 0.3, { 57 });
+            check (first > 0.02f && std::abs (first - again) < 0.05f * first, "a new CODE box plays its starting program (rms " + std::to_string (first) + ")");
+
+            // A mistake: silent, and the card and the editor say why.
+            canvas.setBoxData (code, "process = os.osc(freq);");
+            renderRms (proc, 0.2, {}); // (the edit's fade from the old program)
+            const float broken = renderRms (proc, 0.2, { 57 });
+            const auto status = editor->boxStatus (code);
+            check (broken < 1.0e-6f && status.rfind ("ERROR: ", 0) == 0, "a CODE mistake is silent and says why (rms " + std::to_string (broken) + ", " + status + ")");
+            CodePanel shown ("process = os.osc(freq);", [] (const std::string&) {}, [&] { return editor->boxStatus (code); });
+            snapshot (shown, folder, "20b-code-editor-error");
+            canvas.setBoxData (code, defaultCode());
+            canvas.fitAll();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+            snapshot (*editor, folder, "20-code-box");
+            snapshot (panel, folder, "20a-code-editor");
+        }
+
         // Every box has a picture and sections (ilana 2026-12-07): all kinds
         // on one canvas, in rows by category.
         {
             juce::Image img (juce::Image::ARGB, 200, 80, true);
             juce::Graphics g (img);
             std::string missing;
-            static const char* const own[] { "wavetable", "env", "lfo", "filter", "fm", "mseg", "notes_in" };
+            static const char* const own[] { "wavetable", "env", "lfo", "filter", "fm", "mseg", "notes_in", "code" };
             for (auto& k : catalog())
             {
                 const bool ownPicture = std::find_if (std::begin (own), std::end (own), [&] (const char* o) { return k.id == o; }) != std::end (own);
