@@ -3,6 +3,7 @@
 #pragma once
 
 #include "Engine.h"
+#include "McpServer.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -49,6 +50,10 @@ public:
     void setStateInformation (const void* data, int sizeInBytes) override;
 
     Engine& getEngine() { return engine; }
+    // The MCP server (off until the header's MCP button): Claude builds patches live.
+    McpServer& getMcp() { return *mcp; }
+    // An edit from outside the canvas (MCP): applied, one undo step, the canvas redrawn.
+    std::function<bool (const Patch&, const std::string&, std::string&)> applyFromOutside;
     // The 16 macro knobs (host parameters "Macro 1" ... "Macro 16").
     juce::AudioParameterFloat* getMacro (int index) const { return macroParams[(size_t) index]; }
     static constexpr int numOutBuses = 8; // main + OUT 2-8
@@ -63,5 +68,6 @@ private:
     std::vector<MidiEvent> midiOut;
     juce::AudioBuffer<float> inputCopy; // the Audio In box's input, out of the buffer the engine clears
     std::array<juce::AudioParameterFloat*, Patch::numMacros> macroParams {};
+    std::unique_ptr<McpServer> mcp;
 };
 } // namespace ilm

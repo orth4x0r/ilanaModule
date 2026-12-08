@@ -18,7 +18,21 @@ ModuleEditor::ModuleEditor (ModuleProcessor& p) : juce::AudioProcessorEditor (p)
     canvas = std::make_unique<Canvas> (*this);
     canvas->onViewChanged = [this] { repaint (0, 0, getWidth(), headerHeight); };
     addAndMakeVisible (*canvas);
-    for (auto* b : { &undoButton, &redoButton, &fitButton, &importButton }) addAndMakeVisible (*b);
+    for (auto* b : { &undoButton, &redoButton, &fitButton, &importButton, &mcpButton }) addAndMakeVisible (*b);
+    mcpButton.onClick = [this] { mcpClicked(); };
+    updateMcpButton();
+    processor.applyFromOutside = [this] (const Patch& next, const std::string& what, std::string& error)
+    {
+        const auto before = processor.getPatch().toJson();
+        if (! processor.applyPatch (next, &error)) return false;
+        undoStack.push_back (before);
+        if (undoStack.size() > maxUndo) undoStack.erase (undoStack.begin());
+        redoStack.clear();
+        lastWhat = what;
+        gestureOpen = false;
+        canvas->refresh();
+        return true;
+    };
     importButton.setTooltip ("Import an ilanaSynth preset as boxes (or drop a .ilanapreset on the window)");
     importButton.onClick = [this] { importClicked(); };
     undoButton.onClick = [this] { undo(); };
@@ -40,6 +54,7 @@ ModuleEditor::ModuleEditor (ModuleProcessor& p) : juce::AudioProcessorEditor (p)
 ModuleEditor::~ModuleEditor()
 {
     processor.onPatchReplaced = nullptr;
+    processor.applyFromOutside = nullptr;
     canvas.reset();
     setLookAndFeel (nullptr);
 }
@@ -75,7 +90,31 @@ void ModuleEditor::resized()
     undoButton.setBounds (head.removeFromRight (64));
     head.removeFromRight (16);
     importButton.setBounds (head.removeFromRight (78));
+    head.removeFromRight (6);
+    mcpButton.setBounds (head.removeFromRight (mcpButton.getToggleState() ? 120 : 64));
     canvas->setBounds (getLocalBounds().withTrimmedTop (headerHeight));
+}
+
+void ModuleEditor::updateMcpButton()
+{
+    auto& mcp = processor.getMcp();
+    const bool on = mcp.isRunning();
+    mcpButton.setToggleState (on, juce::dontSendNotification);
+    mcpButton.setButtonText (on ? "MCP :" + juce::String (mcp.getPort()) : juce::String ("MCP"));
+    const auto url = "http://127.0.0.1:" + juce::String (on ? mcp.getPort() : McpServer::defaultPort) + "/mcp";
+    mcpButton.setTooltip (on ? "Claude can build patches here (this computer only). In a terminal:\nclaude mcp add --transport http ilanamodule " + url + "\n(copied when you turned it on). Click to turn it off."
+                             : "Let Claude build patches live over MCP (this computer only). Off until you click.");
+    resized();
+}
+
+void ModuleEditor::mcpClicked()
+{
+    auto& mcp = processor.getMcp();
+    if (mcp.isRunning()) mcp.stop();
+    else if (! mcp.start())
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "MCP", "No free port from " + juce::String (McpServer::defaultPort) + " up.");
+    else juce::SystemClipboard::copyTextToClipboard ("claude mcp add --transport http ilanamodule http://127.0.0.1:" + juce::String (mcp.getPort()) + "/mcp");
+    updateMcpButton();
 }
 
 void ModuleEditor::pushUndo (const juce::String& what)
