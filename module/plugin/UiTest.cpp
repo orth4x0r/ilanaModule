@@ -10,6 +10,9 @@
 #include "FxPicture.h"
 #include "ModuleEditor.h"
 #include "CodePanel.h"
+#include <thread>
+#include <atomic>
+#include "McpServer.h"
 #include "compiler/Split.h"
 #include "compiler/Jit.h"
 #include "Module.h"
@@ -668,6 +671,100 @@ int main (int argc, char** argv)
             juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
             snapshot (*editor, folder, "20-code-box");
             snapshot (panel, folder, "20a-code-editor");
+        }
+
+        // The MCP server: Claude builds a patch through the tools; HTTP on 127.0.0.1 only.
+        {
+            Patch fresh;
+            proc.applyPatch (fresh);
+            canvas.refresh();
+            auto& mcp = proc.getMcp();
+            McpServer::previewFolder().deleteRecursively();
+            auto call = [&] (const juce::String& method, juce::var params, int rid = 1)
+            {
+                auto* o = new juce::DynamicObject();
+                o->setProperty ("jsonrpc", "2.0");
+                o->setProperty ("id", rid);
+                o->setProperty ("method", method);
+                o->setProperty ("params", params);
+                return juce::JSON::parse (juce::String (mcp.handle (juce::JSON::toString (juce::var (o)).toStdString())));
+            };
+            auto toolCall = [&] (const juce::String& name, const juce::String& argsJson)
+            {
+                auto* o = new juce::DynamicObject();
+                o->setProperty ("name", name);
+                o->setProperty ("arguments", juce::JSON::parse (argsJson));
+                const auto r = call ("tools/call", juce::var (o));
+                return std::make_pair ((bool) r["result"]["isError"], r["result"]["content"][0]["text"].toString());
+            };
+            const auto init = call ("initialize", juce::JSON::parse ("{\"protocolVersion\": \"2025-06-18\", \"capabilities\": {}, \"clientInfo\": {\"name\": \"test\", \"version\": \"1\"}}"));
+            const auto tools = call ("tools/list", juce::var());
+            check (init["result"]["serverInfo"]["name"].toString() == "ilanaModule" && tools["result"]["tools"].size() == 14,
+                   "MCP: initialize and 14 tools (" + std::to_string (tools["result"]["tools"].size()) + ")");
+
+            auto idOf = [] (const std::pair<bool, juce::String>& r) { return (int) juce::JSON::parse (r.second)["id"]; };
+            const int n = idOf (toolCall ("add_box", "{\"kind\": \"notes_in\", \"x\": 0, \"y\": 0}"));
+            const int c = idOf (toolCall ("add_box", "{\"kind\": \"code\", \"x\": 380, \"y\": 0, \"label\": \"Claude's tone\", \"knobs\": {\"k1\": 0.8}}"));
+            const int f = idOf (toolCall ("add_box", "{\"kind\": \"filter\", \"x\": 760, \"y\": 0}"));
+            const int o = idOf (toolCall ("add_box", "{\"kind\": \"out\", \"x\": 1140, \"y\": 0}"));
+            const auto code = toolCall ("set_code", "{\"id\": " + juce::String (c) + ", \"code\": \"phase = (+(freq / SR) : wrap) ~ _;\\nprocess = (2.0 * phase - 1.0) * gate * 0.3 * k1;\"}");
+            const auto c1 = toolCall ("connect", "{\"from\": " + juce::String (n) + ", \"from_port\": \"notes\", \"to\": " + juce::String (c) + ", \"to_port\": \"notes\"}");
+            const auto c2 = toolCall ("connect", "{\"from\": " + juce::String (c) + ", \"from_port\": \"out\", \"to\": " + juce::String (f) + ", \"to_port\": \"in\"}");
+            const auto c3 = toolCall ("connect", "{\"from\": " + juce::String (f) + ", \"from_port\": \"out\", \"to\": " + juce::String (o) + ", \"to_port\": \"in\"}");
+            const auto knobs = toolCall ("set_knobs", "{\"id\": " + juce::String (f) + ", \"knobs\": {\"cutoff\": 900}}");
+            const auto bad = toolCall ("connect", "{\"from\": " + juce::String (n) + ", \"from_port\": \"notes\", \"to\": " + juce::String (f) + ", \"to_port\": \"in\"}");
+            const auto badKnob = toolCall ("set_knobs", "{\"id\": " + juce::String (f) + ", \"knobs\": {\"nope\": 1}}");
+            check (n > 0 && c > 0 && f > 0 && o > 0 && ! code.first && code.second == "COMPILED" && ! c1.first && ! c2.first && ! c3.first && ! knobs.first
+                       && bad.first && badKnob.first && proc.getPatch().cables.size() == 3,
+                   "MCP: Claude places boxes, writes CODE (" + code.second.toStdString() + "), wires and turns knobs; bad cables and knobs are refused ("
+                       + bad.second.toStdString() + " / " + badKnob.second.toStdString() + ")");
+            const auto preview = toolCall ("render_preview", "{\"notes\": [48, 55], \"seconds\": 0.5, \"release\": 0.2}");
+            const auto pv = juce::JSON::parse (preview.second);
+            check (! preview.first && ! (bool) pv["silent"] && (bool) pv["finite"] && juce::File (pv["wav"].toString()).existsAsFile(),
+                   "MCP: render_preview plays the patch and writes a WAV (peak " + pv["peak_db"].toString().toStdString() + " dB)");
+            const int g = (int) juce::JSON::parse (toolCall ("make_group", "{\"ids\": [" + juce::String (c) + ", " + juce::String (f) + "], \"name\": \"Claude's voice\"}").second)["group"];
+            const auto undoneTo = proc.getPatch().groups.size();
+            editor->undo();
+            check (g > 0 && undoneTo == 1 && proc.getPatch().groups.empty(), "MCP: grouping works and each edit is one undo step");
+            editor->redo();
+
+            // The real thing over HTTP, from another thread (the edits wait for this one).
+            const bool started = mcp.start (McpServer::defaultPort + 20);
+            check (started, "MCP: the server listens on 127.0.0.1 (port " + std::to_string (mcp.getPort()) + ")");
+            auto post = [] (int port, const std::string& body, const std::string& extraHeader)
+            {
+                juce::StreamingSocket s;
+                if (! s.connect ("127.0.0.1", port, 3000)) return std::string ("no connection");
+                const std::string req = "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\n"
+                                        + extraHeader + "Content-Length: " + std::to_string (body.size()) + "\r\n\r\n" + body;
+                s.write (req.data(), (int) req.size());
+                std::string in;
+                char buf[4096];
+                while (s.waitUntilReady (true, 10000) == 1)
+                {
+                    const int got = s.read (buf, sizeof (buf), false);
+                    if (got <= 0) break;
+                    in.append (buf, (size_t) got);
+                }
+                return in;
+            };
+            std::string httpPatch, httpForbidden;
+            std::atomic<bool> done { false };
+            const int port = mcp.getPort();
+            std::thread client ([&]
+            {
+                httpPatch = post (port, R"({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"get_patch","arguments":{}}})", "");
+                httpForbidden = post (port, R"({"jsonrpc":"2.0","id":8,"method":"tools/list"})", "Origin: http://evil.example\r\n");
+                done = true;
+            });
+            for (int i = 0; i < 200 && ! done; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+            client.join();
+            mcp.stop();
+            check (httpPatch.rfind ("HTTP/1.1 200", 0) == 0 && httpPatch.find ("Claude's tone") != std::string::npos && httpForbidden.rfind ("HTTP/1.1 403", 0) == 0 && ! mcp.isRunning(),
+                   "MCP over HTTP: tools answer; a web page's request (Origin) is refused");
+            canvas.fitAll();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+            snapshot (*editor, folder, "21-mcp-built");
         }
 
         // Every box has a picture and sections (ilana 2026-12-07): all kinds

@@ -43,10 +43,24 @@ ModuleProcessor::ModuleProcessor()
         if (lib.getChildFile ("stdfaust.lib").existsAsFile()) jit::setLibraryDirectory (lib.getFullPathName().toStdString());
     }
     applyPatch (defaultPatch());
+    McpServer::Host h;
+    h.patch = [this] { return patch; };
+    h.apply = [this] (const Patch& next, const std::string& what, std::string& error)
+    {
+        if (applyFromOutside) return applyFromOutside (next, what, error); // the editor: undo + redraw
+        return applyPatch (next, &error);
+    };
+    h.status = [this] (int id) { return engine.boxStatus (id); };
+    h.sampleRate = [this] { return getSampleRate() > 0.0 ? getSampleRate() : 48000.0; };
+    mcp = std::make_unique<McpServer> (std::move (h));
     startTimerHz (10);
 }
 
-ModuleProcessor::~ModuleProcessor() { stopTimer(); }
+ModuleProcessor::~ModuleProcessor()
+{
+    mcp->stop();
+    stopTimer();
+}
 
 Patch ModuleProcessor::defaultPatch()
 {

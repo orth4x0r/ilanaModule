@@ -50,7 +50,9 @@ private:
     ModuleProcessor& processor;
     std::unique_ptr<IlanaLookAndFeel> look;
     std::unique_ptr<Canvas> canvas;
-    juce::TextButton undoButton { "UNDO" }, redoButton { "REDO" }, fitButton { "FIT" }, importButton { "IMPORT" };
+    juce::TextButton undoButton { "UNDO" }, redoButton { "REDO" }, fitButton { "FIT" }, importButton { "IMPORT" }, mcpButton { "MCP" };
+    void mcpClicked();
+    void updateMcpButton();
     std::unique_ptr<juce::FileChooser> chooser;
     std::vector<std::string> undoStack, redoStack;
     juce::String lastWhat;
