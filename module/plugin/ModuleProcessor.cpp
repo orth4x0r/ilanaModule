@@ -1,4 +1,5 @@
 #include "ModuleProcessor.h"
+#include "Tables.h"
 #include "compiler/Jit.h"
 #include "ModuleEditor.h"
 
@@ -103,6 +104,8 @@ void ModuleProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     // An offline bounce waits for split blocks' native code, so nothing is
     // rendered on the interpreter (the plan's rule).
     if (isNonRealtime()) jit::waitIdle (30000);
+    // ... and builds spectral copies and split blocks' tables as it asks for them.
+    Tables::setSpectralSynchronous (isNonRealtime());
     events.clear();
     for (const auto meta : midi)
     {

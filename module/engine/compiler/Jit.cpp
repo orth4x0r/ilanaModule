@@ -18,7 +18,9 @@
  #include <faust/dsp/interpreter-dsp.h>
  #include <faust/dsp/llvm-dsp.h>
  #include <faust/gui/MapUI.h>
+ #include <faust/gui/Soundfile.h>
 #endif
+#include <cstdlib>
 
 namespace ilm::jit
 {
@@ -92,6 +94,55 @@ struct Factory
     }
 };
 
+// A Soundfile over the caller's doubles (one channel).
+class FaustSound final : public Sound
+{
+public:
+    FaustSound (const double* data, int parts, int partLength)
+    {
+        sf = new Soundfile (1, 1, parts, true);
+        auto** bufs = static_cast<double**> (sf->fBuffers);
+        delete[] bufs[0];
+        bufs[0] = const_cast<double*> (data);
+        for (int p = 0; p < MAX_SOUNDFILE_PARTS; ++p)
+        {
+            const bool real = p < parts;
+            sf->fLength[p] = real ? partLength : BUFFER_SIZE;
+            sf->fOffset[p] = real ? p * partLength : parts * partLength;
+            sf->fSR[p] = 48000;
+        }
+    }
+    ~FaustSound() override
+    {
+        static_cast<double**> (sf->fBuffers)[0] = new double[1];
+        delete sf;
+    }
+    Soundfile* sf = nullptr;
+};
+
+const FaustSound& silentSound()
+{
+    static const std::vector<double> zeros (BUFFER_SIZE, 0.0);
+    static const FaustSound s (zeros.data(), 0, 0);
+    return s;
+}
+
+// MapUI plus the program's soundfiles "s<N>".
+struct InstanceUI final : public MapUI
+{
+    void addSoundfile (const char* label, const char*, Soundfile** zone) override
+    {
+        const std::string l (label);
+        if (l.size() < 2 || l[0] != 's') return;
+        const int slot = std::atoi (l.c_str() + 1);
+        if (slot < 0 || slot > 1024) return;
+        if ((int) sounds.size() <= slot) sounds.resize ((size_t) slot + 1);
+        sounds[(size_t) slot].push_back (zone);
+        *zone = silentSound().sf;
+    }
+    std::vector<std::vector<Soundfile**>> sounds;
+};
+
 class FaustInstance final : public Instance
 {
 public:
@@ -123,6 +174,12 @@ public:
             for (int k = 0; k < n; ++k) out[o][k] = (float) outPtr[(size_t) o][k];
     }
     float* zone (const std::string& label) override { return ui.getParamZone (label); }
+    void setSound (int slot, const Sound* sound) override
+    {
+        if (slot < 0 || slot >= (int) ui.sounds.size()) return;
+        Soundfile* sf = sound != nullptr ? static_cast<const FaustSound*> (sound)->sf : silentSound().sf;
+        for (auto* z : ui.sounds[(size_t) slot]) *z = sf;
+    }
     double* doubleInput (int index) override { return index >= 0 && index < (int) inPtr.size() && index < dsp->getNumInputs() ? inPtr[(size_t) index] : nullptr; }
     int numInputs() const override { return dsp->getNumInputs(); }
     int numOutputs() const override { return dsp->getNumOutputs(); }
@@ -131,7 +188,7 @@ public:
 private:
     std::shared_ptr<Factory> factory; // before dsp: destroyed after it
     ::dsp* dsp = nullptr;
-    MapUI ui;
+    InstanceUI ui;
     bool uiBuilt = false;
     std::vector<double> din, dout;
     std::vector<double*> inPtr, outPtr;
@@ -430,6 +487,12 @@ std::shared_ptr<Program> compile (const std::string& code)
 
 bool waitIdle (int milliseconds) { return Worker::get().waitIdle (milliseconds); }
 
+std::unique_ptr<Sound> makeSound (const double* data, int parts, int partLength)
+{
+    return std::make_unique<FaustSound> (data, std::clamp (parts, 0, MAX_SOUNDFILE_PARTS), partLength);
+}
+int silenceFrames() { return BUFFER_SIZE; }
+
 #else // no libfaust in this build
 
 namespace
@@ -451,6 +514,8 @@ public:
 bool available() { return false; }
 std::shared_ptr<Program> compile (const std::string& code) { return std::make_shared<NoProgram> (code); }
 bool waitIdle (int) { return true; }
+std::unique_ptr<Sound> makeSound (const double*, int, int) { return std::make_unique<Sound>(); }
+int silenceFrames() { return 1024; }
 #endif
 
 void setMode (Mode m) { currentMode.store (m); }

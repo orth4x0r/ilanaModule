@@ -20,6 +20,17 @@
 
 namespace ilm::jit
 {
+// Sample data a program reads with soundfile("s<N>", 1) (a wavetable's mip
+// levels as parts). It reads the caller's doubles, which must outlive it.
+class Sound
+{
+public:
+    virtual ~Sound() = default;
+};
+// parts back to back, each partLength frames, then at least silenceFrames()
+// zeros (Faust's parts past the last read silence there).
+std::unique_ptr<Sound> makeSound (const double* data, int parts, int partLength);
+int silenceFrames();
 // One running copy of a program (a Faust dsp instance).
 class Instance
 {
@@ -33,6 +44,9 @@ public:
     virtual void compute (int n, float** in, float** out) = 0;
     virtual double* doubleInput (int index) = 0;
     virtual float* zone (const std::string& label) = 0; // a control (float even under -double), nullptr if none
+    // Points the program's soundfile("s<slot>", 1) at a sound (nullptr: silence).
+    // Real time safe; the sound must outlive its use.
+    virtual void setSound (int slot, const Sound* sound) = 0;
     virtual int numInputs() const = 0;
     virtual int numOutputs() const = 0;
     virtual bool native() const = 0;

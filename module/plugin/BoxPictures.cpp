@@ -5,7 +5,11 @@
 // use ilanaSynth's own FX pictures instead (BoxView, FxDisplay).
 #include "BoxPictures.h"
 
+#include "Tables.h"
+
 #include "dsp/BodyTuning.h"
+#include "dsp/Wavetable.h"
+#include "dsp/WavetableOscillator.h"
 #include "dsp/ModalEngineParts.h"
 #include "gui/DisplayStyle.h"
 #include "gui/IlanaLookAndFeel.h"
@@ -193,6 +197,77 @@ bool paintBoxPicture (juce::Graphics& g, juce::Rectangle<float> r, const KindDef
             return s * juce::jmax (0.05f, level);
         }, -1.1f, 1.1f), p.at (0, 0, -1.1f, 1.1f).y, tint);
         p.caption ("x" + juce::String (value ("ratio"), 2), fb > 0.0f ? "FB " + juce::String (juce::roundToInt (fb * 100.0f)) + "%" : juce::String());
+        return true;
+    }
+    if (id == "wt_table")
+    {
+        // The table's first frame, as the Wavetable box draws it.
+        const int ti = (int) value ("table");
+        const auto names = Tables::names();
+        p.hline (0.0f, -1.1f, 1.1f);
+        if (const auto* table = Tables::get (ti); table != nullptr && table->getNumFrames() > 0)
+        {
+            const float* data = table->getFrameData (0, 0);
+            p.trace (p.curve ([data] (float t) { return data[juce::jlimit (0, Wavetable::frameSize - 1, (int) (t * (float) (Wavetable::frameSize - 1)))]; }, -1.1f, 1.1f),
+                     p.at (0, 0, -1.1f, 1.1f).y, tint);
+        }
+        // (Left captions only: the output's port label sits on the right.)
+        p.caption ((ti >= 0 && ti < (int) names.size() ? juce::String (names[(size_t) ti]).toUpperCase() : juce::String ("TABLE"))
+                   + "  " + juce::String (Tables::get (ti) != nullptr ? Tables::get (ti)->getNumFrames() : 0) + " FR");
+        return true;
+    }
+    if (id == "wt_spectral")
+    {
+        // The harmonics, leaning as the amount turns (a sketch of a spectral warp).
+        const float amount = value ("amount");
+        const int bars = 16;
+        for (int h = 0; h < bars; ++h)
+        {
+            const float t0 = (float) h / (float) bars, t1 = (float) (h + 1) / (float) bars;
+            const float plain = 1.0f / (float) (h + 1);
+            const float bent = std::pow (plain, 1.0f - 0.8f * amount) * (0.6f + 0.4f * std::sin ((float) h * (1.0f + 3.0f * amount)));
+            p.bar (t0, t1, juce::jlimit (0.02f, 1.0f, std::abs (bent)), 0.0f, 1.0f, tint.withAlpha (0.85f));
+        }
+        p.caption (choiceName ("mode") + "  " + juce::String (juce::roundToInt (amount * 100.0f)) + " %" + (value ("blend") > 0.5f ? "  BLEND" : ""));
+        return true;
+    }
+    if (id == "wt_phase")
+    {
+        // Two cycles of the phase ramp.
+        p.trace (p.curve ([] (float t) { return std::fmod (t * 2.0f, 1.0f); }, -0.05f, 1.05f), p.at (0, 0, -0.05f, 1.05f).y, tint);
+        const float semis = value ("oct") * 12.0f + value ("semi");
+        p.caption ("x" + juce::String (value ("ratio"), 2) + "  " + (semis >= 0.0f ? "+" : "") + juce::String (juce::roundToInt (semis)) + " ST");
+        return true;
+    }
+    if (id == "wt_warp")
+    {
+        // The warp's phase in -> phase out, ilanaSynth's own maths (and its gain as the area).
+        const int choice = (int) value ("mode");
+        const int mode = Warp::modeForStageTwoChoice (choice);
+        const float amount = value ("amount");
+        p.line (p.curve ([] (float t) { return t; }, -0.05f, 1.05f), Ui::line, 1.0f);
+        p.trace (p.curve ([=] (float t)
+        {
+            if (mode == Warp::Off || amount <= 0.0f) return t;
+            bool silent = false;
+            float gain = 1.0f;
+            const auto out = WavetableOscillator::applyStage (mode, amount, (double) t, silent, gain);
+            return silent ? 0.0f : (float) out;
+        }, -0.05f, 1.05f, 240), p.at (0, 0, -0.05f, 1.05f).y, tint);
+        p.caption (choiceName ("mode") + "  " + juce::String (juce::roundToInt (amount * 100.0f)) + " %");
+        return true;
+    }
+    if (id == "wt_read")
+    {
+        // Where the read sits in the table, and its level.
+        const float pos = value ("pos"), level = value ("level");
+        p.bar (0.0f, 1.0f, 1.0f, 0.0f, 1.0f, Ui::line);
+        g.setColour (tint.withAlpha (0.85f));
+        const float x = p.r.getX() + pos * p.r.getWidth();
+        g.fillRoundedRectangle (juce::Rectangle<float> (x - 2.0f, p.r.getY(), 4.0f, p.r.getHeight()), 2.0f);
+        g.setColour (tint.withAlpha (0.35f));
+        g.fillRect (juce::Rectangle<float> (p.r.getX(), p.r.getBottom() - 4.0f, p.r.getWidth() * level, 4.0f));
+        p.caption ("FRAME " + juce::String (juce::roundToInt (pos * 100.0f)) + " %  LEVEL " + juce::String (juce::roundToInt (level * 100.0f)) + " %");
         return true;
     }
     if (id == "vca")

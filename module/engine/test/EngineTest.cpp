@@ -10,6 +10,7 @@
 #include "Tables.h"
 
 #include "dsp/WavetableDoc.h"
+#include "dsp/WavetableOscillator.h"
 
 #include <juce_core/juce_core.h>
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -21,6 +22,7 @@
 #include <cstdlib>
 #include <functional>
 #include <map>
+#include <thread>
 #include <vector>
 
 using namespace ilm;
@@ -617,6 +619,58 @@ void testSplitBlocks()
         check (dInterp < -120.0, "split FM: interpreter = native code (" + std::to_string (dInterp) + " dB)");
     }
 
+    // The Wavetable box split open plays what the box plays (one voice).
+    {
+        struct Case { const char* name; std::function<void (Patch&, int)> set; double limit; };
+        const std::vector<Case> cases {
+            { "plain", [] (Patch& p, int w) { p.set (w, "pos", 0.37f); }, -90.0 },
+            { "table 3 low note", [] (Patch& p, int w) { p.set (w, "table", 3.0f); p.set (w, "pos", 0.8f); p.set (w, "oct", -2.0f); }, -90.0 },
+            { "sync + bend", [] (Patch& p, int w) { p.set (w, "warp", (float) Warp::Sync); p.set (w, "warp_amt", 0.45f);
+                                                    p.set (w, "warp2", 2.0f); p.set (w, "warp2_amt", 0.3f); }, -90.0 },
+            { "sync", [] (Patch& p, int w) { p.set (w, "warp", (float) Warp::Sync); p.set (w, "warp_amt", 0.45f); }, -90.0 },
+            { "bend", [] (Patch& p, int w) { p.set (w, "warp", (float) Warp::BendPlus); p.set (w, "warp_amt", 0.3f); }, -90.0 },
+            { "bend2", [] (Patch& p, int w) { p.set (w, "warp2", 2.0f); p.set (w, "warp2_amt", 0.3f); }, -90.0 },
+            { "pwm", [] (Patch& p, int w) { p.set (w, "warp", (float) Warp::Pwm); p.set (w, "warp_amt", 0.6f); }, -90.0 },
+            { "mirror + quantize", [] (Patch& p, int w) { p.set (w, "warp", (float) Warp::Mirror); p.set (w, "warp_amt", 0.5f);
+                                                          p.set (w, "warp2", 7.0f); p.set (w, "warp2_amt", 0.5f); }, -90.0 },
+            { "PD saw", [] (Patch& p, int w) { p.set (w, "warp", (float) Warp::PdSaw); p.set (w, "warp_amt", 0.7f); }, -90.0 },
+            { "PD square", [] (Patch& p, int w) { p.set (w, "warp", (float) Warp::PdSquare); p.set (w, "warp_amt", 0.4f); }, -90.0 },
+            { "PD pulse", [] (Patch& p, int w) { p.set (w, "warp", (float) Warp::PdPulse); p.set (w, "warp_amt", 0.5f); }, -90.0 },
+            { "PD res II", [] (Patch& p, int w) { p.set (w, "warp", (float) Warp::PdRes2); p.set (w, "warp_amt", 0.6f); }, -90.0 },
+            { "formant", [] (Patch& p, int w) { p.set (w, "warp", (float) Warp::Formant); p.set (w, "warp_amt", 0.3f); }, -90.0 },
+            { "asym + squeeze", [] (Patch& p, int w) { p.set (w, "warp", (float) Warp::Asym); p.set (w, "warp_amt", 0.3f);
+                                                       p.set (w, "warp2", 15.0f); p.set (w, "warp2_amt", 0.25f); }, -90.0 },
+            { "spectral", [] (Patch& p, int w) { p.set (w, "spectral", 1.0f); p.set (w, "spectral_amt", 0.6f); p.set (w, "pos", 0.5f); }, -90.0 },
+            { "ratio + pan", [] (Patch& p, int w) { p.set (w, "tune", 1.0f); p.set (w, "ratio", 1.5f); p.set (w, "pan", -0.4f); p.set (w, "fine", 13.0f); }, -90.0 },
+        };
+        Tables::setSpectralSynchronous (true); // (the worker's tables and spectral copies at once)
+        std::string bad;
+        double worst = -400.0, worstInterp = -400.0;
+        for (auto& c : cases)
+        {
+            Patch whole;
+            const int n = whole.add ("notes_in"), w = whole.add ("wavetable"), out = whole.add ("out");
+            whole.connect (n, "notes", w, "notes");
+            whole.connect (w, "out", out, "in");
+            c.set (whole, w);
+            auto split = whole;
+            const int group = splitBox (split, w);
+            jit::setMode (jit::Mode::NativeOnly);
+            const auto a = playChord (whole, 0.5), b = playChord (split, 0.5);
+            jit::setMode (jit::Mode::InterpOnly);
+            const auto i = playChord (split, 0.5);
+            const double d = diffDb (a, b), di = diffDb (b, i);
+            worst = std::max (worst, d);
+            worstInterp = std::max (worstInterp, di);
+            if (group <= 0 || ! (d < c.limit) || a.rms (0, a.l.size()) < 1e-3f)
+                bad += std::string (" ") + c.name + " " + std::to_string (d) + " dB (rms " + std::to_string (a.rms (0, a.l.size())) + " vs " + std::to_string (b.rms (0, b.l.size())) + ");";
+            if (! (di < -120.0)) bad += std::string (" ") + c.name + " interp " + std::to_string (di) + " dB;";
+        }
+        Tables::setSpectralSynchronous (false);
+        check (bad.empty(), "split Wavetable = the Wavetable box, " + std::to_string (cases.size()) + " settings (worst " + std::to_string (worst) + " dB; interpreter = native, worst "
+                                + std::to_string (worstInterp) + " dB)" + bad);
+    }
+
     // Each toolbox part compiled = its own box (fed by a wavetable and a slow LFO).
     {
         std::string bad;
@@ -794,6 +848,82 @@ void testSplitBlocks()
         const auto r = playChord (p, 0.5);
         check (r.rms (0, r.l.size()) > 0.05f && r.finite(), "a lone Operator plays");
         if (std::getenv ("ILM_DUMP_CODE") != nullptr) { Engine e; e.prepare (sr, block); build (e, p); std::printf ("%s\n", e.blockCode (op).c_str()); }
+    }
+
+    // Wavetable parts left ungrouped run as one block (the cables join them);
+    // phase and table cables don't leave a block or go into other inputs.
+    {
+        jit::setMode (jit::Mode::NativeOnly);
+        Tables::setSpectralSynchronous (true);
+        auto chain = [] (bool grouped)
+        {
+            Patch p;
+            const int n = p.add ("notes_in"), t = p.add ("wt_table"), ph = p.add ("wt_phase"), w = p.add ("wt_warp"), rd = p.add ("wt_read"), out = p.add ("out");
+            p.set (t, "table", 2.0f);
+            p.set (w, "mode", 1.0f);
+            p.set (w, "amount", 0.3f);
+            p.set (rd, "pos", 0.4f);
+            p.connect (n, "notes", ph, "notes");
+            p.connect (t, "table", rd, "table");
+            p.connect (ph, "phase", w, "phase");
+            p.connect (w, "phase", rd, "phase");
+            p.connect (rd, "out", out, "in");
+            if (grouped)
+            {
+                BoxGroup g; g.name = "wt"; g.split = true; g.members = { t, ph, w, rd }; g.id = p.nextId++;
+                p.groups.push_back (g);
+            }
+            return p;
+        };
+        const auto loose = playChord (chain (false), 0.5), grouped = playChord (chain (true), 0.5);
+        check (loose.rms (0, loose.l.size()) > 0.05f && diffDb (loose, grouped) < -120.0,
+               "ungrouped wavetable parts play as one block (" + std::to_string (diffDb (loose, grouped)) + " dB from the grouped ones)");
+
+        // Off the test's synchronous mode: the worker builds the table's copy, then it plays.
+        {
+            Tables::setSpectralSynchronous (false);
+            auto p = chain (false);
+            p.set (p.modules[1].id, "table", 5.0f); // a table no test read yet
+            Engine e;
+            e.prepare (sr, block);
+            build (e, p);
+            const auto first = play (e, 0.3, [] (int64_t pos, std::vector<MidiEvent>& ev) { if (pos == 0) ev.push_back (on (60)); });
+            std::this_thread::sleep_for (std::chrono::milliseconds (800));
+            const auto later = play (e, 0.3, [] (int64_t, std::vector<MidiEvent>&) {});
+            check (later.rms (0, later.l.size()) > 0.05f, "the worker's table copy arrives and plays (rms " + std::to_string (later.rms (0, later.l.size()))
+                                                              + ", first 0.3 s " + std::to_string (first.rms (0, first.l.size())) + ")");
+            Tables::setSpectralSynchronous (true);
+        }
+        // A Table Read with nothing in plays the first table at the note.
+        Patch lone;
+        const int n = lone.add ("notes_in"), rd = lone.add ("wt_read"), out = lone.add ("out");
+        lone.connect (n, "notes", rd, "notes");
+        lone.connect (rd, "out", out, "in");
+        const auto r = playChord (lone, 0.5);
+        check (r.rms (0, r.l.size()) > 0.05f && r.finite(), "a lone Table Read plays the first table");
+
+        auto refused = [] (Patch p, const char* what)
+        {
+            Engine e;
+            e.prepare (sr, block);
+            std::string err;
+            const bool ok = e.setPatch (p, &err);
+            check (! ok && err.find ("only join parts") != std::string::npos, std::string (what) + " (" + err + ")");
+        };
+        {
+            auto p = chain (true);
+            const int outside = p.add ("wt_read");
+            p.connect (p.groups.back().members[1], "phase", outside, "phase"); // the Phase part's
+            p.groups.back().members.erase (p.groups.back().members.begin()); // the table leaves the group
+            refused (p, "a phase cable leaving a block is refused");
+        }
+        {
+            Patch p;
+            const int t = p.add ("wt_table"), v = p.add ("vca");
+            p.cables.push_back ({ t, "table", v, "in", 1.0f });
+            refused (p, "a table cable into an audio input is refused");
+        }
+        Tables::setSpectralSynchronous (false);
     }
     jit::setMode (jit::Mode::Auto);
 }
@@ -1927,6 +2057,13 @@ int main (int argc, char** argv)
             std::printf ("\n");
         }
         return 0;
+    }
+    if (const char* only = std::getenv ("ILM_ONLY"); only != nullptr && std::string (only) == "split")
+    {
+        Tables::setSpectralSynchronous (true);
+        testSplitBlocks();
+        std::printf ("\n%d checks, %d failed\n", checks, failures);
+        return failures == 0 ? 0 : 1;
     }
     testCatalog();
     testJson();

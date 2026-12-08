@@ -1053,12 +1053,12 @@ void Canvas::finishConnection (juce::Point<float> w)
                 const auto* k = findKind (kind);
                 if (id == 0 || k == nullptr) return;
                 for (auto& in : k->inputs)
-                    if ((in.type == PortType::Notes) == (type == PortType::Notes))
+                    if (cableFits (type, in.type))
                     {
                         connect (fromId, fromPort, id, in.id);
                         return;
                     }
-                if (type != PortType::Notes && ! k->params.empty())
+                if (type != PortType::Notes && ! insideBlockOnly (type) && ! k->params.empty())
                     connect (fromId, fromPort, id, "param:" + k->params[0].id);
             });
             return;
@@ -1066,9 +1066,9 @@ void Canvas::finishConnection (juce::Point<float> w)
         const auto local = w - target->getPosition().toFloat();
         if (const int in = target->inputAt (local); in >= 0)
             connect (drag.boxId, out.id, target->getId(), target->getKind().inputs[(size_t) in].id);
-        else if (const int mp = target->modPortAt (local); mp >= 0 && out.type != PortType::Notes)
+        else if (const int mp = target->modPortAt (local); mp >= 0 && out.type != PortType::Notes && ! insideBlockOnly (out.type))
             connect (drag.boxId, out.id, target->getId(), "param:" + target->getKind().params[(size_t) mp].id);
-        else if (const int knob = target->knobAt (local); knob >= 0 && out.type != PortType::Notes)
+        else if (const int knob = target->knobAt (local); knob >= 0 && out.type != PortType::Notes && ! insideBlockOnly (out.type))
             connect (drag.boxId, out.id, target->getId(), "param:" + target->getKind().params[(size_t) knob].id);
         return;
     }

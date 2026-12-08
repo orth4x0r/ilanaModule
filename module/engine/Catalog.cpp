@@ -45,6 +45,8 @@ const char* typeName (PortType t)
         case PortType::Audio: return "audio";
         case PortType::Notes: return "notes";
         case PortType::Mod:   return "mod";
+        case PortType::Phase: return "phase";
+        case PortType::Table: return "table";
     }
     return "audio";
 }

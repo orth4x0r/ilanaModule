@@ -32,4 +32,5 @@ const Wavetable* fromData (const std::string& data);
 const Wavetable* spectral (const Wavetable* base, int mode, int step, bool blend);
 // Tests and offline renders: build spectral copies on the asking thread.
 void setSpectralSynchronous (bool synchronous);
+bool spectralSynchronous();
 } // namespace ilm::Tables

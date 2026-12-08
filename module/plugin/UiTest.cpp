@@ -581,6 +581,53 @@ int main (int argc, char** argv)
             snapshot (*editor, folder, "18-split-fm");
         }
 
+        // Split the Wavetable box open: table, phase, warps and a read, as one block.
+        {
+            Patch fresh;
+            proc.applyPatch (fresh);
+            canvas.refresh();
+            const int n = canvas.addBox ("notes_in", { 0.0f, 0.0f });
+            const int wt = canvas.addBox ("wavetable", { 380.0f, 0.0f });
+            const int out = canvas.addBox ("out", { 1600.0f, 0.0f });
+            canvas.connect (n, "notes", wt, "notes");
+            canvas.connect (wt, "out", out, "in");
+            {
+                Patch q = proc.getPatch();
+                q.set (wt, "warp", 1.0f);       // Sync
+                q.set (wt, "warp_amt", 0.4f);
+                q.set (wt, "warp2", 10.0f);     // PD Pulse
+                q.set (wt, "warp2_amt", 0.3f);
+                q.set (wt, "spectral", 1.0f);
+                q.set (wt, "pos", 0.3f);
+                proc.applyPatch (q);
+                canvas.refresh();
+            }
+            proc.setNonRealtime (true); // a bounce: spectral copies and the split's tables build as asked
+            const float whole = renderRms (proc, 0.5, { 57 });
+            {
+                juce::AudioBuffer<float> buffer (2, 512);
+                juce::MidiBuffer midi;
+                midi.addEvent (juce::MidiMessage::allNotesOff (1), 0);
+                for (int b = 0; b < 8; ++b) { proc.processBlock (buffer, midi); midi.clear(); }
+            }
+            canvas.splitBox (wt);
+            const auto& p = proc.getPatch();
+            const BoxGroup* g = p.groups.empty() ? nullptr : &p.groups.back();
+            int parts = 0;
+            for (auto& m : p.modules) parts += m.kind.rfind ("wt_", 0) == 0 ? 1 : 0;
+            check (g != nullptr && g->split && p.find (wt) == nullptr && parts == 6 && canvas.groupIsAllParts (g->id),
+                   "Split open: the Wavetable box becomes table, spectral, phase, two warps and a read (" + std::to_string (parts) + " parts)");
+            jit::waitIdle (20000);
+            const float split = renderRms (proc, 0.5, { 57 });
+            proc.setNonRealtime (false);
+            const auto status = g != nullptr ? editor->blockStatus (g->id) : std::string();
+            check (std::abs (split - whole) < 0.02f * whole + 1e-4f && (status == "NATIVE" || status == "INTERP"),
+                   "the split Wavetable plays as the box did (rms " + std::to_string (split) + " vs " + std::to_string (whole) + ", " + status + ")");
+            canvas.fitAll();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+            snapshot (*editor, folder, "19-split-wavetable");
+        }
+
         // Every box has a picture and sections (ilana 2026-12-07): all kinds
         // on one canvas, in rows by category.
         {

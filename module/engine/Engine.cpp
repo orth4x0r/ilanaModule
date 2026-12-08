@@ -256,6 +256,7 @@ bool Engine::setPatch (const Patch& original, std::string* error)
         {
             if (to->paramIndex (c.paramId()) < 0) return fail ("'" + to->id + "' has no knob '" + c.paramId() + "'");
             if (fromType == PortType::Notes) return fail ("notes can't move a knob");
+            if (insideBlockOnly (fromType)) return fail ("phase and table cables only join parts in one block");
         }
         else
         {
@@ -264,6 +265,8 @@ bool Engine::setPatch (const Patch& original, std::string* error)
             const bool notesIn = to->inputs[(size_t) ip].type == PortType::Notes;
             if (notesIn != (fromType == PortType::Notes)) return fail ("notes only go into a notes input");
             if (fromType == PortType::Notes && ! from->noteSource) return fail ("notes come from a note source");
+            if (insideBlockOnly (fromType) || insideBlockOnly (to->inputs[(size_t) ip].type))
+                return fail ("phase and table cables only join parts in one block");
         }
     }
 
