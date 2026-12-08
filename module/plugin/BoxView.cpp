@@ -426,12 +426,21 @@ void BoxView::build()
 void BoxView::measure()
 {
     contentHeight = header + (hasPicture ? picture + 8 : 0) + (hasButtonRow() ? menuRow : 0) + 10;
+    // ilana: a section of 4 knobs should be one row, not 3 + 1. The card goes
+    // a column wider when any section needs fewer rows at 4 across (4, 7, 8...).
+    knobCols = 3;
+    for (auto& sec : sections)
+    {
+        int n = 0;
+        for (int ci : sec.controls) n += controls[(size_t) ci]->knob ? 1 : 0;
+        if ((n + 3) / 4 < (n + 2) / 3) knobCols = 4;
+    }
     for (auto& sec : sections)
     {
         int menus = 0, knobs = 0;
         int stepRows = 0;
         for (int ci : sec.controls) (controls[(size_t) ci]->knob ? knobs : ! controls[(size_t) ci]->steps.empty() ? stepRows : menus)++;
-        contentHeight += (sec.title.isEmpty() ? 0 : sectionTitle) + menus * menuRow + stepRows * stepRow + (knobs + 2) / 3 * knobCell;
+        contentHeight += (sec.title.isEmpty() ? 0 : sectionTitle) + menus * menuRow + stepRows * stepRow + (knobs + knobCols - 1) / knobCols * knobCell;
     }
 }
 
@@ -498,7 +507,7 @@ void BoxView::layoutSections()
 void BoxView::updateSize()
 {
     const int portRows = juce::jmax ((int) (kind->inputs.size() + modulated.size()) + (modulated.empty() ? 0 : 1), (int) kind->outputs.size());
-    setSize ((isCompact() ? compactWidth : cardWidth) + 2 * side, juce::jmax (contentHeight, header + 16 + portRows * 26));
+    setSize ((isCompact() ? compactWidth : knobCols == 4 ? wideCardWidth : cardWidth) + 2 * side, juce::jmax (contentHeight, header + 16 + portRows * 26));
 }
 
 void BoxView::setModulated (const std::vector<std::pair<int, float>>& paramDepths)
@@ -677,7 +686,7 @@ void BoxView::resized()
         fileButton.setBounds (innerX, y + 2, innerW, menuRow - 4);
         y += menuRow;
     }
-    const int cell = innerW / 3;
+    const int cols = knobCols, cell = innerW / cols;
     for (auto& sec : sections)
     {
         sec.titleArea = sec.title.isEmpty() ? juce::Rectangle<int>() : juce::Rectangle<int> (innerX, y, innerW, sectionTitle);
@@ -699,18 +708,21 @@ void BoxView::resized()
             c->labelArea = named ? juce::Rectangle<int> (innerX, y + 2, 58, menuRow - 4) : juce::Rectangle<int>();
             y += menuRow;
         }
-        int k = 0;
+        int k = 0, n = 0;
+        for (int ci : sec.controls) n += controls[(size_t) ci]->knob ? 1 : 0;
+        // A section shorter than one full row sits centred (3 knobs in a 4 wide card).
+        const int rowX = innerX + (n < cols ? (cols - n) * cell / 2 : 0);
         for (int ci : sec.controls)
         {
             auto& c = controls[(size_t) ci];
             if (! c->knob) continue;
-            const int col = k % 3, row = k / 3;
-            const auto cellArea = juce::Rectangle<int> (innerX + col * cell, y + row * knobCell, cell, knobCell);
+            const int col = k % cols, row = k / cols;
+            const auto cellArea = juce::Rectangle<int> (rowX + col * cell, y + row * knobCell, cell, knobCell);
             c->comp->setBounds (cellArea.withHeight (46).reduced (4, 0));
             c->labelArea = cellArea.withTrimmedTop (46).withHeight (16);
             ++k;
         }
-        y += (k + 2) / 3 * knobCell;
+        y += (k + cols - 1) / cols * knobCell;
     }
 }
 

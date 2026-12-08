@@ -17,7 +17,8 @@ class BoxView : public juce::Component,
 {
 public:
     static constexpr int side = 70;      // room either side of the card for port names
-    static constexpr int cardWidth = 216;
+    static constexpr int cardWidth = 216;     // 3 knob columns
+    static constexpr int wideCardWidth = 284; // 4 knob columns (ilana: 4 knobs = one row, not two)
     static constexpr int compactWidth = 170; // a part with no knobs (Blueprint's small pure nodes)
     static constexpr int header = 38;
     static constexpr int stepRow = 78; // a row of step bars
@@ -53,6 +54,7 @@ public:
     int modPortAt (juce::Point<float> local) const;  // param index, or -1
     bool isPerNote() const { return perNote; }
     bool isCompact() const { return kind->params.empty(); }
+    int knobColumns() const { return knobCols; }
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -118,6 +120,7 @@ private:
         juce::Rectangle<int> titleArea;
     };
     std::vector<Section> sections;
+    int knobCols = 3; // 4 when some section reads in fewer rows that way
     std::unique_ptr<FxPicture> fxPicture; // an effect box: ilanaSynth's own FX picture
     void layoutSections();
     bool hasPicture = false;
