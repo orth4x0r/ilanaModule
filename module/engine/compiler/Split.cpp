@@ -4,10 +4,18 @@
 #include "Jit.h"
 #include "../Module.h"
 
+#include "../Tables.h"
 #include "dsp/FmAlgorithms.h"
+#include "dsp/Voice.h"
+#include "dsp/SpectralWarp.h"
+#include "dsp/Wavetable.h"
+#include "dsp/WavetableOscillator.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <condition_variable>
+#include <thread>
 #include <cstdio>
 #include <functional>
 #include <mutex>
@@ -66,6 +74,9 @@ std::string selectN (const std::string& index, const std::vector<std::string>& o
     return e;
 }
 
+// Signals a cable of this type is inside a block (a Table is none: a slot number).
+int chans (PortType t) { return t == PortType::Audio ? 2 : t == PortType::Phase ? 3 : 1; }
+
 std::string mono (const std::vector<std::string>& ch)
 {
     return ch.size() >= 2 ? "(0.5 * (" + ch[0] + " + " + ch[1] + "))" : ch[0];
@@ -99,6 +110,7 @@ struct BlockProgram
     std::vector<int> sliders;                 // params set as controls ("k<p>")
     int notesPort = -1;
     bool keySync = false;                     // PER NOTE: clear at each new note (a part asked)
+    std::vector<PartGen::TableSlot> tables;   // the wavetables its parts read (soundfile "s<slot>")
 };
 
 std::mutex& registryLock()
@@ -111,6 +123,105 @@ std::map<const KindDef*, std::weak_ptr<BlockProgram>>& registry()
     static std::map<const KindDef*, std::weak_ptr<BlockProgram>> r;
     return r;
 }
+
+// ------------------------------------------------ wavetables as sounds
+// A wavetable as doubles a block reads (soundfile parts = mip levels, each
+// numFrames x (frameSize + 3), the frames' guard samples kept), built on a
+// worker the first time a block asks and kept for the process's life (the
+// audio thread holds plain pointers), as Tables::spectral's copies.
+class TableSounds
+{
+public:
+    static constexpr int stride = Wavetable::frameSize + 3;
+
+    static TableSounds& get()
+    {
+        static TableSounds t;
+        return t;
+    }
+    // Audio thread: the sound if it is built, else nullptr (and it is asked for).
+    const jit::Sound* find (const Wavetable* table)
+    {
+        if (table == nullptr || table->getNumFrames() <= 0) return nullptr;
+        if (Tables::spectralSynchronous())
+        {
+            const std::lock_guard<std::mutex> l (lock);
+            auto& e = built[table];
+            if (e == nullptr) e = build (table);
+            return e->sound.get();
+        }
+        std::unique_lock<std::mutex> l (lock, std::try_to_lock);
+        if (! l.owns_lock()) return nullptr;
+        if (auto it = built.find (table); it != built.end()) return it->second->sound.get();
+        if (std::find (wanted.begin(), wanted.end(), table) == wanted.end() && wanted.size() < 64)
+        {
+            wanted.push_back (table);
+            if (! started)
+            {
+                started = true;
+                worker = std::thread ([this] { run(); });
+            }
+            wake.notify_one();
+        }
+        return nullptr;
+    }
+    ~TableSounds()
+    {
+        {
+            const std::lock_guard<std::mutex> l (lock);
+            quit = true;
+        }
+        wake.notify_all();
+        if (worker.joinable()) worker.join();
+    }
+
+private:
+    TableSounds() { wanted.reserve (64); }
+    struct Entry
+    {
+        std::vector<double> data;
+        std::unique_ptr<jit::Sound> sound;
+    };
+    static std::unique_ptr<Entry> build (const Wavetable* t)
+    {
+        auto e = std::make_unique<Entry>();
+        const int frames = t->getNumFrames();
+        const size_t part = (size_t) frames * stride;
+        e->data.assign (part * Wavetable::numLevels + (size_t) jit::silenceFrames(), 0.0);
+        for (int lv = 0; lv < Wavetable::numLevels; ++lv)
+            for (int f = 0; f < frames; ++f)
+            {
+                const float* src = t->getFrameData (lv, f);
+                double* dst = e->data.data() + (size_t) lv * part + (size_t) f * stride;
+                for (int i = 0; i < stride; ++i) dst[i] = (double) src[i];
+            }
+        e->sound = jit::makeSound (e->data.data(), Wavetable::numLevels, (int) part);
+        return e;
+    }
+    void run()
+    {
+        for (;;)
+        {
+            const Wavetable* t = nullptr;
+            {
+                std::unique_lock<std::mutex> l (lock);
+                wake.wait (l, [this] { return quit || ! wanted.empty(); });
+                if (quit) return;
+                t = wanted.front();
+            }
+            auto e = build (t);
+            const std::lock_guard<std::mutex> l (lock);
+            wanted.erase (std::find (wanted.begin(), wanted.end(), t));
+            built[t] = std::move (e);
+        }
+    }
+    std::mutex lock;
+    std::condition_variable wake;
+    std::vector<const Wavetable*> wanted;
+    std::map<const Wavetable*, std::unique_ptr<Entry>> built;
+    std::thread worker;
+    bool started = false, quit = false;
+};
 
 // --------------------------------------------------- one running copy
 class CompiledModule final : public Module
@@ -144,6 +255,17 @@ public:
     void reset() override
     {
         if (cur != nullptr) cur->clear();
+    }
+
+    void warm (const float* params) override
+    {
+        for (auto& t : prog->tables)
+            if (t.source < 0 && t.spectral < 0)
+            {
+                const int index = t.table >= 0 ? (int) params[t.table] : 0;
+                Tables::warm (index);
+                TableSounds::get().find (Tables::get (index)); // start its double copy now
+            }
     }
 
     void process (const ProcessArgs& a) override
@@ -225,6 +347,21 @@ public:
                 if (prog->inputs[(size_t) i].kind == BlockProgram::InKind::Freq)
                     if (double* d = inst->doubleInput (i)) std::fill_n (d, a.n, hz);
         };
+        // Wavetables: each slot's table (spectral slots warp their source's).
+        const int numTables = std::min ((int) prog->tables.size(), maxTables);
+        const jit::Sound* sounds[maxTables];
+        if (numTables > 0)
+        {
+            const Wavetable* resolved[maxTables];
+            int state[maxTables] {}; // 0 = to do, 1 = doing, 2 = done
+            for (int k = 0; k < numTables; ++k) sounds[k] = TableSounds::get().find (resolveTable (a, k, numTables, resolved, state));
+            for (int k = 0; k < numTables; ++k)
+            {
+                cur->setSound (k, sounds[k]);
+                if (fadeFrom != nullptr) fadeFrom->setSound (k, sounds[k]);
+            }
+        }
+
         setZones (zones);
         setFreq (cur.get());
         cur->compute (a.n, ins, outs);
@@ -263,7 +400,32 @@ private:
         z.vel = inst->zone ("nvel");
     }
 
+    // A slot's table; a spectral slot warps its source's (worker-built copy).
+    const Wavetable* resolveTable (const ProcessArgs& a, int k, int numTables, const Wavetable** resolved, int* state) const
+    {
+        if (k < 0 || k >= numTables || state[k] == 1) return nullptr;
+        if (state[k] == 2) return resolved[k];
+        state[k] = 1;
+        const auto& t = prog->tables[(size_t) k];
+        const Wavetable* w = nullptr;
+        if (t.source >= 0 || t.spectral >= 0)
+        {
+            w = resolveTable (a, t.source, numTables, resolved, state);
+            const int mode = t.spectral >= 0 ? (int) a.param (t.spectral) : 0;
+            const bool blend = t.blend >= 0 && a.param (t.blend) >= 0.5f;
+            if (w != nullptr && (mode > SpectralWarp::Off || blend))
+            {
+                const int step = t.amount >= 0 ? (int) std::lround (std::clamp (a.param (t.amount), 0.0f, 1.0f) * 63.0f) : 32;
+                if (const auto* copy = Tables::spectral (w, mode, step, blend)) w = copy;
+            }
+        }
+        else w = Tables::get (t.table >= 0 ? (int) a.param (t.table) : 0);
+        state[k] = 2;
+        return resolved[k] = w;
+    }
+
     static constexpr int fadeLength = 512;
+    static constexpr int maxTables = 64;
     std::shared_ptr<BlockProgram> prog;
     std::unique_ptr<Instance> cur, fadeFrom;
     Zones zones, fadeZones;
@@ -387,6 +549,11 @@ bool buildBlock (const Block& b, const Patch& patch, KindDef& kind, BlockProgram
             }
             const int ip = tk->inputIndex (c.toPort);
             if (ip < 0) continue;
+            if (insideBlockOnly (tk->inputs[(size_t) ip].type))
+            {
+                error = "a " + std::string (tk->inputs[(size_t) ip].type == PortType::Phase ? "phase" : "table") + " cable into '" + b.name + "' comes from outside it (they only join parts in one block)";
+                return false;
+            }
             if (tk->inputs[(size_t) ip].type == PortType::Notes)
             {
                 if (notesFrom >= 0 && (notesFrom != c.fromId || notesFromPort != c.fromPort))
@@ -410,6 +577,11 @@ bool buildBlock (const Block& b, const Patch& patch, KindDef& kind, BlockProgram
             const auto* fk = kindOf[c.fromId];
             const int op = fk->outputIndex (c.fromPort);
             if (op < 0) continue;
+            if (insideBlockOnly (fk->outputs[(size_t) op].type))
+            {
+                error = "a " + std::string (fk->outputs[(size_t) op].type == PortType::Phase ? "phase" : "table") + " cable leaves '" + b.name + "' (they only join parts in one block)";
+                return false;
+            }
             const std::pair<int, std::string> key { c.fromId, c.fromPort };
             if (boundaryOut.count (key) == 0)
             {
@@ -462,6 +634,23 @@ bool buildBlock (const Block& b, const Patch& patch, KindDef& kind, BlockProgram
     args.push_back ("nfreq"); // the note's pitch, an input so it stays double (controls are float)
     prog.inputs.push_back ({ BlockProgram::InKind::Freq, 0 });
 
+    auto outType = [&] (const Cable& c)
+    {
+        const auto* fk = kindOf[c.fromId];
+        const int op = fk->outputIndex (c.fromPort);
+        return op >= 0 ? fk->outputs[(size_t) op].type : PortType::Mod;
+    };
+    auto isTable = [&] (const Cable& c) { return outType (c) == PortType::Table; };
+    // Table outputs: a slot each (the part fills it in).
+    std::map<std::pair<int, int>, int> tableOut; // (member, output) -> slot
+    for (auto* m : b.members)
+        for (size_t op = 0; op < kindOf[m->id]->outputs.size(); ++op)
+            if (kindOf[m->id]->outputs[op].type == PortType::Table)
+            {
+                tableOut[{ m->id, (int) op }] = (int) prog.tables.size();
+                prog.tables.emplace_back();
+            }
+
     // Loops: a cable back to a part still being worked out is one sample late.
     std::set<const Cable*> feedback;
     {
@@ -471,7 +660,7 @@ bool buildBlock (const Block& b, const Patch& patch, KindDef& kind, BlockProgram
             state[id] = 1;
             for (auto* c : internal)
             {
-                if (c->toId != id) continue;
+                if (c->toId != id || isTable (*c)) continue; // a table is no signal: no loop
                 const int s = state[c->fromId];
                 if (s == 1) feedback.insert (c);
                 else if (s == 0) visit (c->fromId);
@@ -490,9 +679,10 @@ bool buildBlock (const Block& b, const Patch& patch, KindDef& kind, BlockProgram
     {
         const auto* fk = kindOf[c.fromId];
         const int op = fk->outputIndex (c.fromPort);
-        const bool audio = fk->outputs[(size_t) op].type == PortType::Audio;
+        const auto type = fk->outputs[(size_t) op].type;
         std::vector<std::string> ch;
-        for (int k = 0; k < (audio ? 2 : 1); ++k)
+        if (type == PortType::Table) return { std::to_string (tableOut[{ c.fromId, op }]) };
+        for (int k = 0; k < chans (type); ++k)
         {
             if (feedback.count (&c) != 0)
             {
@@ -525,6 +715,17 @@ bool buildBlock (const Block& b, const Patch& patch, KindDef& kind, BlockProgram
         {
             const auto& port = mk.inputs[ip];
             const bool audio = port.type == PortType::Audio;
+            if (insideBlockOnly (port.type))
+            {
+                // A wavetable or a phase: the first cable in, as it is (no depth, no sum).
+                std::vector<std::string> ch;
+                for (auto* c : internal)
+                    if (c->toId == m->id && ! c->toParam() && c->toPort == port.id && outType (*c) == port.type) { ch = sourceChannels (*c); break; }
+                g.connected.push_back (! ch.empty());
+                if (ch.empty()) ch.assign ((size_t) chans (port.type), port.type == PortType::Table ? "-1" : "0.0");
+                g.in.push_back (ch);
+                continue;
+            }
             std::vector<std::vector<std::string>> terms (audio ? 2 : 1);
             bool any = false;
             if (port.type == PortType::Notes) any = notesFrom >= 0;
@@ -537,7 +738,7 @@ bool buildBlock (const Block& b, const Patch& patch, KindDef& kind, BlockProgram
                 }
                 for (auto* c : internal)
                 {
-                    if (c->toId != m->id || c->toParam() || c->toPort != port.id) continue;
+                    if (c->toId != m->id || c->toParam() || c->toPort != port.id || insideBlockOnly (outType (*c))) continue;
                     any = true;
                     const auto src = sourceChannels (*c);
                     const auto depth = sliderName (depthParam[c]);
@@ -569,7 +770,7 @@ bool buildBlock (const Block& b, const Patch& patch, KindDef& kind, BlockProgram
             std::vector<std::string> mods;
             for (auto* c : internal)
             {
-                if (c->toId != m->id || ! c->toParam() || c->paramId() != d.id) continue;
+                if (c->toId != m->id || ! c->toParam() || c->paramId() != d.id || insideBlockOnly (outType (*c))) continue;
                 mods.push_back (mono (sourceChannels (*c)) + " * " + sliderName (depthParam[c]));
             }
             if (! mods.empty())
@@ -581,20 +782,24 @@ bool buildBlock (const Block& b, const Patch& patch, KindDef& kind, BlockProgram
             const auto kn = g.name + "_k_" + d.id;
             defs.push_back (kn + " = " + base + ";");
             g.knob.push_back (kn);
+            g.knobParam.push_back (p);
         }
         if (! mk.part)
         {
             error = "'" + mk.name + "' can't go in a split block";
             return false;
         }
+        g.tables = &prog.tables;
+        for (size_t op = 0; op < mk.outputs.size(); ++op)
+            g.tableOut.push_back (mk.outputs[op].type == PortType::Table ? tableOut[{ m->id, (int) op }] : -1);
         mk.part (g);
         prog.keySync = prog.keySync || g.keySync;
         for (auto& d : g.defs) defs.push_back (d);
         for (size_t op = 0; op < mk.outputs.size(); ++op)
         {
-            const bool audio = mk.outputs[op].type == PortType::Audio;
+            if (mk.outputs[op].type == PortType::Table) continue; // no signal
             const auto& o = op < g.out.size() ? g.out[op] : std::vector<std::string> {};
-            for (int k = 0; k < (audio ? 2 : 1); ++k)
+            for (int k = 0; k < chans (mk.outputs[op].type); ++k)
             {
                 const std::string e = o.empty() ? "0.0" : o[std::min ((size_t) k, o.size() - 1)];
                 defs.push_back (outName (m->id, (int) op, k) + " = " + e + ";");
@@ -687,17 +892,37 @@ bool expandSplits (const Patch& in, SplitExpansion& out, SplitKindCache& cache, 
             }
         if (! b.members.empty()) blocks.push_back (std::move (b));
     }
-    for (auto& m : in.modules) // parts with no box of their own run as a block of one
+    // Parts with no box of their own run as a block; such parts joined by
+    // cables run as one (a Table -> Table Read chain works ungrouped).
+    std::map<int, int> root;
+    std::function<int (int)> findRoot = [&] (int id) { return root[id] == id ? id : root[id] = findRoot (root[id]); };
+    std::vector<const ModuleState*> lone;
+    for (auto& m : in.modules)
     {
         if (taken.count (m.id) != 0) continue;
         const auto* k = findKind (m.kind);
         if (k == nullptr || ! k->part || k->create) continue;
-        Block b;
-        b.groupId = -m.id;
-        b.name = k->name;
-        b.members.push_back (&m);
-        b.ids.insert (m.id);
-        taken.insert (m.id);
+        lone.push_back (&m);
+        root[m.id] = m.id;
+    }
+    for (auto& c : in.cables)
+        if (root.count (c.fromId) != 0 && root.count (c.toId) != 0)
+        {
+            const int a = findRoot (c.fromId), b = findRoot (c.toId);
+            if (a != b) root[std::max (a, b)] = std::min (a, b);
+        }
+    std::map<int, Block> loneBlocks;
+    for (auto* m : lone)
+    {
+        auto& b = loneBlocks[findRoot (m->id)];
+        b.members.push_back (m);
+        b.ids.insert (m->id);
+        taken.insert (m->id);
+    }
+    for (auto& [first, b] : loneBlocks)
+    {
+        b.groupId = -first;
+        b.name = b.members.size() == 1 ? findKind (b.members.front()->kind)->name : std::string ("Parts");
         blocks.push_back (std::move (b));
     }
 
@@ -957,6 +1182,145 @@ void delayLinePart (PartGen& g)
     g.out = { o };
 }
 
+
+// ------------------------------------------------- wavetable parts
+// The Wavetable box opened up (roadmap step 2): Table -> (Spectral)* -> Read,
+// Phase -> (Warp)* -> Read. A Phase cable carries three signals: the pitch
+// the mip level is picked for (Hz, times each warp's harmonic stretch), the
+// phase 0..1 and a gain (PWM's silent part, the PD resonance and Formant
+// windows). The maths is ilanaSynth's (WavetableOscillator.h, Warp::).
+
+// The slot a Table input names ("-1": nothing in, the first table).
+int tableSlotIn (PartGen& g, size_t input)
+{
+    const int k = std::atoi (g.in[input][0].c_str());
+    if (k >= 0) return k;
+    return g.addTable ({});
+}
+
+void wtTablePart (PartGen& g)
+{
+    auto& slot = (*g.tables)[(size_t) g.tableOut[0]];
+    slot.table = g.knobParam[0];
+}
+
+void wtSpectralPart (PartGen& g)
+{
+    const int src = tableSlotIn (g, 0);
+    auto& slot = (*g.tables)[(size_t) g.tableOut[0]];
+    slot.source = src;
+    slot.spectral = g.knobParam[0];
+    slot.amount = g.knobParam[1];
+    slot.blend = g.knobParam[2];
+}
+
+// The note's own phase (a Read or Warp with nothing in).
+std::vector<std::string> notePhase (PartGen& g)
+{
+    const auto inc = g.def ("ninc", "floor(wrap(" + g.freq + " / SR) * 4294967296.0 + 0.5) / 4294967296.0");
+    const auto ph = g.def ("nph", "(" + inc + " : (+ : wrap) ~ _) : mem");
+    g.keySync = true;
+    return { g.freq, ph, "1.0" };
+}
+
+void wtPhasePart (PartGen& g)
+{
+    const auto& k = g.knob; // oct, semi, fine, ratio
+    const auto hz = g.def ("hz", g.freq + " * " + k[3] + " * pow(2.0, (" + k[0] + " * 12.0 + " + k[1] + " + " + k[2] + " / 100.0) / 12.0)");
+    // The box's phase is 32-bit fixed point: steps of whole 2^-32 cycles
+    // (a double sums those exactly), so sync jumps land where the box's do.
+    const auto inc = g.def ("inc", "floor(wrap(" + hz + " / SR) * 4294967296.0 + 0.5) / 4294967296.0");
+    // The phase read at sample n is the sum of the steps before it (ilanaSynth reads, then steps).
+    const auto acc = g.def ("acc", "(" + inc + " : (+ : wrap) ~ _) : mem");
+    const auto ph = g.def ("ph", "wrap(" + acc + " + " + mono (g.in[1]) + ")");
+    g.out = { { hz, ph, "1.0" } };
+    g.keySync = true; // the phase starts at 0 on each note, as the box's first voice
+}
+
+void wtWarpPart (PartGen& g)
+{
+    const auto in = g.connected[0] ? g.in[0] : notePhase (g);
+    const auto& h = in[0];
+    const auto& p = in[1];
+    const auto& gin = in[2];
+    const auto m = g.knob[0];
+    auto d = [&g] (const char* n, const std::string& e) { return g.def (n, e); };
+    const auto a = d ("a", "max(0.0, min(1.0, " + g.knob[1] + "))");
+    const auto on = d ("on", "(" + m + " > 0.5) & (" + a + " > 0.0)");
+    const auto ks = d ("ks", "0.5 - " + a + " * 0.49");   // PD Saw / Square knee
+    const auto kp = d ("kp", "1.0 - " + a + " * 0.95");   // PD Pulse knee
+    const auto q = d ("q", "wrap(" + p + " + 0.25)");       // PD reads a quarter on
+    const auto sync = d ("sync", "wrap(" + p + " * (1.0 + " + a + " * 7.0))");
+    const auto bp = d ("bp", "pow(" + p + ", pow(2.0, (-2.5) * " + a + "))");
+    const auto bm = d ("bm", "pow(" + p + ", pow(2.0, 2.5 * " + a + "))");
+    const auto pw = d ("pw", p + " / (1.0 - " + a + " * 0.95)");
+    const auto turn = d ("turn", "1.0 - " + a + " * 0.5");
+    const auto mir = d ("mir", "select2(" + p + " < " + turn + ", (1.0 - " + p + ") / max(1e-9, 1.0 - " + turn + "), " + p + " / " + turn + ")");
+    const auto knee = d ("knee", "0.5 - " + a + " * 0.47");
+    const auto asy = d ("asy", "select2(" + p + " < " + knee + ", 0.5 + 0.5 * (" + p + " - " + knee + ") / (1.0 - " + knee + "), 0.5 * " + p + " / " + knee + ")");
+    const auto stp = d ("stp", "pow(2.0, 1.0 + (1.0 - " + a + ") * 8.0)");
+    const auto qz = d ("qz", "floor(" + p + " * " + stp + ") / " + stp);
+    const auto saw = d ("saw", "wrap(select2(" + q + " < " + ks + ", 0.5 + 0.5 * (" + q + " - " + ks + ") / (1.0 - " + ks + "), 0.5 * " + q + " / " + ks + ") - 0.25)");
+    const auto half = d ("half", "select2(" + q + " < 0.5, " + q + " - 0.5, " + q + ")");
+    const auto rise = d ("rise", "select2(" + half + " < " + ks + ", 0.5, 0.5 * " + half + " / " + ks + ")");
+    const auto sq = d ("sq", "wrap(select2(" + q + " < 0.5, 0.5 + " + rise + ", " + rise + ") - 0.25)");
+    const auto pul = d ("pul", "wrap(select2(" + q + " < " + kp + ", 1.0, " + q + " / " + kp + ") - 0.25)");
+    const auto x16 = d ("x16", "wrap(" + p + " * (1.0 + " + a + " * 15.0))"); // PD resonance and Formant
+    const auto dep = d ("dep", "min(1.0, " + a + " * 4.0)");
+    const auto w1 = "1.0 - " + p;
+    const auto w2 = "1.0 - abs(2.0 * " + p + " - 1.0)";
+    const auto w3 = "min(1.0, 2.0 * (1.0 - " + p + "))";
+    const auto squ = d ("squ", "max(0.0, min(1.0, 0.5 + (" + p + " - 0.5) * (1.0 + " + a + " * 7.0)))");
+    const auto pwOk = "(" + pw + " < 1.0)";
+
+    const auto phase = selectN (m, { p, sync, bp, bm, "select2(" + pwOk + ", 0.0, " + pw + ")", mir, asy, qz, saw, sq, pul, x16, x16, x16, x16, squ });
+    const auto gain = selectN (m, { "1.0", "1.0", "1.0", "1.0", "select2(" + pwOk + ", 0.0, 1.0)", "1.0", "1.0", "1.0", "1.0", "1.0", "1.0",
+                                    "1.0 - " + dep + " * (1.0 - (" + w1 + "))", "1.0 - " + dep + " * (1.0 - (" + w2 + "))", "1.0 - " + dep + " * (1.0 - " + w3 + ")",
+                                    "1.0 - " + dep + " * (0.5 + 0.5 * cos(TWOPI * " + p + "))", "1.0" });
+    // Warp::harmonicStretch (raw amount, as ilanaSynth).
+    const auto ar = g.knob[1];
+    const auto stretch = selectN (m, { "1.0", "1.0 + " + ar + " * 7.0", "1.0 + " + ar + " * 2.0", "1.0 + " + ar + " * 2.0", "1.0 / (1.0 - " + ar + " * 0.95)",
+                                       "1.0 + " + ar, "0.5 / (0.5 - " + ar + " * 0.47)", "1.0", "0.5 / " + ks, "0.5 / " + ks, "1.0 / " + kp,
+                                       "1.0 + " + ar + " * 15.0", "1.0 + " + ar + " * 15.0", "1.0 + " + ar + " * 15.0", "1.0 + " + ar + " * 15.0", "1.0 + " + ar + " * 7.0" });
+    g.out = { { d ("h", h + " * " + stretch), d ("p", "select2(" + on + ", " + p + ", " + phase + ")"),
+                d ("g", gin + " * select2(" + on + ", 1.0, " + gain + ")") } };
+}
+
+void wtReadPart (PartGen& g)
+{
+    const int slot = tableSlotIn (g, 0);
+    const auto in = g.connected[1] ? g.in[1] : notePhase (g);
+    const auto& k = g.knob; // pos, level, pan
+    const std::string sf = "soundfile(\"s" + std::to_string (slot) + "\", 1)";
+    const auto st = std::to_string (Wavetable::frameSize + 3);
+    auto d = [&g] (const char* n, const std::string& e) { return g.def (n, e); };
+    // Wavetable::getLevelForFrequency: halve the harmonics until they fit under Nyquist.
+    const auto lv = d ("lv", "int(max(0.0, min(" + std::to_string (Wavetable::numLevels - 1) + ".0, ceil(log(max(1e-9, "
+                                 + std::to_string (Wavetable::numHarmonics) + ".0 * " + in[0] + " / (SR * 0.5))) / log(2.0) - 1e-9))))");
+    const auto nf = d ("nf", "max(1, int((" + lv + ", 0) : " + sf + " : (_, !, !)) / " + st + ")");
+    const auto sc = d ("sc", "max(0.0, min(1.0, " + k[0] + ")) * (" + nf + " - 1)");
+    const auto f0 = d ("f0", "int(" + sc + ")");
+    const auto f1 = d ("f1", "min(" + f0 + " + 1, " + nf + " - 1)");
+    const auto ff = d ("ff", sc + " - " + f0);
+    const auto sp = d ("sp", in[1] + " * " + std::to_string (Wavetable::frameSize) + ".0");
+    const auto ix = d ("ix", "max(0, min(" + std::to_string (Wavetable::frameSize - 1) + ", int(" + sp + ")))");
+    const auto fr = d ("fr", sp + " - " + ix);
+    auto cubic = [&] (const std::string& f, const char* n)
+    {
+        std::string y[4];
+        for (int t = 0; t < 4; ++t)
+            y[t] = d ((std::string (n) + std::to_string (t)).c_str(), "(" + lv + ", " + f + " * " + st + " + " + ix + " + " + std::to_string (t) + ") : " + sf + " : (!, !, _)");
+        return d (n, "0.5 * (2.0 * " + y[1] + " + (" + y[2] + " - " + y[0] + ") * " + fr + " + (2.0 * " + y[0] + " - 5.0 * " + y[1] + " + 4.0 * " + y[2] + " - " + y[3] + ") * "
+                       + fr + " * " + fr + " + (3.0 * " + y[1] + " - " + y[0] + " - 3.0 * " + y[2] + " + " + y[3] + ") * " + fr + " * " + fr + " * " + fr + ")");
+    };
+    const auto v0 = cubic (f0, "va");
+    const auto v1 = cubic (f1, "vb");
+    const auto v = d ("v", "(" + v0 + " + (" + v1 + " - " + v0 + ") * " + ff + ") * " + in[2] + " * max(0.0, min(1.0, " + k[1] + "))");
+    // The box's equal-power pan.
+    const auto ang = d ("ang", "(max(-1.0, min(1.0, " + k[2] + ")) * 0.5 + 0.5) * PI * 0.5");
+    g.out = { { v + " * cos(" + ang + ")", v + " * sin(" + ang + ")" } };
+}
+
 void attach (std::vector<KindDef>& c, const char* id, std::function<void (PartGen&)> part)
 {
     for (auto& k : c)
@@ -995,12 +1359,218 @@ void addPartKinds (std::vector<KindDef>& c)
     k.runMode = RunMode::PerNoteDefault;
     k.part = opPart; // no box of its own: always compiled
     c.push_back (k);
+
+    auto names = [] (const juce::StringArray& a)
+    {
+        std::vector<std::string> v;
+        for (auto& x : a) v.push_back (x.toStdString());
+        return v;
+    };
+    auto choice = [] (std::string id, std::string name, std::vector<std::string> choices, int def)
+    {
+        ParamDef p = pknob (std::move (id), std::move (name), 0.0f, (float) choices.size() - 1.0f, (float) def);
+        p.kind = ParamKind::Choice;
+        p.choices = std::move (choices);
+        return p;
+    };
+    {
+        KindDef t;
+        t.id = "wt_table"; t.name = "Table"; t.category = "Toolbox"; t.group = "WAVETABLE PARTS";
+        t.outputs = { { "table", "Table", PortType::Table } };
+        t.params = { choice ("table", "Table", Tables::names(), 0) };
+        t.runMode = RunMode::PerNoteDefault;
+        t.part = wtTablePart;
+        c.push_back (t);
+    }
+    {
+        KindDef t;
+        t.id = "wt_spectral"; t.name = "Spectral"; t.category = "Toolbox"; t.group = "WAVETABLE PARTS";
+        t.inputs = { { "table", "Table", PortType::Table } };
+        t.outputs = { { "table", "Table", PortType::Table } };
+        t.params = { choice ("mode", "Spectral", names (SpectralWarp::getNames()), 1), pknob ("amount", "Amount", 0, 1, 0.5f),
+                     choice ("blend", "Frame Blend", { "Crossfade", "Spectral" }, 0) };
+        t.runMode = RunMode::PerNoteDefault;
+        t.part = wtSpectralPart;
+        c.push_back (t);
+    }
+    {
+        KindDef t;
+        t.id = "wt_phase"; t.name = "Phase"; t.category = "Toolbox"; t.group = "WAVETABLE PARTS";
+        t.inputs = { { "notes", "Notes", PortType::Notes }, { "pm", "FM In", PortType::Audio } };
+        t.outputs = { { "phase", "Phase", PortType::Phase } };
+        t.params = { psteps ("oct", "Octave", -4, 4, 0), psteps ("semi", "Semi", -24, 24, 0), pknob ("fine", "Fine", -100, 100, 0, "ct"),
+                     pknob ("ratio", "Ratio", 0.0625f, 32.0f, 1.0f, "x", true) };
+        t.runMode = RunMode::PerNoteDefault;
+        t.part = wtPhasePart;
+        c.push_back (t);
+    }
+    {
+        KindDef t;
+        t.id = "wt_warp"; t.name = "Warp"; t.category = "Toolbox"; t.group = "WAVETABLE PARTS";
+        t.inputs = { { "phase", "Phase", PortType::Phase }, { "notes", "Notes", PortType::Notes } };
+        t.outputs = { { "phase", "Phase", PortType::Phase } };
+        std::vector<std::string> modes;
+        const auto all = names (Warp::getStageTwoNames());
+        for (int i = 0; i < 16 && i < (int) all.size(); ++i) modes.push_back (all[(size_t) i]); // not FM / Ring / FM Noise
+        t.params = { choice ("mode", "Warp", modes, 1), pknob ("amount", "Amount", 0, 1, 0) };
+        t.runMode = RunMode::PerNoteDefault;
+        t.part = wtWarpPart;
+        c.push_back (t);
+    }
+    {
+        KindDef t;
+        t.id = "wt_read"; t.name = "Table Read"; t.category = "Toolbox"; t.group = "WAVETABLE PARTS";
+        t.inputs = { { "table", "Table", PortType::Table }, { "phase", "Phase", PortType::Phase }, { "notes", "Notes", PortType::Notes } };
+        t.outputs = { { "out", "Out", PortType::Audio } };
+        t.params = { pknob ("pos", "Position", 0, 1, 0), pknob ("level", "Level", 0, 1, 0.7f), pknob ("pan", "Pan", -1, 1, 0) };
+        t.runMode = RunMode::PerNoteDefault;
+        t.part = wtReadPart;
+        c.push_back (t);
+    }
 }
 
 // ------------------------------------------------------------ splitting
-bool canSplit (const std::string& kindId) { return kindId == "fm"; }
+bool canSplit (const std::string& kindId) { return kindId == "fm" || kindId == "wavetable"; }
+
+namespace
+{
+int splitWavetable (Patch& patch, int boxId);
+int splitFm (Patch& patch, int boxId);
+} // namespace
 
 int splitBox (Patch& patch, int boxId)
+{
+    const auto* m = patch.find (boxId);
+    if (m == nullptr) return 0;
+    if (m->kind == "fm") return splitFm (patch, boxId);
+    if (m->kind == "wavetable") return splitWavetable (patch, boxId);
+    return 0;
+}
+
+namespace
+{
+// The Wavetable box as parts: Table -> Spectral -> Table Read, Phase -> Warp
+// -> Warp -> Table Read. One voice: unison, chords, scale, fixed pitch, key
+// level and the FM / Ring warps stay with the box (the group's name says so
+// when the box used them). FEEDBACK becomes a cable from the Read back to the
+// Phase's FM in (one sample late, as the box's Plain feedback).
+int splitWavetable (Patch& patch, int boxId)
+{
+    const ModuleState src = *patch.find (boxId);
+    const auto* kind = findKind ("wavetable");
+    auto value = [&] (const std::string& id)
+    {
+        const auto f = src.params.find (id);
+        if (f != src.params.end()) return f->second;
+        const int p = kind->paramIndex (id);
+        return p >= 0 ? kind->params[(size_t) p].def : 0.0f;
+    };
+    // Warp choices as the Warp part lists them (stage two's order, no FM / Ring / FM Noise).
+    auto warpChoice = [] (int mode) { return mode < Warp::Fm ? mode : mode > Warp::Ring && mode < Warp::NoiseFm ? mode - 2 : -1; };
+    const int w1 = warpChoice ((int) value ("warp"));
+    const int w2c = (int) value ("warp2");
+    const int w2 = w2c < 16 ? w2c : -1;
+    bool lost = value ("unison") > 1.5f || value ("chord") > 0.5f || value ("scale") > 0.5f || value ("key_level") != 0.0f
+                || (int) value ("tune") == OscTuning::Fixed || (int) value ("fm_mode") != 0 || value ("pitch") != 0.0f
+                || (w1 < 0 && value ("warp_amt") > 0.0f) || (w2 < 0 && value ("warp2_amt") > 0.0f) || (int) value ("frame_blend") == FrameBlend::stepped;
+
+    BoxGroup g;
+    g.split = true;
+    auto add = [&] (const char* k, float dx, float dy, const char* label)
+    {
+        const int id = patch.add (k, src.x + dx, src.y + dy);
+        auto* m = patch.find (id);
+        m->perNote = src.perNote;
+        m->label = label;
+        g.members.push_back (id);
+        return id;
+    };
+    const int table = add ("wt_table", 0.0f, 0.0f, "TABLE");
+    patch.set (table, "table", value ("table"));
+    int tableOut = table;
+    const int spectral = (int) value ("spectral");
+    const bool blend = (int) value ("frame_blend") == FrameBlend::spectral;
+    if (spectral > SpectralWarp::Off || blend)
+    {
+        const int sp = add ("wt_spectral", 250.0f, 0.0f, "SPECTRAL");
+        patch.set (sp, "mode", (float) spectral);
+        patch.set (sp, "amount", value ("spectral_amt"));
+        patch.set (sp, "blend", blend ? 1.0f : 0.0f);
+        patch.connect (table, "table", sp, "table", 1.0f);
+        tableOut = sp;
+    }
+    const int phase = add ("wt_phase", 0.0f, 250.0f, "PHASE");
+    patch.set (phase, "oct", value ("oct"));
+    patch.set (phase, "semi", value ("semi"));
+    patch.set (phase, "fine", value ("fine"));
+    patch.set (phase, "ratio", (int) value ("tune") == OscTuning::Ratio ? value ("ratio") : 1.0f);
+    int phaseOut = phase;
+    std::vector<int> warps;
+    if (w1 > 0)
+    {
+        const int w = add ("wt_warp", 250.0f, 250.0f, "WARP 1");
+        patch.set (w, "mode", (float) w1);
+        patch.set (w, "amount", value ("warp_amt"));
+        patch.connect (phaseOut, "phase", w, "phase", 1.0f);
+        phaseOut = w;
+        warps.push_back (w);
+    }
+    if (w2 > 0)
+    {
+        const int w = add ("wt_warp", 500.0f, 250.0f, "WARP 2");
+        patch.set (w, "mode", (float) w2);
+        patch.set (w, "amount", value ("warp2_amt"));
+        patch.connect (phaseOut, "phase", w, "phase", 1.0f);
+        phaseOut = w;
+        warps.push_back (w);
+    }
+    const int read = add ("wt_read", 760.0f, 120.0f, "READ");
+    patch.set (read, "pos", value ("pos"));
+    patch.set (read, "level", value ("level"));
+    patch.set (read, "pan", value ("pan"));
+    patch.connect (tableOut, "table", read, "table", 1.0f);
+    patch.connect (phaseOut, "phase", read, "phase", 1.0f);
+    if (const float fb = value ("feedback"); fb > 0.0f)
+    {
+        // The box feeds back its mono sum; the Read's pan halves it twice over.
+        const float pan = std::clamp (value ("pan"), -1.0f, 1.0f);
+        const float ang = (pan * 0.5f + 0.5f) * 1.5707964f;
+        const float scale = 0.5f * (std::cos (ang) + std::sin (ang));
+        patch.connect (read, "out", phase, "pm", fb / std::max (0.05f, scale));
+    }
+
+    std::vector<Cable> moved;
+    for (auto& c : patch.cables)
+        if (c.fromId == boxId || c.toId == boxId) moved.push_back (c);
+    const float fmAmt = value ("fm_amt");
+    for (auto& c : moved)
+    {
+        if (c.fromId == boxId) { patch.connect (read, "out", c.toId, c.toPort, c.depth, c.reduce); continue; }
+        if (c.toPort == "notes")
+        {
+            patch.connect (c.fromId, c.fromPort, phase, "notes", c.depth, c.reduce);
+            continue;
+        }
+        if (c.toPort == "fm") { if (fmAmt > 0.0f) patch.connect (c.fromId, c.fromPort, phase, "pm", c.depth * fmAmt, c.reduce); continue; }
+        if (! c.toParam()) { lost = true; continue; } // the FM / Ring warps' source
+        const auto p = c.paramId();
+        if (p == "pos" || p == "level" || p == "pan") patch.connect (c.fromId, c.fromPort, read, "param:" + p, c.depth, c.reduce);
+        else if (p == "oct" || p == "semi" || p == "fine" || p == "ratio") patch.connect (c.fromId, c.fromPort, phase, "param:" + p, c.depth, c.reduce);
+        else if (p == "warp_amt" && w1 > 0) patch.connect (c.fromId, c.fromPort, warps.front(), "param:amount", c.depth, c.reduce);
+        else if (p == "warp2_amt" && w2 > 0) patch.connect (c.fromId, c.fromPort, warps.back(), "param:amount", c.depth, c.reduce);
+        else if (p == "spectral_amt" && tableOut != table) patch.connect (c.fromId, c.fromPort, tableOut, "param:amount", c.depth, c.reduce);
+        else lost = true;
+    }
+    g.name = lost ? "Wavetable (split, 1 voice)" : "Wavetable (split)";
+    patch.remove (boxId);
+    g.id = patch.nextId++;
+    g.x = src.x;
+    g.y = src.y;
+    patch.groups.push_back (g);
+    return g.id;
+}
+
+int splitFm (Patch& patch, int boxId)
 {
     const auto* fm = patch.find (boxId);
     if (fm == nullptr || fm->kind != "fm") return 0;
@@ -1082,4 +1652,5 @@ int splitBox (Patch& patch, int boxId)
     patch.groups.push_back (g);
     return g.id;
 }
+} // namespace
 } // namespace ilm

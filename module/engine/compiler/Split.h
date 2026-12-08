@@ -45,6 +45,28 @@ struct PartGen
     // box's key sync). Only PER NOTE blocks do this.
     bool keySync = false;
 
+    // Per knob: the block's param index (for knobs the C++ side reads, such
+    // as a wavetable choice).
+    std::vector<int> knobParam;
+
+    // Wavetables: a Table cable carries a slot number (in[] holds it as text,
+    // "-1" when nothing is in); the block resolves slots to tables as it runs
+    // and a part reads one with soundfile("s<slot>", 1), a part per mip level
+    // (Wavetable::numLevels), each frame Wavetable::frameSize + 3 long.
+    struct TableSlot
+    {
+        int source = -1;   // a slot this one warps (spectral), or -1
+        int table = -1;    // a source slot's table choice (param), -1 = the first table
+        int spectral = -1, amount = -1, blend = -1; // a spectral slot's params
+    };
+    std::vector<TableSlot>* tables = nullptr;
+    std::vector<int> tableOut; // per output: its slot (Table outputs), else -1
+    int addTable (const TableSlot& t)
+    {
+        tables->push_back (t);
+        return (int) tables->size() - 1;
+    }
+
     // Helpers.
     std::string def (const std::string& local, const std::string& expr) // adds name_local = expr; returns the name
     {

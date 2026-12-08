@@ -20,8 +20,20 @@ enum class PortType
 {
     Audio, // stereo audio (two channels)
     Notes, // a note stream: pitch, velocity, gate per voice
-    Mod    // one control signal at audio rate (ENV 0..1, LFO -1..1, ...)
+    Mod,   // one control signal at audio rate (ENV 0..1, LFO -1..1, ...)
+    // Only between parts inside one compiled block (Split.h):
+    Phase, // a wavetable phase: pitch for the mip level, phase 0..1, gain
+    Table  // which wavetable (no signal: the block reads it as it builds)
 };
+
+// Phase and Table cables join parts in one compiled block only.
+inline bool insideBlockOnly (PortType t) { return t == PortType::Phase || t == PortType::Table; }
+// An output of type from can go into an input of type to (knobs take Audio and Mod).
+inline bool cableFits (PortType from, PortType to)
+{
+    if (from == PortType::Notes || to == PortType::Notes || insideBlockOnly (from) || insideBlockOnly (to)) return from == to;
+    return true;
+}
 
 struct PortDef
 {

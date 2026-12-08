@@ -16,6 +16,8 @@ inline juce::Colour colour (PortType t)
     {
         case PortType::Notes: return juce::Colour (0xff9be15d);
         case PortType::Mod:   return juce::Colour (0xff9aa7ff);
+        case PortType::Phase: return juce::Colour (0xffffc857); // yellow: a wavetable phase
+        case PortType::Table: return juce::Colour (0xffe07bd6); // pink: a wavetable
         default:              return juce::Colour (0xfff1e4cf);
     }
 }

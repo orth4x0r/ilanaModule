@@ -213,4 +213,5 @@ const Wavetable* spectral (const Wavetable* base, int mode, int step, bool blend
 }
 
 void setSpectralSynchronous (bool synchronous) { spectralStore().synchronous = synchronous; }
+bool spectralSynchronous() { return spectralStore().synchronous.load(); }
 } // namespace ilm::Tables
