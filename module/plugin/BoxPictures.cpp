@@ -688,6 +688,26 @@ bool paintBoxPicture (juce::Graphics& g, juce::Rectangle<float> r, const KindDef
         p.caption ("FOLD", "GATE " + choiceName ("mode"));
         return true;
     }
+    if (id == "throw")
+    {
+        // The six pads in a row, lit while held.
+        static const char* const pads[] { "stutter", "stutter2", "reverse", "dive", "freeze", "crush" };
+        static const char* const labels[] { "STUT", "ST 2", "REV", "DIVE", "FRZ", "CRSH" };
+        const auto area = p.r.reduced (2.0f, 4.0f);
+        const float w = area.getWidth() / 6.0f;
+        g.setFont (font (TextSize::tiny, true));
+        for (int i = 0; i < 6; ++i)
+        {
+            const auto pad = juce::Rectangle<float> (area.getX() + w * (float) i, area.getY(), w, area.getHeight()).reduced (2.0f, 0.0f);
+            const bool on = value (pads[i]) > 0.5f;
+            g.setColour (on ? tint : tint.withAlpha (0.18f));
+            g.fillRoundedRectangle (pad, 3.0f);
+            g.setColour (on ? Ui::bg : Ui::text2);
+            g.drawText (labels[i], pad, juce::Justification::centred, false);
+        }
+        p.caption (choiceName ("div") + " / " + choiceName ("div2"), value ("quantize") > 0.5f ? "QUANT 1/16" : "FREE");
+        return true;
+    }
     if (id == "capture")
     {
         // The slot's latest take as a min/max outline (empty until something is captured).
