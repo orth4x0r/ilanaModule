@@ -203,6 +203,31 @@ void Canvas::refresh()
         if (! seen.count (it->first)) it = views.erase (it);
         else ++it;
 
+    // Boxes grow (parity added knobs; a menu shows more): a card that would
+    // sit on top of the card above it is drawn just under it instead, so
+    // nothing hides. Display only: dragging the box saves where it shows.
+    {
+        std::vector<BoxView*> order;
+        std::map<int, bool> foldedMember;
+        for (auto& g : patch.groups)
+            if (g.folded) for (int mid : g.members) foldedMember[mid] = true;
+        for (auto& [vid, v] : views) if (! foldedMember.count (vid)) order.push_back (v.get());
+        std::sort (order.begin(), order.end(), [] (auto* a, auto* b) { return a->getY() != b->getY() ? a->getY() < b->getY() : a->getX() < b->getX(); });
+        auto card = [] (BoxView* v) { return v->cardArea().toNearestInt() + v->getPosition(); };
+        for (size_t i = 1; i < order.size(); ++i)
+            for (int pass = 0, moved = 1; moved && pass < 8; ++pass)
+            {
+                moved = 0;
+                for (size_t j = 0; j < i; ++j)
+                {
+                    const auto above = card (order[j]).expanded (0, 12), me = card (order[i]);
+                    if (! above.intersects (me)) continue;
+                    order[i]->setTopLeftPosition (order[i]->getX(), above.getBottom() - (me.getY() - order[i]->getY()));
+                    moved = 1;
+                }
+            }
+    }
+
     // Groups: a frame behind its boxes, or (folded) one card in their place.
     for (auto& [vid, v] : views) v->setVisible (true);
     std::map<int, bool> seenGroups;
