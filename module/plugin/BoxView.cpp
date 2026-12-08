@@ -497,7 +497,7 @@ int BoxView::linesHeight (const std::vector<std::vector<int>>& lines, int cols) 
 
 void BoxView::measure()
 {
-    contentHeight = header + (hasPicture ? picture + 8 : 0) + (hasButtonRow() ? menuRow : 0) + 10;
+    contentHeight = header + (hasPicture ? pictureH() + 8 : 0) + (hasButtonRow() ? menuRow : 0) + 10;
     // ilana: a section of 4 knobs should be one row, not 3 + 1, and small
     // sections share a row. The card goes a column wider when that makes it
     // shorter (a 4 knob section, two 2 knob sections, ...).
@@ -549,6 +549,14 @@ void BoxView::layoutSections()
         {
             // (not a row of its own: the title dot is its switch)
             powerControl = (int) i;
+            c.comp->setVisible (false);
+            placed[i] = true;
+            c.labelArea = {};
+            continue;
+        }
+        if (kind->id == "vector" && (pd.id.rfind ("px", 0) == 0 || pd.id.rfind ("py", 0) == 0))
+        {
+            // (dragged on the pad instead; still modulated by cable)
             c.comp->setVisible (false);
             placed[i] = true;
             c.labelArea = {};
@@ -750,6 +758,16 @@ bool BoxView::smallPill() const
     return juce::GlyphArrangement::getStringWidth (cardTitleFont(), title) > room;
 }
 
+juce::Rectangle<float> BoxView::vectorPad() const
+{
+    // (the same square BoxPictures draws the pad in)
+    const auto card = cardArea();
+    const auto r = juce::Rectangle<float> (card.getX() + 8.0f, card.getY() + (float) header, card.getWidth() - 16.0f, (float) pictureH()).reduced (6.0f, 6.0f);
+    const auto box = r.withTrimmedTop (12.0f).reduced (4.0f);
+    const float side = juce::jmin (box.getWidth(), box.getHeight());
+    return box.withSizeKeepingCentre (side, side);
+}
+
 juce::Rectangle<float> BoxView::powerArea() const
 {
     const auto c = cardArea();
@@ -769,8 +787,8 @@ void BoxView::resized()
 {
     const auto card = cardArea().toNearestInt();
     if (fxPicture != nullptr)
-        fxPicture->component().setBounds (card.getX() + 8, card.getY() + header, card.getWidth() - 16, picture);
-    int y = card.getY() + header + (hasPicture ? picture + 8 : 0);
+        fxPicture->component().setBounds (card.getX() + 8, card.getY() + header, card.getWidth() - 16, pictureH());
+    int y = card.getY() + header + (hasPicture ? pictureH() + 8 : 0);
     const int innerX = card.getX() + 8, innerW = card.getWidth() - 16;
     if (hasButtonRow())
     {
@@ -910,7 +928,7 @@ void BoxView::paint (juce::Graphics& g)
 
     if (hasPicture && fxPicture == nullptr)
     {
-        const auto well = juce::Rectangle<float> (card.getX() + 8.0f, card.getY() + (float) header, card.getWidth() - 16.0f, (float) picture);
+        const auto well = juce::Rectangle<float> (card.getX() + 8.0f, card.getY() + (float) header, card.getWidth() - 16.0f, (float) pictureH());
         paintWell (g, well, 6.0f);
         paintPicture (g, well.reduced (6.0f, 6.0f));
     }
@@ -1360,6 +1378,19 @@ void BoxView::mouseDown (const juce::MouseEvent& e)
     }
     if (e.mods.isPopupMenu()) { boxMenu(); return; }
     if (pillArea().contains (p) && kind->canSwitch()) { canvas.askPerNote (id); return; }
+    if (kind->id == "vector" && vectorPad().expanded (8.0f).contains (p))
+    {
+        const auto pad = vectorPad();
+        auto at = [&] (float x, float y) { return juce::Point<float> (pad.getX() + x * pad.getWidth(), pad.getBottom() - y * pad.getHeight()); };
+        dragPoint = 0;
+        float best = 12.0f;
+        if (value ("path") > 0.5f)
+            for (int k = 1; k <= 8; ++k)
+                if (const float d = p.getDistanceFrom (at (value ("px" + std::to_string (k)), value ("py" + std::to_string (k)))); d < best) { best = d; dragPoint = k; }
+        dragging = Drag::Point;
+        mouseDrag (e);
+        return;
+    }
     dragging = Drag::Move;
     grabOffset = e.getEventRelativeTo (getParentComponent()).getPosition() - getPosition();
     toFront (false);
@@ -1373,6 +1404,18 @@ void BoxView::mouseDoubleClick (const juce::MouseEvent&)
 void BoxView::mouseDrag (const juce::MouseEvent& e)
 {
     if (dragging == Drag::Port) canvas.portDragged (e);
+    else if (dragging == Drag::Point)
+    {
+        const auto pad = vectorPad();
+        const float x = juce::jlimit (0.0f, 1.0f, (e.position.x - pad.getX()) / pad.getWidth());
+        const float y = juce::jlimit (0.0f, 1.0f, (pad.getBottom() - e.position.y) / pad.getHeight());
+        const std::string px = dragPoint == 0 ? "x" : "px" + std::to_string (dragPoint), py = dragPoint == 0 ? "y" : "py" + std::to_string (dragPoint);
+        values[px] = x;
+        values[py] = y;
+        canvas.getHost().knobMoved (id, px, x);
+        canvas.getHost().knobMoved (id, py, y);
+        repaint();
+    }
     else if (dragging == Drag::Move)
     {
         const auto at = e.getEventRelativeTo (getParentComponent()).getPosition() - grabOffset;
@@ -1384,6 +1427,7 @@ void BoxView::mouseDrag (const juce::MouseEvent& e)
 void BoxView::mouseUp (const juce::MouseEvent& e)
 {
     if (dragging == Drag::Port) canvas.portReleased (e);
+    else if (dragging == Drag::Point) canvas.getHost().knobGestureEnded();
     else if (dragging == Drag::Move && e.getDistanceFromDragStart() > 2)
         canvas.moveBox (id, getPosition().toFloat());
     dragging = Drag::None;

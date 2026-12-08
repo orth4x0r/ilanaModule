@@ -547,6 +547,17 @@ bool paintBoxPicture (juce::Graphics& g, juce::Rectangle<float> r, const KindDef
             }
             route.closeSubPath();
             p.line (route, tint.withAlpha (0.45f), 1.0f);
+            // The 8 points: handles to drag, numbered.
+            g.setFont (font (TextSize::tiny, true));
+            for (int k = 1; k <= 8; ++k)
+            {
+                const auto pt = at (value ("px" + std::to_string (k)), value ("py" + std::to_string (k)));
+                g.setColour (Ui::well);
+                g.fillEllipse (juce::Rectangle<float> (14.0f, 14.0f).withCentre (pt));
+                g.setColour (tint.withAlpha (0.8f));
+                g.drawEllipse (juce::Rectangle<float> (12.0f, 12.0f).withCentre (pt), 1.2f);
+                g.drawText (juce::String (k), juce::Rectangle<float> (14.0f, 14.0f).withCentre (pt), juce::Justification::centred, false);
+            }
         }
         for (int k = 0; k < n; ++k)
         {
@@ -554,7 +565,7 @@ bool paintBoxPicture (juce::Graphics& g, juce::Rectangle<float> r, const KindDef
             g.fillEllipse (juce::Rectangle<float> (4.0f, 4.0f).withCentre (at (corners[(size_t) k].x, corners[(size_t) k].y)));
         }
         g.setColour (tint);
-        g.fillEllipse (juce::Rectangle<float> (8.0f, 8.0f).withCentre (at (value ("x"), value ("y"))));
+        g.fillEllipse (juce::Rectangle<float> (10.0f, 10.0f).withCentre (at (value ("x"), value ("y"))));
         p.caption (choiceName ("shape"), value ("path") > 0.5f ? "PATH" : juce::String());
         return true;
     }

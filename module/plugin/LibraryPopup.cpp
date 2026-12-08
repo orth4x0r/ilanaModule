@@ -1,5 +1,6 @@
 #include "LibraryPopup.h"
 
+#include "BoxView.h"
 #include "gui/IlanaLookAndFeel.h"
 
 namespace ilm
@@ -10,13 +11,18 @@ LibraryPopup::LibraryPopup (std::vector<std::string> savedGroups, std::function<
     : saved (std::move (savedGroups)), onPick (std::move (pickFn))
 {
     search.setTextToShowWhenEmpty ("Search boxes...", Ui::text3);
-    search.setFont (font (TextSize::label));
+    search.setFont (font (TextSize::body));
     search.onTextChange = [this] { setFilter (search.getText()); };
     search.onReturnKey = [this] { pickFirst(); };
     search.onEscapeKey = [this] { if (auto* parent = findParentComponentOfClass<juce::CallOutBox>()) parent->dismiss(); };
+    search.setColour (juce::TextEditor::backgroundColourId, Ui::raised);
+    search.setColour (juce::TextEditor::outlineColourId, Ui::line);
+    search.setColour (juce::TextEditor::focusedOutlineColourId, accent().withAlpha (0.7f));
+    search.setColour (juce::TextEditor::textColourId, Ui::text);
+    search.setIndents (10, 7);
     addAndMakeVisible (search);
     list.setModel (this);
-    list.setRowHeight (24);
+    list.setRowHeight (28);
     list.setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
     addAndMakeVisible (list);
     setFilter ({});
@@ -115,9 +121,19 @@ void LibraryPopup::paintListBoxItem (int row, juce::Graphics& g, int width, int 
         g.setColour (accent().withAlpha (0.18f));
         g.fillRoundedRectangle (juce::Rectangle<float> (2.0f, 1.0f, (float) width - 4.0f, (float) height - 2.0f), 4.0f);
     }
+    // The box's own colour tag, its name, and (on the right) where it lives,
+    // so a search result says what kind of box it is.
+    const auto* kind = e.kindId.empty() ? nullptr : findKind (e.kindId);
+    if (kind != nullptr) paintTag (g, { 14.0f, (float) height * 0.5f }, BoxView::colourFor (*kind));
+    // (browsing, the section header above already says it)
+    auto where = search.getText().trim().isEmpty() ? juce::String() : kind != nullptr ? juce::String (kind->group.empty() ? kind->category : kind->group).toUpperCase() : juce::String ("SAVED");
+    g.setFont (font (TextSize::tiny, true).withKerningFactor (0.06f));
+    const int whereW = juce::GlyphArrangement::getStringWidthInt (juce::Font (font (TextSize::tiny, true).withKerningFactor (0.06f)), where) + 4;
+    g.setColour (Ui::text3);
+    g.drawText (where, width - 10 - whereW, 0, whereW, height, juce::Justification::centredRight, false);
     g.setColour (Ui::text);
-    g.setFont (font (TextSize::label));
-    g.drawText (e.text, 14, 0, width - 20, height, juce::Justification::centredLeft, true);
+    g.setFont (font (TextSize::body));
+    g.drawFittedText (e.text, 28, 0, width - 40 - whereW, height, juce::Justification::centredLeft, 1, 1.0f);
 }
 
 void LibraryPopup::listBoxItemClicked (int row, const juce::MouseEvent&)

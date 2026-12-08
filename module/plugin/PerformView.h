@@ -13,12 +13,14 @@
 
 namespace ilm
 {
-class PerformView : public juce::Component
+class PerformView : public juce::Component,
+                    private juce::Timer
 {
 public:
     PerformView (ModuleProcessor& processor, CanvasHost& host);
     ~PerformView() override;
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
     void refresh();
     // Whether the patch has anything to play here (macros in use, scenes, a Throw box).
@@ -40,5 +42,8 @@ private:
     struct Section { juce::String title; juce::Rectangle<int> area; };
     std::vector<Section> sections;
     std::vector<int> throwBoxes;
+    std::vector<juce::String> macroTargets; // per knob: what it moves ("FILTER CUTOFF, VCA GAIN")
+    int activeScene() const;                // the scene the macro sits on, or -1
+    void timerCallback() override { repaint(); } // (values and the lit scene follow the host)
 };
 } // namespace ilm
