@@ -338,6 +338,8 @@ out += ["    // (2026-12-06) The pizzicato's tables (pizz_<inst>.json, solo_pizz
         "    {",
         "        float gainDb[partials] {}, lossAdd[partials] {};",
         "        float outputDb = 0.0f, roomDb = -60.0f, roomLow = 1.0f, roomHigh = 1.0f;   // (2026-12-07: roomDb, the room under the pluck against the bowed note's; -60 dry)",
+        "        float bodyDb = 0.0f, bodyWide = 1.0f, directDb = 0.0f;   // (2026-12-07, round 4: dB on the body's resonators, a factor on their widths, dB on the direct path, under the pluck)",
+        "        float snapDb = 0.0f, snapMs = 10.0f, snapTilt = 1.0f;   // (2026-12-07, round 4: the finger's snap: each partial's level falls snapDb (hz / 2 kHz)^snapTilt dB over snapMs, a time constant; 0 off)",
         "    };",
         "    struct PizzTable",
         "    {",
@@ -355,7 +357,7 @@ for k, (inst, tab) in enumerate(zip(PIZZ, ptabs)):
     for n in range(tab["first"], tab["last"] + 1):
         row = tab["notes"][str(n)]
         assert len(row["gain_db"]) <= 64 and len(row["loss_add"]) <= 64
-        out.append("        { %s, %s, %sf, %sf, %sf, %sf }, // %d" % (floats(row["gain_db"], 6), floats(row["loss_add"], 6), number(row.get("out_db", 0.0), 6), number(row.get("room_db", -60.0), 6), number(row.get("room_low", 1.0), 6), number(row.get("room_high", 1.0), 6), n))
+        out.append("        { %s, %s, %sf, %sf, %sf, %sf, %sf, %sf, %sf, %sf, %sf, %sf }, // %d" % (floats(row["gain_db"], 6), floats(row["loss_add"], 6), number(row.get("out_db", 0.0), 6), number(row.get("room_db", -60.0), 6), number(row.get("room_low", 1.0), 6), number(row.get("room_high", 1.0), 6), number(row.get("body_db", 0.0), 6), number(row.get("body_wide", 1.0), 6), number(row.get("direct_db", 0.0), 6), number(row.get("snap_db", 0.0), 6), number(row.get("snap_ms", 10.0), 6), number(row.get("snap_tilt", 1.0), 6), n))
     out.append("    };")
     pentries.append("{ %s, %d, %d, %s, %d, %sPizz, %s, %s }" % (number(tab["size"]), tab["first"], tab["last"], "true" if tab["hold_below"] else "false",
                                                              tab["fade_above"], inst, number(pfades[k][0]), number(pfades[k][1])))
