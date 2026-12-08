@@ -13,6 +13,7 @@
 
 #include "dsp/AcousticKeys.h"
 #include "dsp/MaterialBody.h"
+#include "dsp/ModalEngineParts.h"
 #include "dsp/ResonatorBank.h"
 #include "dsp/SympatheticStrings.h"
 #include "dsp/WestCoast.h"
@@ -290,6 +291,109 @@ public:
 private:
     SympatheticStrings strings;
 };
+
+// MODAL BODY (identity feature 5, "bodies on anything"): the Modal Engine's
+// bodies (fitted violin, cello, guitar boxes, ...) as an insert. Each body is
+// a parallel bank of two-pole resonators at its modes' Hz (ModalEngine's
+// updateBody, SIZE divides the Hz), the input straight through under them
+// at the part's direct level. BODY B and MORPH crossfade a second bank in
+// equal power; MIX is dry/wet. Ratio bodies follow the newest note (220 Hz
+// without one).
+class ModalBodyModule final : public Module
+{
+public:
+    enum { inAudio, inNotes };
+    enum { pBody, pBodyB, pMorph, pSize, pMix, pDirect, pGain };
+    static constexpr int maxModes = ModalPart::maxModes;
+
+    void prepare (double rate) override { sampleRate = rate; reset(); }
+    void reset() override
+    {
+        for (auto& b : banks) for (auto& ch : b.state) ch = {};
+        for (auto& b : banks) b.key = -1.0;
+    }
+    void process (const ProcessArgs& a) override
+    {
+        const auto* note = noteAt (a, inNotes);
+        const double hz = note != nullptr && note->note >= 0 ? note->hz : 220.0;
+        const float size = std::clamp (a.param (pSize), 0.25f, 4.0f);
+        const bool direct = a.param (pDirect) > 0.5f;
+        const bool morphing = a.param (pMorph) > 0.0f || a.paramMoving (pMorph);
+        configure (banks[0], (int) a.param (pBody), size, hz, direct);
+        configure (banks[1], (int) a.param (pBodyB), size, hz, direct);
+        const float gain = std::pow (10.0f, a.param (pGain) / 20.0f);
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < a.n; ++i)
+            {
+                const float x = a.audioIn[inAudio][c][i];
+                const float m = std::clamp (a.paramAt (pMorph, i), 0.0f, 1.0f);
+                const float ga = std::cos (m * 1.5707963f), gb = std::sin (m * 1.5707963f);
+                // B runs only while MORPH is up (both keep ringing through a morph).
+                float y = ga * run (banks[0], c, x);
+                if (morphing) y += gb * run (banks[1], c, x);
+                const float mix = std::clamp (a.paramAt (pMix, i), 0.0f, 1.0f);
+                a.audioOut[0][c][i] = x * (1.0f - mix) + y * gain * mix;
+            }
+    }
+
+private:
+    struct Coef { float b0 = 0, a1 = 0, a2 = 0, g = 0; };
+    struct State { std::array<float, maxModes> x1 {}, x2 {}, y1 {}, y2 {}; };
+    struct Bank
+    {
+        double key = -1.0;            // what it was built for (body, size, Hz, direct)
+        int count = 0;
+        float direct = 1.0f;
+        std::array<Coef, maxModes> c {};
+        std::array<State, 2> state {};
+    };
+    void configure (Bank& b, int index, float size, double hz, bool withDirect)
+    {
+        const auto& part = ModalEngineParts::body (index);
+        const double key = index * 1.0e7 + size * 1.0e4 + (part.fixedPitch ? 0.0 : hz) + (withDirect ? 0.5 : 0.0);
+        if (key == b.key) return;
+        b.key = key;
+        const int modes = std::min (maxModes, (int) part.modes.size());
+        double loudest = -200.0;
+        for (int j = 0; j < modes; ++j) loudest = std::max (loudest, (double) part.modes[(size_t) j].db);
+        const double level = std::pow (10.0, (double) part.levelDb / 20.0);
+        b.direct = ! withDirect ? 0.0f : modes == 0 ? 1.0f : (float) (level * std::pow (10.0, (loudest + (double) ModalEngineParts::directDb) / 20.0));
+        int active = 0;
+        for (int j = 0; j < modes; ++j)
+        {
+            const auto& m = part.modes[(size_t) j];
+            const double f = (part.fixedPitch ? (double) m.freq : (double) m.freq * hz) / (double) size;
+            if (f >= sampleRate * 0.45 || f < 10.0) continue;
+            const double width = 2.1988 / ((double) m.ring * (double) size);
+            const double r = std::exp (-3.14159265358979 * width / sampleRate);
+            auto& c = b.c[(size_t) active];
+            c.b0 = (float) ((1.0 - r * r) * 0.5);
+            c.a1 = (float) (-2.0 * r * std::cos (6.28318530717959 * f / sampleRate));
+            c.a2 = (float) (r * r);
+            c.g = (float) (level * std::pow (10.0, (double) m.db / 20.0));
+            ++active;
+        }
+        for (int j = b.count; j < active; ++j)
+            for (auto& s : b.state) s.x1[(size_t) j] = s.x2[(size_t) j] = s.y1[(size_t) j] = s.y2[(size_t) j] = 0.0f;
+        b.count = active;
+    }
+    static float run (Bank& b, int ch, float x)
+    {
+        auto& s = b.state[(size_t) ch];
+        float sum = 0.0f;
+        for (int j = 0; j < b.count; ++j)
+        {
+            const auto& c = b.c[(size_t) j];
+            const float y = c.b0 * (x - s.x2[(size_t) j]) - c.a1 * s.y1[(size_t) j] - c.a2 * s.y2[(size_t) j];
+            s.x2[(size_t) j] = s.x1[(size_t) j]; s.x1[(size_t) j] = x;
+            s.y2[(size_t) j] = s.y1[(size_t) j]; s.y1[(size_t) j] = y;
+            sum += c.g * y;
+        }
+        return sum + b.direct * x;
+    }
+    double sampleRate = 48000.0;
+    std::array<Bank, 2> banks;
+};
 } // namespace
 
 void addShapeKinds (std::vector<KindDef>& c)
@@ -335,6 +439,21 @@ void addShapeKinds (std::vector<KindDef>& c)
                      sknob ("key", "Key Noise", 0, 1, 0), sknob ("damper", "Damper", 0, 1, 0), sknob ("pedal", "Pedal Noise", 0, 1, 0) };
         k.runMode = RunMode::OnceDefault;
         k.create = [] { return std::make_unique<AcousticKeysModule>(); };
+        c.push_back (k);
+    }
+    {
+        KindDef k; k.id = "modal_body"; k.name = "Modal Body"; k.category = "Shapers";
+        k.inputs = { audioIn, notesIn };
+        k.outputs = { audioOut };
+        std::vector<std::string> names;
+        for (const auto& b : ModalEngineParts::bodies()) names.push_back (b.name);
+        k.params = { schoice ("body", "Body", names, std::min (2, (int) names.size() - 1)),
+                     schoice ("body_b", "Morph To", names, std::min (3, (int) names.size() - 1)),
+                     sknob ("morph", "Morph", 0, 1, 0), sknob ("size", "Size", 0.25f, 4.0f, 1.0f, "x"),
+                     sknob ("mix", "Mix", 0, 1, 0.6f), schoice ("direct", "Direct", { "Off", "On" }, 1),
+                     sknob ("gain", "Gain", -24, 24, 0, "dB") };
+        k.runMode = RunMode::OnceDefault;
+        k.create = [] { return std::make_unique<ModalBodyModule>(); };
         c.push_back (k);
     }
     {

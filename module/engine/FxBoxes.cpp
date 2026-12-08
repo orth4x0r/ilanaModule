@@ -58,6 +58,34 @@ bool startsOn (const char* id)
     return false;
 }
 
+// TUNED FX (identity feature 4): the knobs that follow the newest note when
+// TRACK is on. Hz knobs play the note (times 2^(OFFSET/12)); ms knobs take
+// its period, so a delay or a feedback line rings at the note's pitch.
+struct TrackSpec { const char* kind; std::vector<const char*> hz, ms; };
+const std::vector<TrackSpec>& trackSpecs()
+{
+    static const std::vector<TrackSpec> specs {
+        { "fx_comb", { "fx_comb_freq" }, {} },
+        { "fx_delay", {}, { "fx_delay_time", "fx_delay_time_r" } },
+        { "fx_feedback", {}, { "fx_feedback_delay" } },
+        { "fx_ring_mod", { "fx_ring_freq" }, {} },
+        { "fx_eq", { "fx_eq_mid_freq" }, {} },
+        { "fx_filter", { "fx_filter_cutoff" }, {} },
+    };
+    return specs;
+}
+const NoteInfo* trackNote (const ProcessArgs& a, int port)
+{
+    if (port >= 0 && a.connected[port] && a.notesIn[port] != nullptr) return a.notesIn[port];
+    return a.voiceNote;
+}
+const TrackSpec* trackSpecFor (const char* kind)
+{
+    for (const auto& t : trackSpecs())
+        if (std::strcmp (t.kind, kind) == 0) return &t;
+    return nullptr;
+}
+
 // One kind's knobs by ID, shared by its boxes (ParamRef caches point here).
 struct KindParams
 {
@@ -100,6 +128,13 @@ public:
         dry.setSize (2, maxChunk);
         dry.clear();
         engine = std::make_unique<Processor::FxEngine> (host);
+        tracked.assign (spec.params.size(), 0);
+        if (const auto* t = trackSpecFor (spec.id))
+            for (size_t i = 0; i < spec.params.size(); ++i)
+            {
+                for (const auto* id : t->hz) if (std::strcmp (id, spec.params[i].id) == 0) tracked[i] = 1;
+                for (const auto* id : t->ms) if (std::strcmp (id, spec.params[i].id) == 0) tracked[i] = 2;
+            }
     }
 
     void prepare (double sr) override
@@ -119,6 +154,19 @@ public:
     {
         for (size_t i = 0; i < values.size(); ++i)
             values[i] = a.param ((int) i);
+        // TRACK: the tracked knobs follow the newest note (OFFSET in semitones).
+        trackHz = 0.0;
+        if (const int track = (int) spec.params.size(); a.param (track) > 0.5f)
+            if (const auto* note = trackNote (a, 1); note != nullptr && note->note >= 0 && note->hz > 0.0)
+            {
+                trackHz = note->hz * std::exp2 ((double) a.param (track + 1) / 12.0);
+                for (size_t i = 0; i < values.size(); ++i)
+                    if (tracked[i] != 0)
+                    {
+                        const double v = tracked[i] == 1 ? trackHz : 1000.0 / trackHz;
+                        values[i] = (float) std::clamp (v, (double) spec.params[i].min, (double) spec.params[i].max);
+                    }
+            }
         // The patch's clock, as the synth's processor gives its effects the host's.
         bpm.store (a.bpm, std::memory_order_relaxed);
         ppq.store (a.beat, std::memory_order_relaxed);
@@ -215,6 +263,8 @@ private:
     const FxKindSpec& spec;
     const KindParams& params;
     std::vector<float> values;
+    std::vector<int> tracked; // per knob: 0 no, 1 Hz, 2 ms (TUNED FX)
+    double trackHz = 0.0;
 
     // What the engine shares with a processor, the box's own.
     double sampleRate = 48000.0;
@@ -265,6 +315,18 @@ void addFxKinds (std::vector<KindDef>& c)
             for (const auto* choice : p.choices)
                 d.choices.emplace_back (choice);
             k.params.push_back (std::move (d));
+        }
+        if (trackSpecFor (spec.id) != nullptr)
+        {
+            // TUNED FX: a Notes input and TRACK / OFFSET, after the effect's own knobs.
+            k.inputs.push_back ({ "notes", "Notes", PortType::Notes });
+            ParamDef track;
+            track.id = "track"; track.name = "Track Notes"; track.min = 0; track.max = 1; track.def = 0;
+            track.kind = ParamKind::Choice; track.choices = { "Off", "On" };
+            ParamDef offset;
+            offset.id = "track_offset"; offset.name = "Track Offset"; offset.min = -48; offset.max = 48; offset.def = 0; offset.unit = "st";
+            k.params.push_back (track);
+            k.params.push_back (offset);
         }
         k.runMode = RunMode::OnceDefault;
         const auto* kp = kindParams[s].get();

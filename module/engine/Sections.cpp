@@ -116,6 +116,7 @@ const std::map<std::string, std::vector<SectionDef>>& table()
                     { "MIX", { "amount", "strike", "legacy" } } } },
         { "acoustic_keys", { { "SOUNDBOARD", { "board", "model", "mix", "tone", "size" } }, { "PEDAL", { "pedal_res", "stretch" } },
                              { "ACTION NOISE", { "key", "damper", "pedal" } } } },
+        { "modal_body", { { "BODY", { "body", "body_b", "morph", "size" } }, { "MIX", { "mix", "direct", "gain" } } } },
         { "sympathetic", { { "STRINGS", { "amount", "decay", "count" } }, { "TUNING", { "manual", "scale", "root" } },
                            { "NOTES", { "note1", "note2", "note3", "note4", "note5", "note6" } } } },
         { "loop_guard", { { "LIMIT", { "ceiling" } } } },
@@ -143,12 +144,13 @@ bool endsWith (const std::string& id, const char* tail)
 std::vector<SectionDef> fxSections (const KindDef& k)
 {
     std::vector<SectionDef> s { { [&] { std::string n = k.name; std::transform (n.begin(), n.end(), n.begin(), ::toupper); return n; }(), {} },
-                                { "TIME", {} }, { "STEPS", {} }, { "EUCLID", {} }, { "MIX", {} } };
+                                { "TIME", {} }, { "STEPS", {} }, { "EUCLID", {} }, { "MIX", {} }, { "TRACK", {} } };
     for (auto& p : k.params)
     {
         const auto& id = p.id;
         int at = 0;
-        if (has (id, "euclid") || id.rfind ("euc_", 0) == 0) at = 3;
+        if (id == "track" || id == "track_offset") at = 5;
+        else if (has (id, "euclid") || id.rfind ("euc_", 0) == 0) at = 3;
         else if (has (id, "_step") && std::isdigit ((unsigned char) id.back())) at = 2;
         else if (endsWith (id, "_mix") || endsWith (id, "_level") || has (id, "_dry") || endsWith (id, "_makeup")) at = 4;
         else if (has (id, "_sync") || has (id, "_div") || has (id, "_rate") || has (id, "_time") || has (id, "_attack")

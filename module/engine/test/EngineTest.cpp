@@ -1558,6 +1558,58 @@ void testWestAndBody()
         finite = true; for (float x : o2[0]) finite = finite && std::isfinite (x);
         check (finite && rmsOf (o2[0], 4800) > 0.05, "BODY: Classic resonates its input");
     }
+    {
+        // MODAL BODY: an impulse rings each Modal Engine body (longer than the
+        // input), MIX 0 passes the input untouched, MORPH reaches body B.
+        auto click = std::function<float (int)> ([] (int i) { return i == 0 ? 1.0f : 0.0f; });
+        const auto& names = findKind ("modal_body")->params[0].choices;
+        std::string quiet;
+        bool finite = true;
+        for (size_t b = 0; b < names.size(); ++b)
+        {
+            BoxRun m ("modal_body");
+            m.set ("body", (float) b); m.set ("mix", 1.0f);
+            auto o = m.run ((int) (sr * 0.2), { click }, true);
+            for (float x : o[0]) finite = finite && std::isfinite (x) && std::abs (x) < 8.0f;
+            if (names[b] != "None" && rmsOf (std::vector<float> (o[0].begin() + 240, o[0].begin() + 2400), 0) < 1.0e-4) quiet += " " + names[b];
+        }
+        check (finite && quiet.empty(), "MODAL BODY: every body rings an impulse (" + std::to_string (names.size()) + " bodies" + (quiet.empty() ? std::string() : ", quiet:" + quiet) + ")");
+        BoxRun dry ("modal_body");
+        dry.set ("mix", 0.0f);
+        auto o = dry.run (4800, { sine }, true);
+        float err = 0; for (int i = 0; i < 4800; ++i) err = std::max (err, std::abs (o[0][(size_t) i] - sine (i)));
+        check (err < 1.0e-6f, "MODAL BODY: MIX 0 is the dry input");
+        BoxRun a ("modal_body"), bm ("modal_body");
+        a.set ("mix", 1.0f); bm.set ("mix", 1.0f); bm.set ("morph", 1.0f);
+        auto oa = a.run (4800, { click }, true), ob = bm.run (4800, { click }, true);
+        double diff = 0; for (int i = 0; i < 4800; ++i) diff += std::abs (oa[0][(size_t) i] - ob[0][(size_t) i]);
+        check (diff > 1.0e-3, "MODAL BODY: MORPH 1 plays body B");
+    }
+    {
+        // TUNED FX: a tracked comb rings at the note (autocorrelation peak at its period).
+        juce::Random rng (7);
+        std::vector<float> noise ((size_t) sr / 2);
+        for (auto& x : noise) x = rng.nextFloat() * 0.4f - 0.2f;
+        auto noiseIn = std::function<float (int)> ([&noise] (int i) { return noise[(size_t) i % noise.size()]; });
+        auto period = [&] (double hz)
+        {
+            BoxRun c ("fx_comb");
+            c.set ("track", 1.0f); c.set ("fx_comb_feedback", 0.9f); c.set ("fx_comb_mix", 1.0f);
+            c.note.hz = hz;
+            auto o = c.run ((int) sr / 2, { noiseIn }, true);
+            int best = 0; double bestV = -1e9;
+            for (int lag = 40; lag < 600; ++lag)
+            {
+                double v = 0;
+                for (size_t i = 4800; i + (size_t) lag < o[0].size(); ++i) v += o[0][i] * o[0][i + (size_t) lag];
+                if (v > bestV) { bestV = v; best = lag; }
+            }
+            return best;
+        };
+        const int p220 = period (220.0), p440 = period (440.0);
+        check (std::abs (p220 - 218) <= 2 && std::abs (p440 - 109) <= 2,
+               "TUNED FX: a tracked comb rings at the note (lags " + std::to_string (p220) + ", " + std::to_string (p440) + ")");
+    }
 }
 
 // A group saved to the library and dropped back in as a copy.
