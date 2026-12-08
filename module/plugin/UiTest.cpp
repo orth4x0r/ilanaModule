@@ -9,6 +9,7 @@
 #include "BoxPictures.h"
 #include "FxPicture.h"
 #include "ModuleEditor.h"
+#include "Module.h"
 
 #include <juce_gui_extra/juce_gui_extra.h>
 
@@ -505,6 +506,44 @@ int main (int argc, char** argv)
             const float rms = renderRms (proc, 0.6, { 60 });
             check (rms > 0.005f && std::isfinite (rms), "the imported E.PIANO 1 plays (rms " + std::to_string (rms) + ")");
             snapshot (*editor, folder, "16-import");
+        }
+
+        // Polish: live meters in the effect pictures, the LFO's dot.
+        {
+            Patch fresh;
+            proc.applyPatch (fresh);
+            canvas.refresh();
+            const int n = canvas.addBox ("notes_in", { 0.0f, 0.0f });
+            const int o = canvas.addBox ("wavetable", { 380.0f, 0.0f });
+            const int c = canvas.addBox ("fx_comp", { 760.0f, 0.0f });
+            const int sh = canvas.addBox ("fx_ott", { 1140.0f, 0.0f });
+            const int out = canvas.addBox ("out", { 1520.0f, 0.0f });
+            const int l = canvas.addBox ("lfo", { 380.0f, 900.0f });
+            canvas.connect (n, "notes", o, "notes");
+            canvas.connect (o, "out", c, "in");
+            canvas.connect (c, "out", sh, "in");
+            canvas.connect (sh, "out", out, "in");
+            canvas.connect (n, "notes", l, "notes");
+            canvas.connect (l, "out", o, "param:pos");
+            {
+                Patch next = proc.getPatch();
+                next.set (c, "fx_comp_threshold", -40.0f);
+                editor->applyEdit (next, "threshold");
+            }
+            canvas.fitAll();
+            // Hold a note while the pictures' timers run.
+            juce::AudioBuffer<float> buffer (2, 512);
+            for (int b = 0; b < 40; ++b)
+            {
+                juce::MidiBuffer midi;
+                if (b == 0) midi.addEvent (juce::MidiMessage::noteOn (1, 48, (juce::uint8) 110), 0);
+                proc.processBlock (buffer, midi);
+                if (b % 4 == 0) juce::MessageManager::getInstance()->runDispatchLoopUntil (40);
+            }
+            check (editor->boxMeter (c, Meter::compressor) < 0.9f && editor->boxMeter (c, Meter::input) > 0.05f,
+                   "the Compressor card reads its live gain reduction");
+            check (std::abs (editor->boxMeter (l, Meter::value)) > 0.0f, "the LFO card reads its value now");
+            snapshot (*editor, folder, "17-live-meters");
         }
 
         // Every box has a picture and sections (ilana 2026-12-07): all kinds

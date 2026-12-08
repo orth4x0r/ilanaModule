@@ -24,9 +24,13 @@
 
 #include "dsp/KarplusStrong.h"
 #include "dsp/ModalEngineParts.h"
+#include "dsp/PianoTuning.h"
 #include "dsp/Voice.h"
+#include "dsp/VoiceInternal.h"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 
@@ -110,7 +114,7 @@ enum Slot
     sEpDistance, sEpPosition, sFbGain, sFbDistance, sSize, sScale,
     sMeExciter, sMeString, sMeBody, sMeBodyB, sMeMorph, sMeExciterB, sMeExcMorph,
     sMpBody, sMpMorph, sMpStretch, sMpTilt, sMpOddEven, sMpAttack,
-    sSemi, sFine, sLevel, numSlots
+    sSemi, sFine, sLevel, sPan, sTrimOld, sUnison, sUniMode, sDetune, sUniBlend, sSpread, sCouple, sChord, numSlots
 };
 
 const char* const slotIds[numSlots] {
@@ -119,7 +123,7 @@ const char* const slotIds[numSlots] {
     "string_split", "string_click", "hammer_hard", "damper", "register", "ep_distance", "ep_position", "fb_gain",
     "fb_distance", "modal_size", "modal_scale", "me_exciter", "me_string", "me_body", "me_body_b", "me_morph",
     "me_exciter_b", "me_exc_morph", "mp_body", "mp_morph", "mp_stretch", "mp_tilt", "mp_odd_even", "mp_attack",
-    "semi", "fine", "level"
+    "semi", "fine", "level", "pan", "trim_old", "unison", "uni_mode", "detune", "uni_blend", "spread", "couple", "chord"
 };
 
 class PhysicalModule final : public Module
@@ -142,18 +146,37 @@ public:
     void prepare (double rate) override
     {
         sampleRate = rate;
-        string.prepare (rate);
+        // The unison strings are made when UNISON first asks for them (warm):
+        // a string's buffers are large, and most boxes play one.
+        const int ready = std::max (1, preparedLanes.load());
+        for (int u = 0; u < ready; ++u) lane (u).prepare (rate);
         reset();
     }
     void reset() override
     {
-        string.reset();
+        for (int u = 0, ready = preparedLanes.load(); u < ready; ++u) lane (u).reset();
         peak = 0.0f;
         playing = false;
         lastHz = 0.0;
     }
     bool holdsVoice() const override { return true; }
     bool voiceActive() const override { return playing && (gate || peak > 1.0e-4f); }
+    // Message thread: the strings UNISON asks for, made before the audio thread may play them.
+    void warm (const float* params) override
+    {
+        if (index[sUnison] < 0) return;
+        const int want = std::clamp ((int) std::lround (params[index[sUnison]]), 1, maxLanes);
+        const int ready = preparedLanes.load();
+        if (want <= ready) return;
+        for (int u = ready; u < want; ++u)
+        {
+            auto string = std::make_unique<KarplusStrong>();
+            string->prepare (sampleRate);
+            string->reset();
+            extraStrings[(size_t) u] = std::move (string);
+        }
+        preparedLanes.store (want);
+    }
 
     void process (const ProcessArgs& a) override
     {
@@ -163,23 +186,47 @@ public:
         excite = family.excites[(size_t) pick];
 
         const double hz = note != nullptr && note->note >= 0 ? note->hz * std::exp2 (((double) v (sSemi) + (double) v (sFine) / 100.0) / 12.0) : 0.0;
-        if (note != nullptr && note->started && hz > 0.0)
+        const bool start = note != nullptr && note->started && hz > 0.0;
+        if (start)
         {
+            // ilanaSynth's unison on a string: up to eight strings, detuned as
+            // its unison layout detunes them, the centre ones at full level and
+            // the rest at BLEND, together at the level of one.
+            lanes = std::clamp ((int) std::lround (v (sUnison)), 1, std::max (1, preparedLanes.load()));
+            // With REGISTER up, a hammered note has no more strings than a grand's
+            // (one in the lowest bass, two in the low bass, three from the tenor).
+            if (v (sRegister) > 0.0f && lanes > 1
+                && (excite == (int) KarplusStrong::Excite::Hammer || excite == (int) KarplusStrong::Excite::Piano))
+                lanes = std::min (lanes, note->note < 35 ? 1 : (note->note < 47 ? 2 : 3));
+            const int mode = (int) std::lround (v (sUniMode));
+            const int chord = (int) std::lround (v (sChord));
+            float power = 0.0f;
+            for (int u = 0; u < lanes; ++u)
+            {
+                const float position = lanes > 1 ? (float) u / (float) (lanes - 1) * 2.0f - 1.0f : 0.0f;
+                laneCents[(size_t) u] = (float) (100.0 * (chordInterval (chord, u) + (lanes > 1 ? unisonStackInterval (mode, u, lanes) : 0)));
+                lanePosition[(size_t) u] = lanes > 1 ? (float) unisonDetunePosition (mode, position) : 0.0f;
+                const bool centre = lanes == 1 || u == (lanes - 1) / 2 || u == lanes / 2;
+                laneGain[(size_t) u] = centre ? 1.0f : std::clamp (v (sUniBlend), 0.0f, 1.0f);
+                power += laneGain[(size_t) u] * laneGain[(size_t) u];
+            }
+            const float norm = 1.0f / std::sqrt (std::max (1.0e-6f, power));
+            for (int u = 0; u < lanes; ++u) laneGain[(size_t) u] *= norm;
             keyTrack = std::clamp ((float) (note->note - 60) / 48.0f, -1.0f, 1.0f);
-            string.setFrequency (hz);
             lastHz = hz;
-            configure (v);
-            string.trigger (note->velocity);
+            setFrequencies (hz, v (sDetune));
+            for (int u = 0; u < lanes; ++u) configure (lane (u), v);
+            for (int u = 0; u < lanes; ++u) lane (u).trigger (note->velocity);
             playing = true;
         }
         else
         {
-            if (hz > 0.0 && std::abs (hz - lastHz) > 1.0e-6 * hz)
+            if (hz > 0.0 && (std::abs (hz - lastHz) > 1.0e-6 * hz || v (sDetune) != lastDetune))
             {
-                string.setFrequency (hz);
                 lastHz = hz;
+                setFrequencies (hz, v (sDetune));
             }
-            configure (v);
+            for (int u = 0; u < lanes; ++u) configure (lane (u), v);
         }
         gate = note != nullptr && note->gate;
 
@@ -191,32 +238,59 @@ public:
             std::fill (outR, outR + a.n, 0.0f);
             return;
         }
-        const float trim = Voice::exciterTrimFor (excite, Voice::currentExciterLevels);
+        // An ilanaSynth patch saved before this exciter's level trim plays untrimmed, as it did there.
+        const bool oldTrim = index[sTrimOld] >= 0 && a.param (index[sTrimOld]) > 0.5f;
+        const float trim = oldTrim ? 1.0f : Voice::exciterTrimFor (excite, Voice::currentExciterLevels);
         const bool external = excite == (int) KarplusStrong::Excite::External;
+        // Coupled strings share the bridge, which soaks up their in-phase motion.
+        const float couple = v (sCouple);
+        const float bridgeGain = lanes > 1 && couple > 0.0f ? -couple * couple * 30.0f * PianoTuning::get().coupling / (float) lanes : 0.0f;
+        const float spread = std::clamp (v (sSpread), 0.0f, 1.0f);
         const float* inL = a.audioIn[inAudio][0];
         const float* inR = a.audioIn[inAudio][1];
         float level = 0.0f;
         for (int i = 0; i < a.n; ++i)
         {
             const float input = 0.5f * (inL[i] + inR[i]);
-            if (! external && a.connected[inAudio]) string.addLiveInput (input);
-            const float raw = string.process (0.0f, gate, external ? input : 0.0f);
-            const float side = string.side();
-            const float g = trim * (index[sLevel] >= 0 ? a.paramAt (index[sLevel], i) : fallback[sLevel]);
-            const float l = (raw + side) * g, r = (raw - side) * g;
+            const float g = index[sLevel] >= 0 ? a.paramAt (index[sLevel], i) : fallback[sLevel];
+            const float pan = index[sPan] >= 0 ? a.paramAt (index[sPan], i) : 0.0f;
+            float l = 0.0f, r = 0.0f, sum = 0.0f;
+            for (int u = 0; u < lanes; ++u)
+            {
+                auto& string = lane (u);
+                if (! external && a.connected[inAudio]) string.addLiveInput (input);
+                const float raw = string.process (0.0f, gate, external ? input : 0.0f) * trim;
+                const float side = string.side() * trim;
+                sum += raw;
+                // ilanaSynth's constant-power pan: centred, each side is 0.7071 of the string.
+                const float lanePan = std::clamp (pan + (lanes > 1 ? spread * ((float) u / (float) (lanes - 1) * 2.0f - 1.0f) : 0.0f), -1.0f, 1.0f);
+                const float angle = (lanePan * 0.5f + 0.5f) * 1.5707963f;
+                const float gl = laneGain[(size_t) u] * g;
+                l += (raw + side) * gl * std::cos (angle);
+                r += (raw - side) * gl * std::sin (angle);
+            }
+            if (bridgeGain != 0.0f)
+                for (int u = 0; u < lanes; ++u) lane (u).addBridgeInput (bridgeGain * sum);
             outL[i] = std::isfinite (l) ? l : 0.0f;
             outR[i] = std::isfinite (r) ? r : 0.0f;
             level = std::max (level, std::abs (outL[i]) + std::abs (outR[i]));
         }
-        // The voice ends once the string has died away after its key is up.
+        // The voice ends once the strings have died away after the key is up.
         peak = std::max (level, peak * 0.97f);
-        if (! std::isfinite (peak)) { string.reset(); peak = 0.0f; }
+        if (! std::isfinite (peak)) { reset(); }
     }
 
 private:
     // ilanaSynth's Voice::configureString, for one string with no stereo route.
+    void setFrequencies (double hz, float detune)
+    {
+        lastDetune = detune;
+        for (int u = 0; u < lanes; ++u)
+            lane (u).setFrequency (hz * std::exp2 ((laneCents[(size_t) u] + lanePosition[(size_t) u] * detune) / 1200.0));
+    }
+
     template <typename Value>
-    void configure (const Value& v)
+    void configure (KarplusStrong& string, const Value& v)
     {
         auto stiffness = v (sStiff), damping = v (sDamp), decay = v (sDecay);
         if (const float reg = v (sRegister); reg > 0.0f)
@@ -256,7 +330,15 @@ private:
     const Family& family;
     int index[numSlots];
     float fallback[numSlots];
-    KarplusStrong string;
+    static constexpr int maxLanes = 8;
+    // String 0 lives here; the unison strings are made on demand (each is large).
+    KarplusStrong firstString;
+    std::array<std::unique_ptr<KarplusStrong>, maxLanes> extraStrings;
+    KarplusStrong& lane (int u) { return u == 0 ? firstString : *extraStrings[(size_t) u]; }
+    int lanes = 1;
+    std::atomic<int> preparedLanes { 1 };
+    std::array<float, maxLanes> laneGain { 1.0f }, laneCents {}, lanePosition {};
+    float lastDetune = 0.0f;
     double sampleRate = 48000.0, lastHz = 0.0;
     int excite = 0;
     float keyTrack = 0.0f, peak = 0.0f;
@@ -273,7 +355,26 @@ void addKind (std::vector<KindDef>& c, const char* id, const char* name, const F
     params.push_back (plainKnob ("semi", "Semi", -24, 24, 0, "st"));
     params.push_back (plainKnob ("fine", "Fine", -100, 100, 0, "ct"));
     params.push_back (plainKnob ("level", "Level", 0, 1, 0.8f));
-    sections.push_back ({ "OUTPUT", { "semi", "fine", "level" } });
+    params.push_back (plainKnob ("pan", "Pan", -1, 1, 0)); // appended: unison strings spread
+    {
+        ParamDef t; t.id = "trim_old"; t.name = "Level Match"; t.kind = ParamKind::Choice;
+        t.choices = { "Current", "Old (ilanaSynth)" }; t.min = 0; t.max = 1; t.def = 0;
+        params.push_back (t); // appended: imported patches saved before an exciter's trim
+    }
+    // Appended: unison strings (ilanaSynth plays up to eight), coupled at the bridge.
+    {
+        ParamDef u; u.id = "unison"; u.name = "Unison"; u.kind = ParamKind::Choice;
+        u.choices = { "1", "2", "3", "4", "5", "6", "7", "8" }; u.min = 1; u.max = 8; u.def = 1;
+        params.push_back (u);
+    }
+    params.push_back (oscKnob ("uni_mode", "Mode"));
+    params.push_back (oscKnob ("detune", "Detune"));
+    params.push_back (oscKnob ("uni_blend", "Blend"));
+    params.push_back (oscKnob ("spread", "Spread"));
+    params.push_back (oscKnob ("couple", "Coupling"));
+    params.push_back (oscKnob ("chord", "Chord"));
+    sections.push_back ({ "OUTPUT", { "semi", "fine", "level", "pan", "trim_old" } });
+    sections.push_back ({ "UNISON", { "unison", "uni_mode", "chord", "detune", "uni_blend", "spread", "couple" } });
     k.params = std::move (params);
     k.sections = std::move (sections);
     k.runMode = RunMode::PerNoteDefault;

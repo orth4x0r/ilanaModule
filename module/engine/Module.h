@@ -11,8 +11,8 @@ namespace ilm
 {
 constexpr int maxChunk = 64;  // samples per step; a feedback cable is one step late (the loop guard)
 constexpr int maxVoices = 32; // per voice group
-constexpr int maxPorts = 8;   // inputs or outputs of one box
-constexpr int maxParams = 32; // knobs of one box (the Delay has 31)
+constexpr int maxPorts = 12;  // inputs or outputs of one box
+constexpr int maxParams = 128; // knobs of one box (the Delay has 31, the Arpeggiator 68)
 
 // One voice's note, as a Notes cable carries it.
 struct NoteInfo
@@ -21,7 +21,27 @@ struct NoteInfo
     float velocity = 0.0f;   // 0..1
     bool gate = false;       // key held
     bool started = false;    // a note began at the start of this step (retrigger)
-    double hz = 440.0;       // pitch with bend
+    double hz = 440.0;       // pitch with bend (and glide)
+    float random = 0.0f;     // -1..1, drawn at note on (ilanaSynth's RANDOM source)
+    float pressure = 0.0f;   // poly aftertouch 0..1
+};
+
+// The MIDI controllers the host sent, as they stand (all channels).
+struct MidiControls
+{
+    float wheel = 0.0f;       // CC 1
+    float expression = 1.0f;  // CC 11
+    float pressure = 0.0f;    // channel aftertouch
+    float bend = 0.0f;        // -1..1
+    float cc[128] {};
+};
+
+// A key pressed or let go at the start of this step (every channel and group):
+// for the boxes that answer each key, such as the piano's mechanical noises.
+struct KeyEvent
+{
+    int note = 60;
+    float velocity = 0.0f; // 0 = released
 };
 
 struct ProcessArgs
@@ -54,8 +74,13 @@ struct ProcessArgs
     bool playing = false;
     // The plugin's macros (16), 0..1.
     const float* macros = nullptr;
+    // MIDI controllers (never null inside the engine).
+    const MidiControls* controls = nullptr;
     // The plugin's audio input for this step (left, right), nullptr = none.
     const float* hostIn[2] { nullptr, nullptr };
+    // The keys pressed or let go at this step's start (never null inside the engine).
+    const KeyEvent* keys = nullptr;
+    int numKeys = 0;
 
     float param (int p) const { return paramStart[p]; }
     float paramAt (int p, int i) const { return paramCurve[p] != nullptr ? paramCurve[p][i] : paramStart[p]; }
@@ -78,6 +103,8 @@ struct NoteGenArgs
     double bpm = 120.0, beat = 0.0;
     bool playing = false;
     const float* params = nullptr;
+    // MIDI controllers (the sustain pedal latches an arpeggiator's keys).
+    const MidiControls* controls = nullptr;
 };
 
 class Module
@@ -101,5 +128,27 @@ public:
     // Note sources (KindDef::noteSource) other than Notes In: this step's notes
     // for the box's voice group. Called once per step, on instance 0.
     virtual int generateNotes (const NoteGenArgs&, NoteEvent* /*out*/, int /*max*/) { return 0; }
+    // Note sources that play the host's keys their own way (the arpeggiator):
+    // a key pressed (velocity > 0) or let go, before generateNotes; note -1
+    // lets every key go (All Notes Off).
+    virtual void keyInput (int /*note*/, float /*velocity*/) {}
+    // Any thread, for the card's picture: a live reading (Meter, below); 0 = none.
+    virtual float meter (int /*index*/) const { return 0.0f; }
 };
+
+// What Module::meter and Engine::meter read.
+namespace Meter
+{
+enum : int
+{
+    input = 0,          // effect boxes: the input's peak (0..1+), decaying
+    output = 1,         // effect boxes: the output's peak
+    compressor = 2,     // Compressor: gain (1 = no reduction)
+    limiter = 3,        // Limiter: gain
+    ott = 4,            // OTT: bands 4..6, gain
+    vocoder = 16,       // Vocoder: band levels 16..
+    freeze = 64,        // Spectral Freeze: band levels 64..
+    value = 200,        // a box with a modulation output: its value now (the engine keeps it)
+};
+}
 } // namespace ilm

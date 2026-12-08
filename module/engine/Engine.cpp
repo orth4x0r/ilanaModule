@@ -32,6 +32,14 @@ struct GroupState
     std::array<bool, maxVoices> active {};
     uint64_t counter = 0;
     int newest = -1;              // the last voice started (stays after it ends)
+    // Notes In's MODE / GLIDE / pedal (sequencers stay poly, no glide).
+    std::array<double, maxVoices> glideHz {};   // each voice's pitch before bend, gliding to its note's (0 = none yet)
+    std::array<bool, maxVoices> pedalHeld {};   // key up while the sustain pedal is down
+    bool pedal = false;
+    int held[maxVoices] {};       // mono: the keys down, oldest first
+    int heldCount = 0;
+    uint32_t seed = 0x5eedu;
+    float nextRandom() { seed = seed * 1664525u + 1013904223u; return (float) (seed >> 8) / 16777216.0f; }
     // Per step, at the step's start:
     int activeList[maxVoices] {};
     int activeCount = 0;
@@ -57,6 +65,9 @@ struct Engine::Shared
     std::array<int, maxVoices> midiSent; // MIDI OUT boxes: the note each voice has on (-1: none)
     int midiChannel = 1;                 // MIDI OUT boxes: the channel those notes went out on
     std::string data;                    // the box's file (ModuleState::data)
+    int firstModOut = -1;                // the first modulation output (for Meter::value)
+    std::unique_ptr<std::atomic<float>[]> shownMod; // per instance: that output's last value
+    std::atomic<int> shownVoice { 0 };   // the newest voice (PER NOTE), for the pictures
     Shared() { midiSent.fill (-1); }
 
     float* audioOut (int inst, int port, int ch) { return outStore.data() + inst * stride + outOffset[(size_t) port] + ch * maxChunk; }
@@ -176,6 +187,10 @@ std::shared_ptr<Engine::Shared> Engine::makeShared (const ModuleState& m, const 
         offset += (port.type == PortType::Audio ? 2 : 1) * maxChunk;
     }
     s->stride = std::max (offset, 1);
+    for (size_t port = 0; port < kind.outputs.size() && s->firstModOut < 0; ++port)
+        if (kind.outputs[port].type == PortType::Mod) s->firstModOut = (int) port;
+    s->shownMod.reset (new std::atomic<float>[(size_t) s->instances]);
+    for (int i = 0; i < s->instances; ++i) s->shownMod[i].store (0.0f);
     s->outStore.assign ((size_t) (s->stride * s->instances), 0.0f);
     s->target.reset (new std::atomic<float>[kind.params.size() + 1]);
     s->smooth.resize (kind.params.size());
@@ -495,6 +510,16 @@ void Engine::collectGarbage()
     delete retired.exchange (nullptr);
 }
 
+float Engine::meter (int moduleId, int index) const
+{
+    const auto it = liveById.find (moduleId);
+    if (it == liveById.end() || it->second == nullptr) return 0.0f;
+    const auto& sh = *it->second;
+    const int inst = sh.perNote ? std::clamp (sh.shownVoice.load (std::memory_order_relaxed), 0, sh.instances - 1) : 0;
+    if (index == Meter::value) return sh.shownMod != nullptr ? sh.shownMod[inst].load (std::memory_order_relaxed) : 0.0f;
+    return inst < (int) sh.modules.size() ? sh.modules[(size_t) inst]->meter (index) : 0.0f;
+}
+
 EngineStats Engine::stats() const
 {
     EngineStats s;
@@ -550,12 +575,31 @@ void Engine::process (float* const* out, int numSamples, const MidiEvent* events
         const int end = e < numEvents ? std::min (numSamples, events[e].sample) : numSamples;
         const int n = std::min (maxChunk, end - pos);
         runStep (*active, n, out, pos);
+        numStepKeys = 0;
         beat += (double) n * hostBpm / (60.0 * sampleRate);
         pos += n;
     }
     while (e < numEvents) handleEvent (*active, events[e++]);
+    numStepKeys = 0; // (keys after the last step are heard by none this block)
     if (numMidiOut != nullptr) *numMidiOut = midiOutCount;
     hostInput[0] = hostInput[1] = nullptr; // (one block only)
+}
+
+namespace
+{
+double noteHz (int note) { return 440.0 * std::pow (2.0, (note - 69) / 12.0); }
+} // namespace
+
+float Engine::groupValue (const Plan& plan, int group, const char* id, float fallback) const
+{
+    const auto& g = plan.groups[(size_t) group];
+    const int i = g.shared->kind->paramIndex (id);
+    return i >= 0 ? g.shared->target[i].load (std::memory_order_relaxed) : fallback;
+}
+
+double Engine::bentHz (const Plan& plan, int group, double hz) const
+{
+    return hz * std::exp2 ((double) controls.bend * groupValue (plan, group, "bend", 2.0f) / 12.0);
 }
 
 void Engine::startNote (Plan& plan, int group, int note, float velocity)
@@ -563,14 +607,24 @@ void Engine::startNote (Plan& plan, int group, int note, float velocity)
     auto& g = plan.groups[(size_t) group];
     if (g.dying) return;
     auto& gs = *g.state;
-    const auto& kind = *g.shared->kind;
-    const int vi = kind.paramIndex ("voices");
-    const int numVoices = vi >= 0 ? std::clamp ((int) g.shared->target[vi].load (std::memory_order_relaxed), 1, maxVoices) : 1;
+    const int mode = (int) groupValue (plan, group, "mode", 0.0f); // Poly, Mono, Legato
+    const float glide = groupValue (plan, group, "glide", 0.0f);
+    const bool glideLegatoOnly = groupValue (plan, group, "glide_legato", 0.0f) > 0.5f;
+    const int numVoices = mode != 0 ? 1 : std::clamp ((int) groupValue (plan, group, "voices", 1.0f), 1, maxVoices);
+
     int pick = -1;
+    bool keyHeld = false; // mono: another key is still down
+    if (mode != 0)
+    {
+        pick = 0;
+        keyHeld = gs.voices[0].gate && gs.active[0];
+        if (gs.heldCount >= maxVoices) { std::copy (gs.held + 1, gs.held + gs.heldCount, gs.held); --gs.heldCount; }
+        gs.held[gs.heldCount++] = note;
+    }
     for (int v = 0; v < numVoices && pick < 0; ++v)
         if (! gs.active[(size_t) v]) pick = v;
-    const bool fresh = pick >= 0;
-    if (! fresh)
+    const bool fresh = ! gs.active[(size_t) std::max (0, pick)] && pick >= 0;
+    if (pick < 0)
     {
         // Steal: the oldest released voice, else the oldest. A stolen
         // voice keeps its state (envelopes go on from where they are).
@@ -587,30 +641,95 @@ void Engine::startNote (Plan& plan, int group, int note, float velocity)
     voice.note = note;
     voice.velocity = std::clamp (velocity, 0.0f, 1.0f);
     voice.gate = true;
-    voice.started = true;
-    voice.hz = 440.0 * std::pow (2.0, (note - 69 + bendSemitones) / 12.0);
+    // LEGATO: a key pressed while another is down slides there without starting the envelopes again.
+    voice.started = ! (mode == 2 && keyHeld);
+    voice.random = gs.nextRandom() * 2.0f - 1.0f;
+    voice.pressure = 0.0f;
+    gs.pedalHeld[(size_t) pick] = false;
+    // GLIDE (ilanaSynth's): the voice slides from its last pitch, exponentially, GLIDE seconds per e-fold.
+    const bool slide = glide > 0.0005f && gs.glideHz[(size_t) pick] > 0.0 && (mode == 0 || ! glideLegatoOnly || keyHeld);
+    if (! slide) gs.glideHz[(size_t) pick] = noteHz (note);
+    voice.hz = bentHz (plan, group, gs.glideHz[(size_t) pick]);
     gs.active[(size_t) pick] = true;
     gs.order[(size_t) pick] = ++gs.counter;
     gs.newest = pick;
-    if (fresh)
+    if (fresh && voice.started)
         for (int b : g.members)
             plan.boxes[(size_t) b].shared->modules[(size_t) pick]->reset();
 }
 
 void Engine::releaseNote (Plan& plan, int group, int note)
 {
-    for (auto& v : plan.groups[(size_t) group].state->voices)
-        if (v.gate && v.note == note) v.gate = false;
+    auto& gs = *plan.groups[(size_t) group].state;
+    const int mode = (int) groupValue (plan, group, "mode", 0.0f);
+    if (mode != 0)
+    {
+        // Mono: back to the newest key still down, if any (no new attack).
+        const int before = gs.heldCount;
+        gs.heldCount = (int) (std::remove (gs.held, gs.held + gs.heldCount, note) - gs.held);
+        auto& v = gs.voices[0];
+        if (before != gs.heldCount && v.gate && v.note == note && gs.heldCount > 0)
+        {
+            v.note = gs.held[gs.heldCount - 1];
+            const float glide = groupValue (plan, group, "glide", 0.0f);
+            if (glide <= 0.0005f) gs.glideHz[0] = noteHz (v.note);
+            v.hz = bentHz (plan, group, gs.glideHz[0]);
+            return;
+        }
+    }
+    for (int i = 0; i < maxVoices; ++i)
+    {
+        auto& v = gs.voices[(size_t) i];
+        if (! v.gate || v.note != note) continue;
+        if (gs.pedal) gs.pedalHeld[(size_t) i] = true;
+        else v.gate = false;
+    }
 }
 
 void Engine::handleEvent (Plan& plan, const MidiEvent& e)
 {
+    if ((e.type == MidiEvent::NoteOn || e.type == MidiEvent::NoteOff) && numStepKeys < (int) std::size (stepKeys))
+        stepKeys[numStepKeys++] = { e.note, e.type == MidiEvent::NoteOn ? std::max (1.0e-3f, e.value) : 0.0f };
     if (e.type == MidiEvent::Bend)
     {
-        bendSemitones = std::clamp (e.value, -1.0f, 1.0f) * 2.0f;
-        for (auto& g : plan.groups)
-            for (auto& v : g.state->voices)
-                if (v.note >= 0) v.hz = 440.0 * std::pow (2.0, (v.note - 69 + bendSemitones) / 12.0);
+        controls.bend = std::clamp (e.value, -1.0f, 1.0f);
+        for (int gi = 0; gi < (int) plan.groups.size(); ++gi)
+        {
+            auto& gs = *plan.groups[(size_t) gi].state;
+            for (int v = 0; v < maxVoices; ++v)
+                if (gs.voices[(size_t) v].note >= 0 && gs.glideHz[(size_t) v] > 0.0)
+                    gs.voices[(size_t) v].hz = bentHz (plan, gi, gs.glideHz[(size_t) v]);
+        }
+        return;
+    }
+    if (e.type == MidiEvent::Controller)
+    {
+        const int cc = std::clamp (e.note, 0, 127);
+        controls.cc[cc] = std::clamp (e.value, 0.0f, 1.0f);
+        if (cc == 1) controls.wheel = controls.cc[cc];
+        if (cc == 11) controls.expression = controls.cc[cc];
+        if (cc == 64)
+        {
+            const bool down = e.value >= 0.5f;
+            for (auto& g : plan.groups)
+            {
+                if (g.shared->kind->id != "notes_in") continue;
+                auto& gs = *g.state;
+                gs.pedal = down;
+                if (! down)
+                    for (int v = 0; v < maxVoices; ++v)
+                        if (gs.pedalHeld[(size_t) v]) { gs.pedalHeld[(size_t) v] = false; gs.voices[(size_t) v].gate = false; }
+            }
+        }
+        return;
+    }
+    if (e.type == MidiEvent::Pressure)
+    {
+        if (e.note < 0) controls.pressure = std::clamp (e.value, 0.0f, 1.0f);
+        else
+            for (auto& g : plan.groups)
+                for (auto& v : g.state->voices)
+                    if (v.gate && v.note == e.note) v.pressure = std::clamp (e.value, 0.0f, 1.0f);
         return;
     }
 
@@ -620,19 +739,52 @@ void Engine::handleEvent (Plan& plan, const MidiEvent& e)
         if (e.type == MidiEvent::AllOff)
         {
             for (auto& v : g.state->voices) v.gate = false;
+            g.state->heldCount = 0;
+            g.state->pedalHeld.fill (false);
+            if (g.shared->kind->id == "arp" && ! g.shared->modules.empty()) g.shared->modules[0]->keyInput (-1, 0.0f);
             continue;
         }
-        // MIDI plays the Notes In boxes; a sequencer plays its own notes.
+        // MIDI plays the Notes In boxes; a sequencer plays its own notes; an
+        // arpeggiator hears the keys and plays its own notes from them.
         const auto& kind = *g.shared->kind;
-        if (kind.id != "notes_in") continue;
+        const bool arp = kind.id == "arp";
+        if (kind.id != "notes_in" && ! arp) continue;
         const int channel = (int) g.shared->target[kind.paramIndex ("channel")].load (std::memory_order_relaxed);
         if (channel != 0 && channel != e.channel) continue;
         // KEY LOW / HIGH: two Notes In boxes with different ranges split the keyboard.
         const int lo = (int) g.shared->target[kind.paramIndex ("low")].load (std::memory_order_relaxed);
         const int hi = (int) g.shared->target[kind.paramIndex ("high")].load (std::memory_order_relaxed);
         if (e.type == MidiEvent::NoteOn && e.value > 0.0f && (e.note < lo || e.note > hi)) continue;
+        if (arp)
+        {
+            if (! g.shared->modules.empty())
+                g.shared->modules[0]->keyInput (e.note, e.type == MidiEvent::NoteOn ? e.value : 0.0f);
+            continue;
+        }
         if (e.type == MidiEvent::NoteOn && e.value > 0.0f) startNote (plan, gi, e.note, e.value);
         else releaseNote (plan, gi, e.note);
+    }
+}
+
+// GLIDE: each voice's pitch eases toward its note (once per step).
+void Engine::advanceGlide (Plan& plan, int n)
+{
+    for (int gi = 0; gi < (int) plan.groups.size(); ++gi)
+    {
+        const float glide = groupValue (plan, gi, "glide", 0.0f);
+        auto& gs = *plan.groups[(size_t) gi].state;
+        const double k = glide > 0.0005f ? 1.0 - std::exp (-(double) n / (glide * sampleRate)) : 1.0;
+        for (int v = 0; v < maxVoices; ++v)
+        {
+            auto& voice = gs.voices[(size_t) v];
+            if (! gs.active[(size_t) v] || voice.note < 0) continue;
+            const double target = noteHz (voice.note);
+            auto& hz = gs.glideHz[(size_t) v];
+            if (hz == target) continue;
+            hz += (target - hz) * k;
+            if (std::abs (hz - target) < target * 1.0e-6) hz = target;
+            voice.hz = bentHz (plan, gi, hz);
+        }
     }
 }
 
@@ -653,6 +805,7 @@ void Engine::generateNotes (Plan& plan, int n)
         a.beat = beat;
         a.playing = hostPlaying;
         a.params = values;
+        a.controls = &controls;
         NoteEvent ev[16];
         const int count = g.shared->modules[0]->generateNotes (a, ev, 16);
         for (int k = 0; k < count; ++k)
@@ -976,8 +1129,13 @@ void Engine::runBox (Plan& plan, int bi, int n)
         args.beat = beat;
         args.playing = hostPlaying;
         args.macros = macroSnapshot;
+        args.controls = &controls;
+        args.keys = stepKeys;
+        args.numKeys = numStepKeys;
         for (int c = 0; c < 2; ++c) args.hostIn[c] = hostInput[c] != nullptr ? hostInput[c] + stepOffset : nullptr;
         s.modules[(size_t) v]->process (args);
+        if (s.firstModOut >= 0) s.shownMod[v].store (modOutPorts[s.firstModOut][n - 1], std::memory_order_relaxed);
+        if (box.perNote && gs != nullptr && gs->newest == v) s.shownVoice.store (v, std::memory_order_relaxed);
     }
 }
 
@@ -997,6 +1155,7 @@ void Engine::runStep (Plan& plan, int n, float* const* out, int offset)
     }
 
     generateNotes (plan, n);
+    advanceGlide (plan, n);
 
     int sounding = 0;
     for (auto& g : plan.groups)

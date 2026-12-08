@@ -32,9 +32,9 @@ namespace ilm
 struct MidiEvent
 {
     int sample = 0;          // offset in the block
-    enum Type { NoteOn, NoteOff, AllOff, Bend } type = NoteOn;
-    int channel = 1, note = 60;
-    float value = 0.0f;      // velocity 0..1, or bend -1..1
+    enum Type { NoteOn, NoteOff, AllOff, Bend, Controller, Pressure } type = NoteOn;
+    int channel = 1, note = 60; // Controller: note = the CC number; Pressure: note = the key (poly), -1 = channel
+    float value = 0.0f;      // velocity 0..1, bend -1..1, controller / pressure 0..1
 };
 
 struct EngineStats
@@ -76,6 +76,9 @@ public:
     float getMacro (int index) const;
 
     EngineStats stats() const;
+    // Message thread: a box's live reading for its picture (Meter:: in
+    // Module.h), from its newest voice when PER NOTE. 0 when there is none.
+    float meter (int moduleId, int index) const;
 
     struct Plan;            // opaque
     struct Shared;          // per box state that outlives plans
@@ -90,12 +93,17 @@ private:
     void startNote (Plan& plan, int group, int note, float velocity);
     void releaseNote (Plan& plan, int group, int note);
     void generateNotes (Plan& plan, int n);
+    void advanceGlide (Plan& plan, int n);
+    float groupValue (const Plan& plan, int group, const char* id, float fallback) const;
+    double bentHz (const Plan& plan, int group, double hz) const;
     void sendMidi (Plan& plan, int offset);
     std::shared_ptr<Shared> makeShared (const ModuleState& m, const KindDef& kind, bool perNote);
 
     double sampleRate = 48000.0;
     int maxBlock = 512;
-    float bendSemitones = 0.0f;                // audio thread
+    MidiControls controls;                     // audio thread
+    KeyEvent stepKeys[64] {};                  // audio thread: the keys at this step's start
+    int numStepKeys = 0;
     double hostBpm = 120.0, hostBeat = 0.0;    // audio thread: the host's clock this block
     bool hostPlaying = false;
     double beat = 0.0;                         // audio thread: the clock at the step's start

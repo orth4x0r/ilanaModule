@@ -126,8 +126,33 @@ public:
         float* out[2] { a.audioOut[0][0], a.audioOut[0][1] };
         std::copy_n (a.audioIn[0][0], a.n, out[0]);
         std::copy_n (a.audioIn[0][1], a.n, out[1]);
+        const float decay = std::exp (-(float) a.n / (0.15f * (float) sampleRate));
+        float inPeak = 0.0f;
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < a.n; ++i) inPeak = std::max (inPeak, std::abs (out[c][i]));
         juce::AudioBuffer<float> buffer (out, 2, a.n);
         engine->processSlot (spec.type, buffer);
+        const float outPeak = std::max (buffer.getMagnitude (0, 0, a.n), buffer.getMagnitude (1, 0, a.n));
+        inMeter.store (std::max (inMeter.load (std::memory_order_relaxed) * decay, inPeak), std::memory_order_relaxed);
+        outMeter.store (std::max (outMeter.load (std::memory_order_relaxed) * decay, outPeak), std::memory_order_relaxed);
+    }
+
+    float meter (int index) const override
+    {
+        if (index == Meter::input) return inMeter.load (std::memory_order_relaxed);
+        if (index == Meter::output) return outMeter.load (std::memory_order_relaxed);
+        if (index == Meter::compressor) return engine->compressorGain();
+        if (index == Meter::limiter) return engine->limiterGain();
+        if (index >= Meter::ott && index < Meter::ott + 3) return engine->ottGain (index - Meter::ott);
+        if (index >= Meter::vocoder && index < Meter::freeze)
+            return engine->vocoderBand (index - Meter::vocoder);
+        if (index >= Meter::freeze && index < Meter::freeze + SpectralFreeze::numBands)
+        {
+            std::array<float, SpectralFreeze::numBands> bands {};
+            engine->freezeBandLevels (bands);
+            return bands[(size_t) (index - Meter::freeze)];
+        }
+        return 0.0f;
     }
 
 private:
@@ -201,6 +226,7 @@ private:
     std::array<ParamRef, 16> tapIds, gateIds;
     std::atomic<int> euclidStep { -1 };
 
+    std::atomic<float> inMeter { 0.0f }, outMeter { 0.0f };
     Host host { *this };
     std::unique_ptr<Processor::FxEngine> engine;
 };

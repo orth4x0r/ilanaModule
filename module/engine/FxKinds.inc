@@ -104,13 +104,15 @@
     { "fx_freeze_mix", "Mix", 0.0f, 1.0f, 0.800000012f, 1.0f, ParamKind::Continuous, "", {} },
 } },
 { 13, "fx_reverb", "Reverb", "space", {
-    { "fx_reverb_type", "Type", 0.0f, 6.0f, 0.0f, 1.0f, ParamKind::Choice, "", { "Room", "Hall", "Plate", "Shimmer", "Spring", "Gated", "IR" } },
+    { "fx_reverb_type", "Type", 0.0f, 7.0f, 0.0f, 1.0f, ParamKind::Choice, "", { "Room", "Hall", "Plate", "Shimmer", "Spring", "Gated", "IR", "Natural" } },
     { "fx_reverb_on", "On", 0.0f, 1.0f, 0.0f, 1.0f, ParamKind::Toggle, "", {} },
     { "fx_reverb_size", "Size", 0.0f, 1.0f, 0.500000000f, 1.0f, ParamKind::Continuous, "", {} },
     { "fx_reverb_damping", "Damping", 0.0f, 1.0f, 0.500000000f, 1.0f, ParamKind::Continuous, "", {} },
     { "fx_reverb_width", "Width", 0.0f, 1.0f, 1.0f, 1.0f, ParamKind::Continuous, "", {} },
     { "fx_reverb_mix", "Mix", 0.0f, 1.0f, 0.250000000f, 1.0f, ParamKind::Continuous, "", {} },
     { "fx_reverb_keep_dry", "Keep Dry", 0.0f, 1.0f, 0.0f, 1.0f, ParamKind::Toggle, "", {} },
+    { "fx_reverb_bass", "Bass Decay", 0.0f, 1.0f, 0.500000000f, 1.0f, ParamKind::Continuous, "", {} },
+    { "fx_reverb_predelay", "Pre-Delay", 0.0f, 1.0f, 0.0f, 1.0f, ParamKind::Continuous, "", {} },
 } },
 { 14, "fx_flanger", "Flanger", "motion", {
     { "fx_flanger_rate", "Rate", 0.050000001f, 8.0f, 0.500000000f, 0.400000006f, ParamKind::Continuous, "", {} },

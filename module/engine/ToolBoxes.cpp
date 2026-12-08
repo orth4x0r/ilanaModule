@@ -8,6 +8,8 @@
 // Notes In's Key ((note - 60) / 60, so 1/60 per semitone).
 #include "Module.h"
 
+#include <juce_audio_basics/juce_audio_basics.h>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -293,6 +295,83 @@ private:
 };
 
 // --------------------------------------------------------------- 1-pole
+// ----------------------------------------------------------- DC Block
+// ilanaSynth's DC blocker: a 5 Hz one-pole high-pass (y = x - x1 + p * y1),
+// which it runs before and after its effects.
+class DcBlockModule final : public Module
+{
+public:
+    void prepare (double s) override { pole = (float) std::exp (-(double) twoPi * 5.0 / std::max (1.0, s)); reset(); }
+    void reset() override { x1 = { 0.0f, 0.0f }; y1 = { 0.0f, 0.0f }; }
+    void process (const ProcessArgs& a) override
+    {
+        for (int c = 0; c < 2; ++c)
+        {
+            float x = x1[(size_t) c], y = y1[(size_t) c];
+            for (int i = 0; i < a.n; ++i)
+            {
+                const float in = a.audioIn[0][c][i];
+                y = in - x + pole * y;
+                x = in;
+                a.audioOut[0][c][i] = y;
+            }
+            x1[(size_t) c] = std::isfinite (x) ? x : 0.0f;
+            y1[(size_t) c] = std::isfinite (y) && std::abs (y) > 1.0e-20f ? y : 0.0f;
+        }
+    }
+private:
+    float pole = 0.9993f;
+    std::array<float, 2> x1 {}, y1 {};
+};
+
+// ----------------------------------------------------------- Loop Guard
+// ilanaSynth's FX patcher loop guard: a limiter with a 0 dBFS ceiling (the
+// CEILING knob), instant attack and a 200 ms release, its gain set every 16
+// samples and glided there, a clip catching the rest. Put it in a feedback
+// loop so the loop holds at the ceiling instead of growing.
+class LoopGuardModule final : public Module
+{
+public:
+    void prepare (double s) override { release = (float) std::exp (-16.0 / (0.2 * std::max (1.0, s))); reset(); }
+    void reset() override { envelope = 0.0f; gain = 1.0f; }
+    void process (const ProcessArgs& a) override
+    {
+        const float ceiling = juce::Decibels::decibelsToGain (a.param (0));
+        for (int c = 0; c < 2; ++c) std::copy_n (a.audioIn[0][c], a.n, a.audioOut[0][c]);
+        for (int from = 0; from < a.n; from += 16)
+        {
+            const int n = std::min (16, a.n - from);
+            float peak = 0.0f;
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < n; ++i)
+                {
+                    float& x = a.audioOut[0][c][from + i];
+                    if (! std::isfinite (x)) x = x == x ? std::copysign (ceiling, x) : 0.0f;
+                    peak = std::max (peak, std::abs (x));
+                }
+            // (Under the ceiling with nothing held: the envelope just follows the peak.)
+            if (peak <= ceiling && envelope <= ceiling && gain == 1.0f) { envelope = peak; continue; }
+            envelope = std::max (peak, envelope * release);
+            const float target = envelope > ceiling ? ceiling / envelope : 1.0f;
+            if (target == 1.0f && gain == 1.0f) continue;
+            const float step = (target - gain) / (float) n;
+            for (int c = 0; c < 2; ++c)
+            {
+                float g = gain;
+                for (int i = 0; i < n; ++i)
+                {
+                    g += step;
+                    float& x = a.audioOut[0][c][from + i];
+                    x = std::clamp (x * g, -ceiling, ceiling);
+                }
+            }
+            gain = target;
+        }
+    }
+private:
+    float release = 0.998f, envelope = 0.0f, gain = 1.0f;
+};
+
 class OnePoleModule final : public Module
 {
 public:
@@ -439,6 +518,19 @@ void addToolKinds (std::vector<KindDef>& c)
         k.params = { tchoice ("mode", "Mode", { "Low", "High" }, 0), tknob ("cutoff", "Cutoff", 20, 20000, 1000, "Hz", true) };
         k.create = [] { return std::make_unique<OnePoleModule>(); };
         add (k, "FILTER CORES", RunMode::PerNoteDefault);
+    }
+    {
+        KindDef k; k.id = "dc_block"; k.name = "DC Block";
+        k.inputs = { audioIn }; k.outputs = { audioOut };
+        k.create = [] { return std::make_unique<DcBlockModule>(); };
+        add (k, "FILTER CORES", RunMode::OnceDefault);
+    }
+    {
+        KindDef k; k.id = "loop_guard"; k.name = "Loop Guard";
+        k.inputs = { audioIn }; k.outputs = { audioOut };
+        k.params = { tknob ("ceiling", "Ceiling", -24, 6, 0, "dB") };
+        k.create = [] { return std::make_unique<LoopGuardModule>(); };
+        add (k, "FILTER CORES", RunMode::OnceDefault);
     }
     {
         KindDef k; k.id = "svf"; k.name = "SVF";

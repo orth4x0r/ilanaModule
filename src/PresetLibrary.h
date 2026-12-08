@@ -64,7 +64,7 @@ enum AwFilter { AwZLP = 29, AwZHP, AwZBP, AwAcid, AwXLP, AwYNotLP, AwHolt, AwAng
 constexpr int FxAirwindows = 30;
 
 enum Div { D1_1 = 0, D1_2, D1_4, D1_8, D1_16, D1_32, D1_4T, D1_8T, D1_16T, D1_8D, D1_16D };
-enum Verb { Room = 0, Hall, Plate, Shimmer, Spring, Gated };
+enum Verb { Room = 0, Hall, Plate, Shimmer, Spring, Gated, IrVerb, Natural };
 enum LfoShape { Sine = 0, Tri, SawUp, SawDown, Square, SampleHold, DrawShape, StepsShape, CurveShape,
                 SmoothRandom, Drunk, Chaos };
 enum Uni { Classic = 0, Hypersaw, Octaves, Fifths };

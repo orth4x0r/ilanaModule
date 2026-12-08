@@ -7,17 +7,20 @@
 
 #include "Canvas.h"
 #include "FxPicture.h"
+#include "gui/LfoSimView.h"
 
 namespace ilm
 {
 class BoxView : public juce::Component,
-                public juce::FileDragAndDropTarget
+                public juce::FileDragAndDropTarget,
+                private juce::Timer
 {
 public:
     static constexpr int side = 70;      // room either side of the card for port names
     static constexpr int cardWidth = 216;
     static constexpr int compactWidth = 170; // a part with no knobs (Blueprint's small pure nodes)
     static constexpr int header = 38;
+    static constexpr int stepRow = 78; // a row of step bars
     static constexpr int picture = 84; // big enough to read (ilana: big graphs)
     static constexpr int knobCell = 64;  // ring + name
     static constexpr int menuRow = 30;
@@ -66,6 +69,9 @@ private:
     struct Control;
     void build();
     void paintPicture (juce::Graphics&, juce::Rectangle<float> well);
+    void measure();
+    void relayoutIfNeeded();
+    void relayoutLater();
     juce::Rectangle<float> pillArea() const;
     float value (const std::string& paramId) const;
     void boxMenu();
@@ -75,8 +81,14 @@ private:
     void fillVoiceNames();
     void paintSample (juce::Graphics&, juce::Rectangle<float> well);
     void paintDx7 (juce::Graphics&, juce::Rectangle<float> well);
-    juce::ComboBox* voiceMenu = nullptr;    // the DX7 box's VOICE menu (named after the bank's voices)
+    juce::ComboBox* voiceMenu = nullptr;
+    // Env, LFO, MSEG: the value now, a dot on the picture's right edge.
+    void timerCallback() override;
+    float modNow = 0.0f;
+    bool modLive = false;    // the DX7 box's VOICE menu (named after the bank's voices)
     std::string data;                       // the box's file (ModuleState::data)
+    LfoSimPreview simPreview;               // the LFO's simulated shapes (ilanaSynth's picture)
+    double simLastPaint = 0.0;
     juce::TextButton fileButton;            // its name; click: factory sounds or Load
     std::unique_ptr<juce::FileChooser> chooser;
 

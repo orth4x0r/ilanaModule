@@ -1,5 +1,6 @@
 #include "FxPicture.h"
 
+#include "Module.h"
 #include "gui/FxDisplays.h"
 
 #include <map>
@@ -9,7 +10,7 @@ namespace ilm
 namespace
 {
 // The box's knobs as stand-alone parameters (ranges, choices) for the
-// picture to read. No meters yet: the picture shows the settings.
+// picture to read, and the box's live meters (the engine's readings).
 struct BoxFxHost final : FxDisplayHost
 {
     explicit BoxFxHost (const KindDef& kind)
@@ -54,12 +55,19 @@ struct BoxFxHost final : FxDisplayHost
         return it != values.end() ? it->second.get() : nullptr;
     }
     double bpm() const override { return 120.0; }
-    float outputPeak() const override { return 0.0f; }
-    float compGainReduction (int) const override { return 1.0f; }
-    float limiterGainReduction (int) const override { return 1.0f; }
-    float ottBandGain (int, int) const override { return 1.0f; }
-    float vocoderBandLevel (int, int) const override { return 0.0f; }
-    void freezeBands (std::array<float, SpectralFreeze::numBands>& out, int) const override { out.fill (0.0f); }
+    float read (int index, float none) const { return meter ? meter (index) : none; }
+    float slotInLevel (int) const override { return read (Meter::input, 0.0f); }
+    float outputPeak() const override { return read (Meter::output, 0.0f); }
+    float compGainReduction (int) const override { return read (Meter::compressor, 1.0f); }
+    float limiterGainReduction (int) const override { return read (Meter::limiter, 1.0f); }
+    float ottBandGain (int band, int) const override { return read (Meter::ott + juce::jlimit (0, 2, band), 1.0f); }
+    float vocoderBandLevel (int band, int) const override { return read (Meter::vocoder + band, 0.0f); }
+    void freezeBands (std::array<float, SpectralFreeze::numBands>& out, int) const override
+    {
+        for (int b = 0; b < SpectralFreeze::numBands; ++b) out[(size_t) b] = read (Meter::freeze + b, 0.0f);
+    }
+
+    std::function<float (int)> meter;
 
     std::map<std::string, std::unique_ptr<juce::RangedAudioParameter>> params;
     std::map<std::string, std::unique_ptr<std::atomic<float>>> values;
@@ -68,8 +76,10 @@ struct BoxFxHost final : FxDisplayHost
 class BoxFxPicture final : public FxPicture
 {
 public:
-    BoxFxPicture (const KindDef& kind, juce::Colour tint) : host (kind), display (host)
+    BoxFxPicture (const KindDef& kind, juce::Colour tint, std::function<float (int)> meter) : host (kind), display (host)
     {
+        host.meter = std::move (meter);
+        display.setSlot (0); // the box is the one slot
         display.setType (kind.fxType, tint);
         display.setInterceptsMouseClicks (false, false); // (the FILTER graph's drag is the rack's; the box has knobs)
     }
@@ -82,9 +92,9 @@ private:
 };
 } // namespace
 
-std::unique_ptr<FxPicture> makeFxPicture (const KindDef& kind, juce::Colour tint)
+std::unique_ptr<FxPicture> makeFxPicture (const KindDef& kind, juce::Colour tint, std::function<float (int)> meter)
 {
     if (kind.fxType <= 0 || ! FxDisplay::hasDisplay (kind.fxType)) return nullptr;
-    return std::make_unique<BoxFxPicture> (kind, tint);
+    return std::make_unique<BoxFxPicture> (kind, tint, std::move (meter));
 }
 } // namespace ilm

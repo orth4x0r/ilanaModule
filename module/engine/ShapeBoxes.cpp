@@ -11,11 +11,15 @@
 // knocks the body on each note, so it rings even from a quiet input.
 #include "Module.h"
 
+#include "dsp/AcousticKeys.h"
 #include "dsp/MaterialBody.h"
 #include "dsp/ResonatorBank.h"
+#include "dsp/SympatheticStrings.h"
 #include "dsp/WestCoast.h"
 
 #include <algorithm>
+#include <array>
+#include <utility>
 #include <cmath>
 
 namespace ilm
@@ -113,7 +117,7 @@ class BodyModule final : public Module
 {
 public:
     enum { inAudio, inNotes };
-    enum { pType, pAmount, pDecay, pMaterial, pSize, pOffset, pKeytrack, pQuality, pStrike };
+    enum { pType, pAmount, pDecay, pMaterial, pSize, pOffset, pKeytrack, pQuality, pStrike, pLegacy };
 
     void prepare (double rate) override
     {
@@ -152,8 +156,9 @@ public:
         const double tracked = hz * (double) keytrack + 220.0 * (1.0 - (double) keytrack);
         const double bodyHz = shape.fixedPitch ? hz : tracked * std::exp2 ((double) offset / 12.0);
         const int quality = std::clamp ((int) a.param (pQuality), 0, 2);
-        bodyL.configure (type - 1, a.param (pMaterial), a.param (pSize), decay, bodyHz, quality, -1.0f);
-        bodyR.configure (type - 1, a.param (pMaterial), a.param (pSize), decay, bodyHz, quality, 1.0f);
+        const bool legacy = a.param (pLegacy) > 0.5f; // an ilanaSynth patch saved before the body levels changed
+        bodyL.configure (type - 1, a.param (pMaterial), a.param (pSize), decay, bodyHz, quality, -1.0f, legacy);
+        bodyR.configure (type - 1, a.param (pMaterial), a.param (pSize), decay, bodyHz, quality, 1.0f, legacy);
         if (note != nullptr && note->started && a.param (pStrike) > 0.0f)
         {
             bodyL.strike (a.param (pStrike) * note->velocity);
@@ -171,6 +176,119 @@ public:
 private:
     ResonatorBank resL, resR;
     MaterialBody bodyL, bodyR;
+};
+
+// ------------------------------------------------------------ Acoustic keys
+// ilanaSynth's piano extras on the summed voices (processAcousticKeys): the
+// sustain pedal's sympathetic ring (PEDAL RES, CC 64), the soundboard, and
+// the action's own noises on each key-up, damper and pedal move.
+class AcousticKeysModule final : public Module
+{
+public:
+    enum { pBoard, pModel, pMix, pTone, pSize, pPedalRes, pStretch, pKey, pDamper, pPedal };
+    void prepare (double rate) override
+    {
+        soundboard.prepare (rate);
+        dense.prepare (rate);
+        pedalRes.prepare (rate);
+        mech.prepare (rate);
+    }
+    void reset() override
+    {
+        soundboard.reset(); dense.reset(); pedalRes.reset(); mech.reset();
+        pedalDown = false; held.fill (false);
+    }
+    void process (const ProcessArgs& a) override
+    {
+        using Kind = MechanicalNoise::Kind;
+        const float keyNoise = a.param (pKey), damperNoise = a.param (pDamper), pedalNoise = a.param (pPedal);
+        const float pedalAmount = a.param (pPedalRes);
+        for (int k = 0; k < a.numKeys; ++k)
+        {
+            const auto& e = a.keys[k];
+            const int note = std::clamp (e.note, 0, 127);
+            if (e.velocity <= 0.0f)
+            {
+                mech.trigger (Kind::KeyRelease, note, keyNoise, 0);
+                if (pedalDown) held[(size_t) note] = true;
+                else mech.trigger (Kind::Damper, note, damperNoise, 0);
+            }
+            else
+                held[(size_t) note] = false;
+        }
+        const bool down = a.controls != nullptr && a.controls->cc[64] >= 0.5f;
+        if (down && ! pedalDown)
+        {
+            pedalDown = true;
+            mech.trigger (Kind::PedalDown, -1, pedalNoise, 0);
+            pedalRes.setPedal (true, pedalAmount);
+        }
+        else if (! down && pedalDown)
+        {
+            pedalDown = false;
+            mech.trigger (Kind::PedalUp, -1, pedalNoise, 0);
+            pedalRes.setPedal (false, pedalAmount);
+            int landed = 0;
+            for (int note = 0; note < 128; ++note)
+                if (std::exchange (held[(size_t) note], false) && landed < 6)
+                    mech.trigger (Kind::Damper, note, damperNoise * 0.6f, landed++ * 24);
+        }
+
+        float* l = a.audioOut[0][0];
+        float* r = a.audioOut[0][1];
+        std::copy (a.audioIn[0][0], a.audioIn[0][0] + a.n, l);
+        std::copy (a.audioIn[0][1], a.audioIn[0][1] + a.n, r);
+
+        pedalRes.setStretch (a.param (pStretch));
+        if (pedalAmount > 0.0f && pedalRes.isRinging())
+            pedalRes.process (l, r, a.n, pedalAmount);
+
+        const bool boardOn = a.param (pBoard) > 0.5f;
+        if (boardOn)
+        {
+            if (! boardWasOn) { soundboard.reset(); dense.reset(); }
+            if ((int) a.param (pModel) == 1) dense.process (l, r, a.n, a.param (pMix), a.param (pTone), a.param (pSize));
+            else soundboard.process (l, r, a.n, a.param (pMix), a.param (pTone), a.param (pSize));
+        }
+        boardWasOn = boardOn;
+        mech.process (l, r, a.n);
+    }
+
+private:
+    Soundboard soundboard;
+    DenseSoundboard dense;
+    PedalResonance pedalRes;
+    MechanicalNoise mech;
+    bool pedalDown = false, boardWasOn = false;
+    std::array<bool, 128> held {};
+};
+
+// ------------------------------------------------------ Sympathetic strings
+// ilanaSynth's SYMPATHETIC: up to six undamped strings tuned to a scale (or
+// to six notes), ringing with whatever plays into them.
+class SympatheticModule final : public Module
+{
+public:
+    enum { pAmount, pDecay, pCount, pScale, pRoot, pManual, pNote1 };
+    void prepare (double rate) override { strings.prepare (rate); }
+    void reset() override { strings.reset(); }
+    void process (const ProcessArgs& a) override
+    {
+        std::array<int, SympatheticStrings::maxStrings> notes {};
+        for (int s = 0; s < SympatheticStrings::maxStrings; ++s) notes[(size_t) s] = (int) a.param (pNote1 + s);
+        strings.setTuning ((int) a.param (pScale), (int) a.param (pRoot), a.param (pManual) > 0.5f, notes);
+        const int count = (int) a.param (pCount);
+        for (int i = 0; i < a.n; ++i)
+        {
+            const float l = a.audioIn[0][0][i], r = a.audioIn[0][1][i];
+            const float wet = strings.process (0.5f * (l + r), count, a.paramAt (pAmount, i), a.paramAt (pDecay, i));
+            a.audioOut[0][0][i] = l + wet;
+            a.audioOut[0][1][i] = r + wet;
+        }
+    }
+
+private:
+    SympatheticStrings strings;
 };
 } // namespace
 
@@ -200,9 +318,39 @@ void addShapeKinds (std::vector<KindDef>& c)
                      sknob ("material", "Material", 0, 1, 0.3f), sknob ("size", "Size", 0, 1, 0.5f),
                      sknob ("offset", "Offset", -24, 24, 0, "st"), sknob ("keytrack", "Key Track", 0, 1, 1),
                      schoice ("quality", "Quality", { "Eco", "Normal", "High" }, 1),
-                     sknob ("strike", "Strike", 0, 1, 0) };
+                     sknob ("strike", "Strike", 0, 1, 0),
+                     schoice ("legacy", "Level", { "Current", "Old (ilanaSynth)" }, 0) };
         k.runMode = RunMode::PerNoteDefault;
         k.create = [] { return std::make_unique<BodyModule>(); };
+        c.push_back (k);
+    }
+    {
+        KindDef k; k.id = "acoustic_keys"; k.name = "Acoustic Keys"; k.category = "Shapers";
+        k.inputs = { audioIn };
+        k.outputs = { audioOut };
+        k.params = { schoice ("board", "Soundboard", { "Off", "On" }, 1),
+                     schoice ("model", "Model", { "Classic", "Dense" }, 0),
+                     sknob ("mix", "Mix", 0, 1, 0.5f), sknob ("tone", "Tone", 0, 1, 0.5f), sknob ("size", "Size", 0, 1, 0.5f),
+                     sknob ("pedal_res", "Pedal Res", 0, 1, 0.3f), sknob ("stretch", "Stretch", 0, 1, 0),
+                     sknob ("key", "Key Noise", 0, 1, 0), sknob ("damper", "Damper", 0, 1, 0), sknob ("pedal", "Pedal Noise", 0, 1, 0) };
+        k.runMode = RunMode::OnceDefault;
+        k.create = [] { return std::make_unique<AcousticKeysModule>(); };
+        c.push_back (k);
+    }
+    {
+        KindDef k; k.id = "sympathetic"; k.name = "Sympathetic Strings"; k.category = "Shapers";
+        k.inputs = { audioIn };
+        k.outputs = { audioOut };
+        k.params = { sknob ("amount", "Amount", 0, 1, 0.5f), sknob ("decay", "Decay", 0, 1, 0.75f),
+                     schoice ("count", "Strings", { "1", "2", "3", "4", "5", "6" }, 2, 1.0f),
+                     schoice ("scale", "Scale", { "Chromatic", "Major", "Minor", "Dorian", "Phrygian", "Lydian", "Mixolydian", "Locrian",
+                                                  "Harm. Minor", "Mel. Minor", "Maj. Penta", "Min. Penta", "Blues", "Whole Tone", "Hirajoshi", "Phryg. Dom." }, 0),
+                     schoice ("root", "Root", { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, 0),
+                     schoice ("manual", "Tuning", { "Scale", "Notes" }, 0) };
+        const int defs[] { 48, 55, 60, 64, 67, 72 };
+        for (int s = 0; s < 6; ++s) k.params.push_back (sknob ("note" + std::to_string (s + 1), "Note " + std::to_string (s + 1), 36, 96, (float) defs[s]));
+        k.runMode = RunMode::OnceDefault;
+        k.create = [] { return std::make_unique<SympatheticModule>(); };
         c.push_back (k);
     }
 }

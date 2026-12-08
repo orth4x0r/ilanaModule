@@ -27,6 +27,7 @@ public:
     bool applyEdit (const Patch& next, const juce::String& what) override;
     void knobMoved (int moduleId, const std::string& paramId, float value) override;
     void knobGestureEnded() override;
+    float boxMeter (int moduleId, int index) override { return processor.getEngine().meter (moduleId, index); }
     juce::RangedAudioParameter* macroParam (int index) override { return index >= 0 && index < Patch::numMacros ? processor.getMacro (index) : nullptr; }
 
     // An ilanaSynth preset (.ilanapreset) as this patch (one undo step). The
