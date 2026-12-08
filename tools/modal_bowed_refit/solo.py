@@ -49,6 +49,16 @@ def ref(inst, midi, art="long", layer=None):
     return x[int(LEAD * SR):]
 
 
+sys.path.insert(0, os.path.join(HERE, ".."))
+import db_error
+
+
+def ref_stereo(inst, midi, art="long", layer=None):
+    """The reference as recorded (both channels), for tools/db_error.py."""
+    x, sr = sf.read(ref_path(inst, midi, art, layer), dtype="float64")
+    return x[int(LEAD * SR):]
+
+
 def notes(inst, art="long"):
     return [m for m in NOTES[inst] if ref_path(inst, m, art) is not None]
 
@@ -80,10 +90,13 @@ def score(inst, art="long", seeds=(0.37, 0.71, 0.13), takes=None, midis=None):
         r = ref(inst, m, art)
         ds = [look.dist(r, y[:len(r)], f0(m), held=HELD) for y in takes[m]]
         res[m] = {k: float(np.mean([d[k] for d in ds])) for k in ds[0]}
+        if art == "long":   # (2026-12-07, round 4: tools/db_error.py's mean dB from Spitfire at each instant, to 0.6 s after the let-go)
+            rs = ref_stereo(inst, m, art)
+            res[m]["db"] = float(np.mean([db_error.error(rs, y, 0.0, HELD + 0.6)["mean"] for y in takes[m]]))
     return res
 
 
-TERMS = ("sustain", "wobble", "attack", "release", "plevel", "vibam", "slow", "total")
+TERMS = ("sustain", "wobble", "attack", "release", "plevel", "vibam", "slow", "total", "db")
 
 
 def summary(res):
