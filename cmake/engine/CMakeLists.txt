@@ -25,6 +25,7 @@ function (ilana_engine name pluginName)
     target_link_libraries(${name}
         PUBLIC
             ilanaStretch
+            ilanaZstd
             ilanaWavetables
             juce::juce_dsp
             juce::juce_audio_formats
