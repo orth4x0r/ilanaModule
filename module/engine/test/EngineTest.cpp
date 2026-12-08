@@ -850,6 +850,66 @@ void testSplitBlocks()
         if (std::getenv ("ILM_DUMP_CODE") != nullptr) { Engine e; e.prepare (sr, block); build (e, p); std::printf ("%s\n", e.blockCode (op).c_str()); }
     }
 
+    // The CODE box: Faust in the box's data, compiled like a split block.
+    {
+        jit::setMode (jit::Mode::NativeOnly);
+        auto codePatch = [] (const std::string& code, bool fed)
+        {
+            Patch p;
+            const int n = p.add ("notes_in"), c = p.add ("code"), out = p.add ("out");
+            p.connect (n, "notes", c, "notes");
+            p.connect (c, "out", out, "in");
+            p.find (c)->data = code;
+            if (fed)
+            {
+                const int osc = p.add ("wavetable");
+                p.connect (n, "notes", osc, "notes");
+                p.connect (osc, "out", c, "in");
+            }
+            return p;
+        };
+        const auto def = playChord (codePatch ("", false), 0.5);
+        check (def.rms (0, def.l.size()) > 0.02f && def.finite(), "the CODE box's starting program plays (rms " + std::to_string (def.rms (0, def.l.size())) + ")");
+
+        // Half the input = a VCA at 0.5.
+        auto half = codePatch ("process = _ * k1, _ * k1;", true);
+        half.set (half.modules[1].id, "k1", 0.5f);
+        auto vca = half;
+        vca.find (vca.modules[1].id)->kind = "vca";
+        vca.find (vca.modules[1].id)->params = { { "gain", 0.5f } };
+        vca.find (vca.modules[1].id)->data.clear();
+        vca.cables.erase (std::remove_if (vca.cables.begin(), vca.cables.end(), [&] (const Cable& c) { return c.toId == vca.modules[1].id && c.toPort == "notes"; }), vca.cables.end());
+        const auto a = playChord (half, 0.5), b = playChord (vca, 0.5);
+        check (a.rms (0, a.l.size()) > 0.02f && diffDb (a, b) < -100.0, "CODE '_ * k1' = a VCA (" + std::to_string (diffDb (a, b)) + " dB)");
+
+        // A mistake: the patch still builds, the box is silent and says why.
+        {
+            auto p = codePatch ("process = sin(;", false);
+            Engine e;
+            e.prepare (sr, block);
+            const bool ok = build (e, p);
+            const auto status = e.boxStatus (p.modules[1].id);
+            const auto r = play (e, 0.2, [] (int64_t pos, std::vector<MidiEvent>& ev) { if (pos == 0) ev.push_back (on (60)); });
+            check (ok && status.rfind ("ERROR: ", 0) == 0 && r.peak() == 0.0f, "CODE with a mistake: silent, and the box says why (" + status + ")");
+        }
+        {
+            auto p = codePatch ("process = _, _, _, _, _ :> _;", false);
+            Engine e;
+            e.prepare (sr, block);
+            build (e, p);
+            const auto status = e.boxStatus (p.modules[1].id);
+            check (status.find ("most 4") != std::string::npos, "CODE with five inputs is refused (" + status + ")");
+        }
+        // Faust's libraries, when there are some.
+        if (const char* lib = std::getenv ("ILM_FAUST_LIB"))
+        {
+            jit::setLibraryDirectory (lib);
+            const auto r = playChord (codePatch ("import(\"stdfaust.lib\");\nprocess = os.osc(freq) * en.asr(0.01, 1.0, 0.2, gate) * 0.3 * k1;", false), 0.5);
+            check (r.rms (0, r.l.size()) > 0.02f, "CODE imports stdfaust.lib (os.osc, en.asr)");
+            jit::setLibraryDirectory ("");
+        }
+    }
+
     // Wavetable parts left ungrouped run as one block (the cables join them);
     // phase and table cables don't leave a block or go into other inputs.
     {

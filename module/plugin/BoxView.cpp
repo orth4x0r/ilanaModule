@@ -1,4 +1,5 @@
 #include "BoxView.h"
+#include "CodePanel.h"
 #include "compiler/Split.h"
 #include "SampleCache.h"
 #include "Dx7Bank.h"
@@ -267,6 +268,14 @@ BoxView::BoxView (Canvas& c, const ModuleState& state) : canvas (c), id (state.i
         fileButton.onClick = [this] { fileMenu(); };
         addAndMakeVisible (fileButton);
     }
+    if (kind->id == "code")
+    {
+        fileButton.setButtonText ("EDIT CODE");
+        fileButton.setTooltip ("Write this box's DSP in Faust (double-click the box too)");
+        fileButton.onClick = [this] { openCode(); };
+        addAndMakeVisible (fileButton);
+        startTimerHz (4); // its status (compiled, or Faust's error)
+    }
     for (auto& p : kind->params)
     {
         const auto it = state.params.find (p.id);
@@ -413,7 +422,7 @@ void BoxView::build()
 
 void BoxView::measure()
 {
-    contentHeight = header + (hasPicture ? picture + 8 : 0) + (kind->takesFile ? menuRow : 0) + 10;
+    contentHeight = header + (hasPicture ? picture + 8 : 0) + (hasButtonRow() ? menuRow : 0) + 10;
     for (auto& sec : sections)
     {
         int menus = 0, knobs = 0;
@@ -532,7 +541,8 @@ void BoxView::sync (const ModuleState& state)
     if (state.data != data)
     {
         data = state.data;
-        fileButton.setButtonText (fileName());
+        if (kind->takesFile) fileButton.setButtonText (fileName());
+        else repaint(); // the CODE box's lines
         if (kind->id == "dx7") fillVoiceNames();
     }
     const float bankBefore = value ("bank");
@@ -658,7 +668,7 @@ void BoxView::resized()
         fxPicture->component().setBounds (card.getX() + 8, card.getY() + header, card.getWidth() - 16, picture);
     int y = card.getY() + header + (hasPicture ? picture + 8 : 0);
     const int innerX = card.getX() + 8, innerW = card.getWidth() - 16;
-    if (kind->takesFile)
+    if (hasButtonRow())
     {
         fileButton.setBounds (innerX, y + 2, innerW, menuRow - 4);
         y += menuRow;
@@ -833,6 +843,7 @@ void BoxView::paintPicture (juce::Graphics& g, juce::Rectangle<float> r)
     const auto tint = colour();
     if (kind->id == "dx7") { paintDx7 (g, r); return; }
     if (kind->takesFile) { paintSample (g, r); return; }
+    if (kind->id == "code") { paintCode (g, r); return; }
     static const char* const ownPictures[] { "wavetable", "env", "lfo", "filter", "fm", "mseg", "notes_in" };
     if (std::find_if (std::begin (ownPictures), std::end (ownPictures), [this] (const char* k) { return kind->id == k; }) == std::end (ownPictures))
     {
@@ -1075,9 +1086,49 @@ void BoxView::paintPicture (juce::Graphics& g, juce::Rectangle<float> r)
     }
 }
 
+bool BoxView::hasButtonRow() const { return kind->takesFile || kind->id == "code"; }
+
+void BoxView::openCode()
+{
+    const int boxId = id;
+    auto& c = canvas;
+    auto panel = std::make_unique<CodePanel> (data.empty() ? defaultCode() : data,
+                                              [&c, boxId] (const std::string& text) { c.setBoxData (boxId, text); },
+                                              [&c, boxId] { return c.getHost().boxStatus (boxId); });
+    juce::CallOutBox::launchAsynchronously (std::move (panel), getScreenBounds(), nullptr);
+}
+
+void BoxView::paintCode (juce::Graphics& g, juce::Rectangle<float> r)
+{
+    // Its status, then the program's first lines.
+    const bool bad = juce::String (codeStatus).startsWith ("ERROR");
+    g.setFont (font (TextSize::tiny, true));
+    g.setColour (bad ? juce::Colour (0xffff6b6b) : Ui::text3);
+    const juce::String shown = codeStatus.empty() ? juce::String ("CODE")
+                             : bad ? juce::String (codeStatus).fromFirstOccurrenceOf ("ERROR: ", false, false)
+                                   : juce::String ("COMPILED");
+    g.drawText (shown, r.removeFromTop (13.0f), juce::Justification::topLeft, true);
+    g.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 11.0f, juce::Font::plain));
+    g.setColour (Ui::text2);
+    auto lines = juce::StringArray::fromLines (juce::String (data.empty() ? defaultCode() : data));
+    lines.removeEmptyStrings();
+    for (auto& l : lines)
+    {
+        if (l.trimStart().startsWith ("//")) continue;
+        if (r.getHeight() < 12.0f) break;
+        g.drawText (l, r.removeFromTop (12.0f), juce::Justification::topLeft, true);
+    }
+}
+
 void BoxView::timerCallback()
 {
     if (! IlanaAnim::showing (*this)) return;
+    if (kind->id == "code")
+    {
+        const auto now = canvas.getHost().boxStatus (id);
+        if (now != codeStatus) { codeStatus = now; repaint(); }
+        return;
+    }
     const float v = canvas.getHost().boxMeter (id, Meter::value);
     const bool live = std::abs (v) > 1.0e-4f || modLive;
     if (std::abs (v - modNow) < 0.002f && live == modLive) return;
@@ -1131,6 +1182,11 @@ void BoxView::mouseDown (const juce::MouseEvent& e)
     dragging = Drag::Move;
     grabOffset = e.getEventRelativeTo (getParentComponent()).getPosition() - getPosition();
     toFront (false);
+}
+
+void BoxView::mouseDoubleClick (const juce::MouseEvent&)
+{
+    if (kind->id == "code") openCode();
 }
 
 void BoxView::mouseDrag (const juce::MouseEvent& e)

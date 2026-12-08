@@ -30,6 +30,8 @@ struct CanvasHost
     virtual float boxMeter (int /*moduleId*/, int /*index*/) { return 0.0f; }
     // A split block's state ("INTERP", "NATIVE", "ERROR: ..."), "" = not a block.
     virtual std::string blockStatus (int /*groupId*/) { return {}; }
+    // The status of the compiled block a box runs in (a CODE box): "", "INTERP", "NATIVE" or "ERROR: ...".
+    virtual std::string boxStatus (int /*moduleId*/) { return {}; }
 };
 
 class BoxView;

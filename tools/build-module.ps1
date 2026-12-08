@@ -25,7 +25,7 @@ if (-not (Test-Path $faustLib)) {
         Invoke-WebRequest -Uri $url -OutFile $exe
     }
     $sevenZip = @("$env:ProgramFiles\7-Zip\7z.exe", "${env:ProgramFiles(x86)}\7-Zip\7z.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
-    if ($sevenZip) { & $sevenZip x -y "-o$faustDir" $exe "lib\libfaustwithllvm.lib" "include\*" | Out-Null }
+    if ($sevenZip) { & $sevenZip x -y "-o$faustDir" $exe "lib\libfaustwithllvm.lib" "include\*" "share\faust\*" | Out-Null }
     else { Start-Process -FilePath $exe -ArgumentList "/S", "/D=$faustDir" -Wait }
     if (-not (Test-Path $faustLib)) { throw "libfaustwithllvm.lib not found under $faustDir after unpacking" }
 }
@@ -53,6 +53,19 @@ if ($Install) {
     if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
     Copy-Item -Recurse $vst3.FullName $dest
     Write-Host "Installed: $dest"
+    # Faust's libraries, for CODE boxes that import("stdfaust.lib").
+    $libs = Join-Path $faustDir "share\faust"
+    $sevenZip = @("$env:ProgramFiles\7-Zip\7z.exe", "${env:ProgramFiles(x86)}\7-Zip\7z.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not (Test-Path (Join-Path $libs "stdfaust.lib")) -and $sevenZip) {
+        $exe = Join-Path $repo "ext\Faust-$FaustVersion-win64.exe"
+        if (Test-Path $exe) { & $sevenZip x -y "-o$faustDir" $exe "share\faust\*" | Out-Null }
+    }
+    if (Test-Path (Join-Path $libs "stdfaust.lib")) {
+        $libDest = Join-Path $env:APPDATA "ilanaModule\faustlibraries"
+        New-Item -ItemType Directory -Force -Path $libDest | Out-Null
+        Copy-Item -Force (Join-Path $libs "*.lib") $libDest
+        Write-Host "Faust libraries: $libDest"
+    } else { Write-Host "Faust libraries not found: CODE boxes work without import()" }
 } else {
     Write-Host "VST3: $($vst3.FullName)"
 }

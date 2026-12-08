@@ -78,8 +78,26 @@ namespace
 {
 // Compile options: double precision inside (FM phases, long envelopes);
 // the plugin's buffers stay float.
-const char* compileArgs[] = { "-double" };
-constexpr int numCompileArgs = 1;
+// (Call under faustLock: the library folder is read here.)
+std::string& libraryFolder()
+{
+    static std::string folder;
+    return folder;
+}
+struct Args
+{
+    Args()
+    {
+        const std::lock_guard<std::recursive_mutex> l (faustLock());
+        lib = libraryFolder();
+        list.push_back ("-double");
+        if (! lib.empty()) { list.push_back ("-I"); list.push_back (lib.c_str()); }
+    }
+    std::string lib;
+    std::vector<const char*> list;
+    int count() const { return (int) list.size(); }
+    const char** data() { return list.data(); }
+};
 
 // Owns a factory; instances keep it alive.
 struct Factory
@@ -299,7 +317,8 @@ public:
         auto f = std::make_shared<Factory>();
         {
             const std::lock_guard<std::recursive_mutex> l (faustLock());
-            f->interp = createInterpreterDSPFactoryFromString ("ilanaModule", text, numCompileArgs, compileArgs, e);
+            Args args;
+            f->interp = createInterpreterDSPFactoryFromString ("ilanaModule", text, args.count(), args.data(), e);
         }
         msInterp = std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - t0).count();
         if (f->interp == nullptr) { err = e.empty() ? "the interpreter could not build it" : e; return false; }
@@ -315,7 +334,8 @@ public:
         auto f = std::make_shared<Factory>();
         {
             const std::lock_guard<std::recursive_mutex> l (faustLock());
-            f->llvm = createDSPFactoryFromString ("ilanaModule", text, numCompileArgs, compileArgs, "", e, -1);
+            Args args;
+            f->llvm = createDSPFactoryFromString ("ilanaModule", text, args.count(), args.data(), "", e, -1);
         }
         msNative = std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - t0).count();
         if (f->llvm == nullptr)
@@ -374,7 +394,8 @@ private:
         std::string key = text;
         key += "|"; key += getCLibFaustVersion();
         key += "|"; key += getDSPMachineTarget();
-        for (int i = 0; i < numCompileArgs; ++i) { key += "|"; key += compileArgs[i]; }
+        Args args;
+        for (auto* a : args.list) { key += "|"; key += a; }
         char hex[17];
         std::snprintf (hex, sizeof (hex), "%016llx", (unsigned long long) fnv1a (key));
         return folder + "/" + hex + ".ilmjit";
@@ -487,6 +508,27 @@ std::shared_ptr<Program> compile (const std::string& code)
 
 bool waitIdle (int milliseconds) { return Worker::get().waitIdle (milliseconds); }
 
+bool probe (const std::string& code, int& inputs, int& outputs, std::string& error)
+{
+    const std::lock_guard<std::recursive_mutex> l (faustLock());
+    Args args;
+    std::string e;
+    auto* f = createInterpreterDSPFactoryFromString ("ilanaModuleProbe", code, args.count(), args.data(), e);
+    if (f == nullptr) { error = e.empty() ? "it doesn't compile" : e; return false; }
+    auto* d = f->createDSPInstance();
+    inputs = d != nullptr ? d->getNumInputs() : 0;
+    outputs = d != nullptr ? d->getNumOutputs() : 0;
+    delete d;
+    deleteInterpreterDSPFactory (f);
+    return true;
+}
+
+void setLibraryDirectory (const std::string& folder)
+{
+    const std::lock_guard<std::recursive_mutex> l (faustLock());
+    libraryFolder() = folder;
+}
+
 std::unique_ptr<Sound> makeSound (const double* data, int parts, int partLength)
 {
     return std::make_unique<FaustSound> (data, std::clamp (parts, 0, MAX_SOUNDFILE_PARTS), partLength);
@@ -515,6 +557,8 @@ bool available() { return false; }
 std::shared_ptr<Program> compile (const std::string& code) { return std::make_shared<NoProgram> (code); }
 bool waitIdle (int) { return true; }
 std::unique_ptr<Sound> makeSound (const double*, int, int) { return std::make_unique<Sound>(); }
+bool probe (const std::string&, int&, int&, std::string& error) { error = "no compiler in this build (libfaust)"; return false; }
+void setLibraryDirectory (const std::string&) {}
 int silenceFrames() { return 1024; }
 #endif
 

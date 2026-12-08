@@ -85,6 +85,8 @@ public:
     // "NATIVE", "ERROR: ..."), "" when the group isn't a block. groupId < 0 =
     // a lone part (-its box id).
     std::string blockStatus (int groupId) const;
+    // The status of the block a box runs in (a compiled-only part, a CODE box).
+    std::string boxStatus (int moduleId) const;
     // Tests: the Faust program of the block a box belongs to ("" = none).
     std::string blockCode (int moduleId) const;
 

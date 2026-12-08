@@ -60,6 +60,7 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
     // A box that plays a file (KindDef::takesFile): drop a sample, SF2 or SFZ on it.
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void filesDropped (const juce::StringArray& files, int x, int y) override;
@@ -81,6 +82,12 @@ private:
     void fillVoiceNames();
     void paintSample (juce::Graphics&, juce::Rectangle<float> well);
     void paintDx7 (juce::Graphics&, juce::Rectangle<float> well);
+    void paintCode (juce::Graphics&, juce::Rectangle<float> well);
+    bool hasButtonRow() const;              // a file (takesFile) or the CODE box's EDIT
+public:
+    void openCode();                        // the CODE box's editor
+private:
+    std::string codeStatus;
     juce::ComboBox* voiceMenu = nullptr;
     // Env, LFO, MSEG: the value now, a dot on the picture's right edge.
     void timerCallback() override;

@@ -99,6 +99,11 @@ enum class Mode
 bool available();
 void setMode (Mode mode);
 Mode mode();
+// Faust's libraries (stdfaust.lib ...) for import(): "" = none.
+void setLibraryDirectory (const std::string& folder);
+// Compiles a program on the interpreter only to learn its inputs and outputs
+// (message thread; nothing is kept). False and why if it doesn't compile.
+bool probe (const std::string& code, int& inputs, int& outputs, std::string& error);
 // Where native builds are cached ("" = no disk cache).
 void setCacheDirectory (const std::string& folder);
 // Compiles (or finds in memory) a program for this Faust text.

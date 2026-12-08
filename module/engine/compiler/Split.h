@@ -45,6 +45,10 @@ struct PartGen
     // box's key sync). Only PER NOTE blocks do this.
     bool keySync = false;
 
+    // The box's data (the CODE box's source), and an error a part reports
+    // (the block still builds; the part stays silent and the error shows).
+    std::string data, error;
+
     // Per knob: the block's param index (for knobs the C++ side reads, such
     // as a wavetable choice).
     std::vector<int> knobParam;
@@ -113,6 +117,9 @@ std::string blockStatus (const KindDef& blockKind);
 // Returns the new group's id, 0 if this box can't split.
 int splitBox (Patch& patch, int boxId);
 bool canSplit (const std::string& kindId);
+
+// The CODE box's starting program (when its data is empty).
+const std::string& defaultCode();
 
 // The part kinds (Operator, VCA, ...), and Faust code for the toolbox's
 // parts (they also have native boxes for use on their own).

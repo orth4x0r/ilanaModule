@@ -554,6 +554,14 @@ std::string Engine::blockStatus (int groupId) const
     return it == liveById.end() ? std::string() : ilm::blockStatus (*it->second->kind);
 }
 
+std::string Engine::boxStatus (int moduleId) const
+{
+    const auto b = blockOfMember.find (moduleId);
+    if (b == blockOfMember.end()) return {};
+    const auto it = liveById.find (b->second);
+    return it == liveById.end() ? std::string() : ilm::blockStatus (*it->second->kind);
+}
+
 std::string Engine::blockCode (int moduleId) const
 {
     if (auto b = blockOfMember.find (moduleId); b != blockOfMember.end()) moduleId = b->second;

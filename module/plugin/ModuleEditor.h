@@ -29,6 +29,7 @@ public:
     void knobGestureEnded() override;
     float boxMeter (int moduleId, int index) override { return processor.getEngine().meter (moduleId, index); }
     std::string blockStatus (int groupId) override { return processor.getEngine().blockStatus (groupId); }
+    std::string boxStatus (int moduleId) override { return processor.getEngine().boxStatus (moduleId); }
     juce::RangedAudioParameter* macroParam (int index) override { return index >= 0 && index < Patch::numMacros ? processor.getMacro (index) : nullptr; }
 
     // An ilanaSynth preset (.ilanapreset) as this patch (one undo step). The

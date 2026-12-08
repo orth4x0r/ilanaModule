@@ -52,6 +52,7 @@ const std::map<std::string, std::vector<SectionDef>>& table()
         { "wt_phase", { { "PITCH", { "oct", "semi", "fine", "ratio" } } } },
         { "wt_warp", { { "WARP", { "mode", "amount" } } } },
         { "wt_read", { { "READ", { "pos", "level", "pan" } } } },
+        { "code", { { "KNOBS", { "k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8" } } } },
         { "sub", { { "WAVE", { "shape", "octave" } }, { "OUTPUT", { "colour", "level" } } } },
         { "noise", { { "NOISE", { "type", "colour", "level" } } } },
         { "ring", { { "RING", { "amount" } } } },
