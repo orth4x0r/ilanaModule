@@ -884,6 +884,95 @@ void testWestAndBody()
 }
 
 // A group saved to the library and dropped back in as a copy.
+// Step 1c: ilanaSynth's Physical exciters as four boxes. Every exciter of
+// every family plays a held note (Osc In needs an input: its own check).
+void testPhysical()
+{
+    const std::pair<const char*, int> kinds[] { { "string", 9 }, { "epiano", 2 }, { "modal", 5 }, { "modal_engine", 1 } };
+    std::string quiet;
+    bool finite = true;
+    for (auto& [id, count] : kinds)
+        for (int x = 0; x < count; ++x)
+        {
+            if (std::string (id) == "string" && x == 6) continue; // Osc In
+            Patch p;
+            const int n = p.add ("notes_in"), s = p.add (id), o = p.add ("out");
+            p.connect (n, "notes", s, "notes");
+            p.connect (s, "out", o, "in");
+            if (std::string (id) != "modal_engine") p.set (s, "excite", (float) x);
+            Engine e;
+            e.prepare (sr, block);
+            if (! build (e, p)) { quiet += std::string (" ") + id + "(build)"; continue; }
+            auto out = play (e, 1.2, [] (int64_t pos, std::vector<MidiEvent>& ev)
+            {
+                if (pos == 0) ev.push_back (on (60, 0.8f));
+                if (pos == block * 80) ev.push_back (off (60));
+            });
+            finite = finite && out.finite() && out.peak() < 8.0f;
+            const float held = out.rms (2400, 24000);
+            std::printf ("     %s %d: rms %.4f peak %.3f\n", id, x, held, out.peak());
+            if (held < 0.003f) quiet += std::string (" ") + id + ":" + std::to_string (x);
+            if (std::string (id) == "string" && x == 0)
+            {
+                // Autocorrelation over 60-1000 Hz (a pluck's harmonics fool zero crossings).
+                std::vector<double> corr (800, 0.0);
+                for (int lag = 48; lag < 800; ++lag)
+                {
+                    double c = 0, e0 = 0, e1 = 0;
+                    for (size_t i = 4800; i < 14400; ++i)
+                    {
+                        c += (double) out.l[i] * out.l[i + (size_t) lag];
+                        e0 += (double) out.l[i] * out.l[i];
+                        e1 += (double) out.l[i + (size_t) lag] * out.l[i + (size_t) lag];
+                    }
+                    corr[(size_t) lag] = c / (std::sqrt (e0 * e1) + 1e-12);
+                }
+                // The first lag close to the best (not its octave below).
+                const double top = *std::max_element (corr.begin(), corr.end());
+                int best = 48;
+                for (int lag = 49; lag < 799; ++lag)
+                    if (corr[(size_t) lag] > 0.9 * top && corr[(size_t) lag] >= corr[(size_t) lag - 1] && corr[(size_t) lag] >= corr[(size_t) lag + 1]) { best = lag; break; }
+                const double hz = sr / (double) std::max (1, best);
+                check (std::abs (hz - 261.6) < 15.0, "a plucked String plays the note's pitch (" + std::to_string ((int) hz) + " Hz)");
+            }
+        }
+    check (quiet.empty(), "every Physical exciter sounds" + (quiet.empty() ? std::string() : " (quiet:" + quiet + ")"));
+    check (finite, "the Physical boxes stay finite and under +18 dB");
+
+    // Osc In: a wavetable drives the string through its IN.
+    Patch p;
+    const int n = p.add ("notes_in"), w = p.add ("wavetable"), s = p.add ("string"), o = p.add ("out");
+    p.connect (n, "notes", w, "notes");
+    p.connect (n, "notes", s, "notes");
+    p.connect (w, "out", s, "in");
+    p.connect (s, "out", o, "in");
+    p.set (s, "excite", 6.0f);
+    Engine e;
+    e.prepare (sr, block);
+    build (e, p);
+    auto out = play (e, 0.6, [] (int64_t pos, std::vector<MidiEvent>& ev) { if (pos == 0) ev.push_back (on (57)); });
+    check (out.finite() && out.rms (2400, 24000) > 0.003f, "Osc In: the string rings from its IN (rms " + std::to_string (out.rms (2400, 24000)) + ")");
+
+    // Memory: a PER NOTE box is 32 strings.
+    {
+        Patch m;
+        const int mn = m.add ("notes_in"), mo = m.add ("out");
+        for (const char* id : { "string", "modal", "modal_engine", "epiano" })
+        {
+            const int b = m.add (id);
+            m.connect (mn, "notes", b, "notes");
+            m.connect (b, "out", mo, "in");
+        }
+        Engine me;
+        me.prepare (sr, block);
+        const auto before = residentKb();
+        build (me, m);
+        const auto mb = ((double) residentKb() - (double) before) / 1024.0;
+        std::printf ("  (one PER NOTE Physical box, 32 strings: about %.1f MB)\n", mb / 4.0);
+        check (mb / 4.0 < 64.0, "a PER NOTE Physical box stays under 64 MB");
+    }
+}
+
 void testGroupLibrary()
 {
     const auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ilm-group-lib-test");
@@ -944,6 +1033,7 @@ int main()
     testToolbox();
     testEuclidAndSplit();
     testWestAndBody();
+    testPhysical();
     testGroupLibrary();
     benchCpu();
     std::printf ("\n%d checks, %d failed\n%s\n", checks, failures, failures == 0 ? "ALL ENGINE TESTS PASSED" : "ENGINE TESTS FAILED");

@@ -6,6 +6,7 @@
 #include "BoxPictures.h"
 
 #include "dsp/BodyTuning.h"
+#include "dsp/ModalEngineParts.h"
 #include "gui/DisplayStyle.h"
 #include "gui/IlanaLookAndFeel.h"
 
@@ -184,6 +185,65 @@ bool paintBoxPicture (juce::Graphics& g, juce::Rectangle<float> r, const KindDef
             g.fillEllipse (juce::Rectangle<float> (hit ? 7.0f : 5.0f, hit ? 7.0f : 5.0f).withCentre (pt));
         }
         p.caption (juce::String (pulses) + " IN " + juce::String (steps), noteName ((int) value ("note")));
+        return true;
+    }
+    if (id == "string" || id == "epiano" || id == "modal")
+    {
+        // ilanaSynth's Physical picture, still: the string from nut to bridge,
+        // its first modes ghosted behind it (fewer and duller with DAMP), its
+        // shape plucked at the strike point, its sway shorter with DECAY.
+        const float decay = value ("string_decay"), damp = value ("string_damp");
+        const float strike = kind.paramIndex ("string_excite_pos") >= 0 ? juce::jlimit (0.04f, 0.96f, 0.08f + 0.84f * value ("string_excite_pos")) : 0.12f;
+        const float lo = -1.15f, hi = 1.15f;
+        for (int m = 1; m <= 3; ++m)
+            p.line (p.curve ([=] (float t) { return std::sin (juce::MathConstants<float>::pi * (float) m * t) * (0.95f - 0.22f * (float) m); }, lo, hi),
+                    tint.withAlpha (0.16f), 1.0f);
+        const int modes = juce::jlimit (2, 14, (int) (14.0f * (1.0f - 0.8f * damp)));
+        const float sway = 0.35f + 0.6f * decay;
+        auto shape = [=] (float t)
+        {
+            float y = 0.0f;
+            for (int m = 1; m <= modes; ++m)
+            {
+                const float k = (float) m;
+                y += std::sin (juce::MathConstants<float>::pi * k * strike) * std::sin (juce::MathConstants<float>::pi * k * t) / (k * k);
+            }
+            const float peak = 4.9348f * strike * (1.0f - strike); // the sum at the strike point, all modes (pi^2/2 s(1-s))
+            return y / juce::jmax (0.05f, peak) * sway * 0.9f;
+        };
+        p.hline (0.0f, lo, hi);
+        p.trace (p.curve (shape, lo, hi), p.at (0, 0, lo, hi).y, tint);
+        const auto dot = p.at (strike, shape (strike), lo, hi);
+        g.setColour (tint);
+        g.fillEllipse (juce::Rectangle<float> (7.0f, 7.0f).withCentre (dot));
+        g.setColour (Ui::text3);
+        g.fillRect (juce::Rectangle<float> (p.r.getX(), p.at (0, 0, lo, hi).y - 5.0f, 2.0f, 10.0f));
+        g.fillRect (juce::Rectangle<float> (p.r.getRight() - 2.0f, p.at (0, 0, lo, hi).y - 5.0f, 2.0f, 10.0f));
+        p.caption (choiceName ("excite"), "DECAY " + juce::String (juce::roundToInt (decay * 100.0f)) + " %");
+        return true;
+    }
+    if (id == "modal_engine")
+    {
+        // The body's modes on a log frequency axis, bars by gain (body B
+        // dimmer behind), as the Modal Engine card's MODES picture.
+        const float lo = std::log (40.0f), hi = std::log (12000.0f);
+        auto xFor = [&] (float hz) { return juce::jlimit (0.0f, 1.0f, (std::log (hz) - lo) / (hi - lo)); };
+        const float morph = value ("me_morph");
+        auto bars = [&] (int index, juce::Colour c)
+        {
+            const auto& body = ModalEngineParts::body (index);
+            for (auto& m : body.modes)
+            {
+                const float hz = body.fixedPitch ? m.freq : 220.0f * m.freq;
+                const float h = juce::jlimit (0.04f, 1.0f, 1.0f + m.db / 40.0f);
+                const float x = xFor (hz);
+                p.bar (x - 0.004f, x + 0.004f, h, 0.0f, 1.05f, c);
+            }
+        };
+        const int a = (int) std::lround (value ("me_body")), b = (int) std::lround (value ("me_body_b"));
+        if (morph > 0.0f) bars (b, tint.withAlpha (0.2f + 0.5f * morph));
+        bars (a, tint.withAlpha (0.9f - 0.5f * morph));
+        p.caption (choiceName ("me_exciter") + "  >  " + choiceName ("me_string"), choiceName ("me_body"));
         return true;
     }
     if (id == "west")

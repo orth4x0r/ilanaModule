@@ -35,7 +35,7 @@ target_sources(ilanaModule PRIVATE ${ILANA_MODULE_UI_SOURCES} ${ILANA_MODULE_ENG
 target_include_directories(ilanaModule PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/module/engine" "${PROJECT_SOURCE_DIR}/src")
 target_compile_definitions(ilanaModule PUBLIC JUCE_DISPLAY_SPLASH_SCREEN=0 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
 target_link_libraries(ilanaModule
-    PRIVATE ilanaFonts juce::juce_dsp juce::juce_audio_formats juce::juce_audio_utils juce::juce_gui_extra
+    PRIVATE ilanaFonts ilanaWavetables juce::juce_dsp juce::juce_audio_formats juce::juce_audio_utils juce::juce_gui_extra
     PUBLIC juce::juce_recommended_config_flags)
 
 # The test: the processor and the canvas headless (gestures, undo, state),
