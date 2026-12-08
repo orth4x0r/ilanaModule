@@ -27,6 +27,7 @@ set(ILANA_MODULE_ENGINE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/ToolBoxes.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/ShapeBoxes.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/PhysicalBoxes.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SampleBoxes.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/GroupLibrary.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Sections.cpp"
     "${PROJECT_SOURCE_DIR}/src/processor/FxEngine.cpp"

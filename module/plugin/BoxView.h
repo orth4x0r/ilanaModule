@@ -10,7 +10,8 @@
 
 namespace ilm
 {
-class BoxView : public juce::Component
+class BoxView : public juce::Component,
+                public juce::FileDragAndDropTarget
 {
 public:
     static constexpr int side = 70;      // room either side of the card for port names
@@ -56,6 +57,10 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
+    // A box that plays a file (KindDef::takesFile): drop a sample, SF2 or SFZ on it.
+    bool isInterestedInFileDrag (const juce::StringArray& files) override;
+    void filesDropped (const juce::StringArray& files, int x, int y) override;
+    const std::string& getData() const { return data; }
 
 private:
     struct Control;
@@ -64,6 +69,11 @@ private:
     juce::Rectangle<float> pillArea() const;
     float value (const std::string& paramId) const;
     void boxMenu();
+    void fileMenu();
+    void paintSample (juce::Graphics&, juce::Rectangle<float> well);
+    std::string data;                       // the box's file (ModuleState::data)
+    juce::TextButton fileButton;            // its name; click: factory sounds or Load
+    std::unique_ptr<juce::FileChooser> chooser;
 
     Canvas& canvas;
     int id = 0;

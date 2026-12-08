@@ -64,6 +64,8 @@ public:
     void ungroup (int groupId);
     void renameGroup (int groupId, const std::string& name);
     void setGroupColour (int groupId, uint32_t colour);
+    // A box's file (a sample, SF2, SFZ or "factory:N"): an undoable edit.
+    void setBoxData (int boxId, const std::string& data);
     // Reroute dots (Blueprint): double-click a cable to add one, drag it,
     // double-click it away. rerouteAt = { cable index, dot index } or -1s.
     void addReroute (int cable, juce::Point<float> world);

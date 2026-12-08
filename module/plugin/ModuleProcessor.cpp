@@ -5,7 +5,10 @@ namespace ilm
 {
 juce::AudioProcessor::BusesProperties ModuleProcessor::busLayout()
 {
-    auto buses = BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true);
+    // The Audio In box's input: off until the host turns it on (an
+    // instrument; Live feeds it through its sidechain).
+    auto buses = BusesProperties().withInput ("Input", juce::AudioChannelSet::stereo(), false)
+                                  .withOutput ("Output", juce::AudioChannelSet::stereo(), true);
     // OUT 2-8: off until the host turns them on; an Out box set to one that
     // is off plays in the main out.
     for (int b = 2; b <= ModuleProcessor::numOutBuses; ++b)
@@ -73,11 +76,15 @@ void ModuleProcessor::setKnob (int moduleId, const std::string& paramId, float v
 void ModuleProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     engine.prepare (sampleRate, samplesPerBlock);
+    inputCopy.setSize (2, juce::jmax (1, samplesPerBlock), false, true, false);
 }
 
 bool ModuleProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
     if (layouts.getMainOutputChannelSet() != juce::AudioChannelSet::stereo()) return false;
+    const auto input = layouts.getMainInputChannelSet();
+    if (input != juce::AudioChannelSet::disabled() && input != juce::AudioChannelSet::mono() && input != juce::AudioChannelSet::stereo())
+        return false;
     for (int b = 1; b < layouts.outputBuses.size(); ++b)
         if (! layouts.outputBuses[b].isDisabled() && layouts.outputBuses[b] != juce::AudioChannelSet::stereo()) return false;
     return true;
@@ -133,6 +140,15 @@ void ModuleProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
             chans[2 * b] = main.getWritePointer (0);
             chans[2 * b + 1] = main.getWritePointer (1);
         }
+    }
+    // The input shares the buffer the engine clears: copy it out first.
+    if (const auto* in = getBus (true, 0); in != nullptr && in->isEnabled() && in->getNumberOfChannels() > 0
+        && buffer.getNumSamples() <= inputCopy.getNumSamples())
+    {
+        auto inBuf = getBusBuffer (buffer, true, 0);
+        for (int c = 0; c < 2; ++c)
+            inputCopy.copyFrom (c, 0, inBuf, juce::jmin (c, inBuf.getNumChannels() - 1), 0, buffer.getNumSamples());
+        engine.setInput (inputCopy.getReadPointer (0), inputCopy.getReadPointer (1));
     }
     int sent = 0;
     engine.process (chans, buffer.getNumSamples(), events.data(), (int) events.size(), 2 * numOutBuses,

@@ -336,6 +336,15 @@ void Canvas::renameGroup (int groupId, const std::string& name)
     refresh();
 }
 
+void Canvas::setBoxData (int boxId, const std::string& data)
+{
+    Patch next = host.currentPatch();
+    for (auto& m : next.modules)
+        if (m.id == boxId) m.data = data;
+    host.applyEdit (next, "load file");
+    refresh();
+}
+
 void Canvas::setGroupColour (int groupId, uint32_t colour)
 {
     Patch next = host.currentPatch();

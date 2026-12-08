@@ -335,6 +335,7 @@ void addSongKinds (std::vector<KindDef>& c);
 void addToolKinds (std::vector<KindDef>& c);
 void addShapeKinds (std::vector<KindDef>& c);
 void addPhysicalKinds (std::vector<KindDef>& c);
+void addSampleKinds (std::vector<KindDef>& c);
 void addSections (std::vector<KindDef>& c);
 
 namespace
@@ -450,6 +451,7 @@ std::vector<KindDef> buildCatalog()
     addSongKinds (c);  // sequencer, macros, MIDI OUT (SongBoxes.cpp)
     addShapeKinds (c); // WEST and BODY (ShapeBoxes.cpp)
     addPhysicalKinds (c); // String, Electric Piano, Modal, Modal Engine (PhysicalBoxes.cpp)
+    addSampleKinds (c);   // Sampler, Granular, Audio In (SampleBoxes.cpp)
     addFxKinds (c);    // every ilanaSynth effect (FxBoxes.cpp)
     addToolKinds (c);  // the toolbox's small parts (ToolBoxes.cpp)
     {

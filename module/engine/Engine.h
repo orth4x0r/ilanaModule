@@ -66,6 +66,9 @@ public:
     // maxMidiOut events, sample offsets in this block); numMidiOut says how many.
     void process (float* const* out, int numSamples, const MidiEvent* events, int numEvents,
                   int numChannels = 2, MidiEvent* midiOut = nullptr, int* numMidiOut = nullptr, int maxMidiOut = 0);
+    // Audio thread, before process: the plugin's audio input for this block
+    // (numSamples long; nullptr = none), for the Audio In box.
+    void setInput (const float* left, const float* right) { hostInput[0] = left; hostInput[1] = right; }
     // Audio thread, before process: the host's clock for this block.
     void setTransport (double bpm, double beat, bool playing);
     // Any thread: macro 0..15, 0..1.
@@ -78,6 +81,8 @@ public:
     struct Shared;          // per box state that outlives plans
     struct CableState;      // per cable fade, outlives plans
 private:
+    const float* hostInput[2] { nullptr, nullptr };
+    int stepOffset = 0;
     void runStep (Plan& plan, int n, float* const* out, int offset);
     void runBox (Plan& plan, int boxIndex, int n);
     void reduceCable (Plan& plan, int cableIndex, int n);

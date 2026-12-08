@@ -441,6 +441,32 @@ int main (int argc, char** argv)
             snapshot (*editor, folder, "13-physical");
         }
 
+        // Slice B: Sampler and Granular with their files, Audio In.
+        {
+            Patch fresh;
+            proc.applyPatch (fresh);
+            canvas.refresh();
+            const int n = canvas.addBox ("notes_in", { 0.0f, 0.0f });
+            const int smp = canvas.addBox ("sampler", { 380.0f, 0.0f });
+            const int gr = canvas.addBox ("granular", { 740.0f, 0.0f });
+            const int ai = canvas.addBox ("audio_in", { 740.0f, 900.0f });
+            const int out = canvas.addBox ("out", { 1100.0f, 0.0f });
+            canvas.connect (n, "notes", smp, "notes");
+            canvas.connect (n, "notes", gr, "notes");
+            canvas.connect (smp, "out", out, "in");
+            canvas.connect (gr, "out", out, "in");
+            canvas.connect (ai, "out", out, "in");
+            canvas.setBoxData (smp, "factory:1");
+            canvas.setBoxData (gr, "factory:3");
+            auto dataOf = [&] (int box) { for (auto& m : proc.getPatch().modules) if (m.id == box) return m.data; return std::string ("?"); };
+            check (dataOf (smp) == "factory:1" && dataOf (gr) == "factory:3", "a Sampler's and a Granular's files are set from the card");
+            editor->undo();
+            check (dataOf (gr).empty(), "loading a file is one undo step");
+            editor->redo();
+            canvas.fitAll();
+            snapshot (*editor, folder, "14-samples");
+        }
+
         // Every box has a picture and sections (ilana 2026-12-07): all kinds
         // on one canvas, in rows by category.
         {
@@ -457,7 +483,7 @@ int main (int argc, char** argv)
                     const int i = k.paramIndex (pid);
                     return i >= 0 ? k.params[(size_t) i].def : 0.0f;
                 }, juce::Colours::orange);
-                if (! ownPicture && ! fx && ! drawn) missing += " " + k.id;
+                if (! ownPicture && ! k.takesFile && ! fx && ! drawn) missing += " " + k.id;
             }
             check (missing.empty(), "every box kind has a picture" + (missing.empty() ? std::string() : " (missing:" + missing + ")"));
 

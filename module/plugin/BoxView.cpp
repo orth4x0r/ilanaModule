@@ -1,4 +1,7 @@
 #include "BoxView.h"
+#include "SampleCache.h"
+
+#include "dsp/SamplePlayer.h"
 #include "BoxPictures.h"
 #include "PinStyle.h"
 #include "Tables.h"
@@ -160,6 +163,14 @@ BoxView::BoxView (Canvas& c, const ModuleState& state) : canvas (c), id (state.i
 {
     jassert (kind != nullptr);
     perNote = state.perNote;
+    data = state.data;
+    if (kind->takesFile)
+    {
+        fileButton.setButtonText (juce::String (boxSampleName (data)) + juce::String (juce::CharPointer_UTF8 ("  \xe2\x96\xbe")));
+        fileButton.setTooltip ("The file this box plays: click for the factory sounds or Load..., or drop a WAV, AIFF, FLAC, SF2 or SFZ on the box.");
+        fileButton.onClick = [this] { fileMenu(); };
+        addAndMakeVisible (fileButton);
+    }
     for (auto& p : kind->params)
     {
         const auto it = state.params.find (p.id);
@@ -265,7 +276,7 @@ void BoxView::build()
     }
 
     layoutSections();
-    contentHeight = header + (hasPicture ? picture + 8 : 0) + 10;
+    contentHeight = header + (hasPicture ? picture + 8 : 0) + (kind->takesFile ? menuRow : 0) + 10;
     for (auto& sec : sections)
     {
         int menus = 0, knobs = 0;
@@ -352,6 +363,11 @@ int BoxView::modPortAt (juce::Point<float> p) const
 void BoxView::sync (const ModuleState& state)
 {
     perNote = state.perNote;
+    if (state.data != data)
+    {
+        data = state.data;
+        fileButton.setButtonText (juce::String (boxSampleName (data)) + juce::String (juce::CharPointer_UTF8 ("  \xe2\x96\xbe")));
+    }
     const float bankBefore = value ("bank");
     for (auto& c : controls)
     {
@@ -449,6 +465,11 @@ void BoxView::resized()
         fxPicture->component().setBounds (card.getX() + 8, card.getY() + header, card.getWidth() - 16, picture);
     int y = card.getY() + header + (hasPicture ? picture + 8 : 0);
     const int innerX = card.getX() + 8, innerW = card.getWidth() - 16;
+    if (kind->takesFile)
+    {
+        fileButton.setBounds (innerX, y + 2, innerW, menuRow - 4);
+        y += menuRow;
+    }
     const int cell = innerW / 3;
     for (auto& sec : sections)
     {
@@ -592,6 +613,7 @@ void BoxView::paint (juce::Graphics& g)
 void BoxView::paintPicture (juce::Graphics& g, juce::Rectangle<float> r)
 {
     const auto tint = colour();
+    if (kind->takesFile) { paintSample (g, r); return; }
     static const char* const ownPictures[] { "wavetable", "env", "lfo", "filter", "fm", "mseg", "notes_in" };
     if (std::find_if (std::begin (ownPictures), std::end (ownPictures), [this] (const char* k) { return kind->id == k; }) == std::end (ownPictures))
     {
@@ -867,5 +889,96 @@ void BoxView::boxMenu()
         }
         if (r == 3) cv->removeBox (boxId);
     });
+}
+} // namespace ilm
+
+namespace ilm
+{
+// ---------------------------------------------------------- a box's file
+bool BoxView::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    if (! kind->takesFile || files.size() != 1) return false;
+    return juce::File (files[0]).hasFileExtension ("wav;aif;aiff;flac;ogg;mp3;sf2;sfz");
+}
+
+void BoxView::filesDropped (const juce::StringArray& files, int, int)
+{
+    if (isInterestedInFileDrag (files)) canvas.setBoxData (id, files[0].toStdString());
+}
+
+void BoxView::fileMenu()
+{
+    juce::PopupMenu m;
+    for (int f = 0; f < numFactorySamples(); ++f)
+    {
+        const auto d = "factory:" + std::to_string (f);
+        m.addItem (1 + f, boxSampleName (d), true, data == d || (data.empty() && f == 0));
+    }
+    m.addSeparator();
+    m.addItem (100, "Load a sample, SF2 or SFZ...");
+    juce::Component::SafePointer<BoxView> safe (this);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&fileButton), [safe] (int r)
+    {
+        if (safe == nullptr || r == 0) return;
+        if (r < 100) { safe->canvas.setBoxData (safe->id, "factory:" + std::to_string (r - 1)); return; }
+        safe->chooser = std::make_unique<juce::FileChooser> ("Load a sample, SF2 or SFZ", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3;*.sf2;*.sfz");
+        safe->chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [safe] (const juce::FileChooser& fc)
+        {
+            if (safe != nullptr && fc.getResult().existsAsFile())
+                safe->canvas.setBoxData (safe->id, fc.getResult().getFullPathName().toStdString());
+        });
+    });
+}
+
+// The sample as ilanaSynth draws it: min / max per column, the played range
+// (START..END) bright and the rest dim; Granular marks its position and grain.
+void BoxView::paintSample (juce::Graphics& g, juce::Rectangle<float> r)
+{
+    const auto tint = colour();
+    std::string error;
+    const auto sample = loadBoxSample (data, &error);
+    auto plot = r.withTrimmedTop (12.0f);
+    g.setFont (font (TextSize::tiny, true).withKerningFactor (0.06f));
+    if (sample == nullptr || sample->getNumSamples() < 2)
+    {
+        g.setColour (Ui::text3);
+        g.drawText (error.empty() ? juce::String ("NO SAMPLE") : juce::String (error).toUpperCase(), plot, juce::Justification::centred, true);
+        return;
+    }
+    const auto& buf = sample->buffer;
+    const int cols = juce::jmax (1, (int) plot.getWidth());
+    const int frames = buf.getNumSamples();
+    const bool granular = kind->id == "granular";
+    const float from = granular ? 0.0f : value ("sample_start"), to = granular ? 1.0f : value ("sample_end");
+    const float mid = plot.getCentreY(), half = plot.getHeight() * 0.5f;
+    for (int x = 0; x < cols; ++x)
+    {
+        const int a = (int) ((juce::int64) frames * x / cols), b = juce::jmax (a + 1, (int) ((juce::int64) frames * (x + 1) / cols));
+        float lo = 0.0f, hi = 0.0f;
+        for (int c = 0; c < juce::jmin (2, buf.getNumChannels()); ++c)
+        {
+            const auto range = juce::FloatVectorOperations::findMinAndMax (buf.getReadPointer (c, a), b - a);
+            lo = juce::jmin (lo, range.getStart());
+            hi = juce::jmax (hi, range.getEnd());
+        }
+        const float t = (float) x / (float) cols;
+        g.setColour (t >= from && t <= to ? tint.withAlpha (0.85f) : Ui::text3.withAlpha (0.35f));
+        g.fillRect (juce::Rectangle<float> (plot.getX() + (float) x, mid - hi * half, 1.0f, juce::jmax (1.0f, (hi - lo) * half)));
+    }
+    if (granular)
+    {
+        const float pos = value ("grain_pos");
+        const float width = juce::jlimit (2.0f, plot.getWidth(), (float) (value ("grain_size") / 1000.0 * sample->sampleRate / frames) * plot.getWidth());
+        const float x = plot.getX() + pos * plot.getWidth();
+        g.setColour (tint.withAlpha (0.18f));
+        g.fillRect (juce::Rectangle<float> (x, plot.getY(), width, plot.getHeight()));
+        g.setColour (tint);
+        g.fillRect (juce::Rectangle<float> (x - 1.0f, plot.getY(), 2.0f, plot.getHeight()));
+    }
+    g.setColour (Ui::text3);
+    const auto zones = sample->zones.size();
+    const juce::String right = zones > 0 ? juce::String ((int) zones) + " ZONES" : juce::String (frames / sample->sampleRate, 2) + " S";
+    g.drawText (right, r.withHeight (11.0f), juce::Justification::topRight, false);
+    g.drawText (juce::String (sample->name).toUpperCase(), r.withHeight (11.0f).withTrimmedRight (70.0f), juce::Justification::topLeft, true);
 }
 } // namespace ilm
