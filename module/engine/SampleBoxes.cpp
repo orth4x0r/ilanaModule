@@ -14,6 +14,7 @@
 #include "Module.h"
 #include "OscKnobs.h"
 #include "SampleCache.h"
+#include "Capture.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
@@ -71,6 +72,12 @@ std::shared_ptr<SampleData> decodeAudio (const juce::File& file, juce::String& e
 std::shared_ptr<SampleData> loadBoxSample (const std::string& data, std::string* error)
 {
     const std::string key = data.empty() ? "factory:0" : data;
+    // A Capture slot's latest take (not cached: it changes; owned by the slot).
+    if (const int slot = Capture::slotFromData (key); slot >= 0)
+    {
+        if (error != nullptr) *error = Capture::current (slot) == nullptr ? "nothing captured yet" : "";
+        return std::shared_ptr<SampleData> (std::shared_ptr<SampleData>(), const_cast<SampleData*> (Capture::current (slot)));
+    }
     {
         const std::lock_guard<std::mutex> hold (cacheLock);
         if (auto it = cache().find (key); it != cache().end())
@@ -101,6 +108,7 @@ std::shared_ptr<SampleData> loadBoxSample (const std::string& data, std::string*
 
 std::string boxSampleName (const std::string& data)
 {
+    if (const int slot = Capture::slotFromData (data); slot >= 0) return "Capture " + std::to_string (slot + 1);
     if (data.empty() || data.rfind ("factory:", 0) == 0)
         return SampleFactory::getFactorySampleName (data.empty() ? 0 : std::atoi (data.c_str() + 8)).toStdString();
     return juce::File (juce::String::fromUTF8 (data.c_str())).getFileName().toStdString();
@@ -125,11 +133,20 @@ class HasSample : public Module
 public:
     void setData (const std::string& data) override
     {
+        // "capture:N": the latest take of Capture slot N (read each block).
+        captureSlot.store (Capture::slotFromData (data), std::memory_order_release);
+        if (captureSlot.load() >= 0) return;
         holder = loadBoxSample (data);
         sample.store (holder.get(), std::memory_order_release);
     }
 
 protected:
+    const SampleData* currentSample() const
+    {
+        const int slot = captureSlot.load (std::memory_order_acquire);
+        return slot >= 0 ? Capture::current (slot) : sample.load (std::memory_order_acquire);
+    }
+    std::atomic<int> captureSlot { -1 };
     std::shared_ptr<SampleData> holder;
     std::atomic<const SampleData*> sample { nullptr };
 };
@@ -157,7 +174,7 @@ public:
     void process (const ProcessArgs& a) override
     {
         const auto* note = a.connected[inNotes] && a.notesIn[inNotes] != nullptr ? a.notesIn[inNotes] : a.voiceNote;
-        const auto* whole = sample.load (std::memory_order_acquire);
+        const auto* whole = currentSample();
         const bool start = note != nullptr && note->started && note->note >= 0;
         if (start)
         {
@@ -247,7 +264,7 @@ public:
     void process (const ProcessArgs& a) override
     {
         const auto* note = a.connected[inNotes] && a.notesIn[inNotes] != nullptr ? a.notesIn[inNotes] : a.voiceNote;
-        const auto* whole = sample.load (std::memory_order_acquire);
+        const auto* whole = currentSample();
         if (note != nullptr && note->started && note->note >= 0)
         {
             cloud.reset (seed++);
@@ -305,6 +322,68 @@ private:
     bool playing = false, gate = false;
 };
 
+
+// CAPTURE (identity feature 2): records its input into a Capture slot while
+// RECORD is on or the REC cable is high, for LENGTH (Free: until it stops,
+// at most 16 s); the take goes live at once for Sampler / Granular /
+// Wavetable boxes set to that slot. The input passes straight through.
+class CaptureModule final : public Module
+{
+public:
+    enum { pSlot, pRecord, pLength };
+    void prepare (double rate) override
+    {
+        sampleRate = rate;
+        for (int s = 0; s < Capture::numSlots; ++s) Capture::prepareSlot (s, rate);
+    }
+    void reset() override { recording = false; wanted = false; }
+    void process (const ProcessArgs& a) override
+    {
+        const int slot = std::clamp ((int) a.param (pSlot), 0, Capture::numSlots - 1);
+        const int lengthChoice = std::clamp ((int) a.param (pLength), 0, 6);
+        static const double beats[] { 0.0, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0 };
+        const double bpm = a.bpm > 1.0 ? a.bpm : 120.0;
+        float* recOut = a.modOut[1];
+        for (int c = 0; c < 2; ++c) std::copy_n (a.audioIn[0][c], a.n, a.audioOut[0][c]);
+        for (int i = 0; i < a.n; ++i)
+        {
+            const bool want = a.param (pRecord) > 0.5f || (a.connected[1] && a.modIn[1][i] > 0.5f);
+            if (want && ! wanted && ! recording)
+            {
+                take = Capture::beginTake (slot);
+                if (take != nullptr)
+                {
+                    recording = true;
+                    takeSlot = slot;
+                    pos = 0;
+                    const int cap = Capture::capacity (slot);
+                    target = lengthChoice == 0 ? cap : std::min (cap, (int) (beats[lengthChoice] * 60.0 / bpm * sampleRate));
+                }
+            }
+            wanted = want;
+            if (recording)
+            {
+                take->buffer.setSample (0, pos, a.audioIn[0][0][i]);
+                take->buffer.setSample (1, pos, a.audioIn[0][1][i]);
+                ++pos;
+                if (pos >= target || (lengthChoice == 0 && ! want))
+                {
+                    Capture::publish (takeSlot, take, pos, sampleRate);
+                    recording = false;
+                }
+            }
+            recOut[i] = recording ? 1.0f : 0.0f;
+        }
+    }
+    float meter (int index) const override { return index == Meter::value ? (recording ? 1.0f : 0.0f) : 0.0f; }
+
+private:
+    double sampleRate = 48000.0;
+    SampleData* take = nullptr;
+    bool recording = false, wanted = false;
+    int pos = 0, target = 0, takeSlot = 0;
+};
+
 class AudioInModule final : public Module
 {
 public:
@@ -325,6 +404,24 @@ void addSampleKinds (std::vector<KindDef>& c)
 {
     const PortDef notesIn { "notes", "Notes", PortType::Notes };
     const PortDef audioOut { "out", "Out", PortType::Audio };
+    {
+        KindDef k; k.id = "capture"; k.name = "Capture"; k.category = "Shapers";
+        k.inputs = { { "in", "In", PortType::Audio }, { "rec", "Rec", PortType::Mod } };
+        k.outputs = { audioOut, { "recording", "Recording", PortType::Mod } };
+        std::vector<std::string> slots;
+        for (int s = 1; s <= Capture::numSlots; ++s) slots.push_back ("Capture " + std::to_string (s));
+        ParamDef slot = plain ("slot", "Slot", 0, (float) Capture::numSlots - 1, 0);
+        slot.kind = ParamKind::Choice; slot.choices = slots;
+        ParamDef record = plain ("record", "Record", 0, 1, 0);
+        record.kind = ParamKind::Choice; record.choices = { "Off", "On" };
+        ParamDef length = plain ("length", "Length", 0, 6, 3);
+        length.kind = ParamKind::Choice; length.choices = { "Free", "1 Beat", "2 Beats", "1 Bar", "2 Bars", "4 Bars", "8 Bars" };
+        k.params = { slot, record, length };
+        k.sections = { { "CAPTURE", { "slot", "record", "length" } } };
+        k.runMode = RunMode::OnceOnly;
+        k.create = [] { return std::make_unique<CaptureModule>(); };
+        c.push_back (k);
+    }
     {
         KindDef k; k.id = "sampler"; k.name = "Sampler"; k.category = "Oscillators"; k.group = "SAMPLE";
         k.takesFile = true;

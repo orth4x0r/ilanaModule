@@ -1,5 +1,7 @@
 // ilanaModule engine tests (step 1, slice 1). Headless: builds patches, plays
 // MIDI into the engine and checks what comes out.
+#include "Capture.h"
+#include "dsp/SamplePlayer.h"
 #include "Engine.h"
 #include "compiler/Jit.h"
 #include "compiler/Split.h"
@@ -1535,6 +1537,41 @@ void testEuclidAndSplit()
 }
 
 // WEST and BODY on ilanaSynth's DSP.
+
+// CAPTURE (identity feature 2): a take recorded from a cable plays back in a
+// Sampler, a Granular and (as frames) a Wavetable box set to its slot.
+void testCapture()
+{
+    {
+        Engine e;
+        e.prepare (sr, block);
+        Patch p;
+        const int n = p.add ("notes_in"), o = p.add ("wavetable"), c = p.add ("capture"), out = p.add ("out");
+        p.connect (n, "notes", o, "notes"); p.connect (o, "out", c, "in"); p.connect (c, "out", out, "in");
+        p.set (c, "slot", 2.0f); p.set (c, "record", 1.0f); p.set (c, "length", 3.0f); // 1 bar
+        check (build (e, p), "capture: the recorder builds");
+        auto played = play (e, 2.5, [] (int64_t pos, std::vector<MidiEvent>& ev) { if (pos == 0) ev.push_back (on (57)); });
+        const auto* take = Capture::current (2);
+        const int len = take != nullptr ? take->buffer.getNumSamples() : 0;
+        check (take != nullptr && std::abs (len - (int) (sr * 2.0)) < block * 2 && take->buffer.getMagnitude (0, 0, len) > 0.05f && played.rms (4800, 40000) > 0.02f,
+               "capture: RECORD takes one bar and passes the input through (" + std::to_string (len) + " samples)");
+    }
+    Capture::buildTableNow (2);
+    for (const char* player : { "sampler", "granular", "wavetable" })
+    {
+        Engine e;
+        e.prepare (sr, block);
+        Patch p;
+        const int n = p.add ("notes_in"), s = p.add (player), out = p.add ("out");
+        p.connect (n, "notes", s, "notes"); p.connect (s, "out", out, "in");
+        p.find (s)->data = Capture::dataForSlot (2);
+        check (build (e, p), std::string ("capture: a ") + player + " set to the slot builds");
+        auto o = play (e, 0.6, [] (int64_t pos, std::vector<MidiEvent>& ev) { if (pos == 0) ev.push_back (on (60)); });
+        check (o.finite() && o.rms (2400, 24000) > 0.01f, std::string ("capture: a ") + player + " plays the take (rms " + std::to_string (o.rms (2400, 24000)) + ")");
+    }
+    check (Capture::table (2) != nullptr, "capture: the take becomes a wavetable");
+}
+
 void testWestAndBody()
 {
     auto sine = std::function<float (int)> ([] (int i) { return 0.5f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 220.0 * i / sr); });
@@ -2362,6 +2399,12 @@ int main (int argc, char** argv)
         std::printf ("\n%d checks, %d failed\n", checks, failures);
         return failures == 0 ? 0 : 1;
     }
+    if (const char* only = std::getenv ("ILM_ONLY"); only != nullptr && std::string (only) == "capture")
+    {
+        testCapture();
+        std::printf ("\n%d checks, %d failed\n", checks, failures);
+        return failures == 0 ? 0 : 1;
+    }
     if (const char* only = std::getenv ("ILM_ONLY"); only != nullptr && std::string (only) == "split")
     {
         Tables::setSpectralSynchronous (true);
@@ -2391,6 +2434,7 @@ int main (int argc, char** argv)
     testToolbox();
     testEuclidAndSplit();
     testWestAndBody();
+    testCapture();
     testPhysical();
     testSamples();
     testGroupLibrary();
