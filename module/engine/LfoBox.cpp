@@ -201,6 +201,39 @@ private:
     juce::Random random { 0x1e7 }; // its own generator (ilanaSynth's randomness rule)
 };
 
+// ------------------------------------------------------------------ Drift
+// ilanaSynth's DRIFT: each note's slow "analog" pitch wander. A random walk
+// (a new target about 15 times a second, a slew of about 0.17 s), stepped
+// every 16 samples as the voice does; OUT is the walk times AMOUNT, -1..1,
+// which ilanaSynth plays as a quarter of a semitone.
+class DriftModule final : public Module
+{
+public:
+    void prepare (double rate) override { sr = rate; }
+    void reset() override { value = target = 0.0f; count = 0; }
+    void process (const ProcessArgs& a) override
+    {
+        float* out = a.modOut[0];
+        const double steps = 16.0 * 3000.0 / sr;
+        const float threshold = (float) (1.0 - 0.005 * steps), slew = (float) (1.0 - std::pow (0.998, steps));
+        for (int i = 0; i < a.n; ++i)
+        {
+            if (count == 0)
+            {
+                if (random.nextFloat() > threshold) target = random.nextFloat() * 2.0f - 1.0f;
+                value += (target - value) * slew;
+            }
+            count = (count + 1) % 16;
+            out[i] = value * std::clamp (a.paramAt (0, i), 0.0f, 1.0f);
+        }
+    }
+private:
+    double sr = 48000.0;
+    float value = 0.0f, target = 0.0f;
+    int count = 0;
+    juce::Random random;
+};
+
 ParamDef knob (std::string id, std::string name, float mn, float mx, float def, std::string unit = {}, bool log = false)
 {
     ParamDef p;
@@ -272,5 +305,13 @@ void addLfoKind (std::vector<KindDef>& c)
     k.runMode = RunMode::OnceDefault;
     k.create = [] { return std::make_unique<LfoModule>(); };
     c.push_back (k);
+
+    KindDef d; d.id = "drift"; d.name = "Drift"; d.category = "Modulators";
+    d.outputs = { { "out", "Out", PortType::Mod } };
+    d.params = { knob ("amount", "Amount", 0, 1, 0.5f) };
+    d.sections = { { "DRIFT", { "amount" } } };
+    d.runMode = RunMode::PerNoteDefault;
+    d.create = [] { return std::make_unique<DriftModule>(); };
+    c.push_back (d);
 }
 } // namespace ilm

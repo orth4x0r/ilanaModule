@@ -506,7 +506,7 @@ int main (int argc, char** argv)
             editor->undo();
             check (proc.getPatch().toJson() == before, "an import is one undo step");
             const bool ep = editor->importPreset (presets.getChildFile ("E.PIANO 1 (ROM3A) modded.ilanapreset"), report);
-            check (ep && ! report.isEmpty(), "IMPORT: E.PIANO 1 arrives with its report (" + std::to_string (report.size()) + " notes)");
+            check (ep && report.size() <= 2, "IMPORT: E.PIANO 1 arrives whole (" + std::to_string (report.size()) + " report notes)");
             check (! editor->importPreset (presets.getChildFile ("missing.ilanapreset"), report) && report.size() == 1, "IMPORT: a missing file reports and changes nothing");
             check (editor->isInterestedInFileDrag ({ presets.getChildFile ("Retro Bass.ilanapreset").getFullPathName() }), "a .ilanapreset can be dropped on the window");
             const float rms = renderRms (proc, 0.6, { 60 });
