@@ -47,4 +47,32 @@ inline void addFitPresets (const std::function<void (const FactoryPreset&)>& add
              .macro (3, "DAMP", { { param ("osc1_string_damp"), 0.5f } })
              .macro (4, "ROOM", { { D::FxReverbMix, 0.3f } })
              .master (5.7f).fx ({ FxLimiter, FxReverb }).limiter (-0.5f).reverb (Room, 0.55f, 0.16f));
+
+    // The Upright's five characters (2026-12-07; ilana: "Build a fitted room
+    // engine"): Modal Upright in a Natural room (RoomReverb.h) fitted to each
+    // of Ableton's Upright Piano characters (as-is renders, MIDI 21..108 at
+    // velocity 80, 5 s held in 9 s slots): SIZE, DAMPING, BASS, PRE-DELAY and
+    // the wet, scored on each band's held tone and tail to 3 s after key-up
+    // (/tmp scripts; against the dry Modal Upright: Intimate 5.6 -> 4.7,
+    // Balanced 4.0 -> 3.5, Bright 4.8 -> 4.5, Hall 8.3 -> 6.2, Pad 11.3 ->
+    // 8.1). WET ON TOP keeps the dry whole; master levels each to Modal Upright.
+    struct Character { const char* name; float size, damping, bass, preDelay, wet, master; };
+    for (const auto& c : { Character { "Upright Intimate", 0.45f, 1.0f, 1.0f, 0.05f, 0.53f, 8.6f },
+                           Character { "Upright Balanced", 0.5f, 1.0f, 0.99f, 0.05f, 0.171f, 10.1f },
+                           Character { "Upright Bright", 0.2f, 0.31f, 0.01f, 0.125f, 0.355f, 9.8f },
+                           Character { "Upright Hall", 0.8f, 0.0f, 0.15f, 0.2f, 0.451f, 9.8f },
+                           Character { "Upright Pad", 0.825f, 0.06f, 0.12f, 0.2f, 0.776f, 8.3f } })
+        add (B (c.name, "Keys")
+                 .piano (1, 0.8f, 0.5f, 1, 0.0f, 0.0f, 0.5f, 0.0f, 0.5f, 0.0f, 0.5f)
+                 .set ("osc1_excite", ModalUprightExcite)
+                 .set ("osc2_on", 0).set ("sub_on", 0)
+                 .filter1 (LP, 20000.0f, 0.0f)
+                 .amp (0.001f, 5.0f, 1.0f, 4.0f).velocity (0.0f)
+                 .macro (1, "HAMMER", { { param ("osc1_hammer_hard"), 0.4f } })
+                 .macro (2, "DECAY", { { param ("osc1_string_decay"), 0.3f } })
+                 .macro (3, "DAMP", { { param ("osc1_string_damp"), 0.5f } })
+                 .macro (4, "ROOM", { { D::FxReverbMix, 0.3f } })
+                 .master (c.master).fx ({ FxLimiter, FxReverb }).limiter (-0.5f)
+                 .reverb (Natural, c.size, c.wet, c.damping)
+                 .set ("fx_reverb_bass", c.bass).set ("fx_reverb_predelay", c.preDelay).set ("fx_reverb_keep_dry", 1));
 }

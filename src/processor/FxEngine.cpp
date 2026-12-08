@@ -573,7 +573,33 @@ void IlanaSynthAudioProcessor::FxEngine::processReverb (juce::AudioBuffer<float>
 
     if (getParam ("fx_reverb_on") > 0.5f)
     {
-        const auto type = juce::jlimit (0, 6, (int) getParam ("fx_reverb_type"));
+        const auto type = juce::jlimit (0, 7, (int) getParam ("fx_reverb_type"));
+
+        if (type == 7)
+        {
+            // Natural (RoomReverb.h): a room with a decay per band.
+            if (reverbScratch.getNumChannels() < numChannels || reverbScratch.getNumSamples() < numSamples)
+                reverbScratch.setSize (numChannels, numSamples, false, false, true);
+            for (int channel = 0; channel < numChannels; ++channel)
+                reverbScratch.copyFrom (channel, 0, buffer, channel, 0, numSamples);
+            RoomReverb::Params room;
+            room.size = juce::jlimit (0.0f, 1.0f, getParam ("fx_reverb_size") + getFxMod (Mod::Destination::FxReverbSize, 1.0f));
+            room.damping = getParam ("fx_reverb_damping");
+            room.bass = getParam ("fx_reverb_bass");
+            room.preDelay = getParam ("fx_reverb_predelay");
+            room.width = getParam ("fx_reverb_width");
+            naturalRoom.process (reverbScratch.getWritePointer (0), numChannels >= 2 ? reverbScratch.getWritePointer (1) : nullptr, numSamples, room);
+            const auto wet = juce::jlimit (0.0f, 1.0f, getParam ("fx_reverb_mix") + getFxMod (Mod::Destination::FxReverbMix, 1.0f));
+            for (int channel = 0; channel < numChannels; ++channel)
+            {
+                if (reverbWetOnly)
+                    buffer.clear (channel, 0, numSamples);
+                else
+                    buffer.applyGain (channel, 0, numSamples, 1.0f - wet);
+                buffer.addFrom (channel, 0, reverbScratch, channel, 0, numSamples, wet);
+            }
+            return;
+        }
 
         if (type == 6 && reverbIrLoaded.load())
         {
@@ -1803,6 +1829,7 @@ void IlanaSynthAudioProcessor::FxEngine::prepare (double sampleRate, int samples
 
     reverb.setSampleRate (sampleRate);
     reverb.reset();
+    naturalRoom.prepare (sampleRate);
     reverbDryScratch.setSize (2, samplesPerBlock, false, false, true);
     // (Sized here so the audio thread need not; the grows in processReverb and
     // processAirwindows stay as a guard for a longer block.)
@@ -1854,6 +1881,7 @@ void IlanaSynthAudioProcessor::FxEngine::reset()
     delayLine.reset();
     combLine.reset();
     reverb.reset();
+    naturalRoom.reset();
     airwindowsModule.reset();
     for (auto& module : awCategoryModules)
         module.reset();
@@ -1927,6 +1955,7 @@ void IlanaSynthAudioProcessor::FxEngine::resetMemoryOf (int type)
         case 12: freeze.reset(); break;
         case 13:
             reverb.reset();
+            naturalRoom.reset();
             convolution.reset();
             springComb.reset();
             gatedReverbEnvelope = 0.0f;

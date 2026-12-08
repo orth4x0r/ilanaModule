@@ -190,6 +190,7 @@ private:
     juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Linear> delayLine { 96000 };
     juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Linear> combLine { 96000 };
     FreeverbFast reverb; // juce::Reverb, bit for bit, without the divisions
+    RoomReverb naturalRoom; // (the Natural type, RoomReverb.h)
 
     GranularPitchShift tapeShift[2];
     GranularPitchShift shimmerShift[2];

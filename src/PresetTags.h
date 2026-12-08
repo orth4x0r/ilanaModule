@@ -790,6 +790,11 @@ inline const FactoryTagRow factoryTagRows[] {
     { "Breath Bar Hammer", "Evolving, Glide, Physical, Bright, Sustained" },
     { "Modal Steel", "Guitar, Physical, Bright, Percussive" },
     { "Modal Upright", "Piano, Physical, Warm, Sustained" },
+    { "Upright Intimate", "Piano, Physical, Warm, Sustained" },
+    { "Upright Balanced", "Piano, Physical, Warm, Sustained" },
+    { "Upright Bright", "Piano, Physical, Bright, Sustained" },
+    { "Upright Hall", "Piano, Physical, Spacious, Sustained" },
+    { "Upright Pad", "Piano, Physical, Spacious, Evolving" },
 };
 
 // A factory preset's tags ("Bell, FM, Bright"), or "" for any other name.
