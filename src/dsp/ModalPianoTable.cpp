@@ -380,7 +380,15 @@ namespace
 
 const ModalPianoTable& ModalPianoTable::get()
 {
-    static const ModalPianoTable table = parse (WavetableData::modalpiano_bin, WavetableData::modalpiano_binSize, false);
+    // (ILANA_MODAL_GRAND_TABLE: a file to try instead, for refits without a relink.)
+    static const ModalPianoTable table = []
+    {
+        juce::MemoryBlock trial;
+        if (const auto path = juce::SystemStats::getEnvironmentVariable ("ILANA_MODAL_GRAND_TABLE", {}); path.isNotEmpty())
+            juce::File (path).loadFileAsData (trial);
+        return trial.getSize() > 0 ? parse (static_cast<const char*> (trial.getData()), (int) trial.getSize(), false)
+                                   : parse (WavetableData::modalpiano_bin, WavetableData::modalpiano_binSize, false);
+    }();
     return table;
 }
 
