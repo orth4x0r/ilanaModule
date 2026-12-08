@@ -54,6 +54,8 @@ struct ProcessArgs
     bool playing = false;
     // The plugin's macros (16), 0..1.
     const float* macros = nullptr;
+    // The plugin's audio input for this step (left, right), nullptr = none.
+    const float* hostIn[2] { nullptr, nullptr };
 
     float param (int p) const { return paramStart[p]; }
     float paramAt (int p, int i) const { return paramCurve[p] != nullptr ? paramCurve[p][i] : paramStart[p]; }
@@ -89,6 +91,9 @@ public:
     // Message thread, whenever knob values change: get ready for them without
     // touching what the audio thread uses (build a table, make an algorithm).
     virtual void warm (const float* /*params*/) {}
+    // Message thread: the box's file (ModuleState::data) was set or changed.
+    // Load it here and hand it to the audio thread without blocking it.
+    virtual void setData (const std::string& /*data*/) {}
     virtual void process (const ProcessArgs& args) = 0;
     // For voice ending: an envelope says whether it is still sounding.
     virtual bool holdsVoice() const { return false; }

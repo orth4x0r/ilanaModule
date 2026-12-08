@@ -23,6 +23,7 @@ struct ModuleState
     std::map<std::string, float> params; // knob values (missing = the default)
     float x = 0, y = 0;       // canvas position
     std::string label;        // the user's name for the box, empty = the kind's
+    std::string data;         // a file the box plays (a sample, SF2, SFZ) or "factory:N"; empty = its default
 };
 
 struct Cable

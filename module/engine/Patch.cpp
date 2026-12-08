@@ -163,6 +163,7 @@ std::string Patch::toJson() const
         o->setProperty ("x", m.x);
         o->setProperty ("y", m.y);
         if (! m.label.empty()) o->setProperty ("label", juce::String (m.label));
+        if (! m.data.empty()) o->setProperty ("data", juce::String (m.data));
         auto* p = new juce::DynamicObject();
         for (auto& [k, v] : m.params) p->setProperty (juce::Identifier (k), v);
         o->setProperty ("params", juce::var (p));
@@ -241,6 +242,7 @@ bool Patch::fromJson (const std::string& json, Patch& out, std::string& error)
             m.x = (float) v.getProperty ("x", 0.0);
             m.y = (float) v.getProperty ("y", 0.0);
             m.label = v.getProperty ("label", "").toString().toStdString();
+            m.data = v.getProperty ("data", "").toString().toStdString();
             if (auto* obj = v.getProperty ("params", {}).getDynamicObject())
                 for (auto& prop : obj->getProperties())
                     m.params[prop.name.toString().toStdString()] = (float) prop.value;

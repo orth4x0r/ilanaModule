@@ -246,6 +246,20 @@ bool paintBoxPicture (juce::Graphics& g, juce::Rectangle<float> r, const KindDef
         p.caption (choiceName ("me_exciter") + "  >  " + choiceName ("me_string"), choiceName ("me_body"));
         return true;
     }
+    if (id == "audio_in")
+    {
+        // The input's gain as a level bar, 0 dB marked.
+        const float gain = value ("gain");
+        p.hline (0.5f, 0.0f, 1.0f);
+        const auto bar = juce::Rectangle<float> (p.r.getX(), p.r.getCentreY() - 7.0f, p.r.getWidth() * juce::jlimit (0.0f, 1.0f, gain / 2.0f), 14.0f);
+        g.setColour (tint.withAlpha (0.85f));
+        g.fillRoundedRectangle (bar, 3.0f);
+        g.setColour (Ui::text3);
+        g.fillRect (juce::Rectangle<float> (p.r.getCentreX() - 0.5f, p.r.getY() + 6.0f, 1.0f, p.r.getHeight() - 12.0f));
+        const float db = gain > 0.0f ? 20.0f * std::log10 (gain) : -100.0f;
+        p.caption ("PLUGIN INPUT", gain > 0.0f ? juce::String (db, 1) + " DB" : juce::String ("OFF"));
+        return true;
+    }
     if (id == "west")
     {
         // Left: the folder's transfer. Right: the gate's strike and fall.

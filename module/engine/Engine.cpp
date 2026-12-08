@@ -56,6 +56,7 @@ struct Engine::Shared
     std::unique_ptr<GroupState> group; // note sources (Notes In, sequencers)
     std::array<int, maxVoices> midiSent; // MIDI OUT boxes: the note each voice has on (-1: none)
     int midiChannel = 1;                 // MIDI OUT boxes: the channel those notes went out on
+    std::string data;                    // the box's file (ModuleState::data)
     Shared() { midiSent.fill (-1); }
 
     float* audioOut (int inst, int port, int ch) { return outStore.data() + inst * stride + outOffset[(size_t) port] + ch * maxChunk; }
@@ -187,6 +188,8 @@ std::shared_ptr<Engine::Shared> Engine::makeShared (const ModuleState& m, const 
         s->smooth[p] = def.normalise (v);
     }
     if (kind.noteSource) s->group = std::make_unique<GroupState>();
+    s->data = m.data;
+    for (auto& mod : s->modules) mod->setData (m.data);
     s->warm();
     return s;
 }
@@ -250,6 +253,11 @@ bool Engine::setPatch (const Patch& patch, std::string* error)
                 const auto& def = kind.params[p];
                 const auto f = m.params.find (def.id);
                 s->target[p].store (f != m.params.end() ? std::clamp (f->second, def.min, def.max) : def.def);
+            }
+            if (s->data != m.data)
+            {
+                s->data = m.data;
+                for (auto& mod : s->modules) mod->setData (m.data);
             }
             s->warm();
         }
@@ -547,6 +555,7 @@ void Engine::process (float* const* out, int numSamples, const MidiEvent* events
     }
     while (e < numEvents) handleEvent (*active, events[e++]);
     if (numMidiOut != nullptr) *numMidiOut = midiOutCount;
+    hostInput[0] = hostInput[1] = nullptr; // (one block only)
 }
 
 void Engine::startNote (Plan& plan, int group, int note, float velocity)
@@ -967,12 +976,14 @@ void Engine::runBox (Plan& plan, int bi, int n)
         args.beat = beat;
         args.playing = hostPlaying;
         args.macros = macroSnapshot;
+        for (int c = 0; c < 2; ++c) args.hostIn[c] = hostInput[c] != nullptr ? hostInput[c] + stepOffset : nullptr;
         s.modules[(size_t) v]->process (args);
     }
 }
 
 void Engine::runStep (Plan& plan, int n, float* const* out, int offset)
 {
+    stepOffset = offset;
     const float fadeStep = (float) n / (float) fadeSamples;
     const float depthK = 1.0f - std::exp (-(float) n / (float) fadeSamples);
     for (auto& pc : plan.cables)

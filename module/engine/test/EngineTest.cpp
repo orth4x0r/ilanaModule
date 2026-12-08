@@ -6,6 +6,7 @@
 #include "Tables.h"
 
 #include <juce_core/juce_core.h>
+#include <juce_audio_formats/juce_audio_formats.h>
 
 #include <chrono>
 #include <cmath>
@@ -973,6 +974,98 @@ void testPhysical()
     }
 }
 
+// Slice B: the Sampler and Granular boxes on a factory sound and on a WAV
+// file, an SFZ with two zones, the box's file saved in the patch, Audio In.
+void testSamples()
+{
+    auto playBox = [] (const char* id, const std::string& data, int note, double seconds = 0.6)
+    {
+        Patch p;
+        const int n = p.add ("notes_in"), s = p.add (id), o = p.add ("out");
+        p.connect (n, "notes", s, "notes");
+        p.connect (s, "out", o, "in");
+        for (auto& m : p.modules) if (m.id == s) m.data = data;
+        Engine e;
+        e.prepare (sr, block);
+        build (e, p);
+        return play (e, seconds, [note] (int64_t pos, std::vector<MidiEvent>& ev)
+        {
+            if (pos == 0) ev.push_back (on (note));
+            if (pos == block * 40) ev.push_back (off (note));
+        });
+    };
+    for (int f = 0; f < 5; ++f)
+    {
+        auto out = playBox ("sampler", "factory:" + std::to_string (f), 60);
+        check (out.finite() && out.peak() > 0.05f, "Sampler plays factory sound " + std::to_string (f) + " (peak " + std::to_string (out.peak()) + ")");
+    }
+    // A WAV of a 440 Hz sine, root A3 by the Root knob: note 69 plays it at 440.
+    const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ilm-sample-test");
+    dir.createDirectory();
+    const auto wav = dir.getChildFile ("sine440.wav");
+    {
+        juce::AudioBuffer<float> b (1, 48000);
+        for (int i = 0; i < 48000; ++i) b.setSample (0, i, 0.5f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 440.0 * i / 48000.0));
+        wav.deleteFile();
+        juce::WavAudioFormat fmt;
+        std::unique_ptr<juce::AudioFormatWriter> w (fmt.createWriterFor (new juce::FileOutputStream (wav), 48000.0, 1, 24, {}, 0));
+        w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+    }
+    {
+        Patch p;
+        const int n = p.add ("notes_in"), s = p.add ("sampler"), o = p.add ("out");
+        p.connect (n, "notes", s, "notes");
+        p.connect (s, "out", o, "in");
+        p.set (s, "sample_root", 69.0f);
+        for (auto& m : p.modules) if (m.id == s) m.data = wav.getFullPathName().toStdString();
+        Patch back;
+        std::string err;
+        check (Patch::fromJson (p.toJson(), back, err) && back.modules[1].data == p.modules[1].data, "a box's file is saved with the patch");
+        Engine e;
+        e.prepare (sr, block);
+        build (e, p);
+        auto out = play (e, 0.5, [] (int64_t pos, std::vector<MidiEvent>& ev) { if (pos == 0) ev.push_back (on (81)); });
+        const double hz = out.crossingsHz (2400, 21600);
+        check (std::abs (hz - 880.0) < 10.0, "Sampler: a WAV rooted at A3 plays A4 an octave up (" + std::to_string ((int) hz) + " Hz)");
+    }
+    // An SFZ with two zones: the low key plays the sine, the high key the sine an octave up by its pitch_keycenter.
+    const auto sfz = dir.getChildFile ("two.sfz");
+    sfz.replaceWithText ("<region> sample=sine440.wav lokey=0 hikey=59 pitch_keycenter=69\n"
+                         "<region> sample=sine440.wav lokey=60 hikey=127 pitch_keycenter=57\n");
+    {
+        auto low = playBox ("sampler", sfz.getFullPathName().toStdString(), 57, 0.4);
+        auto high = playBox ("sampler", sfz.getFullPathName().toStdString(), 60, 0.4);
+        const double lowHz = low.crossingsHz (2400, 14400), highHz = high.crossingsHz (2400, 14400);
+        check (std::abs (lowHz - 220.0) < 6.0 && std::abs (highHz - 440.0 * std::exp2 (3.0 / 12.0)) < 10.0,
+               "Sampler: an SFZ's zones pick by key (" + std::to_string ((int) lowHz) + ", " + std::to_string ((int) highHz) + " Hz)");
+    }
+    {
+        auto out = playBox ("granular", "factory:1", 60, 0.8);
+        check (out.finite() && out.rms (4800, 19200) > 0.005f, "Granular plays grains of a sample (rms " + std::to_string (out.rms (4800, 19200)) + ")");
+    }
+    {
+        auto out = playBox ("sampler", (dir.getChildFile ("missing.wav")).getFullPathName().toStdString(), 60, 0.2);
+        check (out.finite() && out.peak() == 0.0f, "Sampler: a missing file is silent, not a crash");
+    }
+    // Audio In passes the plugin's input.
+    {
+        Patch p;
+        const int a = p.add ("audio_in"), o = p.add ("out");
+        p.connect (a, "out", o, "in");
+        Engine e;
+        e.prepare (sr, block);
+        build (e, p);
+        std::vector<float> in (block, 0.25f), L (block), R (block);
+        float* chans[2] = { L.data(), R.data() };
+        e.setInput (in.data(), in.data());
+        e.process (chans, block, nullptr, 0);
+        e.setInput (in.data(), in.data());
+        e.process (chans, block, nullptr, 0);
+        check (std::abs (L[block - 1] - 0.25f * 0.8f) < 0.02f, "Audio In: the input comes out (" + std::to_string (L[block - 1]) + ")");
+    }
+    dir.deleteRecursively();
+}
+
 void testGroupLibrary()
 {
     const auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ilm-group-lib-test");
@@ -1034,6 +1127,7 @@ int main()
     testEuclidAndSplit();
     testWestAndBody();
     testPhysical();
+    testSamples();
     testGroupLibrary();
     benchCpu();
     std::printf ("\n%d checks, %d failed\n%s\n", checks, failures, failures == 0 ? "ALL ENGINE TESTS PASSED" : "ENGINE TESTS FAILED");

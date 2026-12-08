@@ -17,6 +17,7 @@
 // instruments play in stereo (their side signal); the rest are mono on both
 // sides. OSC IN (and the Physical exciters' live input) reads the box's IN.
 #include "Module.h"
+#include "OscKnobs.h"
 
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_dsp/juce_dsp.h>
@@ -52,7 +53,7 @@ const std::vector<OscParamSpec>& oscSpecs()
 }
 
 // ilanaSynth's knob (by id without "osc1_"), under the box's own label.
-ParamDef oscKnob (const char* id, const char* label)
+ParamDef oscKnobImpl (const char* id, const char* label)
 {
     for (auto& s : oscSpecs())
         if (std::strcmp (s.id, id) == 0)
@@ -281,6 +282,8 @@ void addKind (std::vector<KindDef>& c, const char* id, const char* name, const F
     c.push_back (std::move (k));
 }
 } // namespace
+
+ParamDef oscKnob (const char* id, const char* label) { return oscKnobImpl (id, label); }
 
 void addPhysicalKinds (std::vector<KindDef>& c)
 {

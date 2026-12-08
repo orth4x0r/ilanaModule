@@ -61,6 +61,7 @@ private:
     Patch patch;
     std::vector<MidiEvent> events;
     std::vector<MidiEvent> midiOut;
+    juce::AudioBuffer<float> inputCopy; // the Audio In box's input, out of the buffer the engine clears
     std::array<juce::AudioParameterFloat*, Patch::numMacros> macroParams {};
 };
 } // namespace ilm
