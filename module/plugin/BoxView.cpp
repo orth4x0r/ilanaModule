@@ -1,5 +1,6 @@
 #include "BoxView.h"
 #include "SampleCache.h"
+#include "Dx7Bank.h"
 
 #include "dsp/SamplePlayer.h"
 #include "BoxPictures.h"
@@ -166,8 +167,9 @@ BoxView::BoxView (Canvas& c, const ModuleState& state) : canvas (c), id (state.i
     data = state.data;
     if (kind->takesFile)
     {
-        fileButton.setButtonText (juce::String (boxSampleName (data)) + juce::String (juce::CharPointer_UTF8 ("  \xe2\x96\xbe")));
-        fileButton.setTooltip ("The file this box plays: click for the factory sounds or Load..., or drop a WAV, AIFF, FLAC, SF2 or SFZ on the box.");
+        fileButton.setButtonText (fileName());
+        fileButton.setTooltip (kind->id == "dx7" ? "The DX7 bank this box plays: click for the DX7's ROM banks or Load..., or drop a .syx bank on the box."
+                                                 : "The file this box plays: click for the factory sounds or Load..., or drop a WAV, AIFF, FLAC, SF2 or SFZ on the box.");
         fileButton.onClick = [this] { fileMenu(); };
         addAndMakeVisible (fileButton);
     }
@@ -190,6 +192,7 @@ BoxView::~BoxView() = default;
 
 void BoxView::build()
 {
+    voiceMenu = nullptr;
     controls.clear();
     for (int p = 0; p < (int) kind->params.size(); ++p)
     {
@@ -233,6 +236,7 @@ void BoxView::build()
             auto m = std::make_unique<juce::ComboBox>();
             for (size_t i = 0; i < def.choices.size(); ++i) m->addItem (def.choices[i], (int) i + 1);
             m->setSelectedItemIndex ((int) std::lround (values[pid] - def.min), juce::dontSendNotification);
+            if (kind->id == "dx7" && pid == "voice") voiceMenu = m.get();
             auto* raw = m.get();
             m->onChange = [this, raw, pid, &def]
             {
@@ -283,6 +287,7 @@ void BoxView::build()
         for (int ci : sec.controls) (controls[(size_t) ci]->knob ? knobs : menus)++;
         contentHeight += (sec.title.isEmpty() ? 0 : sectionTitle) + menus * menuRow + (knobs + 2) / 3 * knobCell;
     }
+    fillVoiceNames();
     updateSize();
 }
 
@@ -366,7 +371,8 @@ void BoxView::sync (const ModuleState& state)
     if (state.data != data)
     {
         data = state.data;
-        fileButton.setButtonText (juce::String (boxSampleName (data)) + juce::String (juce::CharPointer_UTF8 ("  \xe2\x96\xbe")));
+        fileButton.setButtonText (fileName());
+        if (kind->id == "dx7") fillVoiceNames();
     }
     const float bankBefore = value ("bank");
     for (auto& c : controls)
@@ -613,6 +619,7 @@ void BoxView::paint (juce::Graphics& g)
 void BoxView::paintPicture (juce::Graphics& g, juce::Rectangle<float> r)
 {
     const auto tint = colour();
+    if (kind->id == "dx7") { paintDx7 (g, r); return; }
     if (kind->takesFile) { paintSample (g, r); return; }
     static const char* const ownPictures[] { "wavetable", "env", "lfo", "filter", "fm", "mseg", "notes_in" };
     if (std::find_if (std::begin (ownPictures), std::end (ownPictures), [this] (const char* k) { return kind->id == k; }) == std::end (ownPictures))
@@ -898,7 +905,7 @@ namespace ilm
 bool BoxView::isInterestedInFileDrag (const juce::StringArray& files)
 {
     if (! kind->takesFile || files.size() != 1) return false;
-    return juce::File (files[0]).hasFileExtension ("wav;aif;aiff;flac;ogg;mp3;sf2;sfz");
+    return juce::File (files[0]).hasFileExtension (kind->id == "dx7" ? "syx" : "wav;aif;aiff;flac;ogg;mp3;sf2;sfz");
 }
 
 void BoxView::filesDropped (const juce::StringArray& files, int, int)
@@ -906,8 +913,55 @@ void BoxView::filesDropped (const juce::StringArray& files, int, int)
     if (isInterestedInFileDrag (files)) canvas.setBoxData (id, files[0].toStdString());
 }
 
+juce::String BoxView::fileName() const
+{
+    const auto name = kind->id == "dx7" ? dx7BankName (data) : boxSampleName (data);
+    return juce::String (name) + juce::String (juce::CharPointer_UTF8 ("  \xe2\x96\xbe"));
+}
+
+// The VOICE menu names the bank's voices (a one-voice file: just that one).
+void BoxView::fillVoiceNames()
+{
+    if (voiceMenu == nullptr) return;
+    const auto bank = loadDx7Bank (data);
+    const int selected = voiceMenu->getSelectedItemIndex();
+    voiceMenu->clear (juce::dontSendNotification);
+    for (int v = 0; v < 32; ++v)
+    {
+        const bool has = bank != nullptr && v < (int) bank->names.size();
+        voiceMenu->addItem (juce::String (v + 1) + "  " + (has ? juce::String (bank->names[(size_t) v]) : juce::String ("-")), v + 1);
+        voiceMenu->setItemEnabled (v + 1, has);
+    }
+    voiceMenu->setSelectedItemIndex (selected, juce::dontSendNotification);
+}
+
+void BoxView::dx7Menu()
+{
+    juce::PopupMenu m;
+    for (int b = 0; b < numDx7FactoryBanks(); ++b)
+    {
+        const auto d = "factory:" + std::to_string (b);
+        m.addItem (1 + b, dx7FactoryBankName (b), true, data == d || (data.empty() && b == 0));
+    }
+    m.addSeparator();
+    m.addItem (100, "Load a .syx bank...");
+    juce::Component::SafePointer<BoxView> safe (this);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&fileButton), [safe] (int r)
+    {
+        if (safe == nullptr || r == 0) return;
+        if (r < 100) { safe->canvas.setBoxData (safe->id, "factory:" + std::to_string (r - 1)); return; }
+        safe->chooser = std::make_unique<juce::FileChooser> ("Load a DX7 bank", juce::File(), "*.syx");
+        safe->chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [safe] (const juce::FileChooser& fc)
+        {
+            if (safe != nullptr && fc.getResult().existsAsFile())
+                safe->canvas.setBoxData (safe->id, fc.getResult().getFullPathName().toStdString());
+        });
+    });
+}
+
 void BoxView::fileMenu()
 {
+    if (kind->id == "dx7") { dx7Menu(); return; }
     juce::PopupMenu m;
     for (int f = 0; f < numFactorySamples(); ++f)
     {
@@ -980,5 +1034,93 @@ void BoxView::paintSample (juce::Graphics& g, juce::Rectangle<float> r)
     const juce::String right = zones > 0 ? juce::String ((int) zones) + " ZONES" : juce::String (frames / sample->sampleRate, 2) + " S";
     g.drawText (right, r.withHeight (11.0f), juce::Justification::topRight, false);
     g.drawText (juce::String (sample->name).toUpperCase(), r.withHeight (11.0f).withTrimmedRight (70.0f), juce::Justification::topLeft, true);
+}
+// The voice's algorithm as the DX7 draws it: operator stacks over the
+// carriers' line, the feedback loop on its operator, each operator's level
+// (OP 1-6 x its output level) as how full its square is.
+void BoxView::paintDx7 (juce::Graphics& g, juce::Rectangle<float> r)
+{
+    const auto tint = colour();
+    std::string error;
+    const auto bank = loadDx7Bank (data, &error);
+    g.setFont (font (TextSize::tiny, true).withKerningFactor (0.06f));
+    if (bank == nullptr || bank->voices.empty())
+    {
+        g.setColour (Ui::text3);
+        g.drawText (error.empty() ? juce::String ("NO VOICE") : juce::String (error).toUpperCase(), r, juce::Justification::centred, true);
+        return;
+    }
+    const int v = juce::jlimit (0, (int) bank->voices.size() - 1, (int) std::lround (value ("voice")));
+    const auto& voice = bank->voices[(size_t) v];
+    const auto routes = Dx7::routing (voice[134]);
+    g.setColour (Ui::text3);
+    g.drawText (juce::String (bank->names[(size_t) v]), r.withHeight (11.0f).withTrimmedRight (90.0f), juce::Justification::topLeft, true);
+    g.drawText ("ALGORITHM " + juce::String ((int) voice[134] + 1), r.withHeight (11.0f), juce::Justification::topRight, false);
+
+    // Rows: a carrier sits on the bottom row; each modulator one row above
+    // the highest operator it drives. Columns: carriers left to right, each
+    // stack above its carrier.
+    std::array<int, 6> row {}, col {};
+    for (int pass = 0; pass < 6; ++pass)
+        for (int s = 0; s < 6; ++s)
+            for (int t = 0; t < 6; ++t)
+                if (routes.modulates[(size_t) s][(size_t) t] && s != t)
+                    row[(size_t) s] = juce::jmax (row[(size_t) s], row[(size_t) t] + 1);
+    int nextCol = 0;
+    for (int k = 0; k < 6; ++k)
+        if (routes.carrier[(size_t) k]) col[(size_t) k] = nextCol++;
+    for (int pass = 0; pass < 6; ++pass)
+        for (int s = 5; s >= 0; --s)
+            if (! routes.carrier[(size_t) s])
+            {
+                int target = -1;
+                for (int t = 0; t < 6; ++t)
+                    if (routes.modulates[(size_t) s][(size_t) t] && s != t && (target < 0 || row[(size_t) t] > row[(size_t) target])) target = t;
+                if (target >= 0) col[(size_t) s] = col[(size_t) target];
+            }
+    // Operators sharing a cell move right.
+    for (int a = 0; a < 6; ++a)
+        for (int b = a + 1; b < 6; ++b)
+            if (row[(size_t) a] == row[(size_t) b] && col[(size_t) a] == col[(size_t) b])
+            {
+                col[(size_t) b] = nextCol++;
+            }
+    int rows = 1, cols = juce::jmax (1, nextCol);
+    for (int k = 0; k < 6; ++k) rows = juce::jmax (rows, row[(size_t) k] + 1);
+    auto area = r.withTrimmedTop (14.0f).reduced (4.0f, 2.0f);
+    const float cell = juce::jmin (area.getWidth() / (float) cols, area.getHeight() / (float) rows);
+    const float sq = juce::jmin (24.0f, cell * 0.8f);
+    const float x0 = area.getCentreX() - cell * (float) cols * 0.5f;
+    auto centre = [&] (int k)
+    {
+        return juce::Point<float> (x0 + cell * ((float) col[(size_t) k] + 0.5f), area.getBottom() - cell * ((float) row[(size_t) k] + 0.5f));
+    };
+    g.setColour (Ui::text3.withAlpha (0.6f));
+    for (int s = 0; s < 6; ++s)
+        for (int t = 0; t < 6; ++t)
+            if (routes.modulates[(size_t) s][(size_t) t] && s != t)
+                g.drawLine (juce::Line<float> (centre (s), centre (t)), 1.5f);
+    for (int k = 0; k < 6; ++k)
+    {
+        const auto c = centre (k);
+        const auto box = juce::Rectangle<float> (sq, sq).withCentre (c);
+        const float level = juce::jlimit (0.0f, 1.0f, (float) Dx7::op (voice, k + 1)[16] / 99.0f * 2.0f * value ("op" + std::to_string (k + 1)));
+        g.setColour (Ui::bg);
+        g.fillRoundedRectangle (box, 3.0f);
+        g.setColour (tint.withAlpha (routes.carrier[(size_t) k] ? 0.55f : 0.3f));
+        g.fillRoundedRectangle (box.withTrimmedTop (box.getHeight() * (1.0f - juce::jmin (1.0f, level))), 3.0f);
+        g.setColour (routes.carrier[(size_t) k] ? tint : Ui::text2);
+        g.drawRoundedRectangle (box, 3.0f, 1.3f);
+        g.drawText (juce::String (k + 1), box, juce::Justification::centred, false);
+        if (k == routes.feedbackOp && voice[135] > 0)
+        {
+            juce::Path loop;
+            loop.startNewSubPath (box.getRight(), c.y);
+            loop.cubicTo (box.getRight() + sq * 0.6f, c.y, box.getRight() + sq * 0.6f, box.getY() - sq * 0.4f, c.x, box.getY());
+            g.strokePath (loop, juce::PathStrokeType (1.3f));
+        }
+    }
+    g.setColour (tint.withAlpha (0.5f));
+    g.drawLine (area.getX(), area.getBottom() + 1.0f, area.getRight(), area.getBottom() + 1.0f, 1.0f);
 }
 } // namespace ilm

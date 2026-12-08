@@ -467,6 +467,46 @@ int main (int argc, char** argv)
             snapshot (*editor, folder, "14-samples");
         }
 
+        // Slice C: the DX7 box, and an ilanaSynth preset imported as boxes.
+        {
+            Patch fresh;
+            proc.applyPatch (fresh);
+            canvas.refresh();
+            const int n = canvas.addBox ("notes_in", { 0.0f, 0.0f });
+            const int dx = canvas.addBox ("dx7", { 380.0f, 0.0f });
+            const int out = canvas.addBox ("out", { 760.0f, 0.0f });
+            canvas.connect (n, "notes", dx, "notes");
+            canvas.connect (dx, "out", out, "in");
+            canvas.setBoxData (dx, "factory:2");
+            bool named = false;
+            auto& w = canvas.getWorld();
+            for (int i = 0; i < w.getNumChildComponents(); ++i)
+                if (auto* v = dynamic_cast<BoxView*> (w.getChildComponent (i)); v != nullptr && v->getId() == dx)
+                    for (auto* combo : v->getChildren())
+                        if (auto* c = dynamic_cast<juce::ComboBox*> (combo))
+                            named = named || c->getItemText (0).contains ("  ");
+            check (named, "the DX7 card's VOICE menu names the bank's voices");
+            canvas.fitAll();
+            snapshot (*editor, folder, "15-dx7");
+
+            const auto presets = juce::File (__FILE__).getParentDirectory().getChildFile ("../../content/user-presets");
+            juce::StringArray report;
+            const auto before = proc.getPatch().toJson();
+            const bool retro = editor->importPreset (presets.getChildFile ("Retro Bass.ilanapreset"), report);
+            int oscs = 0;
+            for (auto& m : proc.getPatch().modules) oscs += m.kind == "wavetable" ? 1 : 0;
+            check (retro && oscs == 2, "IMPORT: Retro Bass arrives as boxes (" + std::to_string (oscs) + " wavetables)");
+            editor->undo();
+            check (proc.getPatch().toJson() == before, "an import is one undo step");
+            const bool ep = editor->importPreset (presets.getChildFile ("E.PIANO 1 (ROM3A) modded.ilanapreset"), report);
+            check (ep && ! report.isEmpty(), "IMPORT: E.PIANO 1 arrives with its report (" + std::to_string (report.size()) + " notes)");
+            check (! editor->importPreset (presets.getChildFile ("missing.ilanapreset"), report) && report.size() == 1, "IMPORT: a missing file reports and changes nothing");
+            check (editor->isInterestedInFileDrag ({ presets.getChildFile ("Retro Bass.ilanapreset").getFullPathName() }), "a .ilanapreset can be dropped on the window");
+            const float rms = renderRms (proc, 0.6, { 60 });
+            check (rms > 0.005f && std::isfinite (rms), "the imported E.PIANO 1 plays (rms " + std::to_string (rms) + ")");
+            snapshot (*editor, folder, "16-import");
+        }
+
         // Every box has a picture and sections (ilana 2026-12-07): all kinds
         // on one canvas, in rows by category.
         {

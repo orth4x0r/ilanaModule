@@ -12,7 +12,7 @@ class IlanaLookAndFeel;
 
 namespace ilm
 {
-class ModuleEditor : public juce::AudioProcessorEditor, public CanvasHost
+class ModuleEditor : public juce::AudioProcessorEditor, public CanvasHost, public juce::FileDragAndDropTarget
 {
 public:
     explicit ModuleEditor (ModuleProcessor&);
@@ -29,17 +29,26 @@ public:
     void knobGestureEnded() override;
     juce::RangedAudioParameter* macroParam (int index) override { return index >= 0 && index < Patch::numMacros ? processor.getMacro (index) : nullptr; }
 
+    // An ilanaSynth preset (.ilanapreset) as this patch (one undo step). The
+    // import report (what was left out or approximated) comes back in report.
+    bool importPreset (const juce::File& file, juce::StringArray& report);
+    bool isInterestedInFileDrag (const juce::StringArray& files) override;
+    void filesDropped (const juce::StringArray& files, int, int) override;
+
     bool undo();
     bool redo();
     Canvas& getCanvas() { return *canvas; }
 
 private:
     void pushUndo (const juce::String& what);
+    void importClicked();
+    void showReport (const juce::String& name, const juce::StringArray& report, bool ok);
 
     ModuleProcessor& processor;
     std::unique_ptr<IlanaLookAndFeel> look;
     std::unique_ptr<Canvas> canvas;
-    juce::TextButton undoButton { "UNDO" }, redoButton { "REDO" }, fitButton { "FIT" };
+    juce::TextButton undoButton { "UNDO" }, redoButton { "REDO" }, fitButton { "FIT" }, importButton { "IMPORT" };
+    std::unique_ptr<juce::FileChooser> chooser;
     std::vector<std::string> undoStack, redoStack;
     juce::String lastWhat;
     bool gestureOpen = false;

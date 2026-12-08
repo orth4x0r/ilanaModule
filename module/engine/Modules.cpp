@@ -159,6 +159,8 @@ public:
         sampleRate = sr;
         left.prepare (sr);
         right.prepare (sr);
+        driven[0].reserve (8192);
+        driven[1].reserve (8192);
     }
     void reset() override { left.reset(); right.reset(); }
     void process (const ProcessArgs& a) override
@@ -167,10 +169,27 @@ public:
         const bool slope = a.param (pSlope) > 0.5f;
         left.setType (type, slope);
         right.setType (type, slope);
-        left.setDrive (a.param (pDrive));
-        right.setDrive (a.param (pDrive));
+        // DRIVE 0..1 is ilanaSynth's 1..10: 303 Acid and Moog Drive take it
+        // inside their loop, every other model gets a tanh in front (as
+        // ilanaSynth's voice does). At 0 the input passes untouched.
+        const float drive = 1.0f + 9.0f * std::clamp (a.param (pDrive), 0.0f, 1.0f);
+        const bool inside = FilterType::drivesInside (type);
+        left.setDrive (inside ? drive : 1.0f);
+        right.setDrive (inside ? drive : 1.0f);
         const float* inL = a.audioIn[0][0];
         const float* inR = a.audioIn[0][1];
+        if (! inside && drive > 1.0f)
+        {
+            driven[0].resize ((size_t) a.n);
+            driven[1].resize ((size_t) a.n);
+            for (int s = 0; s < a.n; ++s)
+            {
+                driven[0][(size_t) s] = std::tanh (inL[s] * drive);
+                driven[1][(size_t) s] = std::tanh (inR[s] * drive);
+            }
+            inL = driven[0].data();
+            inR = driven[1].data();
+        }
         float* outL = a.audioOut[0][0];
         float* outR = a.audioOut[0][1];
         // Coefficients every 16 samples, as ilanaSynth's voices do.
@@ -189,6 +208,7 @@ public:
 private:
     double sampleRate = 48000.0;
     FilterUnit left, right;
+    std::vector<float> driven[2];
 };
 
 // ---------------------------------------------------------------- Envelope
@@ -336,6 +356,7 @@ void addToolKinds (std::vector<KindDef>& c);
 void addShapeKinds (std::vector<KindDef>& c);
 void addPhysicalKinds (std::vector<KindDef>& c);
 void addSampleKinds (std::vector<KindDef>& c);
+void addDx7Kinds (std::vector<KindDef>& c);
 void addSections (std::vector<KindDef>& c);
 
 namespace
@@ -452,6 +473,7 @@ std::vector<KindDef> buildCatalog()
     addShapeKinds (c); // WEST and BODY (ShapeBoxes.cpp)
     addPhysicalKinds (c); // String, Electric Piano, Modal, Modal Engine (PhysicalBoxes.cpp)
     addSampleKinds (c);   // Sampler, Granular, Audio In (SampleBoxes.cpp)
+    addDx7Kinds (c);      // DX7 (Dx7Box.cpp)
     addFxKinds (c);    // every ilanaSynth effect (FxBoxes.cpp)
     addToolKinds (c);  // the toolbox's small parts (ToolBoxes.cpp)
     {
