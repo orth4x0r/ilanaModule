@@ -46,8 +46,8 @@ struct Pad : juce::Component
 };
 } // namespace
 
-PerformView::PerformView (ModuleProcessor& p, CanvasHost& h) : processor (p), host (h) { refresh(); }
-PerformView::~PerformView() { attachments.clear(); }
+PerformView::PerformView (ModuleProcessor& p, CanvasHost& h) : processor (p), host (h) { refresh(); startTimerHz (15); }
+PerformView::~PerformView() { stopTimer(); attachments.clear(); }
 
 bool PerformView::hasSomething (const Patch& p)
 {
@@ -82,6 +82,7 @@ void PerformView::refresh()
     attachments.clear();
     knobs.clear();
     knobLabels.clear();
+    macroTargets.clear();
     sceneButtons.clear();
     pads.clear();
     throwBoxes.clear();
@@ -100,6 +101,19 @@ void PerformView::refresh()
         l->setFont (font (TextSize::body, true));
         l->setColour (juce::Label::textColourId, used.count (m) != 0 ? Ui::text : Ui::text3);
         addAndMakeVisible (l);
+        // What it moves, under its name (box + knob, first three).
+        juce::StringArray what;
+        for (auto& c : p.cables)
+            if (const auto* src = p.find (c.fromId); src != nullptr && src->kind == "macros" && c.fromPort == "m" + std::to_string (m + 1) && c.toParam())
+                if (const auto* dst = p.find (c.toId))
+                    if (const auto* k = findKind (dst->kind))
+                    {
+                        const int pi = k->paramIndex (c.paramId());
+                        what.add ((pi >= 0 ? juce::String (k->params[(size_t) pi].name) : juce::String (c.paramId())).toUpperCase());
+                    }
+        if (p.scenes.size() >= 2 && p.sceneControl.source == SceneControl::byMacro && p.sceneControl.macro == m) what.insert (0, "SCENES");
+        what.removeDuplicates (false);
+        macroTargets.push_back (what.size() > 3 ? what[0] + ", " + what[1] + ", " + what[2] + juce::String (" +") + juce::String (what.size() - 3) : what.joinIntoString (", "));
     }
     for (int s = 0; s < (int) p.scenes.size(); ++s)
     {
@@ -130,14 +144,15 @@ void PerformView::resized()
         return area.withTrimmedTop (26);
     };
     // MACROS: two rows of eight when all sixteen show.
-    const int perRow = 8, rowsOfKnobs = (knobs.size() + perRow - 1) / perRow;
-    auto km = take ("MACROS", rowsOfKnobs * 112);
+    const int perRow = 8, rowsOfKnobs = (knobs.size() + perRow - 1) / perRow, rowH = 150;
+    auto km = take ("MACROS", rowsOfKnobs * rowH);
     const int w = km.getWidth() / perRow;
     for (int i = 0; i < knobs.size(); ++i)
     {
-        auto cell = juce::Rectangle<int> (km.getX() + (i % perRow) * w, km.getY() + (i / perRow) * 112, w, 112);
+        auto cell = juce::Rectangle<int> (km.getX() + (i % perRow) * w, km.getY() + (i / perRow) * rowH, w, rowH);
+        cell.removeFromBottom (20); // (what it moves, painted)
         knobLabels[i]->setBounds (cell.removeFromBottom (22));
-        knobs[i]->setBounds (cell.withSizeKeepingCentre (84, 84));
+        knobs[i]->setBounds (cell.withSizeKeepingCentre (100, 100));
     }
     if (! sceneButtons.isEmpty())
     {
@@ -146,12 +161,48 @@ void PerformView::resized()
         const int bw = juce::jmin (180, sr.getWidth() / juce::jmax (1, sceneButtons.size()));
         for (auto* b : sceneButtons) b->setBounds (sr.removeFromLeft (bw).reduced (4, 0));
     }
+    // Throw pads share what's left of the page (big targets to hit live).
+    const int padH = throwBoxes.empty() ? 96 : juce::jlimit (96, 360, r.getHeight() / (int) throwBoxes.size() - 40);
     for (size_t t = 0; t < throwBoxes.size(); ++t)
     {
         const auto* m = p.find (throwBoxes[t]);
-        auto pr = take ("THROW" + (m != nullptr && ! m->label.empty() ? "  " + juce::String (m->label).toUpperCase() : juce::String()), 96);
+        auto pr = take ("THROW" + (m != nullptr && ! m->label.empty() ? "  " + juce::String (m->label).toUpperCase() : juce::String()), padH);
         const int pw = pr.getWidth() / 6;
         for (int i = 0; i < 6; ++i) pads[(int) t * 6 + i]->setBounds (pr.removeFromLeft (pw).reduced (4, 0));
+    }
+}
+
+int PerformView::activeScene() const
+{
+    const auto& p = host.currentPatch();
+    if (p.scenes.size() < 2 || p.sceneControl.source != SceneControl::byMacro) return -1;
+    if (auto* m = processor.getMacro (p.sceneControl.macro))
+        return juce::roundToInt (m->get() * (float) (p.scenes.size() - 1));
+    return -1;
+}
+
+void PerformView::paintOverChildren (juce::Graphics& g)
+{
+    // Each macro's value in its ring and what it moves under its name.
+    for (int i = 0; i < knobs.size(); ++i)
+    {
+        const auto b = knobs[i]->getBounds();
+        g.setColour (knobs[i]->getAlpha() > 0.9f ? Ui::text : Ui::text3);
+        g.setFont (font (TextSize::large, true));
+        g.drawText (juce::String (juce::roundToInt (knobs[i]->getValue() * 100.0)) + " %", b.withSizeKeepingCentre (b.getWidth(), 24), juce::Justification::centred, false);
+        if (i < (int) macroTargets.size() && macroTargets[(size_t) i].isNotEmpty())
+        {
+            g.setColour (Ui::text3);
+            g.setFont (font (TextSize::label));
+            const auto lr = knobLabels[i]->getBounds().translated (0, 20);
+            g.drawFittedText (macroTargets[(size_t) i], lr.withHeight (18), juce::Justification::centred, 1, 0.9f);
+        }
+    }
+    // The scene the macro sits on, lit.
+    if (const int s = activeScene(); s >= 0 && s < sceneButtons.size())
+    {
+        g.setColour (accent());
+        g.drawRoundedRectangle (sceneButtons[s]->getBounds().toFloat().reduced (0.5f), 6.0f, 2.0f);
     }
 }
 

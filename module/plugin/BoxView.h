@@ -135,7 +135,12 @@ private:
     void layoutSections();
     bool hasPicture = false;
 
-    enum class Drag { None, Port, Move } dragging = Drag::None;
+    enum class Drag { None, Port, Move, Point } dragging = Drag::None;
+    // Vector: its pad is drawn big and its PATH points (and the X/Y dot) are
+    // dragged right on it (ilana's polish list 9: no 16 knobs for the path).
+    int pictureH() const { return kind->id == "vector" ? 196 : picture; }
+    juce::Rectangle<float> vectorPad() const;
+    int dragPoint = -1; // 0 = the X/Y dot, 1..8 = a path point
     juce::Point<int> grabOffset;
 };
 } // namespace ilm

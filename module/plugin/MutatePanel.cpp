@@ -117,14 +117,15 @@ void MutatePanel::resized()
     auto r = getLocalBounds().reduced (14, 12);
     title.setBounds (r.removeFromTop (24));
     r.removeFromTop (4);
+    // (Every slider the same length: names in one column, sliders to the edge.)
     auto a = r.removeFromTop (30);
     amountLabel.setBounds (a.removeFromLeft (80));
-    make.setBounds (a.removeFromRight (90).reduced (0, 2));
-    a.removeFromRight (8);
     amount.setBounds (a);
     r.removeFromTop (6);
     auto row = r.removeFromTop (34);
     backButton.setBounds (row.removeFromRight (70).reduced (0, 3));
+    row.removeFromRight (6);
+    make.setBounds (row.removeFromRight (90).reduced (0, 3));
     row.removeFromRight (8);
     const int w = row.getWidth() / 8;
     for (auto* b : picks) b->setBounds (row.removeFromLeft (w).reduced (2, 3));
