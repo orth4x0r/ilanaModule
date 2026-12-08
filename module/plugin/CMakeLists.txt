@@ -21,12 +21,19 @@ set(ILANA_MODULE_UI_SOURCES
 # ilanaSynth's FX pictures include its processor header, which names the plugin.
 set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/FxPicture.cpp" PROPERTIES COMPILE_DEFINITIONS "JucePlugin_Name=\"ilanaModule\"")
 
+# Roadmap step 5: AU too on macOS (Logic, GarageBand), as ilanaSynth.
+if (APPLE)
+    set(ILANA_MODULE_FORMATS VST3 AU Standalone)
+else()
+    set(ILANA_MODULE_FORMATS VST3 Standalone)
+endif()
+
 juce_add_plugin(ilanaModule
     COMPANY_NAME "Ilana Audio"
     BUNDLE_ID "com.ilanaaudio.ilanamodule"
     PLUGIN_MANUFACTURER_CODE Ilan
     PLUGIN_CODE Ilmd
-    FORMATS VST3 Standalone
+    FORMATS ${ILANA_MODULE_FORMATS}
     PRODUCT_NAME "ilanaModule"
     DESCRIPTION "ilanaModule: ilanaSynth's modules on a canvas"
     IS_SYNTH TRUE

@@ -297,8 +297,10 @@ public:
             pluck (excB, excMixB);
     }
 
-    float process (float expression, bool noteHeld)
+    float process (float expression, bool noteHeld, float input = 0.0f)
     {
+        if (stage == Stage::body || stage == Stage::room)
+            return processStage (noteHeld, input);
         if (silent)
             return 0.0f;
         if (! noteHeld && releasedAt < 0)
@@ -312,6 +314,8 @@ public:
         ++elapsed;
         auto sound = twoExciters ? (buzzOn ? step<true, true> (expression, noteHeld) : step<false, true> (expression, noteHeld))
                                  : (buzzOn ? step<true, false> (expression, noteHeld) : step<false, false> (expression, noteHeld));
+        if (stage == Stage::string)
+            return std::isfinite (sound) ? sound : (clearMotion(), 0.0f);
         if (! std::isfinite (sound))
         {
             // (A runaway past what floats hold: start the voice's motion over.)
@@ -327,6 +331,17 @@ public:
     }
 
     bool isSilent() const noexcept { return silent; }
+
+    // ilanaModule's split Modal Engine: one engine per stage, each set as the
+    // whole one (same parts and knobs), so the chain of three plays the same
+    // as the engine alone. full plays everything; string gives the bridge
+    // (times the output gain; with BUZZ it still runs its body for the
+    // string to feel); body takes that bridge as `input` and gives the body
+    // and the high-pass; room takes that and adds the room and the safety
+    // limit. Body and room never go silent by themselves (their host ends them).
+    enum class Stage { full, string, body, room };
+    void setStage (Stage s) noexcept { stage = s; }
+    Stage getStage() const noexcept { return stage; }
     int modeCount() const noexcept { return modes; }        // (tests)
     float modeFrequency (int n) const noexcept { return modeHz[juce::jlimit (0, maxModes - 1, n)]; }   // (tests: a string mode's Hz as played)
     int bodyCount() const noexcept { return bodyActive; }   // (tests)
@@ -449,7 +464,8 @@ private:
         // The body: every resonator driven by the bridge, summed, and the
         // bridge straight through under them.
         auto body = 0.0f;
-        for (int j = 0; j < bodyActive; ++j)
+        const auto bodies = buzz || stage != Stage::string ? bodyActive : 0;   // (the string stage needs its body only for BUZZ)
+        for (int j = 0; j < bodies; ++j)
         {
             const auto y = bodyB0[j] * (bridge - bx2[j]) - bodyA1[j] * by1[j] - bodyA2[j] * by2[j];
             bx2[j] = bx1[j];
@@ -460,19 +476,55 @@ private:
         }
         if constexpr (buzz)
             bodyMotion = body;
-        auto sound = (body + bodyDirect * bridge) * outputGain;
+        if (stage == Stage::string)
+            return bridge * outputGain;
+        return bodyAndRoom (body, bridge);
+    }
 
-        // Under the note: a bowed or blown string pushes its modes off
-        // centre (no sound, a slow drift); a two-pole high-pass takes it.
+    // The split stages (Stage::body and Stage::room) on one sample.
+    float processStage (bool noteHeld, float input)
+    {
+        if (untilBlock == 0)
+            nextBlock (noteHeld);
+        --untilBlock;
+        ++elapsed;
+        if (stage == Stage::room)
+        {
+            auto sound = roomOn (input);
+            if (! std::isfinite (sound)) { clearMotion(); return 0.0f; }
+            const auto magnitude = std::abs (sound);
+            if (magnitude > softFrom)
+                sound = std::copysign (softFrom + (softTop - softFrom) * std::tanh ((magnitude - softFrom) / (softTop - softFrom)), sound);
+            return sound;
+        }
+        const auto bridge = input * (1.0f / outputGain);
+        auto body = 0.0f;
+        for (int j = 0; j < bodyActive; ++j)
+        {
+            const auto y = bodyB0[j] * (bridge - bx2[j]) - bodyA1[j] * by1[j] - bodyA2[j] * by2[j];
+            bx2[j] = bx1[j];
+            bx1[j] = bridge;
+            by2[j] = by1[j];
+            by1[j] = y;
+            body += bodyGain[j] * y;
+        }
+        const auto sound = highPass ((body + bodyDirect * bridge) * outputGain);
+        if (! std::isfinite (sound)) { clearMotion(); return 0.0f; }
+        return sound;
+    }
+
+    float highPass (float sound)
+    {
         const auto high = hpB0 * (sound - 2.0f * hx1 + hx2) - hpA1 * hy1 - hpA2 * hy2;
         hx2 = hx1;
         hx1 = sound;
         hy2 = hy1;
         hy1 = high;
-        sound = high;
+        return high;
+    }
 
-        // The room: four delay lines mixed by a Householder matrix, each
-        // through a one-pole low-pass (the low end rings longer).
+    float roomOn (float sound)
+    {
         float* line = roomBuffer.data();
         auto sum = 0.0f;
         for (int r = 0; r < roomLines; ++r)
@@ -488,6 +540,20 @@ private:
                 roomAt[r] = 0;
         }
         return sound + roomReturn * (roomLow[0] - roomLow[1] + roomLow[2] - roomLow[3]);
+    }
+
+    // The whole engine's tail: body over the bridge, the high-pass, the room.
+    float bodyAndRoom (float body, float bridge)
+    {
+        auto sound = (body + bodyDirect * bridge) * outputGain;
+
+        // Under the note: a bowed or blown string pushes its modes off
+        // centre (no sound, a slow drift); a two-pole high-pass takes it.
+        sound = highPass (sound);
+
+        // The room: four delay lines mixed by a Householder matrix, each
+        // through a one-pole low-pass (the low end rings longer).
+        return roomOn (sound);
     }
 
     // The bow (Modal Bowed's): it sets on over a few ms and its speed swells
@@ -1041,6 +1107,7 @@ private:
     bool stringFixed = false, bodyFixed = true;
     float bodyLevelDb = 0.0f;
     long long elapsed = 0, releasedAt = -1;
+    Stage stage = Stage::full;
     bool silent = true, stringDirty = true, bodyDirty = true, ecoOn = false, buzzOn = false;
     float ringFactor = 1.0f, dampFactor = 1.0f, stretchB = 0.0f, exciteAt = 0.11f, damperAmount = 0.0f;
     float grip = 0.5f, bowSpeed = 0.2f, hardness = 0.5f, buzzAmount = 0.0f, buzzGain = 0.0f;

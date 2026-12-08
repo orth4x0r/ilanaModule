@@ -114,7 +114,7 @@ enum Slot
     sEpDistance, sEpPosition, sFbGain, sFbDistance, sSize, sScale,
     sMeExciter, sMeString, sMeBody, sMeBodyB, sMeMorph, sMeExciterB, sMeExcMorph,
     sMpBody, sMpMorph, sMpStretch, sMpTilt, sMpOddEven, sMpAttack,
-    sSemi, sFine, sLevel, sPan, sTrimOld, sUnison, sUniMode, sDetune, sUniBlend, sSpread, sCouple, sChord, numSlots
+    sSemi, sFine, sLevel, sPan, sTrimOld, sUnison, sUniMode, sDetune, sUniBlend, sSpread, sCouple, sChord, sMeOutput, numSlots
 };
 
 const char* const slotIds[numSlots] {
@@ -123,7 +123,7 @@ const char* const slotIds[numSlots] {
     "string_split", "string_click", "hammer_hard", "damper", "register", "ep_distance", "ep_position", "fb_gain",
     "fb_distance", "modal_size", "modal_scale", "me_exciter", "me_string", "me_body", "me_body_b", "me_morph",
     "me_exciter_b", "me_exc_morph", "mp_body", "mp_morph", "mp_stretch", "mp_tilt", "mp_odd_even", "mp_attack",
-    "semi", "fine", "level", "pan", "trim_old", "unison", "uni_mode", "detune", "uni_blend", "spread", "couple", "chord"
+    "semi", "fine", "level", "pan", "trim_old", "unison", "uni_mode", "detune", "uni_blend", "spread", "couple", "chord", "me_output"
 };
 
 class PhysicalModule final : public Module
@@ -131,7 +131,9 @@ class PhysicalModule final : public Module
 public:
     enum { inNotes, inAudio };
 
-    PhysicalModule (const Family& f, const KindDef& kind) : family (f)
+    // fixedStage: the split Modal Engine's Body and Room boxes (step 4).
+    PhysicalModule (const Family& f, const KindDef& kind, ModalEngine::Stage fixed = ModalEngine::Stage::full)
+        : family (f), fixedStage (fixed)
     {
         for (int s = 0; s < numSlots; ++s)
         {
@@ -184,6 +186,10 @@ public:
         const auto v = [&] (int s) { return index[s] >= 0 ? a.param (index[s]) : fallback[s]; };
         const int pick = std::clamp ((int) std::lround (v (sExcite)), 0, (int) family.excites.size() - 1);
         excite = family.excites[(size_t) pick];
+        stage = fixedStage != ModalEngine::Stage::full ? fixedStage
+                : index[sMeOutput] >= 0 && v (sMeOutput) > 0.5f ? ModalEngine::Stage::string : ModalEngine::Stage::full;
+        // (Body and Room take the stage before's sound, not a voice's note level.)
+        const bool staged = stage == ModalEngine::Stage::body || stage == ModalEngine::Stage::room;
 
         const double hz = note != nullptr && note->note >= 0 ? note->hz * std::exp2 (((double) v (sSemi) + (double) v (sFine) / 100.0) / 12.0) : 0.0;
         const bool start = note != nullptr && note->started && hz > 0.0;
@@ -258,7 +264,14 @@ public:
             for (int u = 0; u < lanes; ++u)
             {
                 auto& string = lane (u);
-                if (! external && a.connected[inAudio]) string.addLiveInput (input);
+                if (! external && ! staged && a.connected[inAudio]) string.addLiveInput (input);
+                if (staged)
+                {
+                    // The stage before's (centred) sound in, the same out on both sides.
+                    const float y = string.process (0.0f, gate, 0.5f * (inL[i] + inR[i]));
+                    l = r = y;
+                    continue;
+                }
                 const float raw = string.process (0.0f, gate, external ? input : 0.0f) * trim;
                 const float side = string.side() * trim;
                 sum += raw;
@@ -321,6 +334,8 @@ private:
             string.setModalEdits ({ v (sMpStretch), v (sMpTilt), v (sMpOddEven), v (sMpAttack), v (sMpMorph), body });
         }
         if (string.isModalEngine())
+            string.setModalEngineStage (stage);
+        if (string.isModalEngine())
             string.setModalEngineParts (part (sMeExciter), part (sMeString), part (sMeBody), part (sMeExciterB), v (sMeExcMorph),
                                         part (sMeBodyB), v (sMeMorph), {});
         if (string.isElectric())
@@ -328,6 +343,7 @@ private:
     }
 
     const Family& family;
+    ModalEngine::Stage fixedStage = ModalEngine::Stage::full, stage = ModalEngine::Stage::full;
     int index[numSlots];
     float fallback[numSlots];
     static constexpr int maxLanes = 8;
@@ -346,8 +362,15 @@ private:
 };
 
 void addKind (std::vector<KindDef>& c, const char* id, const char* name, const Family& family,
-              std::vector<ParamDef> params, std::vector<SectionDef> sections)
+              std::vector<ParamDef> params, std::vector<SectionDef> sections, bool engineOutput = false)
 {
+    if (engineOutput)
+    {
+        // Appended: the split's string stage gives the bridge, for Modal Engine Body.
+        ParamDef o; o.id = "me_output"; o.name = "Output"; o.kind = ParamKind::Choice;
+        o.choices = { "Full", "String only" }; o.min = 0; o.max = 1; o.def = 0;
+        params.push_back (o);
+    }
     KindDef k;
     k.id = id; k.name = name; k.category = "Oscillators"; k.group = "PHYSICAL";
     k.inputs = { { "notes", "Notes", PortType::Notes }, { "in", "In", PortType::Audio } };
@@ -382,6 +405,23 @@ void addKind (std::vector<KindDef>& c, const char* id, const char* name, const F
     k.create = [&family, kindId] { return std::make_unique<PhysicalModule> (family, *findKind (kindId)); };
     c.push_back (std::move (k));
 }
+// The split Modal Engine's Body and Room: audio in (the stage before), notes
+// in (each note is its own engine, struck with the string), no level or pan.
+void addStageKind (std::vector<KindDef>& c, const char* id, const char* name, ModalEngine::Stage stage,
+                   std::vector<ParamDef> params, std::vector<SectionDef> sections)
+{
+    KindDef k;
+    k.id = id; k.name = name; k.category = "Shapers"; k.group = "PHYSICAL";
+    k.inputs = { { "notes", "Notes", PortType::Notes }, { "in", "In", PortType::Audio } };
+    k.outputs = { { "out", "Out", PortType::Audio } };
+    k.params = std::move (params);
+    k.sections = std::move (sections);
+    k.runMode = RunMode::PerNoteDefault;
+    const std::string kindId = id;
+    k.create = [kindId, stage] { return std::make_unique<PhysicalModule> (engineFamily(), *findKind (kindId), stage); };
+    c.push_back (std::move (k));
+}
+
 } // namespace
 
 ParamDef oscKnob (const char* id, const char* label) { return oscKnobImpl (id, label); }
@@ -433,7 +473,16 @@ void addPhysicalKinds (std::vector<KindDef>& c)
                oscKnob ("modal_size", "Size"), oscKnob ("modal_scale", "Scale"), oscKnob ("damper", "Damper") },
              { { "EXCITER", { "me_exciter", "me_exciter_b", "me_exc_morph", "string_excite_pos", "bow_pressure", "bow_speed", "hammer_hard" } },
                { "STRING", { "me_string", "string_decay", "string_damp", "string_stiffness", "bridge_buzz" } },
-               { "BODY", { "me_body", "me_body_b", "me_morph", "modal_size", "modal_scale", "damper" } } });
+               { "BODY", { "me_body", "me_body_b", "me_morph", "modal_size", "modal_scale", "damper", "me_output" } } },
+             true);
+
+    // Roadmap step 4: the Modal Engine split open (Split.h splitBox) is the
+    // box above on OUTPUT String only (the bridge), then these two, each its
+    // own Modal Engine playing one stage, so the chain sounds as the box.
+    addStageKind (c, "me_body", "Modal Engine Body", ModalEngine::Stage::body,
+                  { oscKnob ("me_body", "Body"), oscKnob ("me_body_b", "Body B"), oscKnob ("me_morph", "Morph"), oscKnob ("modal_size", "Size") },
+                  { { "BODY", { "me_body", "me_body_b", "me_morph", "modal_size" } } });
+    addStageKind (c, "me_room", "Modal Engine Room", ModalEngine::Stage::room, {}, {});
 }
 
 // The ilanaSynth exciter number each family box's menu entry plays, for the
