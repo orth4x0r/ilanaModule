@@ -686,6 +686,30 @@ bool paintBoxPicture (juce::Graphics& g, juce::Rectangle<float> r, const KindDef
         p.caption ("FOLD", "GATE " + choiceName ("mode"));
         return true;
     }
+    if (id == "modal_body")
+    {
+        // Body A's modes on a log frequency axis (B's dimmed behind it), bar height by gain.
+        const float lo = std::log (40.0f), hi = std::log (12000.0f);
+        const float size = juce::jmax (0.25f, value ("size")), morph = value ("morph");
+        auto draw = [&] (int index, juce::Colour c)
+        {
+            const auto& part = ModalEngineParts::body (index);
+            float loud = -200.0f;
+            for (auto& m : part.modes) loud = juce::jmax (loud, m.db);
+            for (auto& m : part.modes)
+            {
+                const float hz = (part.fixedPitch ? m.freq : m.freq * 220.0f) / size;
+                if (hz < 40.0f || hz > 12000.0f) continue;
+                const float x = (std::log (hz) - lo) / (hi - lo);
+                p.bar (x - 0.004f, x + 0.004f, juce::jlimit (0.04f, 1.0f, 1.0f + (m.db - loud) / 48.0f), 0.0f, 1.05f, c);
+            }
+        };
+        if (morph > 0.0f) draw ((int) value ("body_b"), tint.withAlpha (0.25f + 0.5f * morph));
+        draw ((int) value ("body"), tint.withAlpha (0.85f - 0.5f * morph));
+        p.caption (choiceName ("body") + (morph > 0.0f ? " > " + choiceName ("body_b") : juce::String()),
+                   juce::String (juce::roundToInt (value ("mix") * 100.0f)) + " % WET");
+        return true;
+    }
     if (id == "body")
     {
         // The modes on a log frequency axis: bars by strength (Classic: the
