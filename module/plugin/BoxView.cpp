@@ -423,25 +423,64 @@ void BoxView::build()
     updateSize();
 }
 
+std::vector<std::vector<int>> BoxView::packLines (int cols, int innerW) const
+{
+    const auto f = font (TextSize::tiny, true).withKerningFactor (0.09f);
+    const int cell = innerW / cols;
+    auto knobsOnly = [this] (const Section& sec, int& n)
+    {
+        n = 0;
+        for (int ci : sec.controls)
+        {
+            if (! controls[(size_t) ci]->knob) return false;
+            ++n;
+        }
+        return n > 0;
+    };
+    std::vector<std::vector<int>> lines;
+    int used = 0; // knob cells taken on the last line, -1 = it can't take more
+    for (int si = 0; si < (int) sections.size(); ++si)
+    {
+        int n = 0;
+        const bool small = knobsOnly (sections[(size_t) si], n) && n <= cols
+            // (its title must fit over its own knobs: no clipped titles)
+            && juce::GlyphArrangement::getStringWidth (f, sections[(size_t) si].title) + 8.0f <= (float) (n * cell);
+        if (small && ! lines.empty() && used >= 0 && used + n <= cols && lines.back().size() < 4)
+        {
+            lines.back().push_back (si);
+            used += n;
+            continue;
+        }
+        lines.push_back ({ si });
+        used = small ? n : -1;
+    }
+    return lines;
+}
+
+int BoxView::linesHeight (const std::vector<std::vector<int>>& lines, int cols) const
+{
+    int h = 0;
+    for (auto& line : lines)
+    {
+        if (line.size() > 1) { h += sectionTitle + knobCell; continue; }
+        const auto& sec = sections[(size_t) line[0]];
+        int menus = 0, knobs = 0, stepRows = 0;
+        for (int ci : sec.controls) (controls[(size_t) ci]->knob ? knobs : ! controls[(size_t) ci]->steps.empty() ? stepRows : menus)++;
+        h += (sec.title.isEmpty() ? 0 : sectionTitle) + menus * menuRow + stepRows * stepRow + (knobs + cols - 1) / cols * knobCell;
+    }
+    return h;
+}
+
 void BoxView::measure()
 {
     contentHeight = header + (hasPicture ? picture + 8 : 0) + (hasButtonRow() ? menuRow : 0) + 10;
-    // ilana: a section of 4 knobs should be one row, not 3 + 1. The card goes
-    // a column wider when any section needs fewer rows at 4 across (4, 7, 8...).
-    knobCols = 3;
-    for (auto& sec : sections)
-    {
-        int n = 0;
-        for (int ci : sec.controls) n += controls[(size_t) ci]->knob ? 1 : 0;
-        if ((n + 3) / 4 < (n + 2) / 3) knobCols = 4;
-    }
-    for (auto& sec : sections)
-    {
-        int menus = 0, knobs = 0;
-        int stepRows = 0;
-        for (int ci : sec.controls) (controls[(size_t) ci]->knob ? knobs : ! controls[(size_t) ci]->steps.empty() ? stepRows : menus)++;
-        contentHeight += (sec.title.isEmpty() ? 0 : sectionTitle) + menus * menuRow + stepRows * stepRow + (knobs + knobCols - 1) / knobCols * knobCell;
-    }
+    // ilana: a section of 4 knobs should be one row, not 3 + 1, and small
+    // sections share a row. The card goes a column wider when that makes it
+    // shorter (a 4 knob section, two 2 knob sections, ...).
+    const int h3 = linesHeight (packLines (3, cardWidth - 16), 3);
+    const int h4 = linesHeight (packLines (4, wideCardWidth - 16), 4);
+    knobCols = (! isCompact() && h4 < h3) ? 4 : 3;
+    contentHeight += knobCols == 4 ? h4 : h3;
 }
 
 // A setting that shows or hides other knobs (an LFO's shape, a tuning mode)
@@ -706,8 +745,35 @@ void BoxView::resized()
                 nameW = juce::jmax (nameW, (int) std::ceil (juce::GlyphArrangement::getStringWidth (f, juce::String (c->label.empty() ? kind->params[(size_t) c->param].name : c->label).toUpperCase())) + 4);
         nameW = juce::jmin (nameW, innerW / 2 - 4);
     }
-    for (auto& sec : sections)
+    for (auto& sec : sections) sec.titleArea = {};
+    for (auto& line : packLines (cols, innerW))
     {
+        if (line.size() > 1)
+        {
+            // Small sections side by side: each title over its own knobs,
+            // the line centred.
+            int total = 0;
+            for (int si : line)
+                for (int ci : sections[(size_t) si].controls) total += controls[(size_t) ci]->knob ? 1 : 0;
+            int x = innerX + (cols - total) * cell / 2;
+            for (int si : line)
+            {
+                auto& sec = sections[(size_t) si];
+                const int n = (int) sec.controls.size();
+                sec.titleArea = sec.title.isEmpty() ? juce::Rectangle<int>() : juce::Rectangle<int> (x + 2, y, n * cell - 4, sectionTitle);
+                for (int k = 0; k < n; ++k)
+                {
+                    auto& c = controls[(size_t) sec.controls[(size_t) k]];
+                    const auto cellArea = juce::Rectangle<int> (x + k * cell, y + sectionTitle, cell, knobCell);
+                    c->comp->setBounds (cellArea.withHeight (46).reduced (4, 0));
+                    c->labelArea = cellArea.withTrimmedTop (46).withHeight (16);
+                }
+                x += n * cell;
+            }
+            y += sectionTitle + knobCell;
+            continue;
+        }
+        auto& sec = sections[(size_t) line[0]];
         sec.titleArea = sec.title.isEmpty() ? juce::Rectangle<int>() : juce::Rectangle<int> (innerX, y, innerW, sectionTitle);
         y += sec.titleArea.getHeight();
         for (int ci : sec.controls)

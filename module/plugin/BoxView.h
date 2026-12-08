@@ -121,7 +121,11 @@ private:
         juce::Rectangle<int> titleArea;
     };
     std::vector<Section> sections;
-    int knobCols = 3; // 4 when some section reads in fewer rows that way
+    int knobCols = 3; // 4 when the card reads in fewer rows that way
+    // Sections laid out in lines: small knob-only sections (up to 4) share a
+    // line side by side (ilana: one knob shouldn't take a whole section row).
+    std::vector<std::vector<int>> packLines (int cols, int innerW) const;
+    int linesHeight (const std::vector<std::vector<int>>& lines, int cols) const;
     std::unique_ptr<FxPicture> fxPicture; // an effect box: ilanaSynth's own FX picture
     void layoutSections();
     bool hasPicture = false;
