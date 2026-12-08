@@ -9,6 +9,7 @@
 #include "BoxPictures.h"
 #include "FxPicture.h"
 #include "ModuleEditor.h"
+#include "ScenesPanel.h"
 #include "CodePanel.h"
 #include <thread>
 #include <atomic>
@@ -512,6 +513,39 @@ int main (int argc, char** argv)
             const float rms = renderRms (proc, 0.6, { 60 });
             check (rms > 0.005f && std::isfinite (rms), "the imported E.PIANO 1 plays (rms " + std::to_string (rms) + ")");
             snapshot (*editor, folder, "16-import");
+        }
+
+        // SCENES: store two scenes, play them from the timeline; the panel's picture.
+        {
+            Patch fresh;
+            proc.applyPatch (fresh);
+            canvas.refresh();
+            const int n = canvas.addBox ("notes_in", { 0.0f, 0.0f });
+            const int o = canvas.addBox ("wavetable", { 380.0f, 0.0f });
+            const int out = canvas.addBox ("out", { 760.0f, 0.0f });
+            canvas.connect (n, "notes", o, "notes");
+            canvas.connect (o, "out", out, "in");
+            ScenesPanel panel (*editor);
+            panel.storeNew();
+            Patch louder = proc.getPatch();
+            louder.set (o, "level", 0.2f);
+            editor->applyEdit (louder, "knob");
+            panel.storeNew();
+            panel.setSource (SceneControl::byTimeline, 0);
+            panel.addStep();
+            panel.addStep();
+            panel.refresh();
+            const auto& p = proc.getPatch();
+            check (p.scenes.size() == 2 && p.sceneControl.source == SceneControl::byTimeline && p.sceneControl.steps.size() == 2
+                       && p.sceneControl.steps[1].scene == 1,
+                   "SCENES: the panel stores scenes and lays out the timeline");
+            const int before = (int) p.scenes.size();
+            editor->undo();
+            check ((int) proc.getPatch().sceneControl.steps.size() == 1 && before == 2, "SCENES: a scene edit is one undo step");
+            panel.refresh();
+            editor->addChildComponent (panel); // (the window's look)
+            snapshot (panel, folder, "24-scenes");
+            editor->removeChildComponent (&panel);
         }
 
         // Polish: live meters in the effect pictures, the LFO's dot.

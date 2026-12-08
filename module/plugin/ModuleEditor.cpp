@@ -1,4 +1,5 @@
 #include "ModuleEditor.h"
+#include "ScenesPanel.h"
 
 #include "ImportIlana.h"
 #include "gui/IlanaLookAndFeel.h"
@@ -18,7 +19,9 @@ ModuleEditor::ModuleEditor (ModuleProcessor& p) : juce::AudioProcessorEditor (p)
     canvas = std::make_unique<Canvas> (*this);
     canvas->onViewChanged = [this] { repaint (0, 0, getWidth(), headerHeight); };
     addAndMakeVisible (*canvas);
-    for (auto* b : { &undoButton, &redoButton, &fitButton, &importButton, &mcpButton }) addAndMakeVisible (*b);
+    for (auto* b : { &undoButton, &redoButton, &fitButton, &importButton, &mcpButton, &scenesButton }) addAndMakeVisible (*b);
+    scenesButton.setTooltip ("Scenes: store the patch's knobs and cable depths, morph them with a macro or play them on a timeline in bars");
+    scenesButton.onClick = [this] { showScenes(); };
     mcpButton.onClick = [this] { mcpClicked(); };
     updateMcpButton();
     processor.applyFromOutside = [this] (const Patch& next, const std::string& what, std::string& error)
@@ -91,8 +94,16 @@ void ModuleEditor::resized()
     head.removeFromRight (16);
     importButton.setBounds (head.removeFromRight (78));
     head.removeFromRight (6);
+    scenesButton.setBounds (head.removeFromRight (84));
+    head.removeFromRight (6);
     mcpButton.setBounds (head.removeFromRight (mcpButton.getToggleState() ? 120 : 64));
     canvas->setBounds (getLocalBounds().withTrimmedTop (headerHeight));
+}
+
+void ModuleEditor::showScenes()
+{
+    auto panel = std::make_unique<ScenesPanel> (*this);
+    juce::CallOutBox::launchAsynchronously (std::move (panel), scenesButton.getBounds(), this); // (inside the window: its look)
 }
 
 void ModuleEditor::updateMcpButton()

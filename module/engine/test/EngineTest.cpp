@@ -1599,6 +1599,54 @@ void testThrow()
     check (bad.empty(), "THROW: every pad changes the audio while held and lets go cleanly" + (bad.empty() ? std::string() : ":" + bad));
 }
 
+
+// SCENES (identity feature 1): a macro morphs the knobs that differ between
+// scenes; the timeline plays them in bars; the patch file keeps them.
+void testScenes()
+{
+    Patch p;
+    const int n = p.add ("notes_in"), o = p.add ("wavetable"), out = p.add ("out");
+    p.connect (n, "notes", o, "notes"); p.connect (o, "out", out, "in");
+    p.set (o, "level", 0.1f);
+    p.scenes.push_back (p.captureScene ("quiet"));
+    p.set (o, "level", 0.8f);
+    p.scenes.push_back (p.captureScene ("loud"));
+    p.sceneControl.source = SceneControl::byMacro;
+    p.sceneControl.macro = 3;
+    auto level = [&] (float macro)
+    {
+        Engine e;
+        e.prepare (sr, block);
+        build (e, p);
+        e.setMacro (3, macro);
+        auto r = play (e, 0.5, [] (int64_t pos, std::vector<MidiEvent>& ev) { if (pos == 0) ev.push_back (on (60)); });
+        return r.rms (12000, 24000);
+    };
+    const float lo = level (0.0f), mid = level (0.5f), hi = level (1.0f);
+    check (hi > lo * 5.0f && mid > lo * 2.5f && mid < hi * 0.8f,
+           "scenes: a macro morphs between them (rms " + std::to_string (lo) + ", " + std::to_string (mid) + ", " + std::to_string (hi) + ")");
+    // The timeline: one bar of each, no glide (120 BPM: a bar is 2 s).
+    p.sceneControl.source = SceneControl::byTimeline;
+    p.sceneControl.steps = { { 0, 1.0f, false }, { 1, 1.0f, false } };
+    {
+        Engine e;
+        e.prepare (sr, block);
+        build (e, p);
+        auto r = play (e, 3.0, [] (int64_t pos, std::vector<MidiEvent>& ev) { if (pos == 0) ev.push_back (on (60)); });
+        const float first = r.rms ((int) (sr * 1.0), (int) (sr * 1.5)), second = r.rms ((int) (sr * 2.4), (int) (sr * 2.9));
+        check (second > first * 5.0f, "scenes: the timeline plays scene 1 after one bar (rms " + std::to_string (first) + " then " + std::to_string (second) + ")");
+    }
+    Patch back;
+    std::string err;
+    check (Patch::fromJson (p.toJson(), back, err) && back.scenes.size() == 2 && back.scenes[1].params[o]["level"] == 0.8f
+               && back.sceneControl.source == SceneControl::byTimeline && back.sceneControl.steps.size() == 2
+               && back.scenes[0].depths.size() == p.cables.size(),
+           "scenes: the patch file keeps scenes, depths and the timeline");
+    Patch applied = back;
+    applied.applyScene (applied.scenes[0]);
+    check (applied.find (o)->params["level"] == 0.1f, "scenes: recalling a scene puts its knobs back");
+}
+
 void testWestAndBody()
 {
     auto sine = std::function<float (int)> ([] (int i) { return 0.5f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 220.0 * i / sr); });
@@ -2430,6 +2478,7 @@ int main (int argc, char** argv)
     {
         testCapture();
         testThrow();
+        testScenes();
         std::printf ("\n%d checks, %d failed\n", checks, failures);
         return failures == 0 ? 0 : 1;
     }
@@ -2464,6 +2513,7 @@ int main (int argc, char** argv)
     testWestAndBody();
     testCapture();
     testThrow();
+    testScenes();
     testPhysical();
     testSamples();
     testGroupLibrary();

@@ -50,8 +50,12 @@ private:
     ModuleProcessor& processor;
     std::unique_ptr<IlanaLookAndFeel> look;
     std::unique_ptr<Canvas> canvas;
-    juce::TextButton undoButton { "UNDO" }, redoButton { "REDO" }, fitButton { "FIT" }, importButton { "IMPORT" }, mcpButton { "MCP" };
+    juce::TextButton undoButton { "UNDO" }, redoButton { "REDO" }, fitButton { "FIT" }, importButton { "IMPORT" }, mcpButton { "MCP" }, scenesButton { "SCENES" };
     void mcpClicked();
+public:
+    // SCENES: the panel (a call-out under the button); tests open it directly.
+    void showScenes();
+private:
     void updateMcpButton();
     std::unique_ptr<juce::FileChooser> chooser;
     std::vector<std::string> undoStack, redoStack;
