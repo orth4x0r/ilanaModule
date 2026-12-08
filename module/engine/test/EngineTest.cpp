@@ -10,6 +10,7 @@
 #include <juce_core/juce_core.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -1106,6 +1107,36 @@ void testGroupLibrary()
     tmp.deleteRecursively();
 }
 
+void testMeters()
+{
+    // A saw into a Compressor: the box's meters show the input, the output
+    // and the gain reduction; the LFO's value moves.
+    Patch p;
+    const int n = p.add ("notes_in"), o = p.add ("wavetable"), c = p.add ("fx_comp"), out = p.add ("out"), l = p.add ("lfo");
+    p.connect (n, "notes", o, "notes");
+    p.connect (o, "out", c, "in");
+    p.connect (c, "out", out, "in");
+    p.connect (l, "out", o, "param:pos");
+    p.set (c, "fx_comp_threshold", -40.0f);
+    p.set (l, "rate", 5.0f);
+    Engine e;
+    e.prepare (sr, block);
+    check (build (e, p), "meters patch builds");
+    check (e.meter (c, Meter::input) == 0.0f, "meters: silent before a note");
+    std::vector<float> lfoValues;
+    play (e, 0.5, [&] (int64_t pos, std::vector<MidiEvent>& ev)
+    {
+        if (pos == 0) ev.push_back (on (60));
+        lfoValues.push_back (e.meter (l, Meter::value));
+    });
+    const float in = e.meter (c, Meter::input), outPeak = e.meter (c, Meter::output), gr = e.meter (c, Meter::compressor);
+    check (in > 0.05f && outPeak > 0.01f && gr < 0.9f,
+           "meters: Compressor in " + std::to_string (in) + ", out " + std::to_string (outPeak) + ", gain " + std::to_string (gr));
+    const auto [lo, hi] = std::minmax_element (lfoValues.begin(), lfoValues.end());
+    check (*hi - *lo > 0.5f, "meters: the LFO's value moves (" + std::to_string (*lo) + " .. " + std::to_string (*hi) + ")");
+    check (e.meter (999, Meter::value) == 0.0f, "meters: an unknown box reads 0");
+}
+
 void testDx7()
 {
     auto playVoice = [] (const std::string& data, int voice, int note, double seconds = 1.5)
@@ -1196,6 +1227,8 @@ void testImportIlana()
         const auto r = importIlanaPreset (f);
         const auto name = f.getFileNameWithoutExtension().toStdString();
         notesTotal += (int) r.notes.size();
+        if (std::getenv ("ILM_IMPORT_NOTES") != nullptr)
+            for (auto& n : r.notes) std::printf ("NOTE|%s|%s\n", name.c_str(), n.c_str());
         if (const char* dump = std::getenv ("ILM_DUMP_IMPORT"); dump != nullptr && name == dump)
         {
             std::printf ("%s\n", r.patch.toJson().c_str());
@@ -1276,6 +1309,7 @@ int main()
     testPhysical();
     testSamples();
     testGroupLibrary();
+    testMeters();
     testDx7();
     testImportIlana();
     benchCpu();

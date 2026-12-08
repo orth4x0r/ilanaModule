@@ -57,6 +57,9 @@ struct Engine::Shared
     std::array<int, maxVoices> midiSent; // MIDI OUT boxes: the note each voice has on (-1: none)
     int midiChannel = 1;                 // MIDI OUT boxes: the channel those notes went out on
     std::string data;                    // the box's file (ModuleState::data)
+    int firstModOut = -1;                // the first modulation output (for Meter::value)
+    std::unique_ptr<std::atomic<float>[]> shownMod; // per instance: that output's last value
+    std::atomic<int> shownVoice { 0 };   // the newest voice (PER NOTE), for the pictures
     Shared() { midiSent.fill (-1); }
 
     float* audioOut (int inst, int port, int ch) { return outStore.data() + inst * stride + outOffset[(size_t) port] + ch * maxChunk; }
@@ -176,6 +179,10 @@ std::shared_ptr<Engine::Shared> Engine::makeShared (const ModuleState& m, const 
         offset += (port.type == PortType::Audio ? 2 : 1) * maxChunk;
     }
     s->stride = std::max (offset, 1);
+    for (size_t port = 0; port < kind.outputs.size() && s->firstModOut < 0; ++port)
+        if (kind.outputs[port].type == PortType::Mod) s->firstModOut = (int) port;
+    s->shownMod.reset (new std::atomic<float>[(size_t) s->instances]);
+    for (int i = 0; i < s->instances; ++i) s->shownMod[i].store (0.0f);
     s->outStore.assign ((size_t) (s->stride * s->instances), 0.0f);
     s->target.reset (new std::atomic<float>[kind.params.size() + 1]);
     s->smooth.resize (kind.params.size());
@@ -493,6 +500,16 @@ void Engine::setParam (int moduleId, const std::string& paramId, float value)
 void Engine::collectGarbage()
 {
     delete retired.exchange (nullptr);
+}
+
+float Engine::meter (int moduleId, int index) const
+{
+    const auto it = liveById.find (moduleId);
+    if (it == liveById.end() || it->second == nullptr) return 0.0f;
+    const auto& sh = *it->second;
+    const int inst = sh.perNote ? std::clamp (sh.shownVoice.load (std::memory_order_relaxed), 0, sh.instances - 1) : 0;
+    if (index == Meter::value) return sh.shownMod != nullptr ? sh.shownMod[inst].load (std::memory_order_relaxed) : 0.0f;
+    return inst < (int) sh.modules.size() ? sh.modules[(size_t) inst]->meter (index) : 0.0f;
 }
 
 EngineStats Engine::stats() const
@@ -978,6 +995,8 @@ void Engine::runBox (Plan& plan, int bi, int n)
         args.macros = macroSnapshot;
         for (int c = 0; c < 2; ++c) args.hostIn[c] = hostInput[c] != nullptr ? hostInput[c] + stepOffset : nullptr;
         s.modules[(size_t) v]->process (args);
+        if (s.firstModOut >= 0) s.shownMod[v].store (modOutPorts[s.firstModOut][n - 1], std::memory_order_relaxed);
+        if (box.perNote && gs != nullptr && gs->newest == v) s.shownVoice.store (v, std::memory_order_relaxed);
     }
 }
 

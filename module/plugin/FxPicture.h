@@ -6,6 +6,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <functional>
 #include <memory>
 
 namespace ilm
@@ -20,5 +21,6 @@ public:
 };
 
 // Null when ilanaSynth draws no picture for this effect.
-std::unique_ptr<FxPicture> makeFxPicture (const KindDef& kind, juce::Colour tint);
+// meter: the box's live readings (Meter:: in Module.h), for the picture's meters.
+std::unique_ptr<FxPicture> makeFxPicture (const KindDef& kind, juce::Colour tint, std::function<float (int)> meter = {});
 } // namespace ilm

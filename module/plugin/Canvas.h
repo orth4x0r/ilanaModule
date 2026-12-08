@@ -26,6 +26,8 @@ struct CanvasHost
     virtual void knobGestureEnded() = 0;
     // The plugin's macro knob (0..15), for the Macros box; nullptr = none.
     virtual juce::RangedAudioParameter* macroParam (int) { return nullptr; }
+    // A box's live reading for its picture (Meter:: in Module.h); 0 = none.
+    virtual float boxMeter (int /*moduleId*/, int /*index*/) { return 0.0f; }
 };
 
 class BoxView;
@@ -49,6 +51,8 @@ public:
     int addBox (const std::string& kind, juce::Point<float> at);
     void removeBox (int id);
     void togglePerNote (int id);
+    // The pill or menu: an effect box asks before it goes PER NOTE (memory).
+    void askPerNote (int id);
     bool connect (int fromId, const std::string& fromPort, int toId, const std::string& toPort);
     void moveBox (int id, juce::Point<float> to); // and drop-on-cable insert
     void showLibrary (juce::Point<float> worldAt, std::function<void (const std::string&)> picked = {});

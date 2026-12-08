@@ -772,6 +772,28 @@ void Canvas::removeBox (int id)
     refresh();
 }
 
+void Canvas::askPerNote (int id)
+{
+    const auto* m = host.currentPatch().find (id);
+    const auto* kind = m != nullptr ? findKind (m->kind) : nullptr;
+    // An effect box PER NOTE keeps a whole effect engine per voice (32 of
+    // them): ask first (plan: heavy modules warn before they're added).
+    if (kind == nullptr || kind->fxType == 0 || m->perNote) { togglePerNote (id); return; }
+    juce::Component::SafePointer<Canvas> safe (this);
+    juce::AlertWindow::showAsync (juce::MessageBoxOptions()
+                                      .withIconType (juce::MessageBoxIconType::NoIcon)
+                                      .withTitle ("Run " + juce::String (kind->name) + " PER NOTE?")
+                                      .withMessage ("Each note gets its own " + juce::String (kind->name)
+                                                    + ". That keeps 32 copies of the effect: about 190 MB of memory, and the CPU of one effect per playing note.")
+                                      .withButton ("PER NOTE")
+                                      .withButton ("Keep ONCE")
+                                      .withAssociatedComponent (this),
+                                  [safe, id] (int result)
+                                  {
+                                      if (safe != nullptr && result == 1) safe->togglePerNote (id);
+                                  });
+}
+
 void Canvas::togglePerNote (int id)
 {
     Patch next = host.currentPatch();

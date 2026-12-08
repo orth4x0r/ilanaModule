@@ -76,6 +76,9 @@ public:
     float getMacro (int index) const;
 
     EngineStats stats() const;
+    // Message thread: a box's live reading for its picture (Meter:: in
+    // Module.h), from its newest voice when PER NOTE. 0 when there is none.
+    float meter (int moduleId, int index) const;
 
     struct Plan;            // opaque
     struct Shared;          // per box state that outlives plans

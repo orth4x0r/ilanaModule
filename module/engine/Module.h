@@ -101,5 +101,23 @@ public:
     // Note sources (KindDef::noteSource) other than Notes In: this step's notes
     // for the box's voice group. Called once per step, on instance 0.
     virtual int generateNotes (const NoteGenArgs&, NoteEvent* /*out*/, int /*max*/) { return 0; }
+    // Any thread, for the card's picture: a live reading (Meter, below); 0 = none.
+    virtual float meter (int /*index*/) const { return 0.0f; }
 };
+
+// What Module::meter and Engine::meter read.
+namespace Meter
+{
+enum : int
+{
+    input = 0,          // effect boxes: the input's peak (0..1+), decaying
+    output = 1,         // effect boxes: the output's peak
+    compressor = 2,     // Compressor: gain (1 = no reduction)
+    limiter = 3,        // Limiter: gain
+    ott = 4,            // OTT: bands 4..6, gain
+    vocoder = 16,       // Vocoder: band levels 16..
+    freeze = 64,        // Spectral Freeze: band levels 64..
+    value = 200,        // a box with a modulation output: its value now (the engine keeps it)
+};
+}
 } // namespace ilm
