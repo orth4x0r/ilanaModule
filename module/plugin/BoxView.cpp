@@ -259,6 +259,7 @@ BoxView::BoxView (Canvas& c, const ModuleState& state) : canvas (c), id (state.i
 {
     jassert (kind != nullptr);
     perNote = state.perNote;
+    userLabel = state.label;
     data = state.data;
     if (kind->takesFile)
     {
@@ -538,6 +539,7 @@ int BoxView::modPortAt (juce::Point<float> p) const
 void BoxView::sync (const ModuleState& state)
 {
     perNote = state.perNote;
+    userLabel = state.label;
     if (state.data != data)
     {
         data = state.data;
@@ -725,7 +727,7 @@ void BoxView::paint (juce::Graphics& g)
 
     // Header: tag, name, PER NOTE / ONCE.
     auto head = card.toNearestInt().withHeight (header).reduced (12, 0);
-    paintCardTitle (g, head.withTrimmedRight (isCompact() ? 26 : 90), juce::String (kind->name).toUpperCase(), tint);
+    paintCardTitle (g, head.withTrimmedRight (isCompact() ? 26 : 90), juce::String (userLabel.empty() ? kind->name : userLabel).toUpperCase(), tint);
     const auto pill = pillArea();
     const auto pc = perNote ? perNoteColour : onceColour;
     const bool fixed = ! kind->canSwitch();
@@ -1213,7 +1215,7 @@ void BoxView::boxMenu()
     juce::PopupMenu m;
     if (kind->canSwitch()) m.addItem (1, perNote ? "Run once (summed)" : "Run per note");
     m.addItem (2, "Duplicate");
-    if (canSplit (kind->id)) m.addItem (6, "Split open (advanced)");
+    if (canvas.canSplitBox (id)) m.addItem (6, "Split open (advanced)");
     m.addSeparator();
     auto pickedNow = canvas.getPicked();
     if (std::find (pickedNow.begin(), pickedNow.end(), id) == pickedNow.end()) pickedNow.push_back (id);

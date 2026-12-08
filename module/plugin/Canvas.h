@@ -72,6 +72,7 @@ public:
     void ungroup (int groupId);
     // Step 2: open a big block as parts (the FM box), or run a group of parts as one compiled block.
     void splitBox (int boxId);
+    bool canSplitBox (int boxId) const; // its kind splits, and this box does (an LFO on a random shape doesn't)
     void setGroupSplit (int groupId, bool split);
     bool groupIsAllParts (int groupId) const;
     void renameGroup (int groupId, const std::string& name);

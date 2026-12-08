@@ -100,6 +100,7 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
 
     Canvas& canvas;
+    std::string userLabel; // the box's own name (a split part's: ATTACK, OP 1), else the kind's
     int id = 0;
     const KindDef* kind = nullptr;
     bool perNote = true;

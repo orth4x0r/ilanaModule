@@ -105,6 +105,11 @@ struct NoteGenArgs
     const float* params = nullptr;
     // MIDI controllers (the sustain pedal latches an arpeggiator's keys).
     const MidiControls* controls = nullptr;
+    // Per modulation input: what its cables held at the end of the last step
+    // (a note source that plays from signals: CV to Notes), 0 with none.
+    const float* inputs = nullptr;
+    const float* peaks = nullptr;     // and their highest value over that step (a trigger)
+    const bool* connected = nullptr;
 };
 
 class Module

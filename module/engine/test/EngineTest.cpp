@@ -597,6 +597,190 @@ Patch randomBlock (uint32_t seed)
     return p;
 }
 
+// Roadmap step 3: Envelope, LFO, MSEG, WEST and Sequencer split open play
+// what their boxes play.
+Patch modPatch (const char* kind, float base, float depth, std::function<void (Patch&, int)> set, int& box)
+{
+    Patch p;
+    const int n = p.add ("notes_in"), w = p.add ("wavetable"), vca = p.add ("vca"), out = p.add ("out");
+    box = p.add (kind);
+    p.connect (n, "notes", w, "notes");
+    p.connect (w, "out", vca, "in");
+    p.set (vca, "gain", base);
+    if (! findKind (kind)->inputs.empty() && findKind (kind)->inputs[0].type == PortType::Notes) p.connect (n, "notes", box, "notes");
+    p.connect (box, "out", vca, "param:gain", depth);
+    p.connect (vca, "out", out, "in");
+    set (p, box);
+    return p;
+}
+
+void testModSplits()
+{
+    if (! jit::available()) return;
+    auto compare = [] (const char* what, const std::vector<std::pair<std::string, std::function<void (Patch&, int)>>>& cases,
+                       const char* kind, float base, float depth, double limit, double seconds)
+    {
+        std::string bad;
+        double worst = -400.0, worstInterp = -400.0;
+        for (auto& c : cases)
+        {
+            int box = 0;
+            const auto whole = modPatch (kind, base, depth, c.second, box);
+            auto split = whole;
+            const int group = splitBox (split, box);
+            jit::setMode (jit::Mode::NativeOnly);
+            const auto a = playChord (whole, seconds), b = playChord (split, seconds);
+            jit::setMode (jit::Mode::InterpOnly);
+            const auto i = playChord (split, seconds);
+            const double d = diffDb (a, b), di = diffDb (b, i);
+            worst = std::max (worst, d);
+            worstInterp = std::max (worstInterp, di);
+            if (std::getenv ("ILM_DEBUG") != nullptr && ! (d < limit))
+                for (size_t t = 0; t < a.l.size(); ++t)
+                    if (std::abs (a.l[t] - b.l[t]) > 1e-3f) { std::printf ("  %s first diff at %zu: %g vs %g\n", c.first.c_str(), t, a.l[t], b.l[t]); break; }
+            if (group <= 0 || ! (d < limit) || a.rms (0, a.l.size()) < 1e-3f)
+                bad += " " + c.first + " " + std::to_string (d) + " dB (rms " + std::to_string (a.rms (0, a.l.size())) + " vs " + std::to_string (b.rms (0, b.l.size())) + ");";
+            if (! (di < -100.0)) bad += " " + c.first + " interp " + std::to_string (di) + " dB;";
+        }
+        check (bad.empty(), std::string ("split ") + what + " = the " + what + " box, " + std::to_string (cases.size()) + " settings (worst " + std::to_string (worst)
+                                + " dB; interpreter = native, worst " + std::to_string (worstInterp) + " dB)" + bad);
+    };
+    using Cases = std::vector<std::pair<std::string, std::function<void (Patch&, int)>>>;
+    compare ("Envelope", Cases {
+        { "plain", [] (Patch&, int) {} },
+        { "fast + curves", [] (Patch& p, int e) { p.set (e, "attack", 0.02f); p.set (e, "decay", 0.1f); p.set (e, "sustain", 0.4f); p.set (e, "release", 0.15f);
+                                                  p.set (e, "curve", 0.5f); p.set (e, "a_curve", -0.3f); p.set (e, "r_curve", 0.7f); } },
+        { "delay + hold", [] (Patch& p, int e) { p.set (e, "delay", 0.05f); p.set (e, "hold", 0.08f); p.set (e, "attack", 0.03f); p.set (e, "decay", 0.2f); } },
+        { "velocity + key rate", [] (Patch& p, int e) { p.set (e, "velocity", 0.8f); p.set (e, "keyrate", 0.6f); p.set (e, "attack", 0.05f); } },
+        { "long release", [] (Patch& p, int e) { p.set (e, "release", 0.6f); p.set (e, "sustain", 1.0f); p.set (e, "d_curve", -0.9f); } },
+    }, "env", 0.0f, 1.0f, -90.0, 1.2);
+    compare ("LFO", Cases {
+        { "sine", [] (Patch& p, int l) { p.set (l, "rate", 3.0f); } },
+        { "triangle retrig phase", [] (Patch& p, int l) { p.set (l, "shape", 1.0f); p.set (l, "rate", 5.0f); p.set (l, "phase", 0.3f); } },
+        { "saw up", [] (Patch& p, int l) { p.set (l, "shape", 2.0f); p.set (l, "rate", 7.0f); } },
+        { "saw down free", [] (Patch& p, int l) { p.set (l, "shape", 3.0f); p.set (l, "rate", 2.0f); p.set (l, "retrig", 0.0f); } },
+        { "square smooth", [] (Patch& p, int l) { p.set (l, "shape", 4.0f); p.set (l, "rate", 4.0f); p.set (l, "smooth", 0.3f); } },
+        { "steps", [] (Patch& p, int l) { p.set (l, "shape", 7.0f); p.set (l, "rate", 2.5f); p.set (l, "step3", 0.9f); } },
+        { "draw", [] (Patch& p, int l) { p.set (l, "shape", 6.0f); p.set (l, "rate", 3.0f);
+                                         std::string d = "draw:"; for (int i = 0; i < 64; ++i) d += (i ? "," : "") + std::to_string (std::sin (i * 0.3) * 0.8);
+                                         p.find (l)->data = d; } },
+        { "sync 1/16", [] (Patch& p, int l) { p.set (l, "sync", 1.0f); p.set (l, "div", 4.0f); } },
+        { "key track", [] (Patch& p, int l) { p.set (l, "key", 1.0f); p.set (l, "rate", 0.05f); p.set (l, "shape", 1.0f); } },
+    }, "lfo", 0.5f, 0.5f, -90.0, 1.0);
+    compare ("MSEG", Cases {
+        { "loop", [] (Patch& p, int m) { p.set (m, "rate", 3.0f); } },
+        { "one shot", [] (Patch& p, int m) { p.set (m, "loop", 0.0f); p.set (m, "rate", 2.0f); p.set (m, "level4", 0.5f); } },
+        { "uneven times", [] (Patch& p, int m) { p.set (m, "time1", 0.05f); p.set (m, "time3", 0.9f); p.set (m, "rate", 4.0f); p.set (m, "level2", -0.4f); } },
+    }, "mseg", 0.5f, 0.5f, -90.0, 1.0);
+
+    // WEST: the oversampled fold and the gate, on the oscillator.
+    {
+        std::string bad;
+        double worst = -400.0, worstInterp = -400.0;
+        const std::vector<std::pair<std::string, std::function<void (Patch&, int)>>> cases {
+            { "plain", [] (Patch&, int) {} },
+            { "hard fold 4 stages", [] (Patch& p, int w) { p.set (w, "fold", 0.9f); p.set (w, "stages", 4.0f); p.set (w, "symmetry", 0.3f); } },
+            { "low-pass slow", [] (Patch& p, int w) { p.set (w, "mode", 1.0f); p.set (w, "decay", 4.0f); p.set (w, "resonance", 0.7f); } },
+            { "hard fold, gate held open", [] (Patch& p, int w) { p.set (w, "fold", 0.9f); p.set (w, "stages", 4.0f); p.set (w, "open", 1.0f); p.set (w, "strike", 0.0f); } },
+            { "vca open", [] (Patch& p, int w) { p.set (w, "mode", 2.0f); p.set (w, "open", 0.4f); p.set (w, "fold", 0.1f); p.set (w, "stages", 1.0f); } },
+        };
+        for (auto& c : cases)
+        {
+            Patch whole;
+            const int n = whole.add ("notes_in"), osc = whole.add ("wavetable"), w = whole.add ("west"), out = whole.add ("out");
+            whole.connect (n, "notes", osc, "notes");
+            whole.connect (n, "notes", w, "notes");
+            whole.connect (osc, "out", w, "in");
+            whole.connect (w, "out", out, "in");
+            c.second (whole, w);
+            auto split = whole;
+            const int group = splitBox (split, w);
+            jit::setMode (jit::Mode::NativeOnly);
+            const auto a = playChord (whole, 0.8), b = playChord (split, 0.8);
+            jit::setMode (jit::Mode::InterpOnly);
+            const auto i = playChord (split, 0.8);
+            const double d = diffDb (a, b), di = diffDb (b, i);
+            worst = std::max (worst, d);
+            worstInterp = std::max (worstInterp, di);
+            if (group <= 0 || ! (d < -100.0) || a.rms (0, a.l.size()) < 1e-3f)
+                bad += " " + c.first + " " + std::to_string (d) + " dB (rms " + std::to_string (a.rms (0, a.l.size())) + " vs " + std::to_string (b.rms (0, b.l.size())) + ");";
+            if (! (di < -100.0)) bad += " " + c.first + " interp " + std::to_string (di) + " dB;";
+        }
+        check (bad.empty(), "split WEST = the WEST box, " + std::to_string (cases.size()) + " settings (worst " + std::to_string (worst) + " dB; interpreter = native, worst "
+                                + std::to_string (worstInterp) + " dB)" + bad);
+    }
+
+    // Sequencer: its parts play the same notes, a step (64 samples) later at most twice.
+    {
+        auto notesOf = [] (const Patch& p, double seconds)
+        {
+            Engine e;
+            e.prepare (sr, block);
+            std::vector<std::pair<int64_t, int>> ons;
+            if (! build (e, p)) { std::printf ("  (the sequencer patch didn't build)\n"); return ons; }
+            std::vector<float> L (block), R (block);
+            float* chans[2] = { L.data(), R.data() };
+            MidiEvent midi[64];
+            for (int64_t pos = 0; pos < (int64_t) (seconds * sr); pos += block)
+            {
+                int count = 0;
+                e.process (chans, block, nullptr, 0, 2, midi, &count, 64);
+                for (int k = 0; k < count; ++k)
+                    if (midi[k].type == MidiEvent::NoteOn && midi[k].value > 0.0f) ons.push_back ({ pos + midi[k].sample, midi[k].note });
+                e.collectGarbage();
+            }
+            return ons;
+        };
+        Patch whole;
+        const int q = whole.add ("seq"), mo = whole.add ("midi_out");
+        whole.connect (q, "notes", mo, "notes");
+        whole.set (q, "swing", 0.2f);
+        whole.set (q, "steps", 7.0f);
+        whole.set (q, "gate", 1.0f);
+        auto split = whole;
+        const int group = splitBox (split, q);
+        jit::setMode (jit::Mode::NativeOnly);
+        const auto a = notesOf (whole, 2.0), b = notesOf (split, 2.0);
+        bool same = ! a.empty() && a.size() == b.size();
+        int64_t late = 0;
+        for (size_t i = 0; same && i < a.size(); ++i)
+        {
+            same = a[i].second == b[i].second && b[i].first >= a[i].first - 1;
+            late = std::max (late, b[i].first - a[i].first);
+        }
+        check (group > 0 && same && late <= 2 * block + maxChunk,
+               "split Sequencer plays the box's notes (" + std::to_string (a.size()) + " vs " + std::to_string (b.size()) + " notes, at most " + std::to_string (late) + " samples late)");
+    }
+
+    // An LFO on a random or simulated shape doesn't split.
+    {
+        Patch p;
+        const int l = p.add ("lfo");
+        p.set (l, "shape", 11.0f);
+        check (! canSplit ("lfo", p.find (l)) && splitBox (p, l) == 0 && canSplit ("lfo"), "an LFO splits only on a periodic, Draw or Curve shape");
+    }
+    // A split Envelope keeps its voice through the release (and lets it go after).
+    {
+        int box = 0;
+        auto p = modPatch ("env", 0.0f, 1.0f, [] (Patch& q, int e) { q.set (e, "release", 0.3f); }, box);
+        splitBox (p, box);
+        Engine e;
+        e.prepare (sr, block);
+        build (e, p);
+        std::vector<float> L (block), R (block);
+        float* chans[2] = { L.data(), R.data() };
+        MidiEvent m = on (60);
+        e.process (chans, block, &m, 1);
+        for (int i = 0; i < 40; ++i) e.process (chans, block, nullptr, 0);
+        m = off (60);
+        e.process (chans, block, &m, 1);
+        for (int i = 0; i < 20; ++i) e.process (chans, block, nullptr, 0);
+        const int during = e.stats().activeVoices;
+        for (int i = 0; i < 400; ++i) e.process (chans, block, nullptr, 0);
+        check (during == 1 && e.stats().activeVoices == 0, "a split Envelope holds its voice through the release, then frees it (" + std::to_string (during) + ", " + std::to_string (e.stats().activeVoices) + ")");
+    }
+}
+
 void testSplitBlocks()
 {
     check (jit::available(), "the compiler is in this build (libfaust)");
@@ -1281,7 +1465,7 @@ void testToolbox()
         check (oz[0][1] == 1.0f && oz[0][0] == 0.0f, "1-sample delay");
     }
     {
-        auto sine = [] (double hz) { return std::function<float (int)> ([hz] (int i) { return (float) std::sin (2.0 * M_PI * hz * i / sr); }); };
+        auto sine = [] (double hz) { return std::function<float (int)> ([hz] (int i) { return (float) std::sin (2.0 * juce::MathConstants<double>::pi * hz * i / sr); }); };
         BoxRun lp ("onepole");
         lp.set ("cutoff", 200.0f);
         const double low = rmsOf (lp.run (9600, { sine (50) }, true)[0], 4800), high = rmsOf (lp.run (9600, { sine (5000) }, true)[0], 4800);
@@ -1353,7 +1537,7 @@ void testEuclidAndSplit()
 // WEST and BODY on ilanaSynth's DSP.
 void testWestAndBody()
 {
-    auto sine = std::function<float (int)> ([] (int i) { return 0.5f * (float) std::sin (2.0 * M_PI * 220.0 * i / sr); });
+    auto sine = std::function<float (int)> ([] (int i) { return 0.5f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 220.0 * i / sr); });
     {
         BoxRun w ("west");
         auto out = w.run ((int) sr, { sine }, true);
@@ -2122,6 +2306,7 @@ int main (int argc, char** argv)
     {
         Tables::setSpectralSynchronous (true);
         testSplitBlocks();
+        testModSplits();
         std::printf ("\n%d checks, %d failed\n", checks, failures);
         return failures == 0 ? 0 : 1;
     }
@@ -2157,6 +2342,7 @@ int main (int argc, char** argv)
     testOscParts();
     testImportIlana();
     testSplitBlocks();
+    testModSplits();
     benchCpu();
     std::printf ("\n%d checks, %d failed\n%s\n", checks, failures, failures == 0 ? "ALL ENGINE TESTS PASSED" : "ENGINE TESTS FAILED");
     return failures == 0 ? 0 : 1;

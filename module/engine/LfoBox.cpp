@@ -226,6 +226,15 @@ ParamDef toggle (std::string id, std::string name, bool def)
 }
 } // namespace
 
+// A Draw or Curve shape's table for the split LFO's Shape part (empty when
+// the data is neither).
+std::vector<float> lfoTableValues (const std::string& data, bool& curve)
+{
+    const auto* t = shapeTableFor (data);
+    curve = t != nullptr && t->curve;
+    return t != nullptr ? t->values : std::vector<float> {};
+}
+
 std::vector<std::string> lfoShapeNames()
 {
     return { "Sine", "Triangle", "Saw Up", "Saw Down", "Square", "S&H", "Draw", "Steps", "Curve",

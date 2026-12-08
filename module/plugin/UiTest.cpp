@@ -633,6 +633,87 @@ int main (int argc, char** argv)
             snapshot (*editor, folder, "19-split-wavetable");
         }
 
+        // Roadmap step 3: an Envelope, an LFO and WEST split open on the
+        // canvas, as one voice: they play as the boxes did.
+        {
+            Patch fresh;
+            proc.applyPatch (fresh);
+            canvas.refresh();
+            const int n = canvas.addBox ("notes_in", { 0.0f, 0.0f });
+            const int wt = canvas.addBox ("wavetable", { 380.0f, 0.0f });
+            const int west = canvas.addBox ("west", { 760.0f, 0.0f });
+            const int vca = canvas.addBox ("vca", { 1140.0f, 0.0f });
+            const int env = canvas.addBox ("env", { 700.0f, 750.0f });
+            const int lfo = canvas.addBox ("lfo", { 0.0f, 750.0f });
+            const int out = canvas.addBox ("out", { 1520.0f, 0.0f });
+            canvas.connect (n, "notes", wt, "notes");
+            canvas.connect (n, "notes", west, "notes");
+            canvas.connect (n, "notes", env, "notes");
+            canvas.connect (n, "notes", lfo, "notes");
+            canvas.connect (wt, "out", west, "in");
+            canvas.connect (west, "out", vca, "in");
+            canvas.connect (vca, "out", out, "in");
+            {
+                Patch q = proc.getPatch();
+                q.set (vca, "gain", 0.0f);
+                q.connect (env, "out", vca, "param:gain", 1.0f);
+                q.connect (lfo, "out", west, "param:fold", 0.3f);
+                q.set (env, "release", 0.2f);
+                q.set (lfo, "rate", 4.0f);
+                proc.applyPatch (q);
+                canvas.refresh();
+            }
+            const float whole = renderRms (proc, 0.5, { 57 });
+            {
+                juce::AudioBuffer<float> buffer (2, 512);
+                juce::MidiBuffer midi;
+                midi.addEvent (juce::MidiMessage::allNotesOff (1), 0);
+                for (int b = 0; b < 40; ++b) { proc.processBlock (buffer, midi); midi.clear(); }
+            }
+            const bool menus = canvas.canSplitBox (env) && canvas.canSplitBox (lfo) && canvas.canSplitBox (west);
+            canvas.splitBox (env);
+            canvas.splitBox (lfo);
+            canvas.splitBox (west);
+            const auto& p = proc.getPatch();
+            int stages = 0, parts = 0, blocks = 0;
+            for (auto& m : p.modules)
+            {
+                stages += m.kind == "env_stage" ? 1 : 0;
+                parts += m.kind == "clock" || m.kind == "lfo_shape" || m.kind.rfind ("west_", 0) == 0 ? 1 : 0;
+            }
+            for (auto& g : p.groups) blocks += g.split && canvas.groupIsAllParts (g.id) ? 1 : 0;
+            check (menus && stages == 5 && parts == 5 && blocks == 3 && p.find (env) == nullptr,
+                   "Split open: Envelope = 5 stages + velocity, LFO = clock + shape, WEST = folder, vactrol, gate (" + std::to_string (stages) + " stages, "
+                       + std::to_string (parts) + " parts, " + std::to_string (blocks) + " blocks)");
+            jit::waitIdle (20000);
+            const float split = renderRms (proc, 0.5, { 57 });
+            check (std::abs (split - whole) < 0.02f * whole + 1e-4f, "the split Envelope, LFO and WEST play as the boxes did (rms " + std::to_string (split) + " vs " + std::to_string (whole) + ")");
+            canvas.fitAll();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+            snapshot (*editor, folder, "22-split-env-lfo-west");
+        }
+        // The Sequencer split open: step clock, steps, chance, and CV to Notes.
+        {
+            Patch fresh;
+            proc.applyPatch (fresh);
+            canvas.refresh();
+            const int seq = canvas.addBox ("seq", { 0.0f, 0.0f });
+            const int wt = canvas.addBox ("wavetable", { 1000.0f, 0.0f });
+            const int out = canvas.addBox ("out", { 1400.0f, 0.0f });
+            canvas.connect (seq, "notes", wt, "notes");
+            canvas.connect (wt, "out", out, "in");
+            canvas.splitBox (seq);
+            const auto& p = proc.getPatch();
+            int cv = 0;
+            for (auto& m : p.modules) cv += m.kind == "cv_notes" ? 1 : 0;
+            jit::waitIdle (20000);
+            const float rms = renderRms (proc, 1.0, {});
+            check (cv == 1 && p.find (seq) == nullptr && rms > 0.01f, "the split Sequencer plays through CV to Notes (rms " + std::to_string (rms) + ")");
+            canvas.fitAll();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+            snapshot (*editor, folder, "23-split-sequencer");
+        }
+
         // The CODE box: write Faust, APPLY, it plays; a mistake shows Faust's message.
         {
             Patch fresh;
