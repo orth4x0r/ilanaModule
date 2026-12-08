@@ -666,11 +666,21 @@ juce::Point<float> BoxView::knobCentre (int param) const
     return cardArea().getCentre();
 }
 
+// A title that wouldn't fit beside the PER NOTE pill gets the small round tag
+// instead, so it never shrinks (SYMPATHETIC STRINGS).
+bool BoxView::smallPill() const
+{
+    if (isCompact()) return true;
+    const auto title = juce::String (userLabel.empty() ? kind->name : userLabel).toUpperCase();
+    const float room = cardArea().getWidth() - 24.0f - 90.0f - (hasFamilyColour (colour()) ? 14.0f : 0.0f);
+    return juce::GlyphArrangement::getStringWidth (cardTitleFont(), title) > room;
+}
+
 juce::Rectangle<float> BoxView::pillArea() const
 {
     const auto c = cardArea();
     // A compact part's PER NOTE / ONCE is a small round tag (its title needs the room).
-    if (isCompact()) return { c.getRight() - 30.0f, c.getY() + 9.0f, 20.0f, 20.0f };
+    if (smallPill()) return { c.getRight() - 30.0f, c.getY() + 9.0f, 20.0f, 20.0f };
     return { c.getRight() - 84.0f, c.getY() + 9.0f, 74.0f, 20.0f };
 }
 
@@ -687,6 +697,15 @@ void BoxView::resized()
         y += menuRow;
     }
     const int cols = knobCols, cell = innerW / cols;
+    // Menu names in one column as wide as the box's longest name (they never shrink).
+    int nameW = 58;
+    {
+        const auto f = font (TextSize::tiny, true).withKerningFactor (0.06f);
+        for (auto& c : controls)
+            if (dynamic_cast<juce::ComboBox*> (c->comp.get()) != nullptr && c->comp->isVisible() && c->param >= 0)
+                nameW = juce::jmax (nameW, (int) std::ceil (juce::GlyphArrangement::getStringWidth (f, juce::String (c->label.empty() ? kind->params[(size_t) c->param].name : c->label).toUpperCase())) + 4);
+        nameW = juce::jmin (nameW, innerW / 2 - 4);
+    }
     for (auto& sec : sections)
     {
         sec.titleArea = sec.title.isEmpty() ? juce::Rectangle<int>() : juce::Rectangle<int> (innerX, y, innerW, sectionTitle);
@@ -704,8 +723,8 @@ void BoxView::resized()
             }
             // Menus carry their name at the left (two menus would read alike).
             const bool named = dynamic_cast<juce::ComboBox*> (c->comp.get()) != nullptr;
-            c->comp->setBounds (innerX + (named ? 62 : 0), y + 2, innerW - (named ? 62 : 0), menuRow - 4);
-            c->labelArea = named ? juce::Rectangle<int> (innerX, y + 2, 58, menuRow - 4) : juce::Rectangle<int>();
+            c->comp->setBounds (innerX + (named ? nameW + 4 : 0), y + 2, innerW - (named ? nameW + 4 : 0), menuRow - 4);
+            c->labelArea = named ? juce::Rectangle<int> (innerX, y + 2, nameW, menuRow - 4) : juce::Rectangle<int>();
             y += menuRow;
         }
         int k = 0, n = 0;
@@ -741,7 +760,7 @@ void BoxView::paint (juce::Graphics& g)
 
     // Header: tag, name, PER NOTE / ONCE.
     auto head = card.toNearestInt().withHeight (header).reduced (12, 0);
-    paintCardTitle (g, head.withTrimmedRight (isCompact() ? 26 : 90), juce::String (userLabel.empty() ? kind->name : userLabel).toUpperCase(), tint);
+    paintCardTitle (g, head.withTrimmedRight (smallPill() ? 26 : 90), juce::String (userLabel.empty() ? kind->name : userLabel).toUpperCase(), tint);
     const auto pill = pillArea();
     const auto pc = perNote ? perNoteColour : onceColour;
     const bool fixed = ! kind->canSwitch();
@@ -750,7 +769,7 @@ void BoxView::paint (juce::Graphics& g)
     g.setColour (pc.withAlpha (fixed ? 0.35f : 0.8f));
     g.drawRoundedRectangle (pill.reduced (0.5f), 10.0f, 1.0f);
     g.setFont (font (TextSize::tiny, true).withKerningFactor (0.06f));
-    g.drawText (isCompact() ? (perNote ? "N" : "1") : (perNote ? "PER NOTE" : "ONCE"), pill, juce::Justification::centred, false);
+    g.drawText (smallPill() ? (perNote ? "N" : "1") : (perNote ? "PER NOTE" : "ONCE"), pill, juce::Justification::centred, false);
 
     if (hasPicture && fxPicture == nullptr)
     {
@@ -787,7 +806,8 @@ void BoxView::paint (juce::Graphics& g)
     {
         auto text = juce::String (name).toUpperCase();
         const auto title = sectionOf[ci];
-        if (title.isNotEmpty() && text.startsWith (title + " ") && text.length() > title.length() + 1)
+        // (Not when what's left is a letter or two: TIME R stays TIME R.)
+        if (title.isNotEmpty() && text.startsWith (title + " ") && text.length() > title.length() + 3)
             text = text.substring (title.length() + 1);
         return text;
     };
@@ -828,7 +848,8 @@ void BoxView::paint (juce::Graphics& g)
         const auto& def = kind->inputs[(size_t) i];
         PinStyle::paint (g, p, def.type, plugged (true, def.id), Ui::bg);
         g.setColour (Ui::text3);
-        g.drawText (juce::String (def.name).toUpperCase(), juce::Rectangle<float> (p.x - side, p.y - 7.0f, side - 10.0f, 14.0f), juce::Justification::centredRight, false);
+        // (Squeezed a little rather than spilling into the next box's names.)
+        g.drawFittedText (juce::String (def.name).toUpperCase(), juce::Rectangle<float> (p.x - side + 4.0f, p.y - 7.0f, side - 14.0f, 14.0f).toNearestInt(), juce::Justification::centredRight, 1, 0.7f);
     }
     // (Out's output is the plugin's own: not a port to wire.)
     for (int i = 0; kind->id != "out" && i < (int) kind->outputs.size(); ++i)
@@ -837,7 +858,7 @@ void BoxView::paint (juce::Graphics& g)
         const auto& def = kind->outputs[(size_t) i];
         PinStyle::paint (g, p, def.type, plugged (false, def.id), Ui::bg);
         g.setColour (Ui::text3);
-        g.drawText (juce::String (def.name).toUpperCase(), juce::Rectangle<float> (p.x + 10.0f, p.y - 7.0f, side - 10.0f, 14.0f), juce::Justification::centredLeft, false);
+        g.drawFittedText (juce::String (def.name).toUpperCase(), juce::Rectangle<float> (p.x + 10.0f, p.y - 7.0f, side - 14.0f, 14.0f).toNearestInt(), juce::Justification::centredLeft, 1, 0.7f);
     }
     // Modulation ports: a small diamond-ish ring, named "> KNOB".
     for (auto& [param, depth] : modulated)
@@ -849,8 +870,8 @@ void BoxView::paint (juce::Graphics& g)
         g.drawEllipse (juce::Rectangle<float> (11.0f, 11.0f).withCentre (p), 2.2f);
         g.fillEllipse (juce::Rectangle<float> (4.0f, 4.0f).withCentre (p));
         g.setFont (font (TextSize::tiny, true));
-        g.drawText (juce::String (juce::CharPointer_UTF8 ("\xe2\x86\x92 ")) + juce::String (kind->params[(size_t) param].name).toUpperCase(),
-                    juce::Rectangle<float> (p.x - side - 4.0f, p.y - 7.0f, side - 6.0f, 14.0f), juce::Justification::centredRight, false);
+        g.drawFittedText (juce::String (juce::CharPointer_UTF8 ("\xe2\x86\x92 ")) + juce::String (kind->params[(size_t) param].name).toUpperCase(),
+                          juce::Rectangle<float> (p.x - side, p.y - 7.0f, side - 10.0f, 14.0f).toNearestInt(), juce::Justification::centredRight, 1, 0.7f);
     }
 }
 

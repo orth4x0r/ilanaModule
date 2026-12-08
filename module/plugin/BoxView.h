@@ -55,6 +55,7 @@ public:
     bool isPerNote() const { return perNote; }
     bool isCompact() const { return kind->params.empty(); }
     int knobColumns() const { return knobCols; }
+    bool smallPill() const;
 
     void paint (juce::Graphics&) override;
     void resized() override;

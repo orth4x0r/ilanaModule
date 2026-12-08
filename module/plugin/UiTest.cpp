@@ -1036,7 +1036,7 @@ int main (int argc, char** argv)
                 proc.applyPatch (fresh);
                 canvas.refresh();
                 for (size_t i = first; i < std::min (ids.size(), first + 6); ++i)
-                    canvas.addBox (ids[i], { 380.0f * (float) (i - first), 0.0f });
+                    canvas.addBox (ids[i], { 440.0f * (float) (i - first), 0.0f });
                 canvas.fitAll();
                 snapshot (*editor, folder, "10-every-box-" + std::to_string (page));
             }
