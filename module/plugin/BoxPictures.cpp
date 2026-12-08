@@ -631,7 +631,19 @@ bool paintBoxPicture (juce::Graphics& g, juce::Rectangle<float> r, const KindDef
         p.caption (choiceName ("excite"), "DECAY " + juce::String (juce::roundToInt (decay * 100.0f)) + " %");
         return true;
     }
-    if (id == "modal_engine")
+    if (id == "me_room")
+    {
+        // The split Modal Engine's room: its four lines' decay (38.9 dB/s low,
+        // 159.5 dB/s at 4 kHz), low and high.
+        const float lo = -1.0f, hi = 1.0f;
+        auto decay = [] (float dbPerSecond) { return [dbPerSecond] (float x) { return std::pow (10.0f, -dbPerSecond * x * 0.6f / 20.0f) * 1.8f - 0.9f; }; };
+        p.hline (-0.9f, lo, hi);
+        p.trace (p.curve (decay (159.5f), lo, hi), p.at (0, -0.9f, lo, hi).y, tint.withAlpha (0.45f));
+        p.trace (p.curve (decay (38.9f), lo, hi), p.at (0, -0.9f, lo, hi).y, tint);
+        p.caption ("ROOM", "1.5 s / 0.4 s");
+        return true;
+    }
+    if (id == "modal_engine" || id == "me_body")
     {
         // The body's modes on a log frequency axis, bars by gain (body B
         // dimmer behind), as the Modal Engine card's MODES picture.
@@ -652,7 +664,8 @@ bool paintBoxPicture (juce::Graphics& g, juce::Rectangle<float> r, const KindDef
         const int a = (int) std::lround (value ("me_body")), b = (int) std::lround (value ("me_body_b"));
         if (morph > 0.0f) bars (b, tint.withAlpha (0.2f + 0.5f * morph));
         bars (a, tint.withAlpha (0.9f - 0.5f * morph));
-        p.caption (choiceName ("me_exciter") + "  >  " + choiceName ("me_string"), choiceName ("me_body"));
+        if (id == "me_body") p.caption ("BODY", choiceName ("me_body"));
+        else p.caption (choiceName ("me_exciter") + "  >  " + choiceName ("me_string"), choiceName ("me_body"));
         return true;
     }
     if (id == "audio_in")

@@ -542,6 +542,37 @@ int main (int argc, char** argv)
             editor->removeChildComponent (&panel);
         }
 
+        // Roadmap step 4: the Modal Engine split open into String, Body and Room.
+        {
+            Patch fresh;
+            proc.applyPatch (fresh);
+            canvas.refresh();
+            const int n = canvas.addBox ("notes_in", { 0.0f, 0.0f });
+            const int m = canvas.addBox ("modal_engine", { 380.0f, 0.0f });
+            const int out = canvas.addBox ("out", { 1300.0f, 0.0f });
+            canvas.connect (n, "notes", m, "notes");
+            canvas.connect (m, "out", out, "in");
+            const float whole = renderRms (proc, 0.5, { 57 });
+            {
+                juce::AudioBuffer<float> buffer (2, 512);
+                juce::MidiBuffer midi;
+                midi.addEvent (juce::MidiMessage::allNotesOff (1), 0);
+                for (int b = 0; b < 200; ++b) { proc.processBlock (buffer, midi); midi.clear(); }
+            }
+            const bool menu = canvas.canSplitBox (m);
+            canvas.splitBox (m);
+            const auto& p = proc.getPatch();
+            int stages = 0;
+            for (auto& box : p.modules) stages += box.kind == "me_body" || box.kind == "me_room" ? 1 : 0;
+            check (menu && stages == 2 && p.find (m) != nullptr && p.groups.size() == 1,
+                   "Split open: Modal Engine = String, Body, Room boxes in a group");
+            const float split = renderRms (proc, 0.5, { 57 });
+            check (std::abs (split - whole) < 0.05f * whole + 1e-4f, "the split Modal Engine plays as the box did (rms " + std::to_string (split) + " vs " + std::to_string (whole) + ")");
+            canvas.fitAll();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+            snapshot (*editor, folder, "29-split-modal-engine");
+        }
+
         // CABLE TOOLS: shaping on the wire; the panel and the badge.
         {
             Patch fresh;

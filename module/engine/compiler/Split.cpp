@@ -1495,13 +1495,14 @@ int splitModBox (Patch& patch, int boxId);
 
 bool canSplit (const std::string& kindId, const ModuleState* box)
 {
-    return kindId == "fm" || kindId == "wavetable" || canSplitMod (kindId, box);
+    return kindId == "fm" || kindId == "wavetable" || kindId == "modal_engine" || canSplitMod (kindId, box);
 }
 
 namespace
 {
 int splitWavetable (Patch& patch, int boxId);
 int splitFm (Patch& patch, int boxId);
+int splitModalEngine (Patch& patch, int boxId);
 } // namespace
 
 int splitBox (Patch& patch, int boxId)
@@ -1510,6 +1511,7 @@ int splitBox (Patch& patch, int boxId)
     if (m == nullptr) return 0;
     if (m->kind == "fm") return splitFm (patch, boxId);
     if (m->kind == "wavetable") return splitWavetable (patch, boxId);
+    if (m->kind == "modal_engine") return splitModalEngine (patch, boxId);
     return splitModBox (patch, boxId);
 }
 
@@ -1629,6 +1631,77 @@ int splitWavetable (Patch& patch, int boxId)
     }
     g.name = lost ? "Wavetable (split, 1 voice)" : "Wavetable (split)";
     patch.remove (boxId);
+    g.id = patch.nextId++;
+    g.x = src.x;
+    g.y = src.y;
+    patch.groups.push_back (g);
+    return g.id;
+}
+
+// Roadmap step 4: the Modal Engine as three boxes, natively (not compiled):
+// the box itself on OUTPUT String only (exciter and string, the bridge out),
+// then Modal Engine Body (the body and its high-pass) and Modal Engine Room.
+// The cuts are where nothing flows back (the bow reads the string, so they
+// stay together; with BUZZ the string box keeps running its own body for
+// the string to feel). A plain group, not a compiled block: each box is
+// ilanaSynth's engine playing one stage, so the chain sounds as the box.
+// Unison strings are summed before the body (the box's each have their own).
+int splitModalEngine (Patch& patch, int boxId)
+{
+    ModuleState src = *patch.find (boxId);
+    auto value = [&] (const std::string& id)
+    {
+        const auto f = src.params.find (id);
+        if (f != src.params.end()) return f->second;
+        const auto* kind = findKind ("modal_engine");
+        const int p = kind->paramIndex (id);
+        return p >= 0 ? kind->params[(size_t) p].def : 0.0f;
+    };
+    BoxGroup g;
+    patch.set (boxId, "me_output", 1.0f);
+    patch.find (boxId)->label = "STRING";
+    auto add = [&] (const char* k, float dx, const char* label)
+    {
+        const int id = patch.add (k, src.x + dx, src.y);
+        auto* m = patch.find (id);
+        m->perNote = src.perNote;
+        m->label = label;
+        return id;
+    };
+    const int body = add ("me_body", 270.0f, "BODY");
+    for (const char* k : { "me_body", "me_body_b", "me_morph", "modal_size" })
+        if (const auto f = src.params.find (k); f != src.params.end()) patch.set (body, k, f->second);
+    const int room = add ("me_room", 540.0f, "ROOM");
+    g.members = { boxId, body, room };
+
+    std::vector<Cable> moved;
+    for (auto& c : patch.cables)
+        if (c.fromId == boxId || c.toId == boxId) moved.push_back (c);
+    for (auto& c : moved)
+    {
+        if (c.fromId == boxId)
+        {
+            patch.disconnect (c.fromId, c.fromPort, c.toId, c.toPort);
+            patch.connect (room, "out", c.toId, c.toPort, c.depth, c.reduce);
+            for (auto& cc : patch.cables)
+                if (cc.fromId == room && cc.toId == c.toId && cc.toPort == c.toPort) { cc.tools = c.tools; cc.via = c.via; }
+            continue;
+        }
+        if (c.toPort == "notes")
+        {
+            patch.connect (c.fromId, c.fromPort, body, "notes", c.depth, c.reduce);
+            patch.connect (c.fromId, c.fromPort, room, "notes", c.depth, c.reduce);
+            continue;
+        }
+        // The body's knobs move the Body box (and the string box's own body, for BUZZ).
+        if (c.toParam())
+            if (const auto p = c.paramId(); p == "me_body" || p == "me_body_b" || p == "me_morph" || p == "modal_size")
+                patch.connect (c.fromId, c.fromPort, body, "param:" + p, c.depth, c.reduce);
+    }
+    patch.connect (boxId, "out", body, "in", 1.0f);
+    patch.connect (body, "out", room, "in", 1.0f);
+    const bool lanes = value ("unison") > 1.5f;
+    g.name = lanes ? "Modal Engine (split, unison summed)" : "Modal Engine (split)";
     g.id = patch.nextId++;
     g.x = src.x;
     g.y = src.y;

@@ -3,6 +3,7 @@
 #include "Capture.h"
 #include "Mutate.h"
 #include "dsp/SamplePlayer.h"
+#include "dsp/KarplusStrong.h"
 #include "Engine.h"
 #include "compiler/Jit.h"
 #include "compiler/Split.h"
@@ -1792,6 +1793,54 @@ void testCableTools()
            "cable tools: the patch file keeps them (" + p.cables.back().tools.badge() + ")");
 }
 
+// Roadmap step 4: the Modal Engine split into String, Body and Room boxes
+// plays what the box plays. (Within float rounding: the box scales by LEVEL
+// and pan after its body, the split before it, and the body's long-ringing
+// resonators carry that last bit: about -77 dB of the peak, a gain of 1.00000.)
+void testModalEngineSplit()
+{
+    struct Case { const char* name; std::function<void (Patch&, int)> set; };
+    const std::vector<Case> cases {
+        { "bow, gut, violin", [] (Patch&, int) {} },
+        { "pluck, nylon, guitar box", [] (Patch& p, int m) { p.set (m, "me_exciter", 6.0f); p.set (m, "me_string", 7.0f); p.set (m, "me_body", 3.0f); } },
+        { "hammer, morph to cello, size", [] (Patch& p, int m) { p.set (m, "me_exciter", 2.0f); p.set (m, "me_string", 2.0f); p.set (m, "me_body_b", 2.0f);
+                                                                  p.set (m, "me_morph", 0.5f); p.set (m, "modal_size", 0.7f); } },
+        { "bow with BUZZ", [] (Patch& p, int m) { p.set (m, "bridge_buzz", 0.5f); } },
+        { "breath, bell, exc morph", [] (Patch& p, int m) { p.set (m, "me_exciter", 4.0f); p.set (m, "me_string", 5.0f); p.set (m, "me_body", 8.0f);
+                                                             p.set (m, "me_exciter_b", 3.0f); p.set (m, "me_exc_morph", 0.4f); } },
+    };
+    for (auto& c : cases)
+    {
+        Patch whole;
+        const int n = whole.add ("notes_in"), m = whole.add ("modal_engine"), out = whole.add ("out");
+        whole.connect (n, "notes", m, "notes"); whole.connect (m, "out", out, "in");
+        c.set (whole, m);
+        auto split = whole;
+        const int group = splitBox (split, m);
+        // (Same string seeds in both: the bow's and breath's noise. The notes
+        // wait until the new cables have faded in.)
+        auto render = [] (const Patch& p)
+        {
+            KarplusStrong::restartSeeds();
+            Engine e;
+            e.prepare (sr, block);
+            build (e, p);
+            return play (e, 2.0, [] (int64_t pos, std::vector<MidiEvent>& ev)
+            {
+                if (pos == block * 20) { ev.push_back (on (57, 0.8f)); ev.push_back (on (64, 0.6f, 100)); }
+                if (pos == block * 40) ev.push_back (on (69, 0.7f, 7));
+                if (pos == block * 90) ev.push_back (off (57));
+            });
+        };
+        const auto a = render (whole);
+        const auto b = render (split);
+        const double d = diffDb (a, b);
+        check (group > 0 && split.modules.size() == 5 && a.rms (0, a.l.size()) > 1e-3f && d < -70.0,
+               std::string ("Modal Engine split (") + c.name + ") = the box (" + std::to_string (d) + " dB)");
+    }
+    check (canSplit ("modal_engine") && ! canSplit ("granular"), "Modal Engine splits; Granular stays whole");
+}
+
 void testWestAndBody()
 {
     auto sine = std::function<float (int)> ([] (int i) { return 0.5f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 220.0 * i / sr); });
@@ -2626,6 +2675,7 @@ int main (int argc, char** argv)
         testScenes();
         testMutate();
         testCableTools();
+        testModalEngineSplit();
         std::printf ("\n%d checks, %d failed\n", checks, failures);
         return failures == 0 ? 0 : 1;
     }
@@ -2664,6 +2714,7 @@ int main (int argc, char** argv)
     testMutate();
     testCableTools();
     testPhysical();
+    testModalEngineSplit();
     testSamples();
     testGroupLibrary();
     testMeters();

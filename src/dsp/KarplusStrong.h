@@ -502,6 +502,7 @@ public:
 
     // Kept out of line: inlined into the voice's per-sample loop, this large
     // function slowed the wavetable path beside it (~14 % more CPU).
+    void setModalEngineStage (ModalEngine::Stage s) noexcept { modalEngine.setStage (s); }   // (ilanaModule's split; body/room read externalInput)
     ILANA_NOINLINE float process (float expression = 0.0f, bool noteHeld = true, float externalInput = 0.0f)
     {
         if (buffer.empty())
@@ -520,7 +521,7 @@ public:
             return bowedModal.process (expression, noteHeld);
 
         if (isModalEngine())
-            return modalEngine.process (expression, noteHeld);
+            return modalEngine.process (expression, noteHeld, externalInput);
 
         if (excite == Excite::Bow)
             return processBowed (expression, noteHeld);
