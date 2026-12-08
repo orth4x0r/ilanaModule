@@ -88,6 +88,11 @@ juce::var mcpToolList()
                          { "from", "from_port", "to", "to_port" })));
     t.add (tool ("disconnect", "Remove a cable.", schema ({ { "from", prop ("integer", "") }, { "from_port", prop ("string", "") }, { "to", prop ("integer", "") }, { "to_port", prop ("string", "") } },
                                                          { "from", "from_port", "to", "to_port" })));
+    t.add (tool ("cable_tools", "Shape a cable on the wire (CABLE TOOLS), no box needed. In order: polarity (0 normal, 1 invert, 2 to unipolar, 3 to bipolar, 4 rectify), curve -1..1 (power 4^curve), quantize (0 off, 1 semitones, 2: 2 steps, 3: 3, 4: 4, 5: 8, 6: 16), slew_ms 0..2000, delay_ms 0..500; depth sets the gain. Leave a field out to keep it.",
+                 schema ({ { "from", prop ("integer", "") }, { "from_port", prop ("string", "") }, { "to", prop ("integer", "") }, { "to_port", prop ("string", "") },
+                           { "polarity", prop ("integer", "") }, { "curve", prop ("number", "") }, { "quantize", prop ("integer", "") },
+                           { "slew_ms", prop ("number", "") }, { "delay_ms", prop ("number", "") }, { "depth", prop ("number", "") } },
+                         { "from", "from_port", "to", "to_port" })));
     t.add (tool ("set_knobs", "Turn a box's knobs (values in their own units).", schema ({ { "id", prop ("integer", "Box id") }, { "knobs", prop ("object", "Knob id -> value") } }, { "id", "knobs" })));
     t.add (tool ("set_code", "Write a Code box's Faust program. It compiles at once; returns the box's status (COMPILED, or Faust's error). The program sees freq, gate, vel, k1..k8, SR, PI, TWOPI, wrap(x); process takes up to 4 inputs (In L, In R, Mod A, Mod B) and gives up to 3 outputs (Out L, Out R, Mod Out). import(\"stdfaust.lib\") works when the libraries are installed.",
                  schema ({ { "id", prop ("integer", "A Code box's id") }, { "code", prop ("string", "Faust source defining process") } }, { "id", "code" })));
@@ -360,6 +365,27 @@ juce::var McpServer::callTool (const juce::String& name, const juce::var& args, 
                 return juce::String ("!those ports don't fit (" + fromPort + " into " + toPort + ")");
             if (! p.connect (from, fromPort, to, toPort, depth)) return juce::String ("!that cable is already there");
             return juce::String ("ok");
+        }));
+    }
+    if (name == "cable_tools")
+    {
+        const int from = (int) args["from"], to = (int) args["to"];
+        const auto fromPort = str (args["from_port"]), toPort = str (args["to_port"]);
+        return result (edit ("mcp: cable tools", [=] (Patch& p)
+        {
+            for (auto& c : p.cables)
+                if (c.fromId == from && c.fromPort == fromPort && c.toId == to && c.toPort == toPort)
+                {
+                    auto& t = c.tools;
+                    if (args.hasProperty ("polarity")) t.polarity = juce::jlimit (0, (int) CableTools::polarityNames().size() - 1, (int) args["polarity"]);
+                    if (args.hasProperty ("curve")) t.curve = juce::jlimit (-1.0f, 1.0f, (float) (double) args["curve"]);
+                    if (args.hasProperty ("quantize")) t.quantize = juce::jlimit (0, (int) CableTools::quantizeNames().size() - 1, (int) args["quantize"]);
+                    if (args.hasProperty ("slew_ms")) t.slewMs = juce::jlimit (0.0f, CableTools::maxSlewMs, (float) (double) args["slew_ms"]);
+                    if (args.hasProperty ("delay_ms")) t.delayMs = juce::jlimit (0.0f, CableTools::maxDelayMs, (float) (double) args["delay_ms"]);
+                    if (args.hasProperty ("depth")) c.depth = (float) (double) args["depth"];
+                    return juce::String ("ok: ") + (t.active() ? juce::String (t.badge()) : juce::String ("plain wire"));
+                }
+            return juce::String ("!no such cable");
         }));
     }
     if (name == "set_knobs")

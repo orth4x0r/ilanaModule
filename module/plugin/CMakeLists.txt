@@ -15,6 +15,7 @@ set(ILANA_MODULE_UI_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/ScenesPanel.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/PerformView.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/MutatePanel.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/CableToolsPanel.cpp"
 )
 
 # ilanaSynth's FX pictures include its processor header, which names the plugin.

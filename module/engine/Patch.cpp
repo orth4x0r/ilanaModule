@@ -11,6 +11,38 @@
 
 namespace ilm
 {
+const std::vector<std::string>& CableTools::polarityNames()
+{
+    static const std::vector<std::string> n { "Normal", "Invert", "To unipolar (0..1)", "To bipolar (-1..1)", "Rectify (|x|)" };
+    return n;
+}
+
+const std::vector<std::string>& CableTools::quantizeNames()
+{
+    static const std::vector<std::string> n { "Off", "Semitones", "2 steps", "3 steps", "4 steps", "8 steps", "16 steps" };
+    return n;
+}
+
+float CableTools::quantizeStep() const
+{
+    static const float steps[] { 0.0f, 1.0f / 60.0f, 0.5f, 1.0f / 3.0f, 0.25f, 0.125f, 0.0625f };
+    return quantize >= 0 && quantize < 7 ? steps[quantize] : 0.0f;
+}
+
+std::string CableTools::badge() const
+{
+    std::string b;
+    auto add = [&b] (const std::string& s) { if (! b.empty()) b += " "; b += s; };
+    static const char* pol[] { "", "INV", "UNI", "BI", "ABS" };
+    if (polarity > 0 && polarity < 5) add (pol[polarity]);
+    if (curve != 0.0f) add (curve > 0.0f ? "EXP" : "LOG");
+    if (quantize == 1) add ("SEMI");
+    else if (quantize > 1) add ("Q" + quantizeNames()[(size_t) quantize].substr (0, quantizeNames()[(size_t) quantize].find (' ')));
+    if (slewMs > 0.0f) add ("SLEW " + std::to_string ((int) std::lround (slewMs)) + "ms");
+    if (delayMs > 0.0f) add ("DLY " + std::to_string ((int) std::lround (delayMs)) + "ms");
+    return b;
+}
+
 int Patch::add (const std::string& kind, float x, float y)
 {
     ModuleState m;
@@ -190,6 +222,16 @@ std::string Patch::toJson() const
             for (auto& v : c.via) pts.add (juce::Array<juce::var> { v[0], v[1] });
             o->setProperty ("via", pts);
         }
+        if (c.tools.active())
+        {
+            auto* t = new juce::DynamicObject();
+            t->setProperty ("polarity", c.tools.polarity);
+            t->setProperty ("curve", c.tools.curve);
+            t->setProperty ("quantize", c.tools.quantize);
+            t->setProperty ("slew_ms", c.tools.slewMs);
+            t->setProperty ("delay_ms", c.tools.delayMs);
+            o->setProperty ("tools", juce::var (t));
+        }
         cs.add (juce::var (o));
     }
     root->setProperty ("cables", cs);
@@ -343,6 +385,15 @@ bool Patch::fromJson (const std::string& json, Patch& out, std::string& error)
             if (auto* pts = v.getProperty ("via", {}).getArray())
                 for (auto& pt : *pts)
                     if (pt.isArray() && pt.size() == 2) c.via.push_back ({ (float) pt[0], (float) pt[1] });
+            if (const auto t = v.getProperty ("tools", {}); t.isObject())
+            {
+                auto& k = c.tools;
+                k.polarity = std::clamp ((int) t.getProperty ("polarity", 0), 0, (int) CableTools::polarityNames().size() - 1);
+                k.curve = std::clamp ((float) t.getProperty ("curve", 0.0), -1.0f, 1.0f);
+                k.quantize = std::clamp ((int) t.getProperty ("quantize", 0), 0, (int) CableTools::quantizeNames().size() - 1);
+                k.slewMs = std::clamp ((float) t.getProperty ("slew_ms", 0.0), 0.0f, CableTools::maxSlewMs);
+                k.delayMs = std::clamp ((float) t.getProperty ("delay_ms", 0.0), 0.0f, CableTools::maxDelayMs);
+            }
             p.cables.push_back (std::move (c));
         }
     if (auto* gs = root.getProperty ("groups", {}).getArray())

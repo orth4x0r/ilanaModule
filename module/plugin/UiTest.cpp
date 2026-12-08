@@ -11,6 +11,7 @@
 #include "ModuleEditor.h"
 #include "ScenesPanel.h"
 #include "MutatePanel.h"
+#include "CableToolsPanel.h"
 #include "CodePanel.h"
 #include <thread>
 #include <atomic>
@@ -541,6 +542,39 @@ int main (int argc, char** argv)
             editor->removeChildComponent (&panel);
         }
 
+        // CABLE TOOLS: shaping on the wire; the panel and the badge.
+        {
+            Patch fresh;
+            proc.applyPatch (fresh);
+            canvas.refresh();
+            const int n = canvas.addBox ("notes_in", { 0.0f, 0.0f });
+            const int o = canvas.addBox ("wavetable", { 380.0f, 0.0f });
+            const int out = canvas.addBox ("out", { 760.0f, 0.0f });
+            const int l = canvas.addBox ("lfo", { 0.0f, 560.0f });
+            canvas.connect (n, "notes", o, "notes");
+            canvas.connect (o, "out", out, "in");
+            canvas.connect (n, "notes", l, "notes");
+            canvas.connect (l, "out", o, "param:pos");
+            const auto cables = proc.getPatch().cables;
+            CableToolsPanel panel (*editor, cables[1]);
+            CableTools t;
+            t.delayMs = 120.0f; t.slewMs = 2.0f;
+            panel.setTools (t, 0.7f);
+            CableToolsPanel modPanel (*editor, cables.back());
+            CableTools tm;
+            tm.polarity = CableTools::unipolar; tm.quantize = 4; tm.curve = 0.4f;
+            modPanel.setTools (tm, 0.5f);
+            const auto& p = proc.getPatch();
+            check (p.cables[1].tools == t && std::abs (p.cables[1].depth - 0.7f) < 1e-4f && p.cables.back().tools == tm && p.cables.size() == 4,
+                   "CABLE TOOLS: the panel puts gain, slew, delay, polarity, curve and quantize on the wire");
+            canvas.refresh();
+            canvas.fitAll();
+            snapshot (*editor, folder, "27-cable-badges");
+            editor->addChildComponent (modPanel);
+            snapshot (modPanel, folder, "28-cable-tools");
+            editor->removeChildComponent (&modPanel);
+        }
+
         // PERFORM: macros in use, scenes and Throw pads on one page.
         {
             Patch fresh;
@@ -874,8 +908,8 @@ int main (int argc, char** argv)
             };
             const auto init = call ("initialize", juce::JSON::parse ("{\"protocolVersion\": \"2025-06-18\", \"capabilities\": {}, \"clientInfo\": {\"name\": \"test\", \"version\": \"1\"}}"));
             const auto tools = call ("tools/list", juce::var());
-            check (init["result"]["serverInfo"]["name"].toString() == "ilanaModule" && tools["result"]["tools"].size() == 14,
-                   "MCP: initialize and 14 tools (" + std::to_string (tools["result"]["tools"].size()) + ")");
+            check (init["result"]["serverInfo"]["name"].toString() == "ilanaModule" && tools["result"]["tools"].size() == 15,
+                   "MCP: initialize and 15 tools (" + std::to_string (tools["result"]["tools"].size()) + ")");
 
             auto idOf = [] (const std::pair<bool, juce::String>& r) { return (int) juce::JSON::parse (r.second)["id"]; };
             const int n = idOf (toolCall ("add_box", "{\"kind\": \"notes_in\", \"x\": 0, \"y\": 0}"));

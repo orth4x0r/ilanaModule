@@ -97,6 +97,55 @@ struct Engine::CableState
 namespace
 {
 enum class Transfer { Single, SameVoice, ReduceSum, ReduceMenu, NotesSame, NotesNewest };
+
+// CABLE TOOLS: the wire's own memory (slew and delay), one slot per voice
+// when the cable runs voice to voice, else one. Built off the audio thread.
+struct CableToolState
+{
+    int slots = 1, ringLength = 0;
+    std::vector<float> slew;    // slots * 2
+    std::vector<float> ring;    // slots * 2 * ringLength
+    std::vector<int> pos;       // slots
+};
+
+// The tools on n samples of one channel (in may equal out).
+void runCableTools (const CableTools& t, CableToolState& st, int slot, int ch, const float* in, float* out, int n, double sampleRate)
+{
+    const float power = t.curve != 0.0f ? std::pow (4.0f, t.curve) : 1.0f;
+    const float q = t.quantizeStep();
+    const float ks = t.slewMs > 0.0f ? 1.0f - std::exp (-1.0f / (t.slewMs * 0.001f * (float) sampleRate)) : 1.0f;
+    float& y = st.slew[(size_t) (slot * 2 + ch)];
+    const bool delay = t.delayMs > 0.0f && st.ringLength > 0;
+    const int d = delay ? std::clamp ((int) std::lround (t.delayMs * 0.001 * sampleRate), 1, st.ringLength - 1) : 0;
+    float* ring = delay ? st.ring.data() + (size_t) (slot * 2 + ch) * (size_t) st.ringLength : nullptr;
+    int w = delay ? st.pos[(size_t) slot] : 0;
+    for (int i = 0; i < n; ++i)
+    {
+        float x = in[i];
+        switch (t.polarity)
+        {
+            case CableTools::invert:   x = -x; break;
+            case CableTools::unipolar: x = (x + 1.0f) * 0.5f; break;
+            case CableTools::bipolar:  x = x * 2.0f - 1.0f; break;
+            case CableTools::rectify:  x = std::abs (x); break;
+            default: break;
+        }
+        if (power != 1.0f) x = std::copysign (std::pow (std::abs (x), power), x);
+        if (q > 0.0f) x = std::round (x / q) * q;
+        if (ks < 1.0f) { y += (x - y) * ks; x = y; }
+        if (delay)
+        {
+            ring[w] = x;
+            int r = w - d;
+            if (r < 0) r += st.ringLength;
+            x = ring[r];
+            if (++w == st.ringLength) w = 0;
+        }
+        out[i] = std::isfinite (x) ? x : 0.0f;
+    }
+    // (Both channels share one write place: the second channel leaves it moved.)
+    if (delay && ch == 0) st.pos[(size_t) slot] = w;
+}
 }
 
 struct PlanCable
@@ -117,6 +166,8 @@ struct PlanCable
     float g0 = 0, g1 = 0, d0 = 0, d1 = 0;
     bool reduced = false;
     std::vector<float> sceneDepth; // SCENES: the depth in each scene (empty: not scene-controlled)
+    std::shared_ptr<CableToolState> tools; // CABLE TOOLS (null: a plain wire)
+    bool toolsStereo = false;
     bool silent() const { return g0 == 0.0f && g1 == 0.0f; }
 };
 
@@ -153,6 +204,7 @@ struct Engine::Plan
     std::vector<PlanCable> cables;
     std::vector<PlanGroup> groups;
     std::vector<float> cableScratch; // 2 * maxChunk per cable (reduced signals)
+    std::vector<float> toolScratch;  // 2 * maxChunk (a voice-to-voice cable's tools)
     std::vector<float> inAudio, inMod, curves, base, zero;
     std::vector<float> outSum;
     // SCENES (Patch::scenes): what plays them, and this step's place (audio thread).
@@ -517,6 +569,35 @@ bool Engine::setPatch (const Patch& original, std::string* error)
         else pc.transfer = Transfer::ReduceMenu;
     }
 
+    // 6a. CABLE TOOLS: each shaped wire's memory, kept from the last plan
+    //     when it still fits (so editing a knob doesn't click the wire).
+    {
+        std::map<const CableState*, std::shared_ptr<CableToolState>> kept;
+        if (prev != nullptr)
+            for (auto& pc : prev->cables)
+                if (pc.tools != nullptr) kept[pc.state.get()] = pc.tools;
+        for (auto& pc : plan->cables)
+        {
+            const auto& t = pc.ends.tools;
+            if (! t.active() || pc.fromType == PortType::Notes) continue;
+            pc.toolsStereo = pc.fromType == PortType::Audio && pc.toType == PortType::Audio && pc.transfer != Transfer::ReduceMenu;
+            const int slots = pc.transfer == Transfer::SameVoice ? maxVoices : 1;
+            const int ringLength = t.delayMs > 0.0f ? (int) std::ceil (CableTools::maxDelayMs * 0.001 * sampleRate) + 2 : 0;
+            if (auto it = kept.find (pc.state.get()); it != kept.end() && it->second->slots == slots && it->second->ringLength == ringLength)
+            {
+                pc.tools = it->second;
+                continue;
+            }
+            auto st = std::make_shared<CableToolState>();
+            st->slots = slots;
+            st->ringLength = ringLength;
+            st->slew.assign ((size_t) slots * 2, 0.0f);
+            st->ring.assign ((size_t) slots * 2 * (size_t) ringLength, 0.0f);
+            st->pos.assign ((size_t) slots, 0);
+            pc.tools = std::move (st);
+        }
+    }
+
     // 6b. SCENES: the knobs and depths that differ between scenes follow them.
     const int numScenes = (int) original.scenes.size();
     if (numScenes >= 2 && original.sceneControl.source != SceneControl::off)
@@ -590,6 +671,7 @@ bool Engine::setPatch (const Patch& original, std::string* error)
 
     // 7. Scratch, sized once here so the audio thread never allocates.
     plan->cableScratch.assign (plan->cables.size() * 2 * maxChunk + 1, 0.0f);
+    plan->toolScratch.assign ((size_t) 2 * maxChunk, 0.0f);
     plan->inAudio.assign ((size_t) maxPorts * 2 * maxChunk, 0.0f);
     plan->inMod.assign ((size_t) maxPorts * maxChunk, 0.0f);
     plan->curves.assign ((size_t) maxParams * maxChunk, 0.0f);
@@ -1234,6 +1316,33 @@ void Engine::runBox (Plan& plan, int bi, int n)
                 const int sv = pc.transfer == Transfer::SameVoice ? v : 0;
                 if (pc.fromType == PortType::Audio) { sl = src.audioOut (sv, pc.fromPort, 0); sr = src.audioOut (sv, pc.fromPort, 1); }
                 else sl = sr = src.modOut (sv, pc.fromPort);
+            }
+
+            if (pc.tools != nullptr)
+            {
+                // CABLE TOOLS: voice to voice, each voice's own memory; else the
+                // wire runs once a step (on the first voice) into its scratch.
+                const bool own = pc.transfer == Transfer::SameVoice;
+                float* tl = own ? plan.toolScratch.data() : plan.cableScratch.data() + (size_t) ci * 2 * maxChunk;
+                float* tr = tl + maxChunk;
+                if (own || k2 == 0)
+                {
+                    const int slot = own ? v : 0;
+                    if (pc.toolsStereo)
+                    {
+                        runCableTools (pc.ends.tools, *pc.tools, slot, 0, sl, tl, n, sampleRate);
+                        runCableTools (pc.ends.tools, *pc.tools, slot, 1, sr, tr, n, sampleRate);
+                    }
+                    else
+                    {
+                        // Mono: the mix of both sides (a mod signal is the same on both).
+                        if (sl != sr) for (int i = 0; i < n; ++i) tr[i] = 0.5f * (sl[i] + sr[i]);
+                        runCableTools (pc.ends.tools, *pc.tools, slot, 0, sl != sr ? tr : sl, tl, n, sampleRate);
+                        std::copy_n (tl, n, tr);
+                    }
+                }
+                sl = tl;
+                sr = tr;
             }
 
             const float a0 = pc.g0 * pc.d0, a1 = pc.g1 * pc.d1;

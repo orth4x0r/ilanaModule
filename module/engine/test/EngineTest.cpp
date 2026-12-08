@@ -1700,6 +1700,98 @@ void testMutate()
     check (Patch::fromJson (m.toJson(), back, err) && back.mutate.locks.size() == 1, "mutate: the patch file keeps the locks");
 }
 
+// CABLE TOOLS (identity feature 8): polarity, curve, quantize, slew and delay
+// right on the wire.
+void testCableTools()
+{
+    // A macro through a shaped wire into Math (A + 0), read on its meter.
+    auto through = [] (const CableTools& t, float macro, double seconds)
+    {
+        Patch p;
+        const int m = p.add ("macros"), x = p.add ("math");
+        p.connect (m, "m1", x, "a");
+        p.cables.back().tools = t;
+        Engine e;
+        e.prepare (sr, block);
+        build (e, p);
+        e.setMacro (0, macro);
+        play (e, seconds);
+        return e.meter (x, Meter::value);
+    };
+    CableTools t;
+    check (std::abs (through (t, 0.3f, 0.2) - 0.3f) < 1e-3f, "cable tools: a plain wire passes the macro");
+    t.polarity = CableTools::invert;
+    const float inv = through (t, 0.3f, 0.2);
+    t.polarity = CableTools::bipolar;
+    const float bi = through (t, 0.3f, 0.2);
+    t.polarity = CableTools::normal; t.curve = 0.5f;
+    const float curved = through (t, 0.3f, 0.2);
+    t.curve = 0.0f; t.quantize = 4; // 4 steps
+    const float q = through (t, 0.3f, 0.2);
+    t.quantize = 1;
+    const float semi = through (t, 6.4f / 60.0f, 0.2);
+    check (std::abs (inv + 0.3f) < 1e-3f && std::abs (bi + 0.4f) < 1e-3f && std::abs (curved - 0.09f) < 1e-3f
+               && std::abs (q - 0.25f) < 1e-4f && std::abs (semi * 60.0f - 6.0f) < 1e-3f,
+           "cable tools: invert " + std::to_string (inv) + ", bipolar " + std::to_string (bi) + ", curve " + std::to_string (curved)
+               + ", 4 steps " + std::to_string (q) + ", semitones " + std::to_string (semi * 60.0f));
+    t = {};
+    t.slewMs = 200.0f;
+    const float early = through (t, 1.0f, 0.1), late = through (t, 1.0f, 2.0);
+    check (early > 0.2f && early < 0.6f && late > 0.99f, "cable tools: SLEW glides (0.1 s " + std::to_string (early) + ", 2 s " + std::to_string (late) + ")");
+
+    // Audio: a note through a delayed and an inverted wire.
+    auto note = [] (const CableTools& t)
+    {
+        Patch p;
+        const int n = p.add ("notes_in"), o = p.add ("wavetable"), out = p.add ("out");
+        p.connect (n, "notes", o, "notes"); p.connect (o, "out", out, "in");
+        p.cables.back().tools = t;
+        Engine e;
+        e.prepare (sr, block);
+        build (e, p);
+        // (The note waits until the new cable has faded in.)
+        return play (e, 0.4, [] (int64_t pos, std::vector<MidiEvent>& ev) { if (pos <= 4800 && pos + block > 4800) ev.push_back (on (60, 0.8f, (int) (4800 - pos))); });
+    };
+    auto onset = [] (const Render& r) { for (size_t i = 0; i < r.l.size(); ++i) if (std::abs (r.l[i]) > 1e-4f) return (int) i; return -1; };
+    const auto plain = note ({});
+    CableTools d; d.delayMs = 10.0f;
+    const auto late2 = note (d);
+    CableTools iv; iv.polarity = CableTools::invert;
+    const auto flipped = note (iv);
+    float worst = 0.0f, shift = 0.0f;
+    for (size_t i = 0; i + 480 < plain.l.size(); ++i)
+    {
+        worst = std::max (worst, std::abs (plain.l[i] + flipped.l[i]));
+        shift = std::max (shift, std::abs (plain.l[i] - late2.l[i + 480]));
+    }
+    check (onset (plain) >= 0 && onset (late2) == onset (plain) + 480 && shift < 1e-5f,
+           "cable tools: DELAY 10 ms = 480 samples later (" + std::to_string (onset (late2) - onset (plain)) + ")");
+    check (worst < 1e-5f && plain.rms (0, plain.l.size()) > 0.01f, "cable tools: INVERT flips the audio");
+
+    // Voice to voice: each note keeps its own wire memory.
+    {
+        Patch p;
+        const int n = p.add ("notes_in"), o = p.add ("wavetable"), f = p.add ("filter"), out = p.add ("out");
+        p.connect (n, "notes", o, "notes"); p.connect (o, "out", f, "in"); p.connect (f, "out", out, "in");
+        p.cables[1].tools.delayMs = 5.0f; p.cables[1].tools.slewMs = 0.1f;
+        Engine e;
+        e.prepare (sr, block);
+        build (e, p);
+        auto r = play (e, 0.5, [] (int64_t pos, std::vector<MidiEvent>& ev) { if (pos == 0) { ev.push_back (on (60)); ev.push_back (on (67)); } });
+        check (r.finite() && r.rms (12000, 24000) > 0.01f, "cable tools: per-note wires play two notes");
+    }
+
+    Patch p;
+    const int m = p.add ("macros"), x = p.add ("math");
+    p.connect (m, "m1", x, "a");
+    p.cables.back().tools.curve = -0.25f; p.cables.back().tools.delayMs = 12.0f; p.cables.back().tools.quantize = 5;
+    Patch back;
+    std::string err;
+    check (Patch::fromJson (p.toJson(), back, err) && back.cables.back().tools == p.cables.back().tools
+               && Patch::fromJson (Patch().toJson(), back, err) && p.toJson().find ("tools") != std::string::npos,
+           "cable tools: the patch file keeps them (" + p.cables.back().tools.badge() + ")");
+}
+
 void testWestAndBody()
 {
     auto sine = std::function<float (int)> ([] (int i) { return 0.5f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 220.0 * i / sr); });
@@ -2533,6 +2625,7 @@ int main (int argc, char** argv)
         testThrow();
         testScenes();
         testMutate();
+        testCableTools();
         std::printf ("\n%d checks, %d failed\n", checks, failures);
         return failures == 0 ? 0 : 1;
     }
@@ -2569,6 +2662,7 @@ int main (int argc, char** argv)
     testThrow();
     testScenes();
     testMutate();
+    testCableTools();
     testPhysical();
     testSamples();
     testGroupLibrary();
