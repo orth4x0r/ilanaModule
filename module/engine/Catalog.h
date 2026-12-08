@@ -14,6 +14,7 @@
 namespace ilm
 {
 class Module;
+struct PartGen; // Split.h: a part's Faust code inside a split (compiled) block
 
 enum class PortType
 {
@@ -66,6 +67,9 @@ struct KindDef
     bool takesFile = false;               // plays a file (ModuleState::data): the card offers Load and takes drops
     std::vector<SectionDef> sections;     // the card's knob groups (Sections.cpp); a knob in none goes last
     std::function<std::unique_ptr<Module>()> create;
+    // A part a split block can compile (Split.h): writes its outputs as Faust
+    // signals. A part with no create runs compiled even on its own.
+    std::function<void (PartGen&)> part;
 
     bool defaultPerNote() const { return runMode == RunMode::PerNoteDefault || runMode == RunMode::PerNoteOnly; }
     bool canSwitch() const { return runMode == RunMode::PerNoteDefault || runMode == RunMode::OnceDefault; }

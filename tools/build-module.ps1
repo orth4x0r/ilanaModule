@@ -4,11 +4,31 @@
 #   powershell -ExecutionPolicy Bypass -File tools\build-module.ps1 [-Install]
 #
 # -Install copies ilanaModule.vst3 into C:\Program Files\Common Files\VST3
-# (run from an administrator PowerShell for that). No Faust needed yet.
-param([switch]$Install)
+# (run from an administrator PowerShell for that).
+#
+# The compiler (split blocks, step 2) needs libfaust: the official Faust
+# package's lib\libfaustwithllvm.lib in ext\faust-win, fetched the first time
+# (as tools\module-proof\build-proof.ps1 does; about 140 MB).
+param([switch]$Install, [string]$FaustVersion = "2.95.5")
 $ErrorActionPreference = "Stop"
 $repo = Resolve-Path (Join-Path $PSScriptRoot "..")
 Set-Location $repo
+
+$faustDir = Join-Path $repo "ext\faust-win"
+$faustLib = Join-Path $faustDir "lib\libfaustwithllvm.lib"
+if (-not (Test-Path $faustLib)) {
+    New-Item -ItemType Directory -Force -Path (Join-Path $repo "ext") | Out-Null
+    $exe = Join-Path $repo "ext\Faust-$FaustVersion-win64.exe"
+    if (-not (Test-Path $exe)) {
+        $url = "https://github.com/grame-cncm/faust/releases/download/$FaustVersion/Faust-$FaustVersion-win64.exe"
+        Write-Host "Downloading $url (about 140 MB)..."
+        Invoke-WebRequest -Uri $url -OutFile $exe
+    }
+    $sevenZip = @("$env:ProgramFiles\7-Zip\7z.exe", "${env:ProgramFiles(x86)}\7-Zip\7z.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if ($sevenZip) { & $sevenZip x -y "-o$faustDir" $exe "lib\libfaustwithllvm.lib" "include\*" | Out-Null }
+    else { Start-Process -FilePath $exe -ArgumentList "/S", "/D=$faustDir" -Wait }
+    if (-not (Test-Path $faustLib)) { throw "libfaustwithllvm.lib not found under $faustDir after unpacking" }
+}
 
 $cmake = "cmake"
 if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
@@ -18,7 +38,7 @@ if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
 }
 
 # No -G: CMake picks the newest Visual Studio installed (2022 or 2026).
-& $cmake -B build-module -A x64 -DILANA_CLAP=OFF
+& $cmake -B build-module -A x64 -DILANA_CLAP=OFF "-DILANA_FAUST_DIR=$faustDir"
 if ($LASTEXITCODE -ne 0) { throw "configure failed" }
 & $cmake --build build-module --config Release --parallel --target ilanaModule_VST3 ilanaModule_Standalone ilanaModuleUiTest
 if ($LASTEXITCODE -ne 0) { throw "build failed" }

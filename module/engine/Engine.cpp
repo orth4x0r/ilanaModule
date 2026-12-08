@@ -1,4 +1,6 @@
 #include "Engine.h"
+#include "compiler/Jit.h"
+#include "compiler/Split.h"
 
 #include <algorithm>
 #include <cmath>
@@ -52,6 +54,7 @@ struct Engine::Shared
 {
     int moduleId = 0;
     const KindDef* kind = nullptr;
+    std::shared_ptr<const KindDef> ownedKind; // a split block's kind (Split.h), kept while the box lives
     bool perNote = true;
     int instances = 1;
     std::vector<std::unique_ptr<Module>> modules;
@@ -153,6 +156,7 @@ Engine::~Engine()
     delete pending.exchange (nullptr);
     delete retired.exchange (nullptr);
     delete active;
+    freeSplitKindCache (splitCache);
 }
 
 void Engine::prepare (double newSampleRate, int maxBlockSize)
@@ -209,17 +213,31 @@ std::shared_ptr<Engine::Shared> Engine::makeShared (const ModuleState& m, const 
     return s;
 }
 
-bool Engine::setPatch (const Patch& patch, std::string* error)
+bool Engine::setPatch (const Patch& original, std::string* error)
 {
     const std::lock_guard<std::mutex> lock (buildLock);
     collectGarbage();
     auto fail = [error] (const std::string& why) { if (error != nullptr) *error = why; return false; };
 
+    // 0. Split blocks (Split.h): their parts become one compiled box each.
+    if (splitCache == nullptr) splitCache = makeSplitKindCache();
+    SplitExpansion expansion;
+    {
+        std::string why;
+        if (! expandSplits (original, expansion, *splitCache, why)) return fail (why);
+    }
+    const Patch& patch = expansion.patch;
+    auto lookupKind = [&expansion] (const std::string& id) -> const KindDef*
+    {
+        if (auto it = expansion.kinds.find (id); it != expansion.kinds.end()) return it->second.get();
+        return findKind (id);
+    };
+
     // 1. Check the patch.
     std::map<int, const KindDef*> kinds;
     for (auto& m : patch.modules)
     {
-        const auto* k = findKind (m.kind);
+        const auto* k = lookupKind (m.kind);
         if (k == nullptr) return fail ("unknown box kind '" + m.kind + "'");
         if (kinds.count (m.id) != 0) return fail ("two boxes with id " + std::to_string (m.id));
         if (k->inputs.size() > (size_t) maxPorts || k->outputs.size() > (size_t) maxPorts || k->params.size() > (size_t) maxParams)
@@ -276,7 +294,11 @@ bool Engine::setPatch (const Patch& patch, std::string* error)
             }
             s->warm();
         }
-        else s = makeShared (m, kind, perNote);
+        else
+        {
+            s = makeShared (m, kind, perNote);
+            if (auto it = expansion.kinds.find (m.kind); it != expansion.kinds.end()) s->ownedKind = it->second;
+        }
         live[m.id] = s;
         PlanBox b;
         b.shared = s;
@@ -485,6 +507,10 @@ bool Engine::setPatch (const Patch& patch, std::string* error)
 
     // 8. Hand it over.
     liveById = std::move (live);
+    blockOfMember = expansion.blockOfMember;
+    blockOfGroup.clear();
+    for (auto& [block, group] : expansion.groupOfBlock) blockOfGroup[group] = block;
+    codeOfBlock = expansion.codeOfBlock;
     boxCount.store ((int) patch.modules.size());
     ++plansBuilt;
     lastBuilt = plan.release();
@@ -495,10 +521,16 @@ bool Engine::setPatch (const Patch& patch, std::string* error)
 void Engine::setParam (int moduleId, const std::string& paramId, float value)
 {
     const std::lock_guard<std::mutex> lock (buildLock);
+    std::string id = paramId;
+    if (auto b = blockOfMember.find (moduleId); b != blockOfMember.end()) // a split part: its block's knob
+    {
+        id = std::to_string (moduleId) + "." + paramId;
+        moduleId = b->second;
+    }
     const auto it = liveById.find (moduleId);
     if (it == liveById.end()) return;
     auto& s = *it->second;
-    const int p = s.kind->paramIndex (paramId);
+    const int p = s.kind->paramIndex (id);
     if (p < 0) return;
     const auto& def = s.kind->params[(size_t) p];
     s.target[p].store (std::clamp (value, def.min, def.max), std::memory_order_relaxed);
@@ -508,10 +540,27 @@ void Engine::setParam (int moduleId, const std::string& paramId, float value)
 void Engine::collectGarbage()
 {
     delete retired.exchange (nullptr);
+    jit::collect();
+}
+
+std::string Engine::blockStatus (int groupId) const
+{
+    const auto b = blockOfGroup.find (groupId);
+    if (b == blockOfGroup.end()) return {};
+    const auto it = liveById.find (b->second);
+    return it == liveById.end() ? std::string() : ilm::blockStatus (*it->second->kind);
+}
+
+std::string Engine::blockCode (int moduleId) const
+{
+    if (auto b = blockOfMember.find (moduleId); b != blockOfMember.end()) moduleId = b->second;
+    const auto it = codeOfBlock.find (moduleId);
+    return it == codeOfBlock.end() ? std::string() : it->second;
 }
 
 float Engine::meter (int moduleId, int index) const
 {
+    if (auto b = blockOfMember.find (moduleId); b != blockOfMember.end()) moduleId = b->second;
     const auto it = liveById.find (moduleId);
     if (it == liveById.end() || it->second == nullptr) return 0.0f;
     const auto& sh = *it->second;

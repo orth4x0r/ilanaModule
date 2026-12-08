@@ -9,6 +9,7 @@
 #include "BoxPictures.h"
 #include "FxPicture.h"
 #include "ModuleEditor.h"
+#include "compiler/Jit.h"
 #include "Module.h"
 
 #include <juce_gui_extra/juce_gui_extra.h>
@@ -544,6 +545,40 @@ int main (int argc, char** argv)
                    "the Compressor card reads its live gain reduction");
             check (std::abs (editor->boxMeter (l, Meter::value)) > 0.0f, "the LFO card reads its value now");
             snapshot (*editor, folder, "17-live-meters");
+        }
+
+        // Step 2: split the FM box open; its group runs as one compiled block.
+        {
+            Patch fresh;
+            proc.applyPatch (fresh);
+            canvas.refresh();
+            const int n = canvas.addBox ("notes_in", { 0.0f, 0.0f });
+            const int fm = canvas.addBox ("fm", { 380.0f, 0.0f });
+            const int out = canvas.addBox ("out", { 2400.0f, 0.0f });
+            canvas.connect (n, "notes", fm, "notes");
+            canvas.connect (fm, "out", out, "in");
+            const float whole = renderRms (proc, 0.5, { 57 });
+            {
+                juce::AudioBuffer<float> buffer (2, 512);
+                juce::MidiBuffer midi;
+                midi.addEvent (juce::MidiMessage::allNotesOff (1), 0);
+                for (int b = 0; b < 8; ++b) { proc.processBlock (buffer, midi); midi.clear(); }
+            }
+            canvas.splitBox (fm);
+            const auto& p = proc.getPatch();
+            const BoxGroup* g = p.groups.empty() ? nullptr : &p.groups.back();
+            int ops = 0;
+            for (auto& m : p.modules) ops += m.kind == "fm_op" ? 1 : 0;
+            check (g != nullptr && g->split && p.find (fm) == nullptr && ops == 2 && canvas.groupIsAllParts (g->id),
+                   "Split open: the FM box becomes its operators and a VCA in a block (" + std::to_string (ops) + " operators)");
+            jit::waitIdle (20000);
+            const float split = renderRms (proc, 0.5, { 57 });
+            const auto status = g != nullptr ? editor->blockStatus (g->id) : std::string();
+            check (std::abs (split - whole) < 0.02f * whole + 1e-4f && (status == "NATIVE" || status == "INTERP"),
+                   "the split block plays as the FM box did (rms " + std::to_string (split) + " vs " + std::to_string (whole) + ", " + status + ")");
+            canvas.fitAll();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+            snapshot (*editor, folder, "18-split-fm");
         }
 
         // Every box has a picture and sections (ilana 2026-12-07): all kinds

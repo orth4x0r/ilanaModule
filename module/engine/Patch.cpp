@@ -204,6 +204,7 @@ std::string Patch::toJson() const
             o->setProperty ("members", members);
             o->setProperty ("folded", g.folded);
             if (g.colour != 0) o->setProperty ("colour", juce::String::toHexString ((juce::int64) g.colour));
+            if (g.split) o->setProperty ("split", true);
             o->setProperty ("x", g.x);
             o->setProperty ("y", g.y);
             gs.add (juce::var (o));
@@ -281,6 +282,7 @@ bool Patch::fromJson (const std::string& json, Patch& out, std::string& error)
                 for (auto& id : *members) g.members.push_back ((int) id);
             g.folded = (bool) v.getProperty ("folded", false);
             g.colour = (uint32_t) v.getProperty ("colour", "0").toString().getHexValue64();
+            g.split = (bool) v.getProperty ("split", false);
             g.x = (float) (double) v.getProperty ("x", 0.0);
             g.y = (float) (double) v.getProperty ("y", 0.0);
             maxId = std::max (maxId, g.id);

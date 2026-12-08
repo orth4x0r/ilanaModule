@@ -56,6 +56,10 @@ struct BoxGroup
     bool folded = false;
     float x = 0, y = 0;       // where the folded card sits
     uint32_t colour = 0;      // comment-box tint (ARGB); 0 = the default grey
+    // A split block (roadmap step 2): its parts run as one compiled program,
+    // a cable between them one sample late at most. Every member must be a
+    // part (KindDef::part).
+    bool split = false;
 };
 
 struct Patch
