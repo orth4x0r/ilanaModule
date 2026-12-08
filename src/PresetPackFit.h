@@ -17,19 +17,21 @@ inline void addFitPresets (const std::function<void (const FactoryPreset&)>& add
     using B = Builder;
     constexpr int ModalSteelExcite = 15, ModalUprightExcite = 16;
 
-    // The fitted steel-string guitar, in a small room.
+    // The fitted steel-string guitar, in a small room. Its table (version 6
+    // since 2026-12-07) measures after key-up per key, so DAMPER 0.5 plays
+    // Ample's release as recorded and the amp's release mustn't cut it short.
     add (B ("Modal Steel", "Pluck")
              .string (1, 0.8f, ModalSteelExcite, 0.5f, 0.0f)
-             .set ("osc1_string_stiffness", 0.5f).set ("osc1_hammer_hard", 0.5f).set ("osc1_damper", 0.1f)
+             .set ("osc1_string_stiffness", 0.5f).set ("osc1_hammer_hard", 0.5f).set ("osc1_damper", 0.5f)
              .set ("osc2_on", 0).set ("sub_on", 0)
              .filter1 (LP, 20000.0f, 0.0f)
-             .amp (0.001f, 5.0f, 1.0f, 1.0f).velocity (0.0f)
+             .amp (0.001f, 5.0f, 1.0f, 4.0f).velocity (0.0f)
              .macro (1, "PLUCK", { { param ("osc1_hammer_hard"), 0.45f } })
              .macro (2, "DECAY", { { param ("osc1_string_decay"), 0.4f } })
              .macro (3, "SIZE", { { param ("osc1_modal_size"), 0.2f } })
              .macro (4, "ROOM", { { D::FxReverbMix, 0.35f } })
              .fx ({ FxReverb }).reverb (Room, 0.45f, 0.14f)
-             .master (3.3f));
+             .master (4.5f));
 
     // The fitted upright piano, its knobs as Modal Grand's but a 4 s release:
     // its table (version 6) measures after key-up per key, DAMPER 0.5 plays
@@ -46,7 +48,7 @@ inline void addFitPresets (const std::function<void (const FactoryPreset&)>& add
              .macro (2, "DECAY", { { param ("osc1_string_decay"), 0.3f } })
              .macro (3, "DAMP", { { param ("osc1_string_damp"), 0.5f } })
              .macro (4, "ROOM", { { D::FxReverbMix, 0.3f } })
-             .master (5.7f).fx ({ FxLimiter, FxReverb }).limiter (-0.5f).reverb (Room, 0.55f, 0.16f));
+             .master (7.5f).fx ({ FxLimiter, FxReverb }).limiter (-0.5f).reverb (Room, 0.55f, 0.16f));
 
     // The Upright's five characters (2026-12-07; ilana: "Build a fitted room
     // engine"): Modal Upright in a Natural room (RoomReverb.h) fitted to each
@@ -55,13 +57,14 @@ inline void addFitPresets (const std::function<void (const FactoryPreset&)>& add
     // the wet, scored on each band's held tone and tail to 3 s after key-up
     // (/tmp scripts; against the dry Modal Upright: Intimate 5.6 -> 4.7,
     // Balanced 4.0 -> 3.5, Bright 4.8 -> 4.5, Hall 8.3 -> 6.2, Pad 11.3 ->
-    // 8.1). WET ON TOP keeps the dry whole; master levels each to Modal Upright.
+    // 8.1). WET ON TOP keeps the dry whole; master levels each to Modal Upright
+    // (+1.8 dB each with the dB-corrected upright table, 2026-12-08).
     struct Character { const char* name; float size, damping, bass, preDelay, wet, master; };
-    for (const auto& c : { Character { "Upright Intimate", 0.45f, 1.0f, 1.0f, 0.05f, 0.53f, 8.6f },
-                           Character { "Upright Balanced", 0.5f, 1.0f, 0.99f, 0.05f, 0.171f, 10.1f },
-                           Character { "Upright Bright", 0.2f, 0.31f, 0.01f, 0.125f, 0.355f, 9.8f },
-                           Character { "Upright Hall", 0.8f, 0.0f, 0.15f, 0.2f, 0.451f, 9.8f },
-                           Character { "Upright Pad", 0.825f, 0.06f, 0.12f, 0.2f, 0.776f, 8.3f } })
+    for (const auto& c : { Character { "Upright Intimate", 0.45f, 1.0f, 1.0f, 0.05f, 0.53f, 10.4f },
+                           Character { "Upright Balanced", 0.5f, 1.0f, 0.99f, 0.05f, 0.171f, 11.9f },
+                           Character { "Upright Bright", 0.2f, 0.31f, 0.01f, 0.125f, 0.355f, 11.6f },
+                           Character { "Upright Hall", 0.8f, 0.0f, 0.15f, 0.2f, 0.451f, 11.6f },
+                           Character { "Upright Pad", 0.825f, 0.06f, 0.12f, 0.2f, 0.776f, 10.1f } })
         add (B (c.name, "Keys")
                  .piano (1, 0.8f, 0.5f, 1, 0.0f, 0.0f, 0.5f, 0.0f, 0.5f, 0.0f, 0.5f)
                  .set ("osc1_excite", ModalUprightExcite)
