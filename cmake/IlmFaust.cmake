@@ -2,6 +2,7 @@
 # Sets ILM_FAUST_FOUND, ILANA_FAUST_INCLUDE, ILANA_FAUST_LINK.
 #   Linux:   tools/module-proof/build-libfaust.sh  (builds ext/faust from source)
 #   Windows: tools/module-proof/get-faust.ps1      (the official Faust install, ext\faust-win)
+#   macOS:   tools/build-module-mac.sh             (the official Faust dmg, ext/faust-mac)
 # then configure with -DILANA_FAUST_DIR=<that folder>.
 include_guard(GLOBAL)
 set(ILANA_FAUST_DIR "" CACHE PATH "Faust install or source+build folder (has include/ or architecture/, and lib/)")
@@ -16,7 +17,11 @@ endif()
 if (ILANA_FAUST_INCLUDE AND ILANA_FAUST_LIB)
     set(ILM_FAUST_FOUND TRUE)
     set(ILANA_FAUST_LINK "${ILANA_FAUST_LIB}")
-    if (WIN32)
+    if (APPLE)
+        # The official dmg's lib/libfaustwithllvm.a: static, LLVM inside
+        # (Faust's own static recipe links these system libraries with it).
+        list(APPEND ILANA_FAUST_LINK m z curses xml2 "-framework CoreFoundation")
+    elseif (WIN32)
         # The official package's lib/libfaustwithllvm.lib is static with LLVM
         # folded in, built /MD Release: build Release (or RelWithDebInfo).
         list(APPEND ILANA_FAUST_LINK psapi shell32 ole32 uuid advapi32 ws2_32 ntdll version)
