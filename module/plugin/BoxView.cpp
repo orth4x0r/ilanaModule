@@ -457,6 +457,15 @@ std::vector<std::vector<int>> BoxView::packLines (int cols, int innerW) const
     return lines;
 }
 
+bool BoxView::pairsWith (const Control& c, int innerW) const
+{
+    auto* b = dynamic_cast<juce::ToggleButton*> (c.comp.get());
+    if (b == nullptr) return false;
+    // (the box, the gap and the name must fit in half the card)
+    const auto f = juce::Font (font (TextSize::body));
+    return 34 + juce::GlyphArrangement::getStringWidthInt (f, b->getButtonText()) <= innerW / 2;
+}
+
 int BoxView::linesHeight (const std::vector<std::vector<int>>& lines, int cols) const
 {
     int h = 0;
@@ -465,7 +474,22 @@ int BoxView::linesHeight (const std::vector<std::vector<int>>& lines, int cols) 
         if (line.size() > 1) { h += sectionTitle + knobCell; continue; }
         const auto& sec = sections[(size_t) line[0]];
         int menus = 0, knobs = 0, stepRows = 0;
-        for (int ci : sec.controls) (controls[(size_t) ci]->knob ? knobs : ! controls[(size_t) ci]->steps.empty() ? stepRows : menus)++;
+        bool waiting = false; // (switches pair up two to a row, as resized() lays them)
+        for (int ci : sec.controls)
+        {
+            const auto& c = *controls[(size_t) ci];
+            if (c.knob) { ++knobs; continue; }
+            if (! c.steps.empty()) { ++stepRows; waiting = false; continue; }
+            if (pairsWith (c, cols == 4 ? wideCardWidth - 16 : cardWidth - 16))
+            {
+                if (waiting) { waiting = false; continue; }
+                waiting = true;
+                ++menus;
+                continue;
+            }
+            waiting = false;
+            ++menus;
+        }
         h += (sec.title.isEmpty() ? 0 : sectionTitle) + menus * menuRow + stepRows * stepRow + (knobs + cols - 1) / cols * knobCell;
     }
     return h;
@@ -504,6 +528,7 @@ void BoxView::relayoutIfNeeded()
 void BoxView::layoutSections()
 {
     sections.clear();
+    powerControl = -1;
     std::vector<bool> placed (controls.size(), false);
     auto controlFor = [this] (int param)
     {
@@ -519,6 +544,16 @@ void BoxView::layoutSections()
         if (c.param < 0) continue;
         const bool shown = isParamShown (*kind, kind->params[(size_t) c.param].id, valueOf);
         c.comp->setVisible (shown);
+        const auto& pd = kind->params[(size_t) c.param];
+        if (shown && pd.kind == ParamKind::Toggle && pd.name == "On" && dynamic_cast<juce::ToggleButton*> (c.comp.get()) != nullptr)
+        {
+            // (not a row of its own: the title dot is its switch)
+            powerControl = (int) i;
+            c.comp->setVisible (false);
+            placed[i] = true;
+            c.labelArea = {};
+            continue;
+        }
         if (! shown) { placed[i] = true; c.labelArea = {}; }
         else if (c.steps.empty()) c.label = paramLabel (*kind, c.param, valueOf);
     }
@@ -715,6 +750,13 @@ bool BoxView::smallPill() const
     return juce::GlyphArrangement::getStringWidth (cardTitleFont(), title) > room;
 }
 
+juce::Rectangle<float> BoxView::powerArea() const
+{
+    const auto c = cardArea();
+    // (over the title's tag dot)
+    return juce::Rectangle<float> (18.0f, 18.0f).withCentre ({ c.getX() + 15.0f, c.getY() + (float) header * 0.5f });
+}
+
 juce::Rectangle<float> BoxView::pillArea() const
 {
     const auto c = cardArea();
@@ -776,17 +818,36 @@ void BoxView::resized()
         auto& sec = sections[(size_t) line[0]];
         sec.titleArea = sec.title.isEmpty() ? juce::Rectangle<int>() : juce::Rectangle<int> (innerX, y, innerW, sectionTitle);
         y += sec.titleArea.getHeight();
+        int pairX = -1; // a switch waiting for a partner on its row
         for (int ci : sec.controls)
         {
             auto& c = controls[(size_t) ci];
             if (c->knob) continue;
             if (! c->steps.empty())
             {
+                pairX = -1;
                 c->comp->setBounds (innerX, y + 4, innerW, stepRow - 8);
                 c->labelArea = {};
                 y += stepRow;
                 continue;
             }
+            // Switches two to a row when both names fit (ilanaSynth's pills).
+            if (pairsWith (*c, innerW))
+            {
+                if (pairX >= 0)
+                {
+                    c->comp->setBounds (innerX + innerW / 2, y - menuRow + 2, innerW - innerW / 2, menuRow - 4);
+                    c->labelArea = {};
+                    pairX = -1;
+                    continue;
+                }
+                c->comp->setBounds (innerX, y + 2, innerW / 2, menuRow - 4);
+                c->labelArea = {};
+                pairX = innerX;
+                y += menuRow;
+                continue;
+            }
+            pairX = -1;
             // Menus carry their name at the left (two menus would read alike).
             const bool named = dynamic_cast<juce::ComboBox*> (c->comp.get()) != nullptr;
             c->comp->setBounds (innerX + (named ? nameW + 4 : 0), y + 2, innerW - (named ? nameW + 4 : 0), menuRow - 4);
@@ -827,6 +888,16 @@ void BoxView::paint (juce::Graphics& g)
     // Header: tag, name, PER NOTE / ONCE.
     auto head = card.toNearestInt().withHeight (header).reduced (12, 0);
     paintCardTitle (g, head.withTrimmedRight (smallPill() ? 26 : 90), juce::String (userLabel.empty() ? kind->name : userLabel).toUpperCase(), tint);
+    if (powerControl >= 0)
+    {
+        const bool on = values[kind->params[(size_t) controls[(size_t) powerControl]->param].id] > 0.5f;
+        const auto r = powerArea().reduced (3.0f);
+        g.setColour (Ui::bg);
+        g.fillEllipse (r);
+        g.setColour (on ? tint : Ui::text3.withAlpha (0.6f));
+        g.drawEllipse (r.reduced (0.75f), 1.5f);
+        if (on) g.fillEllipse (r.reduced (3.5f));
+    }
     const auto pill = pillArea();
     const auto pc = perNote ? perNoteColour : onceColour;
     const bool fixed = ! kind->canSwitch();
@@ -1249,6 +1320,13 @@ bool BoxView::hitTest (int x, int y)
 void BoxView::mouseDown (const juce::MouseEvent& e)
 {
     const auto p = e.position;
+    if (powerControl >= 0 && ! e.mods.isPopupMenu() && powerArea().expanded (3.0f).contains (p))
+        if (auto* b = dynamic_cast<juce::ToggleButton*> (controls[(size_t) powerControl]->comp.get()))
+        {
+            b->setToggleState (! b->getToggleState(), juce::sendNotificationSync);
+            repaint();
+            return;
+        }
     if (e.mods.isShiftDown() && ! e.mods.isPopupMenu())
     {
         canvas.togglePicked (id); // shift-click: pick several (to group them)
