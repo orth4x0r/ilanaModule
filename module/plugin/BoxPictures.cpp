@@ -11,6 +11,7 @@
 #include "dsp/Wavetable.h"
 #include "dsp/WavetableOscillator.h"
 #include "dsp/ModalEngineParts.h"
+#include "dsp/LfoShape.h"
 #include "gui/DisplayStyle.h"
 #include "gui/IlanaLookAndFeel.h"
 
@@ -268,6 +269,170 @@ bool paintBoxPicture (juce::Graphics& g, juce::Rectangle<float> r, const KindDef
         g.setColour (tint.withAlpha (0.35f));
         g.fillRect (juce::Rectangle<float> (p.r.getX(), p.r.getBottom() - 4.0f, p.r.getWidth() * level, 4.0f));
         p.caption ("FRAME " + juce::String (juce::roundToInt (pos * 100.0f)) + " %  LEVEL " + juce::String (juce::roundToInt (level * 100.0f)) + " %");
+        return true;
+    }
+    // ---- the parts of a split Envelope, LFO, MSEG, WEST and Sequencer
+    // (left captions only: the output ports' labels sit on the right).
+    if (id == "env_stage")
+    {
+        // The stage: a ramp from where it starts to its LEVEL (curved), or a hold.
+        const bool hold = value ("mode") > 0.5f;
+        const float level = value ("level"), k = -juce::jlimit (-1.0f, 1.0f, value ("curve")) * 5.0f;
+        const float from = level >= 0.5f ? 0.0f : 1.0f;
+        auto shape = [k] (float q) { return std::abs (k) < 1.0e-6f ? q : std::expm1 (k * q) / std::expm1 (k); };
+        p.hline (0.0f, -1.1f, 1.1f);
+        p.trace (p.curve ([=] (float t)
+        {
+            if (hold) return level;
+            const float q = juce::jlimit (0.0f, 1.0f, t * 1.25f);
+            return level >= from ? from + (level - from) * shape (q) : level + (from - level) * shape (1.0f - q);
+        }, -1.1f, 1.1f), p.at (0, 0, -1.1f, 1.1f).y, tint);
+        const float time = value ("time");
+        p.caption ((hold ? "HOLD " : "RAMP ") + (time < 1.0f ? juce::String (juce::roundToInt (time * 1000.0f)) + " MS" : juce::String (time, 2) + " S") + "  ON " + choiceName ("start"));
+        return true;
+    }
+    if (id == "env_vel")
+    {
+        // Velocity in, how loud out.
+        const float a = value ("amount");
+        p.trace (p.curve ([a] (float t) { return 1.0f - a + a * t; }, -0.05f, 1.05f), p.at (0, 0, -0.05f, 1.05f).y, tint);
+        p.caption ("VELOCITY " + juce::String (juce::roundToInt (a * 100.0f)) + " %");
+        return true;
+    }
+    if (id == "clock")
+    {
+        // Its phase over two cycles (one cycle and a stop in ONE SHOT).
+        const bool once = value ("oneshot") > 0.5f;
+        const float start = value ("phase");
+        p.trace (p.curve ([=] (float t)
+        {
+            const float ph = start + t * 2.0f;
+            return once ? juce::jmin (1.0f, ph) : ph - std::floor (ph);
+        }, -0.05f, 1.05f, 240), p.at (0, 0, -0.05f, 1.05f).y, tint);
+        p.caption ((value ("sync") > 0.5f ? choiceName ("div") : juce::String (value ("rate"), 2) + " HZ") + (once ? "  ONE SHOT" : ""));
+        return true;
+    }
+    if (id == "lfo_shape")
+    {
+        // One cycle of the shape (a Table shows as a sine here: its drawing lives in the part's data).
+        const int shape = (int) value ("shape");
+        p.hline (0.0f, -1.1f, 1.1f);
+        if (shape == 6)
+            for (int s = 0; s < 16; ++s)
+                p.bar ((float) s / 16.0f + 0.006f, (float) (s + 1) / 16.0f - 0.006f, value ("step" + std::to_string (s + 1)), -1.1f, 1.1f, tint.withAlpha (0.85f));
+        else
+            p.trace (p.curve ([=] (float t)
+            {
+                if (shape == 5) return std::sin (std::floor (t * 6.0f) * 2.3f) * 0.8f; // S&H: random levels
+                return lfoShapeValue (shape <= 4 ? shape : 0, (double) t);
+            }, -1.1f, 1.1f, 240), p.at (0, 0, -1.1f, 1.1f).y, tint);
+        p.caption (choiceName ("shape") + (value ("smooth") > 0.0f ? "  SMOOTH" : ""));
+        return true;
+    }
+    if (id == "mseg_points")
+    {
+        // The four breakpoints joined by lines, each segment its share of the cycle.
+        float levels[4], times[4], total = 0.0f;
+        for (int i = 0; i < 4; ++i)
+        {
+            levels[i] = juce::jlimit (-1.0f, 1.0f, value ("level" + std::to_string (i + 1)));
+            times[i] = juce::jmax (0.01f, value ("time" + std::to_string (i + 1)));
+            total += times[i];
+        }
+        const bool hold = value ("hold") > 0.5f;
+        p.hline (0.0f, -1.1f, 1.1f);
+        p.trace (p.curve ([=] (float t)
+        {
+            float cum = 0.0f;
+            for (int i = 0; i < 4; ++i)
+            {
+                const float d = times[i] / total;
+                if (t < cum + d || i == 3)
+                {
+                    const float to = i < 3 ? levels[i + 1] : (hold ? levels[3] : levels[0]);
+                    return levels[i] + (to - levels[i]) * juce::jlimit (0.0f, 1.0f, d > 0.0001f ? (t - cum) / d : 0.0f);
+                }
+                cum += d;
+            }
+            return levels[3];
+        }, -1.1f, 1.1f, 240), p.at (0, 0, -1.1f, 1.1f).y, tint);
+        p.caption (hold ? "BREAKPOINTS  HOLD LAST" : "BREAKPOINTS  LOOP");
+        return true;
+    }
+    if (id == "west_fold")
+    {
+        const float amt = value ("fold"), sym = value ("symmetry");
+        const int stages = (int) value ("stages");
+        p.hline (0.0f, -1.1f, 1.1f);
+        p.trace (p.curve ([=] (float t) { return fold (t * 2.0f - 1.0f, amt, sym, stages); }, -1.1f, 1.1f), p.at (0, 0, -1.1f, 1.1f).y, tint);
+        p.caption ("FOLD " + juce::String (juce::roundToInt (amt * 100.0f)) + " %  " + juce::String (stages) + " STAGES");
+        return true;
+    }
+    if (id == "west_vactrol")
+    {
+        // The cell's light after a strike: a quick rise, a fall that slows as it darkens.
+        const float decay = value ("decay"), open = value ("open"), strike = value ("strike");
+        p.trace (p.curve ([=] (float t)
+        {
+            const float sec = t * 1.2f;
+            const float lit = strike * (sec < 0.012f ? sec / 0.012f : std::exp (-(sec - 0.012f) / (0.2f * decay) * (1.0f + 0.5f * sec)));
+            return juce::jmax (open, lit);
+        }, -0.05f, 1.05f), p.at (0, 0, -0.05f, 1.05f).y, tint);
+        p.caption ("DECAY x" + juce::String (decay, 2) + (open > 0.0f ? "  OPEN " + juce::String (juce::roundToInt (open * 100.0f)) + " %" : juce::String()));
+        return true;
+    }
+    if (id == "west_lpg")
+    {
+        // Level in -> cutoff (log, 30 Hz..18 kHz) and gain (level^2.8, dimmer).
+        const int mode = (int) value ("mode");
+        if (mode != 2)
+            p.trace (p.curve ([] (float t) { return std::sqrt (t); }, -0.05f, 1.05f), p.at (0, 0, -0.05f, 1.05f).y, tint);
+        if (mode != 1)
+            p.line (p.curve ([] (float t) { return std::pow (t, 2.8f); }, -0.05f, 1.05f), tint.withAlpha (mode == 2 ? 1.0f : 0.5f), mode == 2 ? 2.0f : 1.5f);
+        p.caption (choiceName ("mode") + "  RES " + juce::String (juce::roundToInt (value ("resonance") * 100.0f)) + " %");
+        return true;
+    }
+    if (id == "step_clock")
+    {
+        // The steps' gates over one bar of eight, odd steps swung late.
+        const float gate = value ("gate"), swing = value ("swing");
+        for (int s = 0; s < 8; ++s)
+        {
+            const float start = (float) s + ((s & 1) != 0 ? swing : 0.0f);
+            p.bar (start / 8.0f, juce::jmin (1.0f, (start + gate) / 8.0f), 1.0f, 0.0f, 1.2f, tint.withAlpha (0.85f));
+        }
+        p.caption (choiceName ("rate") + "  " + juce::String ((int) value ("steps")) + " STEPS");
+        return true;
+    }
+    if (id == "seq_steps")
+    {
+        for (int s = 0; s < 16; ++s)
+        {
+            const float v = value ("step" + std::to_string (s + 1));
+            p.bar ((float) s / 16.0f + 0.006f, (float) (s + 1) / 16.0f - 0.006f, v == 0.0f ? 0.8f : v, -24.0f, 24.0f, tint.withAlpha (0.85f));
+        }
+        p.caption ("PITCH PER STEP");
+        return true;
+    }
+    if (id == "seq_chance")
+    {
+        // Sixteen steps, each kept at CHANCE (a fixed draw, for the look).
+        const float chance = value ("chance");
+        for (int s = 0; s < 16; ++s)
+        {
+            const float draw = 0.5f + 0.5f * std::sin ((float) s * 12.9898f) * 0.999f;
+            const bool kept = std::abs (draw) < chance;
+            p.bar ((float) s / 16.0f + 0.01f, (float) (s + 1) / 16.0f - 0.01f, 1.0f, 0.0f, 1.2f, kept ? tint.withAlpha (0.85f) : Ui::line);
+        }
+        p.caption ("CHANCE " + juce::String (juce::roundToInt (chance * 100.0f)) + " %");
+        return true;
+    }
+    if (id == "cv_notes")
+    {
+        g.setColour (tint);
+        g.setFont (font (TextSize::large, true));
+        g.drawText ("ROOT " + noteName ((int) value ("root")), p.r, juce::Justification::centred, false);
+        p.caption ("GATE + PITCH -> NOTES");
         return true;
     }
     if (id == "vca")

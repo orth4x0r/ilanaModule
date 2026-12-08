@@ -459,6 +459,51 @@ private:
     int count = 0, outMax = 0;
 };
 
+// CV TO NOTES: a note source played by signals (the split Sequencer's
+// parts, or any modulation): a note starts when GATE rises (or TRIG fires,
+// or PITCH moves, while it is high) at ROOT + PITCH semitones, and ends when
+// GATE falls. Its inputs are read at the end of each step, so notes land one
+// step (1.3 ms) after the signal.
+class CvNotesModule final : public StepSource
+{
+public:
+    enum { pVoices, pRoot, pVelocity };
+    enum { inGate, inPitch, inVelocity, inTrig };
+    CvNotesModule() : StepSource ({ 0, 0, 0, 0, 0 }) {}
+
+    int generateNotes (const NoteGenArgs& a, NoteEvent* out, int max) override
+    {
+        int count = 0;
+        auto emit = [&] (int note, float velocity) { if (count < max) out[count++] = { note, velocity }; };
+        auto in = [&] (int port) { return a.inputs != nullptr && a.connected != nullptr && a.connected[port] ? a.inputs[port] : 0.0f; };
+        const bool gate = in (inGate) > 0.5f;
+        const bool trig = a.peaks != nullptr && a.connected != nullptr && a.connected[inTrig] && a.peaks[inTrig] > 0.5f;
+        const int pitch = std::clamp ((int) std::lround (a.params[pRoot] + std::round (in (inPitch))), 0, 127);
+        float velocity = a.connected != nullptr && a.connected[inVelocity] ? in (inVelocity) : a.params[pVelocity];
+        velocity = std::clamp (velocity, 0.01f, 1.0f);
+        if (gate && (! wasGate || trig || pitch != held))
+        {
+            if (held >= 0) emit (held, 0.0f);
+            emit (pitch, velocity);
+            held = pitch;
+        }
+        else if (! gate && held >= 0)
+        {
+            emit (held, 0.0f);
+            held = -1;
+        }
+        wasGate = gate;
+        return count;
+    }
+
+protected:
+    int stepNote (int, int, const float*, float&) override { return -1; }
+
+private:
+    bool wasGate = false;
+    int held = -1;
+};
+
 class MidiOutModule final : public Module
 {
 public:
@@ -485,6 +530,19 @@ void addSongKinds (std::vector<KindDef>& c)
         k.runMode = RunMode::PerNoteOnly;
         k.noteSource = true;
         k.create = [] { return std::make_unique<SequencerModule>(); };
+        c.push_back (k);
+    }
+    {
+        KindDef k; k.id = "cv_notes"; k.name = "CV to Notes"; k.category = "Notes";
+        k.inputs = { { "gate", "Gate", PortType::Mod }, { "pitch", "Pitch (st)", PortType::Mod },
+                     { "velocity", "Velocity", PortType::Mod }, { "trig", "Trig", PortType::Mod } };
+        k.outputs = { { "notes", "Notes", PortType::Notes }, { "gate", "Gate", PortType::Mod },
+                      { "velocity", "Velocity", PortType::Mod }, { "key", "Key", PortType::Mod } };
+        k.params = { songChoice ("voices", "Voices", numbers (1, maxVoices), 8, 1.0f), songKnob ("root", "Root", 24, 96, 48),
+                     songKnob ("velocity", "Velocity", 0, 1, 0.8f) };
+        k.runMode = RunMode::PerNoteOnly;
+        k.noteSource = true;
+        k.create = [] { return std::make_unique<CvNotesModule>(); };
         c.push_back (k);
     }
     {

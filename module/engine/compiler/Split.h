@@ -33,8 +33,9 @@ struct PartGen
     std::vector<bool> connected;
     // Per knob: its value in its own units.
     std::vector<std::string> knob;
-    // The note: frequency (Hz, with bend and glide), gate 0/1, velocity 0..1.
-    std::string freq = "nfreq", gate = "ngate", velocity = "nvel";
+    // The note: frequency (Hz, with bend and glide), gate 0/1, velocity 0..1;
+    // start is 1 on a note's first sample; key its MIDI note. The clock: beat (per sample) and bpm.
+    std::string freq = "nfreq", gate = "ngate", velocity = "nvel", start = "nstart", beat = "nbeat", bpm = "nbpm", key = "nkey";
     // A unique prefix for the part's own definitions.
     std::string name;
     // Extra definitions (Faust, "x = ...;"), for state and helpers.
@@ -48,6 +49,10 @@ struct PartGen
     // The box's data (the CODE box's source), and an error a part reports
     // (the block still builds; the part stays silent and the error shows).
     std::string data, error;
+
+    // Keeps the voice sounding while above 0 (an envelope's release): the
+    // block holds its voice like an Envelope box. Empty = doesn't hold.
+    std::string active;
 
     // Per knob: the block's param index (for knobs the C++ side reads, such
     // as a wavetable choice).
@@ -113,10 +118,14 @@ int blockIdForGroup (int groupId);
 std::string blockStatus (const KindDef& blockKind);
 
 // Opens a big block as parts (the advanced right-click "Split"): the FM box
-// becomes six Operators and a VCA in a split group, wired as its algorithm.
+// becomes six Operators and a VCA in a split group, wired as its algorithm;
+// Wavetable, Envelope, LFO, MSEG, WEST and Sequencer their parts (roadmap
+// steps 2 and 3; compiler/ModParts.cpp).
 // Returns the new group's id, 0 if this box can't split.
 int splitBox (Patch& patch, int boxId);
-bool canSplit (const std::string& kindId);
+// Whether a kind splits (with the box: whether this box does; an LFO splits
+// only on a periodic, Draw or Curve shape).
+bool canSplit (const std::string& kindId, const ModuleState* box = nullptr);
 
 // The CODE box's starting program (when its data is empty).
 const std::string& defaultCode();

@@ -53,6 +53,25 @@ const std::map<std::string, std::vector<SectionDef>>& table()
         { "wt_warp", { { "WARP", { "mode", "amount" } } } },
         { "wt_read", { { "READ", { "pos", "level", "pan" } } } },
         { "code", { { "KNOBS", { "k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8" } } } },
+        { "env_stage", { { "STAGE", { "mode", "start", "time", "level" } }, { "SHAPE", { "curve", "keyrate" } } } },
+        { "env_vel", { { "SCALING", { "amount" } } } },
+        { "clock", { { "TIME", { "rate", "sync", "div" } }, { "START", { "phase", "retrig", "oneshot", "key" } } } },
+        { "lfo_shape", [] {
+              std::vector<SectionDef> s { { "SHAPE", { "shape", "offset", "smooth" } } };
+              s.push_back ({ "STEPS", numbered ("step", 1, 16) });
+              return s; }() },
+        { "mseg_points", [] {
+              std::vector<SectionDef> s { { "LEVELS", numbered ("level", 1, 4) } };
+              s.push_back ({ "TIMES", numbered ("time", 1, 4) });
+              s.push_back ({ "END", { "hold" } });
+              return s; }() },
+        { "west_fold", { { "FOLDER", { "stages", "fold", "symmetry" } } } },
+        { "west_vactrol", { { "CELL", { "decay", "strike", "open" } } } },
+        { "west_lpg", { { "LOW-PASS GATE", { "mode", "resonance" } } } },
+        { "step_clock", { { "CLOCK", { "rate", "steps", "gate", "swing" } } } },
+        { "seq_steps", { { "STEPS", numbered ("step", 1, 16) } } },
+        { "seq_chance", { { "DENSITY", { "chance" } } } },
+        { "cv_notes", { { "NOTES", { "voices", "root", "velocity" } } } },
         { "sub", { { "WAVE", { "shape", "octave" } }, { "OUTPUT", { "colour", "level" } } } },
         { "noise", { { "NOISE", { "type", "colour", "level" } } } },
         { "ring", { { "RING", { "amount" } } } },

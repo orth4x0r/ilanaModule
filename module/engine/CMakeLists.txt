@@ -37,6 +37,7 @@ set(ILANA_MODULE_ENGINE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/WavetableBox.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/compiler/Jit.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/compiler/Split.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/compiler/ModParts.cpp"
     "${PROJECT_SOURCE_DIR}/src/dsp/BuiltInTables.cpp"
     "${PROJECT_SOURCE_DIR}/src/dsp/WavetableDoc.cpp"
     "${PROJECT_SOURCE_DIR}/src/processor/Migrations.cpp"

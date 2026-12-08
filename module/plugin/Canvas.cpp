@@ -328,6 +328,12 @@ void Canvas::splitBox (int boxId)
     refresh();
 }
 
+bool Canvas::canSplitBox (int boxId) const
+{
+    const auto* m = host.currentPatch().find (boxId);
+    return m != nullptr && ilm::canSplit (m->kind, m);
+}
+
 void Canvas::setGroupSplit (int groupId, bool split)
 {
     Patch next = host.currentPatch();

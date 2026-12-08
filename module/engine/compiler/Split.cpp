@@ -2,6 +2,7 @@
 #include "Split.h"
 
 #include "Jit.h"
+#include "SplitHelpers.h"
 #include "../Module.h"
 
 #include "../Tables.h"
@@ -26,83 +27,15 @@ namespace ilm
 // ----------------------------------------------------------------- helpers
 namespace
 {
-std::string num (double v)
-{
-    if (! std::isfinite (v)) v = 0.0;
-    char b[40];
-    std::snprintf (b, sizeof (b), "%.17g", v);
-    std::string s (b);
-    if (s.find_first_of (".eEn") == std::string::npos) s += ".0";
-    if (s[0] == '-') s = "(" + s + ")";
-    return s;
-}
-
-std::string clampExpr (const std::string& x, double lo, double hi)
-{
-    return "max(" + num (lo) + ", min(" + num (hi) + ", " + x + "))";
-}
-
-// A knob's value <-> its normalised travel (ParamDef::normalise / denormalise).
-std::string normExpr (const ParamDef& d, const std::string& v)
-{
-    if (d.max <= d.min) return "0.0";
-    const auto c = clampExpr (v, d.min, d.max);
-    if (d.logScale && d.min > 0.0f)
-        return "(log(" + c + " / " + num (d.min) + ") / " + num (std::log ((double) d.max / d.min)) + ")";
-    const auto lin = "((" + c + " - " + num (d.min) + ") / " + num ((double) d.max - d.min) + ")";
-    if (d.skew != 1.0f && d.skew > 0.0f) return "pow(" + lin + ", " + num (d.skew) + ")";
-    return lin;
-}
-
-std::string denormExpr (const ParamDef& d, const std::string& n)
-{
-    const auto c = clampExpr (n, 0.0, 1.0);
-    std::string v;
-    if (d.logScale && d.min > 0.0f) v = num (d.min) + " * pow(" + num ((double) d.max / d.min) + ", " + c + ")";
-    else if (d.skew != 1.0f && d.skew > 0.0f) v = num (d.min) + " + pow(" + c + ", " + num (1.0 / d.skew) + ") * " + num ((double) d.max - d.min);
-    else v = num (d.min) + " + " + c + " * " + num ((double) d.max - d.min);
-    if (d.kind != ParamKind::Continuous) v = "floor(" + v + " + 0.5)";
-    return clampExpr (v, d.min, d.max);
-}
-
-// select(index, {a, b, c}): a when index rounds to 0, b at 1, ...; the last for anything past.
-std::string selectN (const std::string& index, const std::vector<std::string>& options)
-{
-    std::string e = options.back();
-    for (int i = (int) options.size() - 2; i >= 0; --i)
-        e = "select2(int(" + index + " + 0.5) == " + std::to_string (i) + ", " + e + ", " + options[(size_t) i] + ")";
-    return e;
-}
-
-// Signals a cable of this type is inside a block (a Table is none: a slot number).
-int chans (PortType t) { return t == PortType::Audio ? 2 : t == PortType::Phase ? 3 : 1; }
-
-std::string mono (const std::vector<std::string>& ch)
-{
-    return ch.size() >= 2 ? "(0.5 * (" + ch[0] + " + " + ch[1] + "))" : ch[0];
-}
-
-ParamDef pknob (std::string id, std::string name, float mn, float mx, float def, std::string unit = {}, bool log = false)
-{
-    ParamDef p;
-    p.id = std::move (id); p.name = std::move (name);
-    p.min = mn; p.max = mx; p.def = def; p.unit = std::move (unit); p.logScale = log;
-    return p;
-}
-
-ParamDef psteps (std::string id, std::string name, int from, int to, int def)
-{
-    ParamDef p = pknob (std::move (id), std::move (name), (float) from, (float) to, (float) def);
-    p.kind = ParamKind::Choice;
-    for (int v = from; v <= to; ++v) p.choices.push_back (std::to_string (v));
-    return p;
-}
+using namespace splitgen;
 
 // --------------------------------------------------------- the block's code
 struct BlockProgram
 {
     std::shared_ptr<jit::Program> jit;
-    enum class InKind { AudioL, AudioR, Mod, Knob, Freq }; // Freq: the note's pitch in Hz, in double
+    // Freq: the note's pitch in Hz; Start: 1 on a note's first sample; Beat:
+    // the clock's beat at each sample (all three double buffers).
+    enum class InKind { AudioL, AudioR, Mod, Knob, Freq, Start, Beat };
     struct In { InKind kind; int index; };    // port or param index of the block kind
     std::vector<In> inputs;                   // the Faust program's inputs, in order
     struct Out { int port; int ch; bool audio; };
@@ -112,6 +45,7 @@ struct BlockProgram
     bool keySync = false;                     // PER NOTE: clear at each new note (a part asked)
     std::vector<PartGen::TableSlot> tables;   // the wavetables its parts read (soundfile "s<slot>")
     std::string partError;                    // a part's own error (a CODE box that doesn't compile)
+    bool holdsVoice = false;                  // a part keeps its voice sounding (an envelope's release)
 };
 
 std::mutex& registryLock()
@@ -275,13 +209,14 @@ public:
         // Outputs to silence first (a block that didn't compile stays silent).
         for (auto& o : prog->outputs)
         {
-            float* dst = o.audio ? a.audioOut[o.port][o.ch] : a.modOut[o.port];
+            float* dst = o.port < 0 ? activeBuf : o.audio ? a.audioOut[o.port][o.ch] : a.modOut[o.port];
             std::fill_n (dst, a.n, 0.0f);
         }
         const NoteInfo* note = a.voiceNote;
         if (prog->notesPort >= 0 && a.connected[prog->notesPort] && a.notesIn[prog->notesPort] != nullptr)
             note = a.notesIn[prog->notesPort];
         const bool started = a.voice >= 0 && note != nullptr && note->started; // a new note in this voice
+        const bool noteStart = note != nullptr && note->started;
 
         // The native build arrived: swap (at a note start at once, else fading).
         if (Instance* inc = slot.incoming.load (std::memory_order_acquire);
@@ -301,7 +236,7 @@ public:
             zones = nextZones;
             cur = std::move (next);
         }
-        if (cur == nullptr) return;
+        if (cur == nullptr) { active = 0.0f; return; }
         if (started && prog->keySync) cur->clear();
 
         auto setZones = [&] (Zones& z)
@@ -311,6 +246,8 @@ public:
 
             if (z.gate != nullptr) *z.gate = note != nullptr && note->gate ? 1.0f : 0.0f;
             if (z.vel != nullptr) *z.vel = note != nullptr ? note->velocity : 0.0f;
+            if (z.bpm != nullptr) *z.bpm = (float) a.bpm;
+            if (z.key != nullptr) *z.key = note != nullptr && note->note >= 0 ? (float) note->note : 60.0f;
         };
 
         float* ins[256];
@@ -323,7 +260,9 @@ public:
                 case BlockProgram::InKind::AudioL: ins[i] = const_cast<float*> (a.audioIn[in.index][0]); break;
                 case BlockProgram::InKind::AudioR: ins[i] = const_cast<float*> (a.audioIn[in.index][1]); break;
                 case BlockProgram::InKind::Mod:    ins[i] = const_cast<float*> (a.modIn[in.index]); break;
-                case BlockProgram::InKind::Freq: ins[i] = nullptr; break;
+                case BlockProgram::InKind::Freq:
+                case BlockProgram::InKind::Start:
+                case BlockProgram::InKind::Beat: ins[i] = nullptr; break;
                 case BlockProgram::InKind::Knob:
                     if (a.paramMoving (in.index)) ins[i] = const_cast<float*> (a.paramCurve[in.index]);
                     else
@@ -339,14 +278,22 @@ public:
         for (int o = 0; o < numOut && o < 256; ++o)
         {
             const auto& d = prog->outputs[(size_t) o];
-            outs[o] = d.audio ? a.audioOut[d.port][d.ch] : a.modOut[d.port];
+            outs[o] = d.port < 0 ? activeBuf : d.audio ? a.audioOut[d.port][d.ch] : a.modOut[d.port];
         }
         const double hz = note != nullptr && note->note >= 0 ? note->hz : 130.8128;
+        const double beatStep = a.bpm / (60.0 * sampleRate);
         auto setFreq = [&] (Instance* inst)
         {
             for (int i = 0; i < numIn; ++i)
-                if (prog->inputs[(size_t) i].kind == BlockProgram::InKind::Freq)
-                    if (double* d = inst->doubleInput (i)) std::fill_n (d, a.n, hz);
+            {
+                const auto kind = prog->inputs[(size_t) i].kind;
+                double* d = kind == BlockProgram::InKind::Freq || kind == BlockProgram::InKind::Start || kind == BlockProgram::InKind::Beat
+                                ? inst->doubleInput (i) : nullptr;
+                if (d == nullptr) continue;
+                if (kind == BlockProgram::InKind::Freq) std::fill_n (d, a.n, hz);
+                else if (kind == BlockProgram::InKind::Start) { std::fill_n (d, a.n, 0.0); d[0] = noteStart ? 1.0 : 0.0; }
+                else for (int s = 0; s < a.n; ++s) d[s] = a.beat + (double) s * beatStep;
+            }
         };
         // Wavetables: each slot's table (spectral slots warp their source's).
         const int numTables = std::min ((int) prog->tables.size(), maxTables);
@@ -383,7 +330,11 @@ public:
             fadeLeft = std::max (0, fadeLeft - a.n);
             if (fadeLeft == 0) slot.outgoing.store (fadeFrom.release(), std::memory_order_release);
         }
+        if (prog->holdsVoice && a.n > 0) active = activeBuf[a.n - 1];
     }
+
+    bool holdsVoice() const override { return prog->holdsVoice; }
+    bool voiceActive() const override { return active > 0.0f; }
 
 private:
     using Instance = jit::Instance;
@@ -392,6 +343,8 @@ private:
         float* knobs[maxParams] {};
         float* gate = nullptr;
         float* vel = nullptr;
+        float* bpm = nullptr;
+        float* key = nullptr;
     };
     void bind (Instance* inst, Zones& z)
     {
@@ -399,6 +352,8 @@ private:
             z.knobs[i] = inst->zone ("k" + std::to_string (prog->sliders[i]));
         z.gate = inst->zone ("ngate");
         z.vel = inst->zone ("nvel");
+        z.bpm = inst->zone ("nbpm");
+        z.key = inst->zone ("nkey");
     }
 
     // A slot's table; a spectral slot warps its source's (worker-built copy).
@@ -435,6 +390,8 @@ private:
     int fadeLeft = 0;
     double sampleRate = 48000.0;
     std::vector<float> constants, temp;
+    float activeBuf[maxChunk] {};
+    float active = 0.0f;
 };
 } // namespace
 
@@ -447,6 +404,8 @@ TWOPI = 6.283185307179586;
 wrap(x) = x - floor(x);
 ngate = hslider("ngate", 0.0, 0.0, 1.0, 0.0);
 nvel = hslider("nvel", 0.0, 0.0, 1.0, 0.0);
+nbpm = hslider("nbpm", 120.0, 1.0, 1000.0, 0.0);
+nkey = hslider("nkey", 60.0, 0.0, 127.0, 0.0);
 )FAUST";
     return p;
 }
@@ -635,6 +594,11 @@ bool buildBlock (const Block& b, const Patch& patch, KindDef& kind, BlockProgram
     }
     args.push_back ("nfreq"); // the note's pitch, an input so it stays double (controls are float)
     prog.inputs.push_back ({ BlockProgram::InKind::Freq, 0 });
+    args.push_back ("nstart"); // 1 on the first sample of a note
+    prog.inputs.push_back ({ BlockProgram::InKind::Start, 0 });
+    args.push_back ("nbeat"); // the clock's beat, per sample
+    prog.inputs.push_back ({ BlockProgram::InKind::Beat, 0 });
+    std::vector<std::string> actives;
 
     auto outType = [&] (const Cable& c)
     {
@@ -797,6 +761,7 @@ bool buildBlock (const Block& b, const Patch& patch, KindDef& kind, BlockProgram
             g.tableOut.push_back (mk.outputs[op].type == PortType::Table ? tableOut[{ m->id, (int) op }] : -1);
         mk.part (g);
         prog.keySync = prog.keySync || g.keySync;
+        if (! g.active.empty()) actives.push_back (g.active);
         if (! g.error.empty() && prog.partError.empty())
             prog.partError = (b.members.size() > 1 ? (m->label.empty() ? mk.name : m->label) + ": " : std::string()) + g.error;
         for (auto& d : g.defs) defs.push_back (d);
@@ -826,6 +791,15 @@ bool buildBlock (const Block& b, const Patch& patch, KindDef& kind, BlockProgram
         }
     }
     if (outs.empty()) outs.push_back ("0.0"); // nothing leaves: a silent output the box ignores
+    if (! actives.empty())
+    {
+        // The parts that keep a voice: one more output, above 0 while any still sounds.
+        std::string a = actives.front();
+        for (size_t i = 1; i < actives.size(); ++i) a = "max(" + a + ", " + actives[i] + ")";
+        outs.push_back ("(" + a + ")");
+        prog.outputs.push_back ({ -1, 0, false });
+        prog.holdsVoice = true;
+    }
 
     // The program.
     std::string allArgs;
@@ -1516,7 +1490,13 @@ void addPartKinds (std::vector<KindDef>& c)
 }
 
 // ------------------------------------------------------------ splitting
-bool canSplit (const std::string& kindId) { return kindId == "fm" || kindId == "wavetable"; }
+bool canSplitMod (const std::string& kindId, const ModuleState* box); // ModParts.cpp
+int splitModBox (Patch& patch, int boxId);
+
+bool canSplit (const std::string& kindId, const ModuleState* box)
+{
+    return kindId == "fm" || kindId == "wavetable" || canSplitMod (kindId, box);
+}
 
 namespace
 {
@@ -1530,7 +1510,7 @@ int splitBox (Patch& patch, int boxId)
     if (m == nullptr) return 0;
     if (m->kind == "fm") return splitFm (patch, boxId);
     if (m->kind == "wavetable") return splitWavetable (patch, boxId);
-    return 0;
+    return splitModBox (patch, boxId);
 }
 
 namespace

@@ -866,6 +866,28 @@ void Engine::generateNotes (Plan& plan, int n)
         a.playing = hostPlaying;
         a.params = values;
         a.controls = &controls;
+        // Inputs (CV to Notes): the cables' last values from the step before.
+        float inputs[maxPorts] {}, peaks[maxPorts] {};
+        bool connected[maxPorts] {};
+        if (! kind.inputs.empty() && lastStepLength > 0)
+            for (int ci : plan.boxes[(size_t) g.box].in)
+            {
+                const auto& pc = plan.cables[(size_t) ci];
+                if (pc.toPort < 0 || pc.toPort >= maxPorts || pc.fromType == PortType::Notes) continue;
+                const auto& from = plan.boxes[(size_t) pc.from];
+                int sv = 0;
+                if (from.perNote && from.group >= 0) sv = std::max (0, plan.groups[(size_t) from.group].state->newest);
+                const float* src = pc.fromType == PortType::Audio ? from.shared->audioOut (sv, pc.fromPort, 0) : from.shared->modOut (sv, pc.fromPort);
+                const float amount = pc.g1 * pc.d1;
+                float peak = src[0] * amount;
+                for (int i = 1; i < lastStepLength; ++i) peak = std::max (peak, src[i] * amount);
+                inputs[pc.toPort] += src[lastStepLength - 1] * amount;
+                peaks[pc.toPort] = connected[pc.toPort] ? std::max (peaks[pc.toPort], peak) : peak;
+                connected[pc.toPort] = true;
+            }
+        a.inputs = inputs;
+        a.peaks = peaks;
+        a.connected = connected;
         NoteEvent ev[16];
         const int count = g.shared->modules[0]->generateNotes (a, ev, 16);
         for (int k = 0; k < count; ++k)
@@ -1296,5 +1318,6 @@ void Engine::runStep (Plan& plan, int n, float* const* out, int offset)
         }
     }
     activeVoiceCount.store (sounding, std::memory_order_relaxed);
+    lastStepLength = n;
 }
 } // namespace ilm
