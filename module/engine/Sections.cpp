@@ -46,6 +46,7 @@ const std::map<std::string, std::vector<SectionDef>>& table()
               s.push_back ({ "STEPS", numbered ("step", 1, 16) });
               return s; }() },
         { "vca", { { "AMP", { "gain" } } } },
+        { "fm_op", { { "OPERATOR", { "ratio", "level", "feedback" } }, { "PITCH", { "oct", "semi", "fine" } } } },
         { "sub", { { "WAVE", { "shape", "octave" } }, { "OUTPUT", { "colour", "level" } } } },
         { "noise", { { "NOISE", { "type", "colour", "level" } } } },
         { "ring", { { "RING", { "amount" } } } },

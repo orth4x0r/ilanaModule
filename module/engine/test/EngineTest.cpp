@@ -1,6 +1,8 @@
 // ilanaModule engine tests (step 1, slice 1). Headless: builds patches, plays
 // MIDI into the engine and checks what comes out.
 #include "Engine.h"
+#include "compiler/Jit.h"
+#include "compiler/Split.h"
 #include "GroupLibrary.h"
 #include "ImportIlana.h"
 #include "Dx7Bank.h"
@@ -142,7 +144,7 @@ void testCatalog()
     check (juce::JSON::parse (juce::String (catalogJson()), v).wasOk() && v.getProperty ("kinds", {}).size() == (int) catalog().size(),
            "catalog JSON parses and lists every kind (" + std::to_string (catalog().size()) + ")");
     bool ids = true;
-    for (auto& k : catalog()) ids = ids && k.create != nullptr && findKind (k.id) == &k;
+    for (auto& k : catalog()) ids = ids && (k.create != nullptr || k.part != nullptr) && findKind (k.id) == &k;
     check (ids, "every kind has a factory and is found by id");
     bool sectionsOk = true, allSectioned = true;
     for (auto& k : catalog())
@@ -502,6 +504,300 @@ void testFxBoxMemory()
 
 // FM: a 2-Op Stack with the modulator at 0 plays a sine at the note's pitch;
 // turning the modulator up adds partials (the waveform's steps grow).
+
+// ------------------------------------------------------------ step 2: split blocks
+Render playChord (const Patch& p, double seconds = 1.0)
+{
+    Engine e;
+    e.prepare (sr, block);
+    if (! build (e, p)) return {};
+    return play (e, seconds, [] (int64_t pos, std::vector<MidiEvent>& ev)
+    {
+        static const bool single = std::getenv ("ILM_SINGLE") != nullptr;
+        if (pos == 0) { ev.push_back (on (57, 0.8f)); if (! single) ev.push_back (on (64, 0.6f, 100)); }
+        if (single) return;
+        if (pos == block * 20) ev.push_back (on (69, 0.7f, 7));
+        if (pos == block * 60) ev.push_back (off (57));
+    });
+}
+
+// Largest difference between two renders, dB under the louder one's peak.
+double diffDb (const Render& a, const Render& b)
+{
+    double peak = 1e-12, d = 0.0;
+    for (size_t i = 0; i < a.l.size() && i < b.l.size(); ++i)
+    {
+        peak = std::max ({ peak, (double) std::abs (a.l[i]), (double) std::abs (b.l[i]) });
+        d = std::max ({ d, (double) std::abs (a.l[i] - b.l[i]), (double) std::abs (a.r[i] - b.r[i]) });
+    }
+    if (a.l.size() != b.l.size() || a.l.empty()) return 999.0;
+    return d <= 0.0 ? -400.0 : 20.0 * std::log10 (d / peak);
+}
+
+Patch fmPatch (int algorithm)
+{
+    Patch p;
+    const int n = p.add ("notes_in"), fm = p.add ("fm"), out = p.add ("out");
+    p.connect (n, "notes", fm, "notes");
+    p.connect (fm, "out", out, "in");
+    p.set (fm, "algorithm", (float) algorithm);
+    p.set (fm, "feedback", 0.6f);
+    for (int o = 1; o <= 6; ++o) { p.set (fm, "level" + std::to_string (o), 0.15f * (float) o); p.set (fm, "ratio" + std::to_string (o), 0.5f + 0.75f * (float) o); }
+    p.set (fm, "fine", 7.0f);
+    return p;
+}
+
+// A random block of parts with random cables (loops included), fed by notes.
+Patch randomBlock (uint32_t seed)
+{
+    auto rnd = [&seed] { seed = seed * 1664525u + 1013904223u; return (float) (seed >> 8) / 16777216.0f; };
+    Patch p;
+    const int n = p.add ("notes_in"), out = p.add ("out");
+    // No thresholds (Comparator, Logic) and no cables onto stepped knobs: a
+    // last-bit difference there flips a step, which is not a compiler error.
+    const char* kinds[] { "fm_op", "fm_op", "fm_op", "vca", "svf", "onepole", "math", "slew", "z1", "xfade", "dc_block", "fm_op", "vca", "mix", "delay_line" };
+    BoxGroup g;
+    g.name = "random";
+    g.split = true;
+    std::vector<int> ids;
+    const int count = 4 + (int) (rnd() * 6.0f);
+    for (int i = 0; i < count; ++i)
+    {
+        const int id = p.add (kinds[(size_t) (rnd() * 14.99f)]);
+        ids.push_back (id);
+        g.members.push_back (id);
+        const auto* k = findKind (p.find (id)->kind);
+        for (auto& d : k->params) p.set (id, d.id, d.denormalise (0.15f + 0.7f * rnd()));
+        if (k->id == "fm_op") p.connect (n, "notes", id, "notes");
+    }
+    p.connect (ids[0], "out", out, "in");
+    if (findKind (p.find (ids[0])->kind)->outputs[0].type == PortType::Mod) p.cables.back().toPort = "param:level";
+    for (int c = 0; c < count * 2; ++c)
+    {
+        const int a = ids[(size_t) (rnd() * (float) count * 0.999f)], b = ids[(size_t) (rnd() * (float) count * 0.999f)];
+        const auto* ka = findKind (p.find (a)->kind);
+        const auto* kb = findKind (p.find (b)->kind);
+        const auto& from = ka->outputs[(size_t) (rnd() * (float) ka->outputs.size() * 0.999f)];
+        const auto& target = kb->params.empty() ? ParamDef() : kb->params[(size_t) (rnd() * (float) kb->params.size() * 0.999f)];
+        if (rnd() < 0.3f && ! kb->params.empty() && target.kind == ParamKind::Continuous)
+            p.connect (a, from.id, b, "param:" + target.id, 0.2f * (rnd() - 0.5f));
+        else
+        {
+            std::vector<const PortDef*> ins;
+            for (auto& q : kb->inputs) if (q.type != PortType::Notes) ins.push_back (&q);
+            // Small depths: loops stay contractive (a deep FM loop is chaotic,
+            // and chaos grows the last bit of any two builds apart).
+            if (! ins.empty()) p.connect (a, from.id, b, ins[(size_t) (rnd() * (float) ins.size() * 0.999f)]->id, 0.02f + 0.13f * rnd());
+        }
+    }
+    g.id = p.nextId++;
+    p.groups.push_back (g);
+    return p;
+}
+
+void testSplitBlocks()
+{
+    check (jit::available(), "the compiler is in this build (libfaust)");
+    if (! jit::available()) return;
+
+    // The FM box split open plays what the FM box plays.
+    for (int algo : { 0, 4, 12, 15 })
+    {
+        const auto whole = fmPatch (algo);
+        auto split = whole;
+        const int fmId = whole.modules[1].id;
+        const int group = splitBox (split, fmId);
+        jit::setMode (jit::Mode::NativeOnly);
+        const auto a = playChord (whole), b = playChord (split);
+        jit::setMode (jit::Mode::InterpOnly);
+        const auto c = playChord (split);
+        const auto dNative = diffDb (a, b), dInterp = diffDb (b, c);
+        check (group > 0 && a.rms (0, a.l.size()) > 0.01f && dNative < -90.0,
+               "split FM (algorithm " + std::to_string (algo) + ") = the FM box (" + std::to_string (dNative) + " dB)");
+        check (dInterp < -120.0, "split FM: interpreter = native code (" + std::to_string (dInterp) + " dB)");
+    }
+
+    // Each toolbox part compiled = its own box (fed by a wavetable and a slow LFO).
+    {
+        std::string bad;
+        double worstPart = -400.0;
+        for (const char* id : { "vca", "mix", "math", "xfade", "slew", "z1", "onepole", "svf", "compare", "logic", "dc_block", "delay_line" })
+        {
+            Patch p;
+            const int n = p.add ("notes_in"), osc = p.add ("wavetable"), lfo = p.add ("lfo"), part = p.add (id), out = p.add ("out");
+            p.connect (n, "notes", osc, "notes");
+            const auto* k = findKind (id);
+            for (auto& q : k->inputs)
+            {
+                if (q.type == PortType::Audio) p.connect (osc, "out", part, q.id, 0.7f);
+                else if (q.type == PortType::Mod) p.connect (lfo, "out", part, q.id, 0.9f);
+            }
+            for (auto& d : k->params) // (the Slew box reads its knobs once a step, its part every sample)
+                if (d.kind == ParamKind::Continuous && std::string (id) != "slew") { p.connect (lfo, "out", part, "param:" + d.id, 0.2f); break; }
+            p.set (lfo, "rate", 3.0f);
+            if (std::string (id) == "slew") p.set (part, "rise", 0.01f);
+            for (size_t o = 0; o < k->outputs.size(); ++o)
+            {
+                if (k->outputs[o].type == PortType::Audio) p.connect (part, k->outputs[o].id, out, "in", 0.5f);
+                else
+                {
+                    const int vca = p.add ("vca");
+                    p.connect (osc, "out", vca, "in");
+                    p.connect (part, k->outputs[o].id, vca, "param:gain", 0.5f);
+                    p.connect (vca, "out", out, "in", 0.5f);
+                }
+            }
+            jit::setMode (jit::Mode::NativeOnly);
+            const auto native = playChord (p, 0.5);
+            BoxGroup g; g.name = id; g.split = true; g.members = { part }; g.id = p.nextId++;
+            p.groups.push_back (g);
+            const auto compiled = playChord (p, 0.5);
+            const double d = diffDb (native, compiled);
+            if (! (d < -66.0) || native.rms (0, native.l.size()) < 1e-3f) bad += std::string (" ") + id + " " + std::to_string (d) + " dB;";
+            worstPart = std::max (worstPart, d);
+        }
+        // (The boxes keep float state, the compiled parts double: long
+        // feedback paths drift apart in the last bits.)
+        check (bad.empty(), "each toolbox part compiled = its own box (worst " + std::to_string (worstPart) + " dB)" + bad);
+    }
+
+    // Random blocks: the interpreter and native code agree (the plan's -120 dB).
+    int agreed = 0, built = 0, sounding = 0, chaotic = 0;
+    std::string worst;
+    for (uint32_t seed = 1; seed <= 24; ++seed)
+    {
+        const auto p = randomBlock (seed * 7919u);
+        jit::setMode (jit::Mode::InterpOnly);
+        const auto a = playChord (p, 0.5);
+        jit::setMode (jit::Mode::NativeOnly);
+        const auto b = playChord (p, 0.5);
+        if (a.l.empty() || b.l.empty()) { worst += " seed " + std::to_string (seed) + " didn't build;"; continue; }
+        ++built;
+        if (a.rms (0, a.l.size()) > 1e-4f) ++sounding;
+        const double d = diffDb (a, b);
+        Render a0 = a, b0 = b; // the first 1024 samples: before chaos can grow a last-bit difference
+        a0.l.resize (1024); a0.r.resize (1024); b0.l.resize (1024); b0.r.resize (1024);
+        const double early = diffDb (a0, b0);
+        if (const char* dbg = std::getenv ("ILM_SEED"); dbg != nullptr && (uint32_t) std::atoi (dbg) == seed)
+        {
+            for (size_t i : { 24, 40, 64, 100, 128, 200, 256, 400, 512, 800, 1024 })
+                std::printf ("  %zu: %.3g vs %.3g (diff %.3g)\n", i, a.l[i], b.l[i], a.l[i] - b.l[i]);
+            for (size_t i = 0; i < a.l.size(); ++i)
+                if (a.l[i] != b.l[i])
+                {
+                    std::printf ("first diff at %zu: %.9g vs %.9g (prev %.9g %.9g)\n", i, a.l[i], b.l[i], i ? a.l[i-1] : 0.f, i ? b.l[i-1] : 0.f);
+                    break;
+                }
+            Engine e; e.prepare (sr, block); build (e, p);
+            std::printf ("%s\n", e.blockCode (p.groups.back().members.front()).c_str());
+        }
+        if (d < -120.0 || (a.peak() < 1e-6f && b.peak() < 1e-6f)) ++agreed;
+        else if (early < -110.0) ++chaotic; // agree, then a feedback loop amplifies the last bit
+        else worst += " seed " + std::to_string (seed) + ": " + std::to_string (d) + " dB, early " + std::to_string (early) + " (peaks " + std::to_string (a.peak()) + ", " + std::to_string (b.peak()) + ");";
+        if (! a.finite() || ! b.finite()) worst += " seed " + std::to_string (seed) + " not finite;";
+    }
+    check (built == 24 && agreed == 24 && sounding >= 10,
+           "24 random blocks: interpreter = native (" + std::to_string (agreed) + " under -120 dB, " + std::to_string (chaotic)
+           + " agree then diverge chaotically, " + std::to_string (sounding) + " sound)" + worst);
+
+    // Auto: plays at once on the interpreter, then swaps to native code without a click.
+    {
+        jit::setMode (jit::Mode::Auto);
+        jit::setWorkerDelay (300);
+        auto p = fmPatch (2);
+        const int group = splitBox (p, p.modules[1].id);
+        p.find (p.groups.back().members.back())->params["gain"] = 0.4123f; // a program no test built yet
+        Engine e;
+        e.prepare (sr, block);
+        check (build (e, p), "auto: split block builds");
+        const auto first = e.blockStatus (group);
+        bool swapped = false;
+        int swapBlock = -1;
+        auto r = play (e, 2.0, [&] (int64_t pos, std::vector<MidiEvent>& ev)
+        {
+            if (pos == 0) ev.push_back (on (60));
+            if (! swapped && pos > block * 4) { jit::waitIdle (20000); swapped = true; swapBlock = (int) (pos / block); }
+        });
+        const auto after = e.blockStatus (group);
+        jit::setWorkerDelay (0);
+        const auto steady = r.maxStep (24000, 72000);
+        const auto around = r.maxStep ((size_t) swapBlock * block, (size_t) swapBlock * block + 4096);
+        check (first == "INTERP" && after == "NATIVE", "auto: interpreter first (" + first + "), native after (" + after + ")");
+        check (r.finite() && around <= steady * 1.5f + 1e-4f, "auto: the swap to native code doesn't click (" + std::to_string (around) + " vs " + std::to_string (steady) + ")");
+        // A knob turn doesn't rebuild the program.
+        const auto code = e.blockCode (p.groups.back().members.front());
+        e.setParam (p.groups.back().members.front(), "level", 0.05f);
+        p.set (p.groups.back().members.front(), "level", 0.05f);
+        build (e, p);
+        check (! code.empty() && e.blockCode (p.groups.back().members.front()) == code && e.blockStatus (group) == "NATIVE",
+               "a knob turn keeps the compiled program");
+    }
+
+    // The disk cache: a native build comes back from disk in a new process.
+    {
+        const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ilm-jit-test");
+        dir.deleteRecursively();
+        dir.createDirectory();
+        jit::setCacheDirectory (dir.getFullPathName().toStdString());
+        jit::setMode (jit::Mode::NativeOnly);
+        auto p = fmPatch (3);
+        splitBox (p, p.modules[1].id);
+        p.find (p.groups.back().members.back())->params["gain"] = 0.3721f;
+        playChord (p, 0.1); // builds and saves (the program dies with the engine)
+        const int before = jit::diskHits();
+        jit::setMode (jit::Mode::InterpOnly); // would stay on the interpreter without the cache
+        Engine e;
+        e.prepare (sr, block);
+        build (e, p);
+        check (dir.getNumberOfChildFiles (juce::File::findFiles) >= 1 && jit::diskHits() == before + 1 && e.blockStatus (p.groups.back().id) == "NATIVE",
+               "native code comes back from the disk cache");
+        jit::setCacheDirectory ("");
+        dir.deleteRecursively();
+    }
+
+    // A loop inside a block is one sample late: a 1-sample delay fed back
+    // into itself through a VCA rings at half the sample rate's period.
+    {
+        jit::setMode (jit::Mode::NativeOnly);
+        Patch p;
+        const int n = p.add ("notes_in"), op = p.add ("fm_op"), z = p.add ("z1"), vca = p.add ("vca"), out = p.add ("out");
+        p.connect (n, "notes", op, "notes");
+        p.connect (op, "out", vca, "in");
+        p.connect (vca, "out", z, "in");
+        p.connect (z, "out", vca, "in", -0.5f);
+        p.connect (vca, "out", out, "in");
+        BoxGroup g; g.name = "loop"; g.split = true; g.members = { op, z, vca }; g.id = p.nextId++;
+        p.groups.push_back (g);
+        Engine e;
+        e.prepare (sr, block);
+        check (build (e, p) && e.blockCode (op).find ("~") != std::string::npos, "a loop inside a block compiles (one sample late)");
+    }
+
+    // Only parts go in a block.
+    {
+        Patch p;
+        const int a = p.add ("fm_op"), f = p.add ("filter");
+        BoxGroup g; g.name = "bad"; g.split = true; g.members = { a, f }; g.id = p.nextId++;
+        p.groups.push_back (g);
+        Engine e;
+        e.prepare (sr, block);
+        std::string err;
+        check (! e.setPatch (p, &err) && err.find ("can't go in a split block") != std::string::npos, "a box that isn't a part is refused in a block (" + err + ")");
+    }
+    // A lone Operator runs as a block of one.
+    {
+        jit::setMode (jit::Mode::NativeOnly);
+        Patch p;
+        const int n = p.add ("notes_in"), op = p.add ("fm_op"), out = p.add ("out");
+        p.connect (n, "notes", op, "notes");
+        p.connect (op, "out", out, "in");
+        const auto r = playChord (p, 0.5);
+        check (r.rms (0, r.l.size()) > 0.05f && r.finite(), "a lone Operator plays");
+        if (std::getenv ("ILM_DUMP_CODE") != nullptr) { Engine e; e.prepare (sr, block); build (e, p); std::printf ("%s\n", e.blockCode (op).c_str()); }
+    }
+    jit::setMode (jit::Mode::Auto);
+}
+
 void testFm()
 {
     Engine e;
@@ -1663,6 +1959,7 @@ int main (int argc, char** argv)
     testLfoShapes();
     testOscParts();
     testImportIlana();
+    testSplitBlocks();
     benchCpu();
     std::printf ("\n%d checks, %d failed\n%s\n", checks, failures, failures == 0 ? "ALL ENGINE TESTS PASSED" : "ENGINE TESTS FAILED");
     return failures == 0 ? 0 : 1;

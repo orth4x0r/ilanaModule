@@ -1,4 +1,5 @@
 #include "Canvas.h"
+#include "compiler/Split.h"
 #include "BoxView.h"
 #include "GroupView.h"
 #include "GroupLibrary.h"
@@ -317,6 +318,40 @@ void Canvas::setFolded (int groupId, bool folded)
         if (g.id == groupId) g.folded = folded;
     host.applyEdit (next, folded ? "fold" : "open");
     refresh();
+}
+
+void Canvas::splitBox (int boxId)
+{
+    Patch next = host.currentPatch();
+    if (ilm::splitBox (next, boxId) == 0) return;
+    host.applyEdit (next, "split open");
+    refresh();
+}
+
+void Canvas::setGroupSplit (int groupId, bool split)
+{
+    Patch next = host.currentPatch();
+    for (auto& g : next.groups)
+        if (g.id == groupId) g.split = split;
+    host.applyEdit (next, split ? "compile as one block" : "run as boxes");
+    refresh();
+}
+
+bool Canvas::groupIsAllParts (int groupId) const
+{
+    const auto& patch = host.currentPatch();
+    for (auto& g : patch.groups)
+    {
+        if (g.id != groupId) continue;
+        for (int id : g.members)
+        {
+            const auto* m = patch.find (id);
+            const auto* k = m != nullptr ? findKind (m->kind) : nullptr;
+            if (k == nullptr || ! k->part) return false;
+        }
+        return ! g.members.empty();
+    }
+    return false;
 }
 
 void Canvas::ungroup (int groupId)

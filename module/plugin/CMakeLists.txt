@@ -37,6 +37,12 @@ target_compile_definitions(ilanaModule PUBLIC JUCE_DISPLAY_SPLASH_SCREEN=0 JUCE_
 target_link_libraries(ilanaModule
     PRIVATE ilanaFonts ilanaWavetables juce::juce_dsp juce::juce_audio_formats juce::juce_audio_utils juce::juce_gui_extra
     PUBLIC juce::juce_recommended_config_flags)
+include("${PROJECT_SOURCE_DIR}/cmake/IlmFaust.cmake")
+if (ILM_FAUST_FOUND) # the compiler (module/engine/compiler)
+    target_include_directories(ilanaModule PRIVATE "${ILANA_FAUST_INCLUDE}")
+    target_compile_definitions(ilanaModule PRIVATE ILM_FAUST=1)
+    target_link_libraries(ilanaModule PRIVATE ${ILANA_FAUST_LINK})
+endif()
 
 # The test: the processor and the canvas headless (gestures, undo, state),
 # and PNG pictures of the window: ilanaModuleUiTest [picture folder].

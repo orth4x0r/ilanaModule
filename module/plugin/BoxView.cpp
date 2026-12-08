@@ -1,4 +1,5 @@
 #include "BoxView.h"
+#include "compiler/Split.h"
 #include "SampleCache.h"
 #include "Dx7Bank.h"
 #include <cctype>
@@ -1156,6 +1157,7 @@ void BoxView::boxMenu()
     juce::PopupMenu m;
     if (kind->canSwitch()) m.addItem (1, perNote ? "Run once (summed)" : "Run per note");
     m.addItem (2, "Duplicate");
+    if (canSplit (kind->id)) m.addItem (6, "Split open (advanced)");
     m.addSeparator();
     auto pickedNow = canvas.getPicked();
     if (std::find (pickedNow.begin(), pickedNow.end(), id) == pickedNow.end()) pickedNow.push_back (id);
@@ -1170,6 +1172,7 @@ void BoxView::boxMenu()
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [cv, boxId, safe, pickedNow, inGroup] (int r)
     {
         if (r == 4) { cv->groupBoxes (pickedNow); return; }
+        if (r == 6) { cv->splitBox (boxId); return; }
         if (r == 5) { cv->ungroup (inGroup); return; }
         if (r == 1) cv->askPerNote (boxId);
         if (r == 2 && safe != nullptr)

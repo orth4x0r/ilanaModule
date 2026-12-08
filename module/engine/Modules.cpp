@@ -301,6 +301,8 @@ void addSections (std::vector<KindDef>& c);
 void addLfoKind (std::vector<KindDef>& c);
 void addWavetableKind (std::vector<KindDef>& c);
 void addVoicePartKinds (std::vector<KindDef>& c);
+void addPartKinds (std::vector<KindDef>& c);    // compiler/Split.cpp
+void addToolboxParts (std::vector<KindDef>& c);
 
 namespace
 {
@@ -410,6 +412,8 @@ std::vector<KindDef> buildCatalog()
     addDx7Kinds (c);      // DX7 (Dx7Box.cpp)
     addFxKinds (c);    // every ilanaSynth effect (FxBoxes.cpp)
     addToolKinds (c);  // the toolbox's small parts (ToolBoxes.cpp)
+    addPartKinds (c);  // parts that only run compiled, in split blocks (compiler/Split.cpp)
+    addToolboxParts (c); // Faust code for the toolbox parts (and VCA, Mix)
     {
         KindDef k; k.id = "out"; k.name = "Out"; k.category = "Outputs";
         k.inputs = { audioIn }; k.outputs = { audioOut };

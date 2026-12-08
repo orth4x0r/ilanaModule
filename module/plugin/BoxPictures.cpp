@@ -182,6 +182,19 @@ bool paintBoxPicture (juce::Graphics& g, juce::Rectangle<float> r, const KindDef
         p.caption (choiceName ("polarity"), choiceName ("source"));
         return true;
     }
+    if (id == "fm_op")
+    {
+        // One cycle of the operator, bent by its own feedback (the DX7 look).
+        const float level = value ("level"), fb = value ("feedback");
+        p.trace (p.curve ([=] (float t)
+        {
+            float s = 0.0f;
+            for (int k = 0; k < 4; ++k) s = std::sin (juce::MathConstants<float>::twoPi * t + 1.5f * fb * s); // settle the feedback
+            return s * juce::jmax (0.05f, level);
+        }, -1.1f, 1.1f), p.at (0, 0, -1.1f, 1.1f).y, tint);
+        p.caption ("x" + juce::String (value ("ratio"), 2), fb > 0.0f ? "FB " + juce::String (juce::roundToInt (fb * 100.0f)) + "%" : juce::String());
+        return true;
+    }
     if (id == "vca")
     {
         // In to out: a line whose slope is the gain.

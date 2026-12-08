@@ -28,6 +28,8 @@ struct CanvasHost
     virtual juce::RangedAudioParameter* macroParam (int) { return nullptr; }
     // A box's live reading for its picture (Meter:: in Module.h); 0 = none.
     virtual float boxMeter (int /*moduleId*/, int /*index*/) { return 0.0f; }
+    // A split block's state ("INTERP", "NATIVE", "ERROR: ..."), "" = not a block.
+    virtual std::string blockStatus (int /*groupId*/) { return {}; }
 };
 
 class BoxView;
@@ -66,6 +68,10 @@ public:
     int groupBoxes (std::vector<int> ids, const std::string& name = {}); // the new group's id, 0 = refused
     void setFolded (int groupId, bool folded);
     void ungroup (int groupId);
+    // Step 2: open a big block as parts (the FM box), or run a group of parts as one compiled block.
+    void splitBox (int boxId);
+    void setGroupSplit (int groupId, bool split);
+    bool groupIsAllParts (int groupId) const;
     void renameGroup (int groupId, const std::string& name);
     void setGroupColour (int groupId, uint32_t colour);
     // A box's file (a sample, SF2, SFZ or "factory:N"): an undoable edit.

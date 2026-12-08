@@ -29,6 +29,8 @@
 
 namespace ilm
 {
+struct SplitKindCache;
+
 struct MidiEvent
 {
     int sample = 0;          // offset in the block
@@ -79,6 +81,12 @@ public:
     // Message thread: a box's live reading for its picture (Meter:: in
     // Module.h), from its newest voice when PER NOTE. 0 when there is none.
     float meter (int moduleId, int index) const;
+    // Message thread: a split block's state for its group's title ("INTERP",
+    // "NATIVE", "ERROR: ..."), "" when the group isn't a block. groupId < 0 =
+    // a lone part (-its box id).
+    std::string blockStatus (int groupId) const;
+    // Tests: the Faust program of the block a box belongs to ("" = none).
+    std::string blockCode (int moduleId) const;
 
     struct Plan;            // opaque
     struct Shared;          // per box state that outlives plans
@@ -117,6 +125,10 @@ private:
     Plan* active = nullptr;                    // audio thread
     Plan* lastBuilt = nullptr;                 // message thread: the newest plan (owned by whoever holds it)
     std::map<int, std::shared_ptr<Shared>> liveById; // message thread: the boxes of the newest patch
+    SplitKindCache* splitCache = nullptr;      // message thread: split blocks' kinds (Split.h)
+    std::map<int, int> blockOfMember;          // message thread: a split part's box id -> its block's
+    std::map<int, int> blockOfGroup;           // message thread: group id -> block box id
+    std::map<int, std::string> codeOfBlock;    // message thread: block box id -> its program
     std::mutex buildLock;
     std::atomic<int> activeVoiceCount { 0 };
     std::atomic<int> boxCount { 0 };

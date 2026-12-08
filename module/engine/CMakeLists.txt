@@ -35,6 +35,8 @@ set(ILANA_MODULE_ENGINE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/LfoBox.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/VoiceParts.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/WavetableBox.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/compiler/Jit.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/compiler/Split.cpp"
     "${PROJECT_SOURCE_DIR}/src/dsp/BuiltInTables.cpp"
     "${PROJECT_SOURCE_DIR}/src/dsp/WavetableDoc.cpp"
     "${PROJECT_SOURCE_DIR}/src/processor/Migrations.cpp"
@@ -72,6 +74,17 @@ target_compile_definitions(ilanaModuleEngine PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_
 target_link_libraries(ilanaModuleEngine PUBLIC
     juce::juce_dsp juce::juce_audio_formats juce::juce_audio_utils juce::juce_recommended_config_flags ilanaWavetables)
 set_target_properties(ilanaModuleEngine PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# The compiler (step 2): libfaust, when ILANA_FAUST_DIR points at it (Linux:
+# tools/module-proof/build-libfaust.sh; Windows: tools/module-proof/get-faust.ps1
+# or the official Faust install). Without it split blocks report "no
+# compiler in this build" and stay silent.
+include("${PROJECT_SOURCE_DIR}/cmake/IlmFaust.cmake")
+if (ILM_FAUST_FOUND)
+    target_include_directories(ilanaModuleEngine PUBLIC "${ILANA_FAUST_INCLUDE}")
+    target_compile_definitions(ilanaModuleEngine PUBLIC ILM_FAUST=1)
+    target_link_libraries(ilanaModuleEngine PUBLIC ${ILANA_FAUST_LINK})
+endif()
 
 # The test lives in its own folder so JUCE's module sources compile there.
 add_subdirectory(test)

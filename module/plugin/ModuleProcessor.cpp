@@ -1,4 +1,5 @@
 #include "ModuleProcessor.h"
+#include "compiler/Jit.h"
 #include "ModuleEditor.h"
 
 namespace ilm
@@ -29,6 +30,12 @@ ModuleProcessor::ModuleProcessor()
         addParameter (p);
     }
     engine.prepare (48000.0, 512);
+    // Split blocks' native code is cached here, so a patch opens on it (step 2).
+    {
+        const auto jitDir = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("ilanaModule").getChildFile ("jit-cache");
+        jitDir.createDirectory();
+        jit::setCacheDirectory (jitDir.getFullPathName().toStdString());
+    }
     applyPatch (defaultPatch());
     startTimerHz (10);
 }
@@ -93,6 +100,9 @@ bool ModuleProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 void ModuleProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
+    // An offline bounce waits for split blocks' native code, so nothing is
+    // rendered on the interpreter (the plan's rule).
+    if (isNonRealtime()) jit::waitIdle (30000);
     events.clear();
     for (const auto meta : midi)
     {

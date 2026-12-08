@@ -8,7 +8,7 @@
 
 namespace ilm
 {
-class GroupView : public juce::Component
+class GroupView : public juce::Component, private juce::Timer
 {
 public:
     // Comment-box tints (Unreal Blueprint style): the group's frame and tab take one.
@@ -48,10 +48,13 @@ private:
     juce::Rectangle<float> cardArea() const;
     juce::Rectangle<float> tabArea() const;
     void menu();
+    void timerCallback() override;
 
     Canvas& canvas;
     int id = 0;
     bool folded = false;
+    bool split = false;      // a split block (step 2): compiled as one
+    juce::String status;     // its build: INTERP, NATIVE, ERROR: ...
     juce::String name;
     juce::Colour tint;
     int count = 0;

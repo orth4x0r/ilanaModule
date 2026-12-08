@@ -28,6 +28,9 @@ GroupView::GroupView (Canvas& c, int groupId) : canvas (c), id (groupId) {}
 void GroupView::sync (const BoxGroup& group, juce::Rectangle<int> membersBounds, std::vector<Port> inputs, std::vector<Port> outputs)
 {
     folded = group.folded;
+    split = group.split;
+    status = split ? juce::String (canvas.getHost().blockStatus (id)) : juce::String();
+    if (split && ! status.startsWith ("NATIVE")) startTimerHz (4); // until the native build is in
     name = juce::String (group.name);
     tint = tintOf (group.colour);
     count = (int) group.members.size();
@@ -74,7 +77,12 @@ void GroupView::paint (juce::Graphics& g)
 {
     const auto label = (folded ? juce::String (juce::CharPointer_UTF8 ("\xe2\x96\xb8  ")) : juce::String (juce::CharPointer_UTF8 ("\xe2\x96\xbe  ")))
                      + name.toUpperCase();
-    const auto boxes = juce::String (count) + (count == 1 ? " box" : " boxes");
+    auto boxes = juce::String (count) + (count == 1 ? " box" : " boxes");
+    // A split block says how it runs: on the interpreter (just edited), native
+    // code, or why it didn't compile.
+    if (split)
+        boxes = status.startsWith ("ERROR") ? juce::String ("DOESN'T COMPILE")
+              : status == "NATIVE" ? juce::String ("COMPILED") : status == "INTERP" ? juce::String ("COMPILING...") : juce::String ("BLOCK");
     if (! folded)
     {
         // A quiet frame around the boxes, its name on a tab.
@@ -162,6 +170,13 @@ void GroupView::mouseUp (const juce::MouseEvent& e)
     moving = false;
 }
 
+void GroupView::timerCallback()
+{
+    const auto now = juce::String (canvas.getHost().blockStatus (id));
+    if (now != status) { status = now; repaint(); }
+    if (! split || status.startsWith ("NATIVE") || status.startsWith ("ERROR")) stopTimer();
+}
+
 void GroupView::mouseDoubleClick (const juce::MouseEvent&) { canvas.setFolded (id, ! folded); }
 
 void GroupView::menu()
@@ -177,16 +192,20 @@ void GroupView::menu()
     }
     m.addSubMenu ("Colour", colours);
     m.addItem (4, "Save to library");
+    if (canvas.groupIsAllParts (id) || split)
+        m.addItem (5, "Compile as one block", true, split);
     m.addSeparator();
     m.addItem (3, "Ungroup");
     juce::Component::SafePointer<GroupView> safe (this);
     Canvas* cv = &canvas;
     const int groupId = id;
     const bool wasFolded = folded;
+    const bool wasSplit = split;
     const auto oldName = name;
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [cv, groupId, wasFolded, oldName, safe] (int r)
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [cv, groupId, wasFolded, wasSplit, oldName, safe] (int r)
     {
         if (r == 1) cv->setFolded (groupId, ! wasFolded);
+        if (r == 5) cv->setGroupSplit (groupId, ! wasSplit);
         if (r == 3) cv->ungroup (groupId);
         if (r >= 100 && r < 100 + (int) palette().size()) cv->setGroupColour (groupId, palette()[(size_t) (r - 100)].argb);
         if (r == 4)
