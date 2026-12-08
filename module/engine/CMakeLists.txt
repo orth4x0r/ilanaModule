@@ -33,6 +33,7 @@ set(ILANA_MODULE_ENGINE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/ImportIlana.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Dx7Box.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/LfoBox.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/VectorBox.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/VoiceParts.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/WavetableBox.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/compiler/Jit.cpp"

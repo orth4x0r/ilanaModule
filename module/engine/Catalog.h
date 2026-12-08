@@ -75,6 +75,7 @@ struct KindDef
     std::vector<ParamDef> params;
     RunMode runMode = RunMode::PerNoteDefault;
     bool noteSource = false;              // a voice group of its own (Notes In, sequencers)
+    bool takesKeys = false;               // a note source that hears the host's keys (Arpeggiator, Spray)
     int fxType = 0;                       // an effect box: its ilanaSynth FX type (the picture's)
     bool takesFile = false;               // plays a file (ModuleState::data): the card offers Load and takes drops
     std::vector<SectionDef> sections;     // the card's knob groups (Sections.cpp); a knob in none goes last

@@ -11,6 +11,7 @@
 #include "dsp/OperatorEgParams.h"
 #include "dsp/Voice.h"
 #include "dsp/VoiceInternal.h"
+#include "dsp/VectorShape.h"
 #include "dsp/VoiceRouting.h"
 #include "dsp/WavetableOscillator.h"
 
@@ -143,9 +144,37 @@ public:
         // plays the held chord on its rhythm), as the Arpeggiator box, which
         // takes the keys and plays the voices in their place.
         const bool euclidNotes = on ("euc_on") && i ("euc_target") == 0;
-        const bool arp = (on ("arp_on") || euclidNotes) && ! on ("pseq_on");
-        notesIn = add (arp ? "arp" : "notes_in", arp ? (on ("arp_on") ? "Arpeggiator" : "Euclid Chords") : "");
-        if (arp && on ("arp_on"))
+        const bool pseq = on ("pseq_on");
+        const bool arp = on ("arp_on") || euclidNotes || pseq;
+        // NOTE SPRAY / STRUM (no arp): the Spray box takes the keys.
+        const bool spray = ! arp && (on ("spray_on") || i ("spray_strum") != 0 || (on ("gen_snap") && i ("gen_scale") > 0));
+        notesIn = add (arp ? "arp" : spray ? "spray" : "notes_in", arp ? (pseq ? "Probability Seq" : on ("arp_on") ? "Arpeggiator" : "Euclid Chords") : spray ? "Spray" : "");
+        if (spray)
+        {
+            p.set (notesIn, "spray", on ("spray_on") ? 1.0f : 0.0f);
+            for (auto [mine, theirs] : { std::pair { "count", "spray_count" }, { "range", "spray_range" }, { "direction", "spray_direction" },
+                                         { "spread", "spray_spread" }, { "chance", "spray_chance" }, { "velocity", "spray_velocity" },
+                                         { "strum", "spray_strum" }, { "strum_time", "spray_strum_time" },
+                                         { "scale", "gen_scale" }, { "root", "gen_root" }, { "snap", "gen_snap" } })
+                bind (notesIn, mine, theirs);
+        }
+        else if (arp && (on ("spray_on") || i ("spray_strum") != 0))
+            note ("SPRAY / STRUM before the arpeggiator is left out (the arpeggiator hears the keys)");
+        if (pseq)
+        {
+            // The probability sequencer: the arpeggiator's PROBABILITY pattern.
+            p.set (notesIn, "pattern", 9.0f);
+            for (auto [mine, theirs] : { std::pair { "div", "pseq_div" }, { "steps", "pseq_length" }, { "gate", "pseq_gate" },
+                                         { "scale", "gen_scale" }, { "root", "gen_root" } })
+                bind (notesIn, mine, theirs);
+            for (int s = 1; s <= 16; ++s)
+            {
+                bind (notesIn, "prob" + std::to_string (s), "pseq_chance" + std::to_string (s));
+                bind (notesIn, "range" + std::to_string (s), "pseq_range" + std::to_string (s));
+                bind (notesIn, "ratchet" + std::to_string (s), "pseq_ratchet" + std::to_string (s));
+            }
+        }
+        else if (arp && on ("arp_on"))
         {
             for (auto [mine, theirs] : { std::pair { "pattern", "arp_mode" }, { "div", "arp_div" }, { "octaves", "arp_octaves" },
                                          { "gate", "arp_gate" }, { "chance", "arp_chance" }, { "steps", "arp_steps" },
@@ -168,7 +197,6 @@ public:
             bind (notesIn, "euc_hits", "euc_hits");
             bind (notesIn, "euc_rotate", "euc_rotate");
         }
-        if (on ("pseq_on")) note ("The probability sequencer has no box yet: the keys play as they are");
         if (on ("euc_on") && i ("euc_target") == 1) note ("EUCLID striking the exciter has no box yet: left out");
         if (on ("euc_on") && i ("euc_target") == 2) note ("EUCLID as a trance gate has no box yet: left out");
         p.set (notesIn, "voices", (float) std::clamp (i ("poly_voices"), 1, 32));
@@ -176,13 +204,12 @@ public:
         bind (notesIn, "glide", "glide", [] (float s) { return std::clamp (s, 0.0f, 5.0f); });
         bind (notesIn, "glide_legato", "glide_legato");
         p.set (notesIn, "bend", (float) std::clamp ((int) std::lround (v ("bend_range")), 0, 24));
-        if (on ("spray_on")) note ("SPRAY (note spray / strum) has no box yet: left out");
-        if (v ("drift") > 0.0f) note ("DRIFT (slow analog pitch wander) has no box yet: left out");
-        if (on ("vec_on")) note ("The vector pad has no box yet: its mix of the oscillators is left out");
+        buildVector();
 
         // The voice: oscillators -> buses (Filter 1, Filter 2, no filter) ->
         // filters -> WEST -> BODY -> amp VCA (-> Amp Level) -> FX -> Out.
         buildOscillators();
+        buildDrift();
         // VOICE SPREAD: each note's own random pan on every oscillator (here the
         // note's RANDOM: ilanaSynth draws the two apart).
         if (const float spread = v ("voice_spread"); spread > 0.0f)
@@ -190,6 +217,11 @@ public:
                 if (const auto* k = findKind (m.kind); k != nullptr && k->paramIndex ("pan") >= 0 && k->category == "Oscillators")
                     p.connect (notesIn, "random", m.id, "param:pan", 0.5f * spread);
         buildVoiceEnd();
+        // PAN routes move every oscillator's pan (ilanaSynth adds them to each one's).
+        if (routed ("voice_pan_route"))
+            for (auto& m : p.modules)
+                if (const auto* k = findKind (m.kind); k != nullptr && k->paramIndex ("pan") >= 0 && k->category == "Oscillators")
+                    bindRoute (m.id, "pan", "voice_pan_route", [base = m.params.count ("pan") != 0 ? m.params.at ("pan") : 0.0f] (float x) { return base + x; });
         buildFx();
         buildMods();
         for (int m = 0; m < 8; ++m)
@@ -333,7 +365,7 @@ private:
         const int e = add ("env", label);
         for (auto [param, suffix] : { std::pair<const char*, const char*> { "attack", "_attack" }, { "decay", "_decay" }, { "sustain", "_sustain" },
                                       { "release", "_release" }, { "curve", "_curve" }, { "delay", "_delay" }, { "hold", "_hold" },
-                                      { "a_curve", "_a_curve" }, { "d_curve", "_d_curve" }, { "r_curve", "_r_curve" }, { "keyrate", "_keyrate" } })
+                                      { "a_curve", "_acurve" }, { "d_curve", "_dcurve" }, { "r_curve", "_rcurve" }, { "keyrate", "_keyrate" } })
             if (has (prefix + suffix)) bind (e, param, prefix + suffix);
         const auto velocityId = prefix == "fe" ? std::string ("filter_velocity") : prefix + "_velocity";
         if (has (velocityId)) bind (e, "velocity", velocityId);
@@ -431,6 +463,8 @@ private:
             case S::Expression: return { notesIn, "expression" };
             case S::ClockSh:    return { clockShBox(), "out" };
             case S::Mseg:       return { msegBoxFor(), "out" };
+            case S::VectorX:    return vectorBox != 0 ? Source { vectorBox, "x" } : Source {};
+            case S::VectorY:    return vectorBox != 0 ? Source { vectorBox, "y" } : Source {};
             default:            return {};
         }
     }
@@ -455,6 +489,22 @@ private:
                 if (dx7Ops.count (s - 1) != 0 && dx7Ops.count (t - 1) != 0) continue;
                 const auto src = oscBoxes.find (s - 1), dst = oscBoxes.find (t - 1);
                 if (src == oscBoxes.end() || dst == oscBoxes.end()) continue;
+                // OSC IN: a Physical oscillator struck by the others' FM sum, at its IN.
+                if (s != t && i (std::string (oscPrefixes[t - 1]) + "_mode") == 1
+                    && i (std::string (oscPrefixes[t - 1]) + "_excite") == (int) KarplusStrong::Excite::External
+                    && findKind (p.find (dst->second)->kind)->inputIndex ("in") >= 0)
+                {
+                    const int from = fmSource (s - 1, src->second);
+                    if (routed (id))
+                    {
+                        const int vca = add ("vca", "FM " + std::to_string (s) + ">" + std::to_string (t));
+                        bind (vca, "gain", id);
+                        p.connect (from, "out", vca, "in");
+                        p.connect (vca, "out", dst->second, "in", centrePan);
+                    }
+                    else p.connect (from, "out", dst->second, "in", amount * centrePan);
+                    continue;
+                }
                 if (p.find (dst->second)->kind != "wavetable")
                 {
                     note ("FM into Osc " + std::to_string (t) + " is left out: only a Wavetable box takes FM here");
@@ -467,15 +517,16 @@ private:
                     continue;
                 }
                 fmTargets.insert (dst->second);
+                const int from = fmSource (s - 1, src->second);
                 if (routed (id))
                 {
                     // A route moves this cell: through a VCA whose gain is the cell.
                     const int vca = add ("vca", "FM " + std::to_string (s) + ">" + std::to_string (t));
                     bind (vca, "gain", id);
-                    p.connect (src->second, "out", vca, "in");
+                    p.connect (from, "out", vca, "in");
                     p.connect (vca, "out", dst->second, "fm", 1.0f);
                 }
-                else p.connect (src->second, "out", dst->second, "fm", amount);
+                else p.connect (from, "out", dst->second, "fm", amount);
             }
         // FM NOISE: one noise (ilanaSynth's FM noise: Colour = white through its
         // one-pole, else a coloured noise) into each oscillator's FM.
@@ -546,6 +597,10 @@ private:
             if (on (std::string (oscPrefixes[o]) + "_on") && i (std::string (oscPrefixes[o]) + "_mode") == 5)
                 ops.push_back (o);
         if (ops.empty()) return;
+        // None on the Operator Env: ilanaSynth plays them as sine operators on
+        // their own envelopes, which the Wavetable path below does.
+        if (std::none_of (ops.begin(), ops.end(), [&] (int o) { return i (std::string (oscPrefixes[o]) + "_amp_env") == OperatorEg::envelopeChoice; }))
+            return;
 
         // The algorithm: as saved, or the DX7 one whose routes the matrix holds.
         int algorithm = i (OperatorEg::dx7AlgorithmId) - 1;
@@ -614,15 +669,40 @@ private:
             voice[135] = (std::uint8_t) (f > 0.0f ? std::clamp ((int) std::lround (8.0 + std::log2 ((double) f)), 0, 7) : 0);
         }
         voice[136] = 1; // osc key sync
-        voice[144] = (std::uint8_t) (24 + std::clamp (i (OperatorEg::keyOffsetId) + i (std::string (oscPrefixes[ops[0]]) + "_semi"), -24, 24));
+        // KEY OFFSET is the voice's transpose (the key its scaling follows); the
+        // oscillators' SEMI the pitch, here the box's SEMI on top of the transpose.
+        const int keyOffset = std::clamp (i (OperatorEg::keyOffsetId), -24, 24);
+        voice[144] = (std::uint8_t) (24 + keyOffset);
         const auto name = state.getProperty ("presetName").toString().toUpperCase().substring (0, 10).paddedRight (' ', 10);
         for (int c = 0; c < 10; ++c) voice[(size_t) (145 + c)] = (std::uint8_t) juce::jlimit (32, 126, (int) name[c]);
 
         const int box = add ("dx7", "DX7");
         p.find (box)->data = dx7VoiceData (voice);
         p.set (box, "voice", 0.0f); // the one voice in its data
+        p.set (box, "semi", (float) std::clamp (i (std::string (oscPrefixes[ops[0]]) + "_semi") - keyOffset, -24, 24));
+        // ilanaSynth hears a carrier at LEVEL x its envelope x 2 / 16, centred
+        // (0.7071 a side; the box plays its mono on both): LEVEL 0.354 here.
+        // (On another envelope ilanaSynth drops the x 2: measured, 0.5 matches.)
+        p.set (box, "level", i (std::string (oscPrefixes[ops[0]]) + "_amp_env") == OperatorEg::envelopeChoice ? 0.5f / centrePan : 0.5f);
         for (int k = 0; k < 6; ++k)
-            bind (box, "op" + std::to_string (k + 1), std::string (oscPrefixes[k]) + "_level", [] (float x) { return std::clamp (x, 0.0f, 1.0f); });
+        {
+            const std::string pre = oscPrefixes[k];
+            bind (box, "op" + std::to_string (k + 1), pre + "_level", [] (float x) { return std::clamp (x, 0.0f, 1.0f); });
+            // Its wavetable (Sine plays the DX7's sine) and frame.
+            if (std::find (ops.begin(), ops.end(), k) == ops.end()) continue;
+            const int table = Tables::fromIlanaChoice (i (pre + "_table"));
+            if (table < 0) note ("Osc " + std::to_string (k + 1) + "'s own wavetable as an FM / DX7 operator plays as a sine here");
+            p.set (box, "table" + std::to_string (k + 1), (float) (table < 0 ? 8 : table));
+            bind (box, "frame" + std::to_string (k + 1), pre + "_frame");
+        }
+        // Pitch routes (the first operator's: one pitch for the whole voice here).
+        bindRoute (box, "pitch", std::string (oscPrefixes[ops[0]]) + "_pitch_route", [] (float x) { return x; });
+        for (size_t k = 1; k < ops.size(); ++k)
+            if (routed (std::string (oscPrefixes[ops[k]]) + "_pitch_route") && ! routed (std::string (oscPrefixes[ops[0]]) + "_pitch_route"))
+                note ("Pitch routes into one FM / DX7 operator alone are left out (the DX7 box has one pitch)");
+        // The LFO knobs take the routes (the wheel's and pressure's vibrato).
+        for (auto [mine, theirs] : { std::pair { "lfo_rate", "opeg_lfo_speed" }, { "pmd", "opeg_lfo_pmd" }, { "amd", "opeg_lfo_amd" } })
+            bindRoute (box, mine, theirs, [base = (float) i (theirs)] (float x) { return x - base; });
         p.connect (notesIn, "notes", box, "notes");
         for (int k : ops)
         {
@@ -635,6 +715,59 @@ private:
         }
         dx7Box = box;
         addToBuses (ops[0], { { box } });
+    }
+
+    // The VECTOR pad: a Vector box whose OSC outputs scale the oscillators on its corners.
+    void buildVector()
+    {
+        if (! on ("vec_on")) return;
+        vectorBox = add ("vector", "Vector");
+        for (auto [mine, theirs] : { std::pair { "x", "vec_x" }, { "y", "vec_y" }, { "shape", "vec_shape" }, { "a", "vec_a" }, { "b", "vec_b" },
+                                     { "c", "vec_c" }, { "d", "vec_d" }, { "e", "vec_e" }, { "f", "vec_f" }, { "path", "vec_path" },
+                                     { "rate", "vec_rate" }, { "sync", "vec_sync" }, { "div", "vec_div" }, { "drift", "vec_drift" },
+                                     { "drift_rate", "vec_drift_rate" } })
+            bind (vectorBox, mine, theirs);
+        for (int k = 1; k <= 8; ++k)
+        {
+            bind (vectorBox, "px" + std::to_string (k), "vec_px" + std::to_string (k));
+            bind (vectorBox, "py" + std::to_string (k), "vec_py" + std::to_string (k));
+        }
+        const int shape = std::clamp (i ("vec_shape"), 0, VectorShape::numShapes - 1);
+        static const char* corners[] { "vec_a", "vec_b", "vec_c", "vec_d", "vec_e", "vec_f" };
+        for (int c = 0; c < VectorShape::cornerCount (shape); ++c) vectorOscs.insert (std::clamp (i (corners[c]), 0, 5));
+    }
+    // An oscillator on a vector corner: its output through a VCA on the Vector's gain for it.
+    int vectorScaled (int osc, int box)
+    {
+        if (vectorBox == 0 || vectorOscs.count (osc) == 0 || dx7Ops.count (osc) != 0) return box;
+        if (auto it = vectorVcas.find (box); it != vectorVcas.end()) return it->second;
+        const int vca = add ("vca", "Vector Osc " + std::to_string (osc + 1));
+        p.set (vca, "gain", 0.0f);
+        p.connect (vectorBox, "osc" + std::to_string (osc + 1), vca, "param:gain", 1.0f);
+        p.connect (box, "out", vca, "in");
+        vectorVcas[box] = vca;
+        return vca;
+    }
+
+    // DRIFT: a Drift box (each note's own walk) on every oscillator's FINE,
+    // a quarter of a semitone at full AMOUNT, as ilanaSynth's voice plays it.
+    void buildDrift()
+    {
+        if (v ("drift") <= 0.0f && ! routed ("drift")) return;
+        std::set<int> boxes;
+        for (auto& [index, box] : oscBoxes) boxes.insert (box);
+        if (subBox > 0) boxes.insert (subBox);
+        if (boxes.empty()) return;
+        const int drift = add ("drift", "Drift");
+        bind (drift, "amount", "drift", [] (float x) { return std::clamp (x, 0.0f, 1.0f); });
+        for (int box : boxes)
+        {
+            const auto* fine = paramDef (box, "fine");
+            if (fine != nullptr && fine->kind == ParamKind::Continuous)
+                p.connect (drift, "out", box, "param:fine", 25.0f / (fine->max - fine->min));
+            else if (const auto* pitch = paramDef (box, "pitch"); pitch != nullptr)
+                p.connect (drift, "out", box, "param:pitch", 0.25f / (pitch->max - pitch->min));
+        }
     }
 
     // Copies every knob the box shares with the oscillator (same id after the prefix).
@@ -706,6 +839,10 @@ private:
         {
             box = add (mode == 2 ? "sampler" : "granular", label);
             bindSame (box, pre, { "semi" });
+            // A granular oscillator's SAMPLE START routes move its grain position.
+            if (mode == 3)
+                bindRoute (box, "grain_pos", pre + "_sample_start", [base = v (pre + "_grain_pos"), s0 = v (pre + "_sample_start")] (float x)
+                           { return std::clamp (base + (x - s0), 0.0f, 1.0f); });
             bind (box, "semi", pre + "_semi");
             bindRoute (box, "semi", pre + "_pitch_route", [base = v (pre + "_semi")] (float x) { return base + x; });
             const int factory = i (pre + "_sample_factory");
@@ -732,7 +869,12 @@ private:
         if (findKind (p.find (box)->kind)->inputIndex ("notes") >= 0) p.connect (notesIn, "notes", box, "notes");
         oscBoxes[index] = box;
         const auto copies = (mode == 2 || mode == 3) ? unisonCopies (box, pre, label) : std::vector<int> { box };
-        if (has (pre + "_out") && ! on (pre + "_out")) return; // only feeds FM
+        if (has (pre + "_out") && ! on (pre + "_out"))
+        {
+            // Only feeds FM (and, Osc 2, the ring mod).
+            if (index == 1 && (v ("ring_mod") > 0.0f || routed ("ring_mod"))) ringSource = { { vectorScaled (1, box) } };
+            return;
+        }
         Sig all;
         for (int b : copies) all.push_back ({ b });
         addToBuses (index, all);
@@ -900,8 +1042,12 @@ private:
     // Buses: what goes into Filter 1, Filter 2, or past both (ilanaSynth's ROUTE).
     // Each oscillator (sub and noise too) is multiplied by its own envelope when
     // any oscillator picks one (ilanaSynth's per-oscillator AMP ENV).
+    // ilanaSynth's "alternate amp routing": any oscillator on its own envelope,
+    // or the Operator Env playing, and every oscillator is shaped by the
+    // envelope it picks while the amp envelope no longer shapes the voice.
     bool perOscEnvs()
     {
+        if (! dx7Ops.empty()) return true;
         for (int o = 0; o < 6; ++o)
             if (on (std::string (oscPrefixes[o]) + "_on") && i (std::string (oscPrefixes[o]) + "_amp_env") != 0
                 && dx7Ops.count (o) == 0)
@@ -909,9 +1055,28 @@ private:
         return false;
     }
 
+    // An oscillator as an FM source: with per-oscillator envelopes (or the
+    // Operator Env) ilanaSynth's modulators are shaped by their envelope too,
+    // so its own VCA on that envelope; else the box itself.
+    int fmSource (int osc, int box)
+    {
+        box = vectorScaled (osc, box);
+        if (! perOscEnvs() || dx7Ops.count (osc) != 0) return box;
+        if (auto it = fmVcas.find (osc); it != fmVcas.end()) return it->second;
+        int envIndex = std::clamp (i (std::string (oscPrefixes[osc]) + "_amp_env"), 0, 17);
+        if (envIndex == 17) envIndex = 0;
+        const int vca = add ("vca", "Osc " + std::to_string (osc + 1) + " FM Env");
+        p.set (vca, "gain", 0.0f);
+        const auto src = envIndex == 16 ? Source { msegBoxFor(), "out" } : Source { envBox (envPrefixFor (envIndex)), "out" };
+        if (src.box != 0) p.connect (src.box, src.port, vca, "param:gain", 1.0f);
+        p.connect (box, "out", vca, "in");
+        fmVcas[osc] = vca;
+        return vca;
+    }
+
     Sig throughEnv (int envIndex, const Sig& in)
     {
-        if (! perOscEnvs()) return in;
+        if (! perOscEnvs() || envIndex < 0) return in;
         auto it = envVcas.find (envIndex);
         if (it == envVcas.end())
         {
@@ -926,14 +1091,22 @@ private:
     }
 
     // route: 0 Default, 1 Filter 1, 2 Filter 2, 3 No filter, 4 Both.
-    void addToBuses (int osc, const Sig& s, int routeOverride = -1)
+    void addToBuses (int osc, const Sig& in, int routeOverride = -1)
     {
+        Sig s = in;
+        if (osc >= 0 && vectorBox != 0 && vectorOscs.count (osc) != 0 && dx7Ops.count (osc) == 0)
+        {
+            s.clear();
+            for (const auto& t : in) s.push_back ({ vectorScaled (osc, t.box), "out", t.gain });
+        }
         int envIndex = 0;
         int route = routeOverride;
         if (osc >= 0)
         {
             const std::string pre = oscPrefixes[osc];
-            envIndex = dx7Ops.count (osc) != 0 ? 0 : std::clamp (i (pre + "_amp_env"), 0, 17);
+            envIndex = std::clamp (i (pre + "_amp_env"), 0, 17);
+            // The DX7 box on the Operator Env: its own envelopes are its level.
+            if (dx7Ops.count (osc) != 0 && envIndex == OperatorEg::envelopeChoice) envIndex = -1;
             if (envIndex == 17) envIndex = 0;
             if (route < 0) route = i (pre + "_route");
         }
@@ -978,6 +1151,13 @@ private:
         bind (b, "drive", f + "_drive", [] (float x) { return std::clamp ((x - 1.0f) / 9.0f, 0.0f, 1.0f); });
         p.set (b, "slope24", i (f + "_slope") == 1 ? 1.0f : 0.0f);
         bind (b, "keytrack", f + "_keytrack");
+        // AUDIO FM: Osc 2 moves the cutoff at audio rate, FM x 4 octaves at full swing.
+        if (const float fm = v (f + "_fm"); fm != 0.0f)
+        {
+            if (const auto o2 = oscBoxes.find (1); o2 != oscBoxes.end() && dx7Ops.count (1) == 0)
+                p.connect (fmSource (1, o2->second), "out", b, "param:cutoff", 4.0f * fm * centrePan / Mod::Range::cutoffOctaves);
+            if (routed (f + "_fm_route")) note (std::string ("Routes into Filter ") + (f[1] == '1' ? "1" : "2") + "'s FM are left out");
+        }
         const auto envPrefix = f == "f1" ? std::string ("fe") : std::string ("f2e");
         const float oct = v (f + "_env");
         if (routed (f + "_env"))
@@ -1064,8 +1244,6 @@ private:
                 if (routed ("filter_balance")) note ("Routes into Filter Balance are left out");
             }
             else afterFilters = second;
-            for (const char* f : { "f1", "f2" })
-                if (v (std::string (f) + "_fm") != 0.0f) note (std::string ("Filter ") + (f[1] == '1' ? "1" : "2") + "'s FM (audio-rate cutoff) is left out");
             afterFilters = afterFilters + buses[2];
             if (on ("west_on") && ! westReplacesF2) afterFilters = west (afterFilters);
         }
@@ -1087,8 +1265,7 @@ private:
             {
                 p.set (bodyBox, "amount", 1.0f);
                 wire (bodyExcite(), bodyBox, "in");
-                if (v ("body_coupling") > 0.0f && i ("body_coupling_mode") != 0) note ("BODY coupling to the strings is left out (the mix still rings it)");
-                if (routed ("res_amount")) note ("Routes into BODY AMOUNT are left out");
+                if (v ("body_coupling") > 0.0f && i ("body_coupling_mode") > 1) note ("BODY coupling back into the strings is left out (the strings still ring the body)");
             }
         }
 
@@ -1110,7 +1287,17 @@ private:
         if (body && ! classic && ! bodyInChain)
         {
             const float amount = std::clamp (v ("res_amount"), 0.0f, 1.0f);
-            voiceOut = Sig { { vca, "out", 1.0f - amount }, { bodyBox, "out", amount } };
+            if (routed ("res_amount"))
+            {
+                // A routed AMOUNT: a Crossfade (linear) from the dry voice to the body.
+                const int x = add ("xfade", "Body Amount");
+                p.set (x, "law", 0.0f);
+                bind (x, "mix", "res_amount", [] (float a) { return std::clamp (a, 0.0f, 1.0f); });
+                p.connect (vca, "out", x, "a");
+                p.connect (bodyBox, "out", x, "b");
+                voiceOut = { { x } };
+            }
+            else voiceOut = Sig { { vca, "out", 1.0f - amount }, { bodyBox, "out", amount } };
         }
         // AMP LEVEL routes scale the voice by 1 + route (0..2): a VCA at half, doubled after.
         if (routed ("amp_level_route"))
@@ -1133,7 +1320,10 @@ private:
         bind (bodyBox, "size", "body_size");
         bind (bodyBox, "offset", "res_offset");
         bind (bodyBox, "keytrack", "res_keytrack");
-        p.set (bodyBox, "strike", 0.0f);
+        // BRIDGE coupling strikes the body as each note starts (with a string playing).
+        bool strings = false;
+        for (auto& [o, box] : oscBoxes) strings = strings || (i (std::string (oscPrefixes[o]) + "_mode") == 1 && dx7Ops.count (o) == 0);
+        p.set (bodyBox, "strike", i ("body_type") != 0 && i ("body_coupling_mode") == 1 && strings ? std::clamp (v ("body_coupling"), 0.0f, 1.0f) : 0.0f);
         bind (bodyBox, "quality", "quality");
         bind (bodyBox, "legacy", "body_legacy_level");
         p.connect (notesIn, "notes", bodyBox, "notes");
@@ -1148,9 +1338,28 @@ private:
         p.connect (envBox ("amp"), "out", excite, "param:gain", 1.0f);
         p.set (excite, "gain", 0.0f);
         float share = 1.0f;
-        if (i ("body_coupling_mode") == 1)
+        const bool bridge = i ("body_coupling_mode") == 1;
+        if (bridge)
             share = on ("body_legacy_level") ? 0.2f : 0.2f + 0.8f * (1.0f - v ("body_coupling"));
         wire (scaled (preFilter, share), excite, "in");
+        // BRIDGE coupling: each string's bridge force (its raw sound, before
+        // its level and pan) at COUPLE x 0.2 rings the body too. Added onto
+        // the mix cable when the string already reaches the body that way.
+        if (const float couple = v ("body_coupling"); bridge && couple > 0.0f)
+            for (auto& [o, box] : oscBoxes)
+                if (i (std::string (oscPrefixes[o]) + "_mode") == 1 && dx7Ops.count (o) == 0)
+                {
+                    const float level = std::max (0.05f, v (std::string (oscPrefixes[o]) + "_level"));
+                    const float depth = couple * 0.2f / (centrePan * level);
+                    bool added = false;
+                    for (auto& c : p.cables)
+                        if (c.fromId == box && c.fromPort == "out" && c.toId == excite && c.toPort == "in")
+                        {
+                            c.depth += depth;
+                            added = true;
+                        }
+                    if (! added) p.connect (box, "out", excite, "in", depth);
+                }
         return { { excite } };
     }
 
@@ -1202,8 +1411,17 @@ private:
                     p.set (bodyBox, "amount", 1.0f);
                     wire (bodyExcite() + scaled (node[stage], bodyAudioShare), bodyBox, "in");
                     const float amount = std::clamp (v ("res_amount"), 0.0f, 1.0f);
-                    out = scaled (node[stage], 1.0f - amount) + Sig { { bodyBox, "out", amount } };
-                    if (routed ("res_amount")) note ("Routes into BODY AMOUNT are left out");
+                    if (routed ("res_amount"))
+                    {
+                        const auto dry = node[stage].size() == 1 ? node[stage] : junction (node[stage], "Body Dry");
+                        const int x = add ("xfade", "Body Amount");
+                        p.set (x, "law", 0.0f);
+                        bind (x, "mix", "res_amount", [] (float a) { return std::clamp (a, 0.0f, 1.0f); });
+                        wire (dry, x, "a");
+                        p.connect (bodyBox, "out", x, "b");
+                        out = { { x } };
+                    }
+                    else out = scaled (node[stage], 1.0f - amount) + Sig { { bodyBox, "out", amount } };
                 }
             }
             else out = node[stage];
@@ -1303,7 +1521,17 @@ private:
         if (blend >= 0.999f && ! routed (s + "_mix")) { wire (in, fx, "in"); return { { fx } }; }
         const auto dry = in.size() == 1 ? in : junction (in, "FX " + std::to_string (slot) + " In", false);
         wire (dry, fx, "in");
-        if (routed (s + "_mix")) note ("Routes into FX slot " + std::to_string (slot) + "'s BLEND are left out");
+        if (routed (s + "_mix"))
+        {
+            // A routed BLEND: a Crossfade (linear, as ilanaSynth's) whose MIX takes the routes.
+            const int x = add ("xfade", "FX " + std::to_string (slot) + " Blend");
+            p.find (x)->perNote = false;
+            p.set (x, "law", 0.0f);
+            bind (x, "mix", s + "_mix", [] (float b) { return std::clamp (b, 0.0f, 1.0f); });
+            wire (dry, x, "a");
+            p.connect (fx, "out", x, "b");
+            return { { x } };
+        }
         return scaled (dry, 1.0f - blend) + Sig { { fx, "out", blend } };
     }
 
@@ -1544,8 +1772,8 @@ private:
             case D::Filter1Fm:       return { "f1_fm_route", Move::Linear, 1.0f, "Filter FM has no knob here" };
             case D::Filter2Fm:       return { "f2_fm_route", Move::Linear, 1.0f, "Filter FM has no knob here" };
             case D::AmpLevel:        return { "amp_level_route", Move::Linear, 1.0f };
-            case D::Pan:             return { "", Move::Norm, 1.0f, "the voice's pan has no knob here" };
-            case D::Drift:           return { "", Move::Norm, 1.0f, "DRIFT has no box here" };
+            case D::Pan:             return { "voice_pan_route", Move::Linear, 1.0f };
+            case D::Drift:           return { "drift" };
             case D::MsegRate:        return { "mseg_rate", Move::Octaves, Mod::Range::msegRateOctaves };
             case D::ResAmount:       return { "res_amount" };
             case D::ResDecay:        return { "res_decay" };
@@ -1608,6 +1836,31 @@ private:
         }
     }
 
+    bool inertRoute (const std::string& id) const
+    {
+        for (int o = 0; o < 6; ++o)
+        {
+            const std::string pre = std::string (oscPrefixes[o]) + "_";
+            if (id.rfind (pre, 0) != 0) continue;
+            if (! on (pre + "on")) return true;
+            const auto it = oscBoxes.find (o);
+            if (it == oscBoxes.end()) return true;
+            const auto* m = p.find (it->second);
+            const auto* k = m != nullptr ? findKind (m->kind) : nullptr;
+            const auto suffix = id.substr (pre.size());
+            if (suffix.find ("route") != std::string::npos) return false;
+            return k != nullptr && k->paramIndex (suffix) < 0 && m->kind != "dx7";
+        }
+        if (id.rfind ("subosc_", 0) == 0) return ! on ("subosc_on");
+        if (id.rfind ("fx_", 0) == 0 && id.rfind ("fx_slot", 0) != 0)
+        {
+            for (const auto& m : p.modules)
+                if (const auto* k = findKind (m.kind); k != nullptr && k->paramIndex (id) >= 0) return false;
+            return true;
+        }
+        return false;
+    }
+
     std::string srcName (int s) const
     {
         return s >= 0 && s < (int) (sizeof (ilanaModSources) / sizeof (ilanaModSources[0])) ? ilanaModSources[s] : "?";
@@ -1634,7 +1887,10 @@ private:
             const auto owner = owners.find (slot.dest.id);
             if (owner == owners.end() || owner->second.empty())
             {
-                note (label + ": " + (slot.dest.why.empty() ? std::string ("nothing here plays that knob") : slot.dest.why));
+                // A route ilanaSynth doesn't hear either (an oscillator that is off or
+                // doesn't read that knob, an effect not in the rack) needs no note.
+                if (! inertRoute (slot.dest.id))
+                    note (label + ": " + (slot.dest.why.empty() ? std::string ("nothing here plays that knob") : slot.dest.why));
                 continue;
             }
             auto from = source (slot.src);
@@ -1729,7 +1985,7 @@ private:
         for (auto& m : p.modules) if (m.kind == "acoustic_keys" || m.kind == "sympathetic" || m.kind == "dc_block") sum.push_back (m.id);
         column (sum);
         for (auto& m : p.modules)
-            if (const auto* k = findKind (m.kind); k != nullptr && (k->fxType != 0 || m.kind == "aw_fx")) column ({ m.id });
+            if (const auto* k = findKind (m.kind); k != nullptr && (k->fxType != 0 || m.kind == "aw_fx" || m.kind == "xfade")) column ({ m.id });
         column ({ out });
 
         // Everything else (envelopes, LFOs, macros, shapers, junctions): rows of six below.
@@ -1753,7 +2009,9 @@ private:
     std::vector<std::string> notes;
     std::map<std::string, std::vector<Binding>> owners;
     std::map<std::string, int> envs;
-    std::map<int, int> lfos, oscBoxes, fxBySlot, envVcas;
+    std::map<int, int> lfos, oscBoxes, fxBySlot, envVcas, fmVcas, vectorVcas;
+    std::set<int> vectorOscs;
+    int vectorBox = 0;
     std::set<int> dx7Ops;
     VoiceRouting::Table routing; // (off: the fixed chain)
     Sig buses[VoiceRouting::maxBuses], ringBuses[VoiceRouting::maxBuses], ringSource, voiceOut, preFilter;

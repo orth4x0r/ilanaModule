@@ -702,7 +702,8 @@ void Engine::startNote (Plan& plan, int group, int note, float velocity)
     voice.velocity = std::clamp (velocity, 0.0f, 1.0f);
     voice.gate = true;
     // LEGATO: a key pressed while another is down slides there without starting the envelopes again.
-    voice.started = ! (mode == 2 && keyHeld);
+    // (A note that started in this same step stays started: two keys at once still begin the note.)
+    voice.started = voice.started || ! (mode == 2 && keyHeld);
     voice.random = gs.nextRandom() * 2.0f - 1.0f;
     voice.pressure = 0.0f;
     gs.pedalHeld[(size_t) pick] = false;
@@ -801,13 +802,13 @@ void Engine::handleEvent (Plan& plan, const MidiEvent& e)
             for (auto& v : g.state->voices) v.gate = false;
             g.state->heldCount = 0;
             g.state->pedalHeld.fill (false);
-            if (g.shared->kind->id == "arp" && ! g.shared->modules.empty()) g.shared->modules[0]->keyInput (-1, 0.0f);
+            if (g.shared->kind->takesKeys && ! g.shared->modules.empty()) g.shared->modules[0]->keyInput (-1, 0.0f);
             continue;
         }
         // MIDI plays the Notes In boxes; a sequencer plays its own notes; an
         // arpeggiator hears the keys and plays its own notes from them.
         const auto& kind = *g.shared->kind;
-        const bool arp = kind.id == "arp";
+        const bool arp = kind.takesKeys;
         if (kind.id != "notes_in" && ! arp) continue;
         const int channel = (int) g.shared->target[kind.paramIndex ("channel")].load (std::memory_order_relaxed);
         if (channel != 0 && channel != e.channel) continue;

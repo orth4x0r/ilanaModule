@@ -1889,7 +1889,9 @@ void testImportIlana()
     }
     // Every saved ilanaSynth preset in the repo becomes a patch that builds
     // and plays a finite note.
-    const auto dir = juce::File (__FILE__).getParentDirectory().getChildFile ("../../../content/user-presets");
+    const char* importDir = std::getenv ("ILM_IMPORT_DIR");
+    const auto dir = importDir != nullptr ? juce::File (importDir)
+                                          : juce::File (__FILE__).getParentDirectory().getChildFile ("../../../content/user-presets");
     const auto files = dir.findChildFiles (juce::File::findFiles, false, "*.ilanapreset");
     check (files.size() >= 20, "import: the user presets are found (" + std::to_string (files.size()) + ")");
     std::string bad, silent;
@@ -2301,6 +2303,12 @@ int main (int argc, char** argv)
             std::printf ("\n");
         }
         return 0;
+    }
+    if (const char* only = std::getenv ("ILM_ONLY"); only != nullptr && std::string (only) == "import")
+    {
+        testImportIlana();
+        std::printf ("\n%d checks, %d failed\n", checks, failures);
+        return failures == 0 ? 0 : 1;
     }
     if (const char* only = std::getenv ("ILM_ONLY"); only != nullptr && std::string (only) == "split")
     {

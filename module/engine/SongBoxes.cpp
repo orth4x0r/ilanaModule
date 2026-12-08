@@ -13,6 +13,7 @@
 // on a MIDI channel (to drive other instruments from a sequencer).
 #include "Module.h"
 
+#include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_core/juce_core.h>
 
 #include "dsp/Generative.h"
@@ -211,13 +212,90 @@ private:
 // from the first key.
 constexpr double arpDivBeats[] { 4.0, 2.0, 1.0, 0.5, 0.25, 0.125, 2.0 / 3.0, 1.0 / 3.0, 1.0 / 6.0, 0.75, 0.375 };
 
+// ------------------------------------------------------------------ Spray
+// ilanaSynth's NOTE SPRAY and STRUM (dsp/Generative.h NoteSpray): every key
+// throws extra notes around itself, snapped to the scale, spread in time,
+// and chords can strum. A note source of its own that hears the host's keys.
+class SprayModule final : public Module
+{
+public:
+    enum { pVoices, pChannel, pLow, pHigh, pMode, pGlide, pGlideLegato, pBend,
+           pSpray, pCount, pRange, pDirection, pSpread, pChance, pVelocity, pStrum, pStrumTime, pScale, pRoot, pSnap };
+
+    void prepare (double rate) override { sampleRate = rate; in.ensureSize (2048); out.ensureSize (2048); spray.reset(); }
+    void reset() override {}
+    void process (const ProcessArgs& a) override
+    {
+        const auto* note = a.voiceNote;
+        std::fill_n (a.modOut[1], a.n, note != nullptr && note->gate ? 1.0f : 0.0f);
+        std::fill_n (a.modOut[2], a.n, note != nullptr ? note->velocity : 0.0f);
+        std::fill_n (a.modOut[3], a.n, note != nullptr && note->note >= 0 ? (float) (note->note - 60) / 60.0f : 0.0f);
+        std::fill_n (a.modOut[4], a.n, note != nullptr ? note->random : 0.0f);
+        const MidiControls none;
+        const auto& c = a.controls != nullptr ? *a.controls : none;
+        std::fill_n (a.modOut[5], a.n, c.wheel);
+        std::fill_n (a.modOut[6], a.n, std::max (c.pressure, note != nullptr ? note->pressure : 0.0f));
+        std::fill_n (a.modOut[7], a.n, c.expression);
+        std::fill_n (a.modOut[8], a.n, c.bend);
+    }
+    void keyInput (int note, float velocity) override
+    {
+        if (numKeys >= (int) keys.size()) return;
+        keys[(size_t) numKeys++] = { note, velocity };
+    }
+    int generateNotes (const NoteGenArgs& a, NoteEvent* events, int max) override
+    {
+        NoteSpray::Settings st;
+        st.scale = (int) a.params[pScale];
+        st.root = (int) a.params[pRoot];
+        st.snapInput = a.params[pSnap] > 0.5f;
+        st.sprayOn = a.params[pSpray] > 0.5f;
+        st.count = std::clamp ((int) std::lround (a.params[pCount]), 1, 8);
+        st.range = std::clamp ((int) std::lround (a.params[pRange]), 1, 24);
+        st.direction = std::clamp ((int) a.params[pDirection], 0, 2);
+        st.spreadSamples = (int) (a.params[pSpread] * 0.001 * sampleRate);
+        st.chance = std::clamp (a.params[pChance], 0.0f, 1.0f);
+        st.velocityRandom = std::clamp (a.params[pVelocity], 0.0f, 1.0f);
+        st.strum = std::clamp ((int) a.params[pStrum], 0, 2);
+        st.strumSamples = (int) (a.params[pStrumTime] * 0.001 * sampleRate);
+        in.clear();
+        for (int k = 0; k < numKeys; ++k)
+        {
+            const auto& key = keys[(size_t) k];
+            if (key.note < 0) in.addEvent (juce::MidiMessage::allNotesOff (1), 0);
+            else if (key.velocity > 0.0f) in.addEvent (juce::MidiMessage::noteOn (1, key.note, (juce::uint8) std::clamp ((int) std::lround (key.velocity * 127.0f), 1, 127)), 0);
+            else in.addEvent (juce::MidiMessage::noteOff (1, key.note), 0);
+        }
+        numKeys = 0;
+        spray.process (in, out, a.n, st);
+        int count = 0;
+        for (const auto m : out)
+        {
+            const auto msg = m.getMessage();
+            if (count >= max) break;
+            if (msg.isNoteOn()) events[count++] = { msg.getNoteNumber(), (float) msg.getVelocity() / 127.0f };
+            else if (msg.isNoteOff()) events[count++] = { msg.getNoteNumber(), 0.0f };
+        }
+        return count;
+    }
+private:
+    struct Key { int note = 0; float velocity = 0.0f; };
+    std::array<Key, 64> keys {};
+    int numKeys = 0;
+    double sampleRate = 48000.0;
+    juce::MidiBuffer in, out;
+    NoteSpray spray;
+};
+
 class ArpModule final : public Module
 {
 public:
     // (The params after the voice group's own: see addSongKinds.)
     enum { pVoices, pChannel, pLow, pHigh, pMode, pGlide, pGlideLegato, pBend,
            pPattern, pDiv, pOctaves, pGate, pChance, pScale, pRoot, pSteps, pVel1, pLen1 = pVel1 + 16, pPitch1 = pLen1 + 16,
-           pRhythm = pPitch1 + 16, pEucSteps, pEucHits, pEucRotate };
+           pRhythm = pPitch1 + 16, pEucSteps, pEucHits, pEucRotate,
+           pProb1, pRange1 = pProb1 + 16, pRatchet1 = pRange1 + 16 };
+    static constexpr int probability = 9; // PATTERN Probability: ilanaSynth's probability sequencer
 
     void prepare (double rate) override { sampleRate = rate; }
     void reset() override {}
@@ -311,6 +389,7 @@ public:
                 const long long number = a.playing ? (long long) std::llround (beatAt (pos) / beats) : stepCount;
                 ++stepCount;
                 releaseSounding();
+                ratchetsLeft = 0;
                 // EUCLID (ilanaSynth's Euclid in Notes mode): its off-beats rest.
                 if (a.params[pRhythm] > 0.5f)
                 {
@@ -322,6 +401,30 @@ public:
                         counter = toNextStep (pos);
                         continue;
                     }
+                }
+                if ((int) a.params[pPattern] == probability)
+                {
+                    // A held key, raised by up to RANGE and snapped to the scale,
+                    // played RATCHET times in the step, at the step's CHANCE.
+                    const int steps = std::clamp ((int) std::lround (a.params[pSteps]), 1, 16);
+                    const int lane = (int) (((number % steps) + steps) % steps);
+                    const int range = std::clamp ((int) std::lround (a.params[pRange1 + lane]), 0, 24);
+                    const int ratchet = std::clamp ((int) std::lround (a.params[pRatchet1 + lane]), 1, 4);
+                    if (random.nextFloat() < a.params[pProb1 + lane])
+                    {
+                        int note = held[(size_t) random.nextInt (numHeld)] + (range > 0 ? random.nextInt (range + 1) : 0);
+                        if ((int) a.params[pScale] > 0) note = Scales::quantize (note, (int) a.params[pScale], (int) a.params[pRoot]);
+                        note = std::clamp (note, 0, 127);
+                        ratchetInterval = std::max (8, samplesPerStep / ratchet);
+                        play (note, 100);
+                        gateRemaining = std::max (4, (int) ((float) ratchetInterval * gate));
+                        ratchetNote = note;
+                        ratchetsLeft = ratchet - 1;
+                        ratchetCounter = ratchetInterval;
+                    }
+                    else gateRemaining = gateSamples;
+                    counter = toNextStep (pos);
+                    continue;
                 }
                 const int mode = std::clamp ((int) a.params[pPattern], 0, 8);
                 const int octaves = std::clamp ((int) a.params[pOctaves], 1, 4);
@@ -345,11 +448,22 @@ public:
                 gateRemaining = stepGate;
                 counter = toNextStep (pos);
             }
+            else if (ratchetsLeft > 0 && ratchetCounter <= 0)
+            {
+                // The next repeat of a ratcheted step.
+                releaseSounding();
+                play (ratchetNote, 100);
+                gateRemaining = std::max (4, (int) ((float) ratchetInterval * gate));
+                ratchetCounter = ratchetInterval;
+                --ratchetsLeft;
+            }
             int advance = std::min (a.n - pos, counter);
             if (numActive > 0 && gateRemaining > 0) advance = std::min (advance, gateRemaining);
+            if (ratchetsLeft > 0) advance = std::min (advance, ratchetCounter);
             advance = std::max (1, advance);
             counter -= advance;
             gateRemaining -= advance;
+            ratchetCounter -= advance;
             pos += advance;
         }
         return count;
@@ -453,6 +567,7 @@ private:
     std::array<int, 64> active {}, chord {};
     int numActive = 0, numChord = 0;
     int counter = 0, gateRemaining = 0, stepIndex = 0, direction = 1;
+    int ratchetsLeft = 0, ratchetCounter = 0, ratchetInterval = 0, ratchetNote = 60;
     long long stepCount = 0;
     juce::Random random { 0xa49 };
     NoteEvent* outBuf = nullptr;
@@ -580,7 +695,7 @@ void addSongKinds (std::vector<KindDef>& c)
                      songChoice ("mode", "Mode", { "Poly", "Mono", "Legato" }, 0), songKnob ("glide", "Glide", 0, 5, 0, "s"),
                      songChoice ("glide_legato", "Glide Legato Only", { "Off", "On" }, 0),
                      songChoice ("bend", "Bend Range", numbers (0, 24), 2),
-                     songChoice ("pattern", "Pattern", { "Up", "Down", "UpDown", "Random", "DownUp", "Converge", "Walk", "Chord", "Scale Random" }, 0),
+                     songChoice ("pattern", "Pattern", { "Up", "Down", "UpDown", "Random", "DownUp", "Converge", "Walk", "Chord", "Scale Random", "Probability" }, 0),
                      songChoice ("div", "Rate", { "1/1", "1/2", "1/4", "1/8", "1/16", "1/32", "1/4T", "1/8T", "1/16T", "1/8D", "1/16D" }, 3),
                      songChoice ("octaves", "Octaves", numbers (1, 4), 1, 1.0f), songKnob ("gate", "Gate", 0.05f, 1.0f, 0.5f),
                      songKnob ("chance", "Chance", 0, 1, 1),
@@ -597,9 +712,55 @@ void addSongKinds (std::vector<KindDef>& c)
         k.params.push_back (songChoice ("euc_steps", "Euclid Steps", numbers (2, 32), 16, 2.0f));
         k.params.push_back (songChoice ("euc_hits", "Euclid Hits", numbers (0, 32), 5));
         k.params.push_back (songChoice ("euc_rotate", "Euclid Rotate", numbers (0, 31), 0));
+        // Appended: PATTERN Probability's lanes (ilanaSynth's probability sequencer).
+        for (int s = 1; s <= numSteps; ++s) k.params.push_back (songKnob ("prob" + std::to_string (s), "Chance " + std::to_string (s), 0, 1, 1));
+        for (int s = 1; s <= numSteps; ++s) k.params.push_back (songChoice ("range" + std::to_string (s), "Range " + std::to_string (s), numbers (0, 24), 0));
+        for (int s = 1; s <= numSteps; ++s) k.params.push_back (songChoice ("ratchet" + std::to_string (s), "Ratchet " + std::to_string (s), numbers (1, 4), 1, 1.0f));
         k.runMode = RunMode::PerNoteOnly;
         k.noteSource = true;
+        k.takesKeys = true;
         k.create = [] { return std::make_unique<ArpModule>(); };
+        c.push_back (k);
+    }
+    {
+        // The voice group's own knobs first (as Notes In), then the spray's.
+        KindDef k; k.id = "spray"; k.name = "Spray"; k.category = "Notes";
+        k.outputs = { { "notes", "Notes", PortType::Notes }, { "gate", "Gate", PortType::Mod },
+                      { "velocity", "Velocity", PortType::Mod }, { "key", "Key", PortType::Mod },
+                      { "random", "Random", PortType::Mod }, { "wheel", "Mod Wheel", PortType::Mod },
+                      { "pressure", "Pressure", PortType::Mod }, { "expression", "Expression", PortType::Mod },
+                      { "bend", "Bend", PortType::Mod } };
+        static const char* names[] { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+        std::vector<std::string> keys;
+        for (int key = 0; key < 128; ++key) keys.push_back (std::string (names[key % 12]) + std::to_string (key / 12 - 2));
+        std::vector<std::string> channels { "All" };
+        for (int ch = 1; ch <= 16; ++ch) channels.push_back (std::to_string (ch));
+        k.params = { songChoice ("voices", "Voices", numbers (1, maxVoices), 8, 1.0f), songChoice ("channel", "Channel", channels, 0),
+                     songChoice ("low", "Key Low", keys, 0), songChoice ("high", "Key High", keys, 127),
+                     songChoice ("mode", "Mode", { "Poly", "Mono", "Legato" }, 0), songKnob ("glide", "Glide", 0, 5, 0, "s"),
+                     songChoice ("glide_legato", "Glide Legato Only", { "Off", "On" }, 0),
+                     songChoice ("bend", "Bend Range", numbers (0, 24), 2),
+                     songChoice ("spray", "Spray", { "Off", "On" }, 1),
+                     songChoice ("count", "Notes", numbers (1, 8), 2, 1.0f), songChoice ("range", "Range", numbers (1, 24), 11, 1.0f),
+                     songChoice ("direction", "Direction", { "Up", "Down", "Both" }, 2),
+                     songKnob ("spread", "Spread", 0, 2000, 0, "ms"), songKnob ("chance", "Chance", 0, 1, 1),
+                     songKnob ("velocity", "Velocity Random", 0, 1, 0.3f),
+                     songChoice ("strum", "Strum", { "Off", "Up", "Down" }, 0), songKnob ("strum_time", "Strum Time", 2, 250, 30, "ms"),
+                     songChoice ("scale", "Scale", { "Off", "Major", "Minor", "Dorian", "Phrygian", "Lydian", "Mixolydian", "Locrian",
+                                                     "Harm. Minor", "Mel. Minor", "Maj. Penta", "Min. Penta", "Blues", "Whole Tone", "Hirajoshi", "Phryg. Dom." }, 0),
+                     songChoice ("root", "Root", { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, 0),
+                     songChoice ("snap", "Snap Keys", { "Off", "On" }, 0) };
+        k.params[5].skew = 0.35f;
+        k.params[12].skew = 0.4f;
+        k.params[16].skew = 0.5f;
+        k.sections = { { "SPRAY", { "spray", "count", "range", "direction", "spread", "chance", "velocity" } },
+                       { "STRUM", { "strum", "strum_time" } },
+                       { "SCALE", { "scale", "root", "snap" } },
+                       { "VOICES", { "voices", "channel", "low", "high", "mode", "glide", "glide_legato", "bend" } } };
+        k.runMode = RunMode::PerNoteOnly;
+        k.noteSource = true;
+        k.takesKeys = true;
+        k.create = [] { return std::make_unique<SprayModule>(); };
         c.push_back (k);
     }
     {

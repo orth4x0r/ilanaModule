@@ -7,6 +7,9 @@
 // (0.5 = the voice's own, more pushes a modulator past it).
 #include "Dx7Bank.h"
 #include "Module.h"
+#include "Tables.h"
+
+#include "dsp/Wavetable.h"
 
 #include <juce_core/juce_core.h>
 
@@ -139,7 +142,8 @@ std::string dx7VoiceData (const Dx7::Voice& voice)
 // ------------------------------------------------------------------ the box
 namespace
 {
-enum { pVoice, pLevel, pSemi, pFine, pOp1 };
+enum { pVoice, pLevel, pSemi, pFine, pOp1, pLfoRate = pOp1 + 6, pPmd, pAmd, pPitch, pTable1, pFrame1 = pTable1 + 6 };
+constexpr int sineTable = 8; // ilanaSynth's factory "Sine": the DX7's own sine here
 
 // Dexed's output is the carriers' sum / 16 (Voice::dx7CarrierScale); LEVEL
 // 0.7 (the default) plays it at 1.4 times that.
@@ -154,6 +158,11 @@ public:
         bank.store (holder.get(), std::memory_order_release);
     }
     void prepare (double rate) override { sampleRate = rate; reset(); }
+    void warm (const float* params) override
+    {
+        for (int k = 0; k < 6; ++k)
+            if (const int t = (int) params[pTable1 + k]; t != sineTable) Tables::warm (t);
+    }
     void reset() override
     {
         playing = false;
@@ -173,6 +182,8 @@ public:
         float* R = a.audioOut[0][1];
         if (n != nullptr && n->started && n->note >= 0)
             start (*n, a);
+        else if (playing)
+            followLfoKnobs (a);
         if (playing && wasGate && (n == nullptr || ! n->gate))
             note.keyUp();
         wasGate = n != nullptr && n->gate;
@@ -185,7 +196,7 @@ public:
         }
 
         const double baseHz = n != nullptr && n->note >= 0 ? n->hz : 261.63;
-        const double shift = std::exp2 ((a.param (pSemi) + transpose + a.param (pFine) / 100.0) / 12.0);
+        const double shift = std::exp2 ((a.param (pSemi) + a.param (pPitch) + transpose + a.param (pFine) / 100.0) / 12.0);
         std::array<double, 6> baseInc {};
         std::array<float, 6> scale {};
         for (int k = 0; k < 6; ++k)
@@ -196,6 +207,20 @@ public:
             scale[(size_t) k] = 2.0f * std::clamp (a.param (pOp1 + k), 0.0f, 1.0f);
         }
         const float level = a.param (pLevel);
+        // TABLE 1-6: an operator reading a wavetable (ilanaSynth's FM / DX7
+        // oscillators play their table) at its FRAME; Sine is the DX7's sine.
+        std::array<const Wavetable*, 6> tables {};
+        std::array<int, 6> mip {};
+        std::array<float, 6> frame {};
+        for (int k = 0; k < 6; ++k)
+        {
+            const int t = (int) std::lround (a.param (pTable1 + k));
+            if (t == sineTable) continue;
+            tables[(size_t) k] = Tables::get (t);
+            if (tables[(size_t) k] == nullptr || tables[(size_t) k]->getNumFrames() <= 0) { tables[(size_t) k] = nullptr; continue; }
+            mip[(size_t) k] = tables[(size_t) k]->getLevelForFrequency (baseInc[(size_t) k] * sampleRate * pitchRate, sampleRate);
+            frame[(size_t) k] = std::clamp (a.param (pFrame1 + k), 0.0f, 1.0f) * (float) (tables[(size_t) k]->getNumFrames() - 1);
+        }
         const double fbScale = feedback > 0 ? std::exp2 ((double) feedback - 8.0) : 0.0;
 
         for (int i = 0; i < a.n; ++i)
@@ -220,7 +245,8 @@ public:
                     if (routes.modulates[(size_t) s][(size_t) k]) mod += (double) y[(size_t) s];
                 if (k == routes.feedbackOp) mod += 0.5 * (double) (fb[0] + fb[1]) * fbScale;
                 const float gain = (previous[(size_t) k] + (current[(size_t) k] - previous[(size_t) k]) * t) * scale[(size_t) k];
-                const float out = gain * (float) std::sin (juce::MathConstants<double>::twoPi * (phase[(size_t) k] + mod));
+                const float out = gain * (tables[(size_t) k] != nullptr ? readTable (*tables[(size_t) k], mip[(size_t) k], frame[(size_t) k], phase[(size_t) k] + mod)
+                                                                        : (float) std::sin (juce::MathConstants<double>::twoPi * (phase[(size_t) k] + mod)));
                 y[(size_t) k] = out;
                 if (k == routes.feedbackOp) { fb[1] = fb[0]; fb[0] = out; }
                 if (routes.carrier[(size_t) k]) mix += out;
@@ -232,16 +258,36 @@ public:
     }
 
 private:
+    static float readTable (const Wavetable& t, int level, float frame, double ph)
+    {
+        ph -= std::floor (ph);
+        const double x = ph * Wavetable::frameSize;
+        const int i0 = (int) x & (Wavetable::frameSize - 1), i1 = (i0 + 1) & (Wavetable::frameSize - 1);
+        const float fx = (float) (x - std::floor (x));
+        const int f0 = (int) frame, f1 = std::min (f0 + 1, t.getNumFrames() - 1);
+        const float ff = frame - (float) f0;
+        const float* a = t.getFrameData (level, f0);
+        const float sa = a[i0] + (a[i1] - a[i0]) * fx;
+        if (ff <= 0.0f || f1 == f0) return sa;
+        const float* b = t.getFrameData (level, f1);
+        return sa + (b[i0] + (b[i1] - b[i0]) * fx - sa) * ff;
+    }
+
     void start (const NoteInfo& n, const ProcessArgs& a)
     {
         const auto* b = bank.load (std::memory_order_acquire);
         if (b == nullptr || b->voices.empty()) { playing = false; return; }
         voice = b->voices[(size_t) std::clamp ((int) std::lround (a.param (pVoice)), 0, (int) b->voices.size() - 1)];
+        stored = voice;
+        lfoOffsets = lfoKnobs (a);
+        applyOffsets();
         routes = Dx7::routing (voice[134]);
         feedback = voice[135];
         transpose = (int) voice[144] - 24;
-        for (int k = 0; k < 6; ++k) tunings[(size_t) k] = Dx7::tuning (voice, k + 1, n.note);
-        note.start (voice, n.note, std::clamp ((int) std::lround (n.velocity * 127.0f), 1, 127), sampleRate, routes.carrier);
+        // The voice's TRANSPOSE moves the key its scaling follows too, as a DX7's does.
+        const int key = std::clamp (n.note + transpose, 0, 127);
+        for (int k = 0; k < 6; ++k) tunings[(size_t) k] = Dx7::tuning (voice, k + 1, key);
+        note.start (voice, key, std::clamp ((int) std::lround (n.velocity * 127.0f), 1, 127), sampleRate, routes.carrier);
         // Key sync: every operator starts at zero phase, as the DX7's do.
         phase.fill (0.0);
         y.fill (0.0f);
@@ -252,6 +298,30 @@ private:
         playing = true;
     }
 
+    // LFO RATE, PITCH DEPTH and AMP DEPTH move the voice's own LFO settings
+    // (0-99) by so many steps, as ilanaSynth's routes into the Operator
+    // Env's LFO knobs do (the mod wheel's vibrato on every DX7 preset).
+    std::array<int, 3> lfoKnobs (const ProcessArgs& a) const
+    {
+        return { (int) std::lround (a.param (pLfoRate)), (int) std::lround (a.param (pPmd)), (int) std::lround (a.param (pAmd)) };
+    }
+    void applyOffsets()
+    {
+        static constexpr int offsets[3] { 137, 139, 140 };
+        for (int k = 0; k < 3; ++k)
+            voice[(size_t) offsets[k]] = (std::uint8_t) std::clamp ((int) stored[(size_t) offsets[k]] + lfoOffsets[(size_t) k], 0, 99);
+    }
+    void followLfoKnobs (const ProcessArgs& a)
+    {
+        const auto knobs = lfoKnobs (a);
+        if (knobs == lfoOffsets) return;
+        lfoOffsets = knobs;
+        applyOffsets();
+        note.update (voice);
+    }
+
+    Dx7::Voice stored {};
+    std::array<int, 3> lfoOffsets {};
     double sampleRate = 48000.0;
     std::shared_ptr<const Dx7Bank> holder;
     std::atomic<const Dx7Bank*> bank { nullptr };
@@ -291,8 +361,26 @@ void addDx7Kinds (std::vector<KindDef>& c)
     k.params = { voice, param ("level", "Level", 0, 1, 0.7f), semi, param ("fine", "Fine", -100, 100, 0, "ct") };
     for (int op = 1; op <= 6; ++op)
         k.params.push_back (param ("op" + std::to_string (op), "Op " + std::to_string (op), 0, 1, 0.5f));
-    k.sections = { { "VOICE", { "voice", "semi", "fine", "level" } },
-                   { "OPERATORS", { "op1", "op2", "op3", "op4", "op5", "op6" } } };
+    k.params.push_back (param ("lfo_rate", "LFO Rate +", -99, 99, 0));
+    k.params.push_back (param ("pmd", "Pitch Depth +", -99, 99, 0));
+    k.params.push_back (param ("amd", "Amp Depth +", -99, 99, 0));
+    // A smooth pitch offset for modulation (SEMI steps).
+    k.params.push_back (param ("pitch", "Pitch", -48, 48, 0, "st"));
+    for (int op = 1; op <= 6; ++op)
+    {
+        auto t = param ("table" + std::to_string (op), "Table " + std::to_string (op), 0, 0, (float) sineTable);
+        t.kind = ParamKind::Choice;
+        t.choices = Tables::names();
+        t.max = (float) t.choices.size() - 1.0f;
+        k.params.push_back (t);
+    }
+    for (int op = 1; op <= 6; ++op)
+        k.params.push_back (param ("frame" + std::to_string (op), "Frame " + std::to_string (op), 0, 1, 0));
+    k.sections = { { "VOICE", { "voice", "semi", "fine", "pitch", "level" } },
+                   { "OPERATORS", { "op1", "op2", "op3", "op4", "op5", "op6" } },
+                   { "LFO", { "lfo_rate", "pmd", "amd" } },
+                   { "TABLES", { "table1", "table2", "table3", "table4", "table5", "table6",
+                                 "frame1", "frame2", "frame3", "frame4", "frame5", "frame6" } } };
     k.runMode = RunMode::PerNoteOnly;
     k.create = [] { return std::make_unique<Dx7Module>(); };
     c.push_back (k);

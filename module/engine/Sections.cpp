@@ -102,6 +102,9 @@ const std::map<std::string, std::vector<SectionDef>>& table()
               s.push_back ({ "VELOCITY", numbered ("vel", 1, 16) });
               s.push_back ({ "STEP GATE", numbered ("len", 1, 16) });
               s.push_back ({ "TRANSPOSE", numbered ("pitch", 1, 16) });
+              s.push_back ({ "CHANCE", numbered ("prob", 1, 16) });
+              s.push_back ({ "RANGE", numbered ("range", 1, 16) });
+              s.push_back ({ "RATCHET", numbered ("ratchet", 1, 16) });
               return s; }() },
         { "euclid", { { "PATTERN", { "steps", "pulses", "rotate" } }, { "CLOCK", { "rate", "gate", "swing" } },
                       { "NOTE", { "voices", "note", "velocity", "accent" } } } },
@@ -228,13 +231,19 @@ bool isParamShown (const KindDef& kind, const std::string& id, const std::functi
     if (kind.id == "arp")
     {
         if (id == "glide_legato") return v ("mode") > 0.5f;
-        if (id == "scale") return (int) v ("pattern") == 8;
-        if (id == "root") return (int) v ("pattern") == 8 && v ("scale") > 0.5f;
+        const int pattern = (int) v ("pattern");
+        const bool probability = pattern == 9;
+        if (id == "scale") return pattern == 8 || probability;
+        if (id == "root") return (pattern == 8 || probability) && v ("scale") > 0.5f;
+        if (id == "octaves" || id == "chance") return ! probability;
         if (id.rfind ("euc_", 0) == 0) return v ("rhythm") > 0.5f;
-        // The step lanes past STEPS rest unseen.
-        for (const char* lane : { "vel", "len", "pitch" })
+        // The step lanes past STEPS rest unseen (Probability has its own three).
+        for (const char* lane : { "vel", "len", "pitch", "prob", "range", "ratchet" })
             if (id.rfind (lane, 0) == 0 && id.size() > std::strlen (lane) && std::isdigit ((unsigned char) id[std::strlen (lane)]))
-                return std::stoi (id.substr (std::strlen (lane))) <= (int) v ("steps");
+            {
+                const bool own = std::strcmp (lane, "prob") == 0 || std::strcmp (lane, "range") == 0 || std::strcmp (lane, "ratchet") == 0;
+                return own == probability && std::stoi (id.substr (std::strlen (lane))) <= (int) v ("steps");
+            }
         return true;
     }
     return true;

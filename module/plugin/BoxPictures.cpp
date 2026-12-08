@@ -12,6 +12,7 @@
 #include "dsp/WavetableOscillator.h"
 #include "dsp/ModalEngineParts.h"
 #include "dsp/LfoShape.h"
+#include "dsp/VectorShape.h"
 #include "gui/DisplayStyle.h"
 #include "gui/IlanaLookAndFeel.h"
 
@@ -500,6 +501,79 @@ bool paintBoxPicture (juce::Graphics& g, juce::Rectangle<float> r, const KindDef
             p.bar (t0 + 0.006f, t1 - 0.006f, v, 0.0f, 127.0f, tint.withAlpha (s < steps ? 0.85f : 0.2f));
         }
         p.caption (choiceName ("pattern").toUpperCase(), choiceName ("div") + " x" + juce::String ((int) value ("octaves")));
+        return true;
+    }
+    if (id == "drift")
+    {
+        // A slow random walk (a fixed seed), scaled by AMOUNT.
+        const float amount = value ("amount");
+        p.hline (0.0f, -1.1f, 1.1f);
+        p.trace (p.curve ([=] (float t)
+        {
+            const float w = 0.55f * std::sin (t * 7.1f + 0.4f) + 0.3f * std::sin (t * 17.3f + 1.9f) + 0.15f * std::sin (t * 41.0f);
+            return w * juce::jmax (0.08f, amount);
+        }, -1.1f, 1.1f, 160), p.at (0, 0, -1.1f, 1.1f).y, tint);
+        p.caption ("DRIFT", juce::String (juce::roundToInt (amount * 100.0f)) + " %");
+        return true;
+    }
+    if (id == "vector")
+    {
+        // The pad: the shape's corners joined, the PATH points, the X/Y dot.
+        const int shape = juce::jlimit (0, VectorShape::numShapes - 1, (int) value ("shape"));
+        const auto box = full.r.withTrimmedTop (12.0f).reduced (4.0f);
+        const float side = juce::jmin (box.getWidth(), box.getHeight());
+        const auto pad = box.withSizeKeepingCentre (side, side);
+        auto at = [&] (float x, float y) { return juce::Point<float> (pad.getX() + x * side, pad.getBottom() - y * side); };
+        const auto corners = VectorShape::corners (shape);
+        const auto ring = VectorShape::ring (shape);
+        const int n = VectorShape::cornerCount (shape);
+        juce::Path edge;
+        for (int k = 0; k < n; ++k)
+        {
+            const auto c = corners[(size_t) ring[(size_t) k]];
+            if (k == 0) edge.startNewSubPath (at (c.x, c.y)); else edge.lineTo (at (c.x, c.y));
+        }
+        if (n > 2) edge.closeSubPath();
+        p.line (edge, Ui::line, 1.2f);
+        if (value ("path") > 0.5f)
+        {
+            juce::Path route;
+            for (int k = 1; k <= 8; ++k)
+            {
+                const auto pt = at (value ("px" + std::to_string (k)), value ("py" + std::to_string (k)));
+                if (k == 1) route.startNewSubPath (pt); else route.lineTo (pt);
+            }
+            route.closeSubPath();
+            p.line (route, tint.withAlpha (0.45f), 1.0f);
+        }
+        for (int k = 0; k < n; ++k)
+        {
+            g.setColour (tint.withAlpha (0.6f));
+            g.fillEllipse (juce::Rectangle<float> (4.0f, 4.0f).withCentre (at (corners[(size_t) k].x, corners[(size_t) k].y)));
+        }
+        g.setColour (tint);
+        g.fillEllipse (juce::Rectangle<float> (8.0f, 8.0f).withCentre (at (value ("x"), value ("y"))));
+        p.caption (choiceName ("shape"), value ("path") > 0.5f ? "PATH" : juce::String());
+        return true;
+    }
+    if (id == "spray")
+    {
+        // The played key and its sprayed notes fanned out over RANGE (fixed pattern).
+        const int count = juce::jmax (1, (int) value ("count")), range = juce::jmax (1, (int) value ("range"));
+        const int dir = (int) value ("direction");
+        const bool on = value ("spray") > 0.5f;
+        p.hline (0.0f, -1.1f, 1.1f);
+        g.setColour (tint);
+        g.fillRoundedRectangle (juce::Rectangle<float> (10.0f, 4.0f).withCentre (p.at (0.08f, 0.0f, -1.1f, 1.1f)), 1.5f);
+        for (int k = 0; k < (on ? count : 0); ++k)
+        {
+            const float u = std::fmod (0.37f + (float) k * 0.618f, 1.0f);
+            const float off = dir == 0 ? u : dir == 1 ? -u : 2.0f * u - 1.0f;
+            const float t = 0.2f + 0.75f * ((float) k + 0.5f) / (float) count;
+            g.setColour (tint.withAlpha (0.75f));
+            g.fillRoundedRectangle (juce::Rectangle<float> (8.0f, 4.0f).withCentre (p.at (t, off, -1.1f, 1.1f)), 1.5f);
+        }
+        p.caption (on ? juce::String (count) + " NOTES" : juce::String ("OFF"), "+/-" + juce::String (range) + " ST");
         return true;
     }
     if (id == "euclid")
