@@ -300,6 +300,7 @@ void addDx7Kinds (std::vector<KindDef>& c);
 void addSections (std::vector<KindDef>& c);
 void addLfoKind (std::vector<KindDef>& c);
 void addVectorKind (std::vector<KindDef>& c);
+void addThrowKind (std::vector<KindDef>& c);
 void addWavetableKind (std::vector<KindDef>& c);
 void addVoicePartKinds (std::vector<KindDef>& c);
 void addPartKinds (std::vector<KindDef>& c);    // compiler/Split.cpp
@@ -377,6 +378,7 @@ std::vector<KindDef> buildCatalog()
     }
     addLfoKind (c);
     addVectorKind (c);
+    addThrowKind (c);
     addVoicePartKinds (c);
     {
         KindDef k; k.id = "vca"; k.name = "VCA"; k.category = "Utility";

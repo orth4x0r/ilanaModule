@@ -1572,6 +1572,33 @@ void testCapture()
     check (Capture::table (2) != nullptr, "capture: the take becomes a wavetable");
 }
 
+
+// THROW (identity feature 3): each pad changes the audio while held and the
+// input comes back after it is let go.
+void testThrow()
+{
+    auto sine = std::function<float (int)> ([] (int i) { return 0.5f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 220.0 * i / sr); });
+    const char* pads[] { "stutter", "stutter2", "reverse", "dive", "freeze", "crush" };
+    std::string bad;
+    for (const char* pad : pads)
+    {
+        BoxRun t ("throw");
+        t.set ("quantize", 0.0f);
+        // Press the pad by its gate cable from 0.25 s to 0.75 s.
+        const int gatePort = 1 + (int) (std::find_if (std::begin (pads), std::end (pads), [&] (const char* p) { return std::string (p) == pad; }) - std::begin (pads));
+        std::vector<std::function<float (int)>> in (7);
+        in[0] = sine;
+        in[(size_t) gatePort] = [] (int i) { return i >= (int) (sr * 0.25) && i < (int) (sr * 0.75) ? 1.0f : 0.0f; };
+        auto o = t.run ((int) sr, in, true);
+        double during = 0, after = 0;
+        for (int i = (int) (sr * 0.45); i < (int) (sr * 0.7); ++i) during += std::abs (o[0][(size_t) i] - sine (i));
+        for (int i = (int) (sr * 0.8); i < (int) sr; ++i) after += std::abs (o[0][(size_t) i] - sine (i));
+        bool finite = true; for (float x : o[0]) finite = finite && std::isfinite (x) && std::abs (x) < 2.0f;
+        if (! finite || during < 50.0 || after > 1.0e-3) bad += std::string (" ") + pad + "(" + std::to_string ((int) during) + "/" + std::to_string (after) + ")";
+    }
+    check (bad.empty(), "THROW: every pad changes the audio while held and lets go cleanly" + (bad.empty() ? std::string() : ":" + bad));
+}
+
 void testWestAndBody()
 {
     auto sine = std::function<float (int)> ([] (int i) { return 0.5f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 220.0 * i / sr); });
@@ -2402,6 +2429,7 @@ int main (int argc, char** argv)
     if (const char* only = std::getenv ("ILM_ONLY"); only != nullptr && std::string (only) == "capture")
     {
         testCapture();
+        testThrow();
         std::printf ("\n%d checks, %d failed\n", checks, failures);
         return failures == 0 ? 0 : 1;
     }
@@ -2435,6 +2463,7 @@ int main (int argc, char** argv)
     testEuclidAndSplit();
     testWestAndBody();
     testCapture();
+    testThrow();
     testPhysical();
     testSamples();
     testGroupLibrary();
