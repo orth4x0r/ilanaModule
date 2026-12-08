@@ -515,6 +515,40 @@ int main (int argc, char** argv)
             snapshot (*editor, folder, "16-import");
         }
 
+        // PERFORM: macros in use, scenes and Throw pads on one page.
+        {
+            Patch fresh;
+            proc.applyPatch (fresh);
+            canvas.refresh();
+            const int n = canvas.addBox ("notes_in", { 0.0f, 0.0f });
+            const int o = canvas.addBox ("wavetable", { 380.0f, 0.0f });
+            const int t = canvas.addBox ("throw", { 760.0f, 0.0f });
+            const int out = canvas.addBox ("out", { 1140.0f, 0.0f });
+            const int mac = canvas.addBox ("macros", { 0.0f, 600.0f });
+            canvas.connect (n, "notes", o, "notes");
+            canvas.connect (o, "out", t, "in");
+            canvas.connect (t, "out", out, "in");
+            canvas.connect (mac, "m2", o, "param:pos");
+            Patch withScenes = proc.getPatch();
+            withScenes.scenes.push_back (withScenes.captureScene ("Intro"));
+            withScenes.set (o, "level", 0.3f);
+            withScenes.scenes.push_back (withScenes.captureScene ("Drop"));
+            withScenes.sceneControl.source = SceneControl::byMacro;
+            withScenes.sceneControl.macro = 4;
+            editor->applyEdit (withScenes, "scenes");
+            editor->showPerform (true);
+            auto& page = editor->getPerform();
+            check (editor->isPerforming() && page.numMacroKnobs() == 8 && page.numPads() == 6,
+                   "PERFORM: the page shows the macros, the scenes and the Throw pads (" + std::to_string (page.numPads()) + " pads)");
+            page.jumpToScene (1);
+            check (std::abs (proc.getMacro (4)->get() - 1.0f) < 1.0e-4f, "PERFORM: a scene button moves the macro that plays the scenes");
+            page.pressPad (t, 0, true);
+            snapshot (*editor, folder, "25-perform");
+            page.pressPad (t, 0, false);
+            editor->showPerform (false);
+            check (! editor->isPerforming() && canvas.isVisible(), "PERFORM: the PATCH tab brings the canvas back");
+        }
+
         // SCENES: store two scenes, play them from the timeline; the panel's picture.
         {
             Patch fresh;

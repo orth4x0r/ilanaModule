@@ -19,6 +19,16 @@ ModuleEditor::ModuleEditor (ModuleProcessor& p) : juce::AudioProcessorEditor (p)
     canvas = std::make_unique<Canvas> (*this);
     canvas->onViewChanged = [this] { repaint (0, 0, getWidth(), headerHeight); };
     addAndMakeVisible (*canvas);
+    perform = std::make_unique<PerformView> (processor, *this);
+    addChildComponent (*perform);
+    for (auto* t : { &performTab, &patchTab })
+    {
+        t->setClickingTogglesState (false);
+        t->setColour (juce::TextButton::buttonOnColourId, IlanaTheme::accent());
+        addAndMakeVisible (*t);
+    }
+    performTab.onClick = [this] { showPerform (true); };
+    patchTab.onClick = [this] { showPerform (false); };
     for (auto* b : { &undoButton, &redoButton, &fitButton, &importButton, &mcpButton, &scenesButton }) addAndMakeVisible (*b);
     scenesButton.setTooltip ("Scenes: store the patch's knobs and cable depths, morph them with a macro or play them on a timeline in bars");
     scenesButton.onClick = [this] { showScenes(); };
@@ -46,13 +56,29 @@ ModuleEditor::ModuleEditor (ModuleProcessor& p) : juce::AudioProcessorEditor (p)
         undoStack.clear();
         redoStack.clear();
         canvas->refresh();
+        showPerform (PerformView::hasSomething (processor.getPatch())); // a new patch opens on its play page
     };
     setResizable (true, true);
     setResizeLimits (720, 480, 3200, 2000);
     setSize (1060, 720);
     setWantsKeyboardFocus (true);
     canvas->fitAll();
+    showPerform (PerformView::hasSomething (processor.getPatch()));
 }
+
+void ModuleEditor::showPerform (bool on)
+{
+    if (on) perform->refresh();
+    perform->setVisible (on);
+    canvas->setVisible (! on);
+    performTab.setToggleState (on, juce::dontSendNotification);
+    patchTab.setToggleState (! on, juce::dontSendNotification);
+    for (auto* b : { &fitButton, &importButton }) b->setVisible (! on);
+    resized();
+    repaint();
+}
+
+bool ModuleEditor::isPerforming() const { return perform->isVisible(); }
 
 ModuleEditor::~ModuleEditor()
 {
@@ -75,10 +101,12 @@ void ModuleEditor::paint (juce::Graphics& g)
     g.drawText ("ilanaModule", head.withTrimmedLeft (16).withWidth (150), juce::Justification::centredLeft, false);
     g.setColour (Ui::text3);
     g.setFont (font (TextSize::label));
+    if (! isPerforming())
     g.drawText (juce::String (juce::CharPointer_UTF8 ("right-click: add a box  \xc2\xb7  drag from a port: cable  \xc2\xb7  drop a box on a cable: insert  \xc2\xb7  ctrl+wheel: zoom  \xc2\xb7  shift-drag: pick boxes, ctrl+G: group")),
-                head.withTrimmedLeft (170).withTrimmedRight (380), juce::Justification::centredLeft, true);
+                head.withTrimmedLeft (366).withTrimmedRight (470), juce::Justification::centredLeft, true);
     g.setColour (Ui::text2);
     g.setFont (font (TextSize::body, false, true));
+    if (! isPerforming())
     g.drawText (juce::String (juce::roundToInt (canvas->getZoom() * 100.0f)) + " %",
                 head.withTrimmedRight (226).withLeft (head.getRight() - 290), juce::Justification::centredRight, false);
 }
@@ -86,18 +114,22 @@ void ModuleEditor::paint (juce::Graphics& g)
 void ModuleEditor::resized()
 {
     auto head = getLocalBounds().withHeight (headerHeight).reduced (10, 8);
-    fitButton.setBounds (head.removeFromRight (56));
-    head.removeFromRight (6);
+    const bool performing = perform != nullptr && perform->isVisible();
+    if (! performing) { fitButton.setBounds (head.removeFromRight (56)); head.removeFromRight (6); }
     redoButton.setBounds (head.removeFromRight (64));
     head.removeFromRight (6);
     undoButton.setBounds (head.removeFromRight (64));
     head.removeFromRight (16);
-    importButton.setBounds (head.removeFromRight (78));
-    head.removeFromRight (6);
+    if (! performing) { importButton.setBounds (head.removeFromRight (78)); head.removeFromRight (6); }
     scenesButton.setBounds (head.removeFromRight (84));
     head.removeFromRight (6);
     mcpButton.setBounds (head.removeFromRight (mcpButton.getToggleState() ? 120 : 64));
     canvas->setBounds (getLocalBounds().withTrimmedTop (headerHeight));
+    perform->setBounds (canvas->getBounds());
+    auto tabs = getLocalBounds().withHeight (headerHeight).reduced (0, 8).withTrimmedLeft (160).withWidth (190);
+    performTab.setBounds (tabs.removeFromLeft (100));
+    tabs.removeFromLeft (4);
+    patchTab.setBounds (tabs.removeFromLeft (80));
 }
 
 void ModuleEditor::showScenes()
@@ -157,6 +189,12 @@ bool ModuleEditor::applyEdit (const Patch& next, const juce::String& what)
     }
     lastWhat = what;
     gestureOpen = what == "depth";
+    if (perform != nullptr && perform->isVisible())
+    {
+        // (Later: the edit may come from one of the page's own buttons.)
+        juce::Component::SafePointer<PerformView> safe (perform.get());
+        juce::MessageManager::callAsync ([safe] { if (safe != nullptr) safe->refresh(); });
+    }
     return true;
 }
 
