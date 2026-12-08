@@ -2,6 +2,8 @@
 // MIDI into the engine and checks what comes out.
 #include "Engine.h"
 #include "GroupLibrary.h"
+#include "ImportIlana.h"
+#include "Dx7Bank.h"
 #include "Module.h"
 #include "Tables.h"
 
@@ -11,6 +13,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <map>
 #include <vector>
@@ -1103,6 +1106,150 @@ void testGroupLibrary()
     tmp.deleteRecursively();
 }
 
+void testDx7()
+{
+    auto playVoice = [] (const std::string& data, int voice, int note, double seconds = 1.5)
+    {
+        Patch p;
+        const int n = p.add ("notes_in"), d = p.add ("dx7"), o = p.add ("out");
+        p.connect (n, "notes", d, "notes");
+        p.connect (d, "out", o, "in");
+        p.find (d)->data = data;
+        p.set (d, "voice", (float) voice);
+        Engine e;
+        e.prepare (sr, block);
+        build (e, p);
+        return play (e, seconds, [note] (int64_t pos, std::vector<MidiEvent>& ev)
+        {
+            if (pos == 0) ev.push_back (on (note));
+            if (pos == block * 40) ev.push_back (off (note));
+        });
+    };
+    // The default: ROM 1A's E.PIANO 1.
+    const auto ep = playVoice ("", 10, 60, 6.0);
+    check (ep.finite() && ep.peak() > 0.1f && ep.peak() < 2.0f, "DX7: E.PIANO 1 plays (peak " + std::to_string (ep.peak()) + ")");
+    check (ep.rms (ep.l.size() - 4800, ep.l.size()) < 0.001f, "DX7: the note dies away after its key is up");
+    const auto bank = loadDx7Bank ("");
+    check (bank != nullptr && bank->voices.size() == 32 && bank->names[10] == "E.PIANO 1", "DX7: ROM 1A's voice 11 is E.PIANO 1");
+
+    std::string bad;
+    for (int b = 0; b < numDx7FactoryBanks(); ++b)
+        for (int v = 0; v < 32; v += 3)
+        {
+            const auto out = playVoice ("factory:" + std::to_string (b), v, 48 + v % 24, 0.8);
+            if (! out.finite() || out.peak() > 4.0f) bad += " " + dx7FactoryBankName (b) + "/" + std::to_string (v + 1) + " (" + std::to_string (out.peak()) + ")";
+        }
+    check (bad.empty(), "DX7: the ROM banks' voices stay finite and under +12 dB" + bad);
+
+    // One voice as data round-trips byte for byte and plays the same.
+    const auto one = dx7VoiceData (bank->voices[10]);
+    const auto back = loadDx7Bank (one);
+    check (back != nullptr && back->voices.size() == 1 && back->voices[0] == bank->voices[10], "DX7: a voice saved as data loads back the same");
+    const auto ep2 = playVoice (one, 0, 60, 6.0);
+    float diff = 0;
+    for (size_t i = 0; i < ep.l.size(); ++i) diff = std::max (diff, std::abs (ep.l[i] - ep2.l[i]));
+    check (diff < 1.0e-6f, "DX7: ...and plays the same");
+
+    // A .syx file: the ROM bank written out loads its 32 voices; junk reports.
+    const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ilm-dx7-test");
+    dir.createDirectory();
+    const auto rom = juce::File (__FILE__).getParentDirectory().getChildFile ("../../../resources/dx7/rom1b.syx");
+    const auto copy = dir.getChildFile ("bank.syx");
+    rom.copyFileTo (copy);
+    const auto fromFile = loadDx7Bank (copy.getFullPathName().toStdString());
+    check (fromFile != nullptr && fromFile->voices.size() == 32 && fromFile->voices[0] == loadDx7Bank ("factory:1")->voices[0], "DX7: a .syx bank loads from a file");
+    const auto junk = dir.getChildFile ("junk.syx");
+    junk.replaceWithText ("not sysex");
+    std::string err;
+    check (loadDx7Bank (junk.getFullPathName().toStdString(), &err) == nullptr && ! err.empty(), "DX7: a file with no voices reports why");
+    check (playVoice (junk.getFullPathName().toStdString(), 0, 60, 0.3).peak() == 0.0f, "DX7: ...and is silent, not a crash");
+    dir.deleteRecursively();
+}
+
+void testImportIlana()
+{
+    // Every filter model passes sound through the Filter box (303 Acid and
+    // Moog Drive were silent: DRIVE 0 reached their loop as a gain of 0).
+    {
+        std::string silentTypes;
+        for (int t = 0; t < (int) findKind ("filter")->params[0].choices.size(); ++t)
+        {
+            Patch q;
+            const int n = q.add ("notes_in"), o = q.add ("wavetable"), f = q.add ("filter"), out = q.add ("out");
+            q.connect (n, "notes", o, "notes"); q.connect (o, "out", f, "in"); q.connect (f, "out", out, "in");
+            q.set (f, "type", (float) t); q.set (f, "cutoff", 346.0f); q.set (f, "reso", 0.8f);
+            Engine pe; pe.prepare (sr, block); build (pe, q);
+            const auto o2 = play (pe, 0.3, [] (int64_t pos, std::vector<MidiEvent>& ev) { if (pos == 0) ev.push_back (on (60)); });
+            if (! o2.finite() || o2.peak() < 0.02f) silentTypes += " " + findKind ("filter")->params[0].choices[(size_t) t];
+        }
+        check (silentTypes.empty(), "every Filter model sounds" + (silentTypes.empty() ? std::string() : " (silent:" + silentTypes + ")"));
+    }
+    // Every saved ilanaSynth preset in the repo becomes a patch that builds
+    // and plays a finite note.
+    const auto dir = juce::File (__FILE__).getParentDirectory().getChildFile ("../../../content/user-presets");
+    const auto files = dir.findChildFiles (juce::File::findFiles, false, "*.ilanapreset");
+    check (files.size() >= 20, "import: the user presets are found (" + std::to_string (files.size()) + ")");
+    std::string bad, silent;
+    int notesTotal = 0;
+    for (const auto& f : files)
+    {
+        const auto r = importIlanaPreset (f);
+        const auto name = f.getFileNameWithoutExtension().toStdString();
+        notesTotal += (int) r.notes.size();
+        if (const char* dump = std::getenv ("ILM_DUMP_IMPORT"); dump != nullptr && name == dump)
+        {
+            std::printf ("%s\n", r.patch.toJson().c_str());
+            for (auto& n : r.notes) std::printf ("  note: %s\n", n.c_str());
+        }
+        Engine e;
+        e.prepare (sr, block);
+        if (! r.ok || ! build (e, r.patch)) { bad += " " + name + (r.error.empty() ? "" : " (" + r.error + ")"); continue; }
+        auto out = play (e, 1.2, [] (int64_t pos, std::vector<MidiEvent>& ev)
+        {
+            if (pos == 0) { ev.push_back (on (60)); ev.push_back (on (64)); }
+            if (pos == block * 60) { ev.push_back (off (60)); ev.push_back (off (64)); }
+        });
+        if (! out.finite() || out.peak() > 8.0f) bad += " " + name + " (peak " + std::to_string (out.peak()) + ")";
+        else if (out.peak() < 1.0e-4f) silent += " " + name;
+    }
+    check (bad.empty(), "import: every user preset builds and stays finite" + (bad.empty() ? std::string() : ":" + bad));
+    check (silent.empty(), "import: every user preset makes sound" + (silent.empty() ? std::string() : " (silent:" + silent + ")"));
+    std::printf ("     (%d import notes over %d presets)\n", notesTotal, files.size());
+
+    // Retro Bass: its oscillators, Filter 1 and the amp envelope's VCA arrive.
+    const auto retro = importIlanaPreset (dir.getChildFile ("Retro Bass.ilanapreset"));
+    int oscs = 0, filters = 0, vcas = 0, outs = 0;
+    for (const auto& m : retro.patch.modules)
+    {
+        if (m.kind == "wavetable") ++oscs;
+        if (m.kind == "filter") ++filters;
+        if (m.kind == "vca") ++vcas;
+        if (m.kind == "out") ++outs;
+    }
+    check (retro.ok && oscs >= 1 && filters >= 1 && vcas == 1 && outs == 1,
+           "import: Retro Bass = " + std::to_string (oscs) + " wavetable(s), " + std::to_string (filters) + " filter(s), a VCA and an Out");
+
+    // E.PIANO 1 (ROM3A) modded: its six FM / DX7 oscillators as one DX7 box
+    // on algorithm 5, the envelopes byte for byte.
+    const auto epiano = importIlanaPreset (dir.getChildFile ("E.PIANO 1 (ROM3A) modded.ilanapreset"));
+    const ModuleState* dx7 = nullptr;
+    for (const auto& m : epiano.patch.modules) if (m.kind == "dx7") dx7 = &m;
+    const auto voice = dx7 != nullptr ? loadDx7Bank (dx7->data) : nullptr;
+    int savedR1 = -1, savedL3 = -1; // OSC 1 = operator 1, at byte 105 of the voice
+    if (auto xml = juce::XmlDocument::parse (dir.getChildFile ("E.PIANO 1 (ROM3A) modded.ilanapreset")))
+        for (auto* e : xml->getChildWithTagNameIterator ("PARAM"))
+        {
+            if (e->getStringAttribute ("id") == "osc1_eg_r1") savedR1 = juce::roundToInt (e->getDoubleAttribute ("value"));
+            if (e->getStringAttribute ("id") == "osc1_eg_l3") savedL3 = juce::roundToInt (e->getDoubleAttribute ("value"));
+        }
+    check (voice != nullptr && voice->voices.size() == 1 && voice->voices[0][134] == 4
+           && savedR1 >= 0 && voice->voices[0][105] == savedR1 && voice->voices[0][111] == savedL3,
+           "import: E.PIANO 1 = one DX7 box on algorithm 5, envelopes as saved");
+
+    const auto missing = importIlanaPreset (dir.getChildFile ("no such preset.ilanapreset"));
+    check (! missing.ok && ! missing.error.empty(), "import: a missing file reports an error");
+}
+
 int main()
 {
     testCatalog();
@@ -1129,6 +1276,8 @@ int main()
     testPhysical();
     testSamples();
     testGroupLibrary();
+    testDx7();
+    testImportIlana();
     benchCpu();
     std::printf ("\n%d checks, %d failed\n%s\n", checks, failures, failures == 0 ? "ALL ENGINE TESTS PASSED" : "ENGINE TESTS FAILED");
     return failures == 0 ? 0 : 1;

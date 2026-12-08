@@ -1,5 +1,6 @@
 #include "ModuleEditor.h"
 
+#include "ImportIlana.h"
 #include "gui/IlanaLookAndFeel.h"
 
 namespace ilm
@@ -17,7 +18,9 @@ ModuleEditor::ModuleEditor (ModuleProcessor& p) : juce::AudioProcessorEditor (p)
     canvas = std::make_unique<Canvas> (*this);
     canvas->onViewChanged = [this] { repaint (0, 0, getWidth(), headerHeight); };
     addAndMakeVisible (*canvas);
-    for (auto* b : { &undoButton, &redoButton, &fitButton }) addAndMakeVisible (*b);
+    for (auto* b : { &undoButton, &redoButton, &fitButton, &importButton }) addAndMakeVisible (*b);
+    importButton.setTooltip ("Import an ilanaSynth preset as boxes (or drop a .ilanapreset on the window)");
+    importButton.onClick = [this] { importClicked(); };
     undoButton.onClick = [this] { undo(); };
     redoButton.onClick = [this] { redo(); };
     fitButton.onClick = [this] { canvas->fitAll(); };
@@ -55,7 +58,7 @@ void ModuleEditor::paint (juce::Graphics& g)
     g.setColour (Ui::text3);
     g.setFont (font (TextSize::label));
     g.drawText (juce::String (juce::CharPointer_UTF8 ("right-click: add a box  \xc2\xb7  drag from a port: cable  \xc2\xb7  drop a box on a cable: insert  \xc2\xb7  ctrl+wheel: zoom  \xc2\xb7  shift-drag: pick boxes, ctrl+G: group")),
-                head.withTrimmedLeft (170).withTrimmedRight (300), juce::Justification::centredLeft, true);
+                head.withTrimmedLeft (170).withTrimmedRight (380), juce::Justification::centredLeft, true);
     g.setColour (Ui::text2);
     g.setFont (font (TextSize::body, false, true));
     g.drawText (juce::String (juce::roundToInt (canvas->getZoom() * 100.0f)) + " %",
@@ -70,6 +73,8 @@ void ModuleEditor::resized()
     redoButton.setBounds (head.removeFromRight (64));
     head.removeFromRight (6);
     undoButton.setBounds (head.removeFromRight (64));
+    head.removeFromRight (16);
+    importButton.setBounds (head.removeFromRight (78));
     canvas->setBounds (getLocalBounds().withTrimmedTop (headerHeight));
 }
 
@@ -152,5 +157,64 @@ bool ModuleEditor::keyPressed (const juce::KeyPress& key)
     if (cmd && key.getKeyCode() == 'Z') return key.getModifiers().isShiftDown() ? redo() : undo();
     if (cmd && key.getKeyCode() == 'Y') return redo();
     return false;
+}
+// ------------------------------------------------------------ preset import
+bool ModuleEditor::importPreset (const juce::File& file, juce::StringArray& report)
+{
+    const auto result = importIlanaPreset (file);
+    report.clear();
+    if (! result.ok)
+    {
+        report.add (result.error);
+        return false;
+    }
+    for (const auto& n : result.notes) report.add (n);
+    if (! applyEdit (result.patch, "import preset")) return false;
+    canvas->refresh();
+    canvas->fitAll();
+    return true;
+}
+
+void ModuleEditor::importClicked()
+{
+    const auto presets = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("ilanaSynth Presets");
+    chooser = std::make_unique<juce::FileChooser> ("Import an ilanaSynth preset", presets.isDirectory() ? presets : juce::File(), "*.ilanapreset");
+    juce::Component::SafePointer<ModuleEditor> safe (this);
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [safe] (const juce::FileChooser& fc)
+    {
+        if (safe == nullptr || ! fc.getResult().existsAsFile()) return;
+        juce::StringArray report;
+        const bool ok = safe->importPreset (fc.getResult(), report);
+        safe->showReport (fc.getResult().getFileNameWithoutExtension(), report, ok);
+    });
+}
+
+bool ModuleEditor::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    return files.size() == 1 && juce::File (files[0]).hasFileExtension ("ilanapreset");
+}
+
+void ModuleEditor::filesDropped (const juce::StringArray& files, int, int)
+{
+    if (! isInterestedInFileDrag (files)) return;
+    juce::StringArray report;
+    const bool ok = importPreset (juce::File (files[0]), report);
+    showReport (juce::File (files[0]).getFileNameWithoutExtension(), report, ok);
+}
+
+// What the import left out or played roughly, in the window (nothing to
+// read when it all came across).
+void ModuleEditor::showReport (const juce::String& name, const juce::StringArray& report, bool ok)
+{
+    if (report.isEmpty()) return;
+    auto text = juce::String();
+    for (const auto& line : report) text << juce::String (juce::CharPointer_UTF8 ("\xc2\xb7 ")) << line << "\n";
+    juce::AlertWindow::showAsync (juce::MessageBoxOptions()
+                                      .withIconType (juce::MessageBoxIconType::NoIcon)
+                                      .withTitle ((ok ? "Imported " : "Couldn't import ") + name)
+                                      .withMessage (text.trimEnd())
+                                      .withButton ("OK")
+                                      .withAssociatedComponent (this),
+                                  nullptr);
 }
 } // namespace ilm
