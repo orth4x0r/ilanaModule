@@ -97,6 +97,7 @@ private:
     const float* hostInput[2] { nullptr, nullptr };
     int stepOffset = 0;
     void runStep (Plan& plan, int n, float* const* out, int offset);
+    void placeScenes (Plan& plan);
     void runBox (Plan& plan, int boxIndex, int n);
     void reduceCable (Plan& plan, int cableIndex, int n);
     void handleEvent (Plan& plan, const MidiEvent& e);

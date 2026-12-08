@@ -1,4 +1,7 @@
 #include "Patch.h"
+
+#include <cmath>
+#include <limits>
 #include "Catalog.h"
 
 #include <juce_core/juce_core.h>
@@ -219,7 +222,62 @@ std::string Patch::toJson() const
         for (float m : macros) ms.add (m);
         root->setProperty ("macros", ms);
     }
+    if (! scenes.empty())
+    {
+        juce::Array<juce::var> sc;
+        for (auto& scene : scenes)
+        {
+            auto* o = new juce::DynamicObject();
+            o->setProperty ("name", juce::String (scene.name));
+            auto* boxes = new juce::DynamicObject();
+            for (auto& [id, knobs] : scene.params)
+            {
+                auto* k = new juce::DynamicObject();
+                for (auto& [knob, v] : knobs) k->setProperty (juce::Identifier (knob), v);
+                boxes->setProperty (juce::Identifier (juce::String (id)), juce::var (k));
+            }
+            o->setProperty ("params", juce::var (boxes));
+            auto* ds = new juce::DynamicObject();
+            for (auto& [k, d] : scene.depths) ds->setProperty (juce::Identifier (juce::String (k)), d);
+            o->setProperty ("depths", juce::var (ds));
+            sc.add (juce::var (o));
+        }
+        root->setProperty ("scenes", sc);
+        auto* ctl = new juce::DynamicObject();
+        ctl->setProperty ("source", sceneControl.source == SceneControl::byMacro ? "macro" : sceneControl.source == SceneControl::byTimeline ? "timeline" : "off");
+        ctl->setProperty ("macro", sceneControl.macro);
+        ctl->setProperty ("loop", sceneControl.loop);
+        juce::Array<juce::var> steps;
+        for (auto& st : sceneControl.steps)
+        {
+            auto* so = new juce::DynamicObject();
+            so->setProperty ("scene", st.scene);
+            so->setProperty ("bars", st.bars);
+            if (st.glide) so->setProperty ("glide", true);
+            steps.add (juce::var (so));
+        }
+        ctl->setProperty ("steps", steps);
+        root->setProperty ("scene_control", juce::var (ctl));
+    }
     return juce::JSON::toString (juce::var (root)).toStdString();
+}
+
+Scene Patch::captureScene (const std::string& sceneName) const
+{
+    Scene s;
+    s.name = sceneName;
+    for (auto& m : modules) s.params[m.id] = m.params;
+    for (auto& c : cables) s.depths[c.key()] = c.depth;
+    return s;
+}
+
+void Patch::applyScene (const Scene& scene)
+{
+    for (auto& [id, knobs] : scene.params)
+        if (auto* m = find (id))
+            for (auto& [knob, v] : knobs) m->params[knob] = v;
+    for (auto& c : cables)
+        if (auto it = scene.depths.find (c.key()); it != scene.depths.end()) c.depth = it->second;
 }
 
 bool Patch::fromJson (const std::string& json, Patch& out, std::string& error)
@@ -291,6 +349,33 @@ bool Patch::fromJson (const std::string& json, Patch& out, std::string& error)
     if (auto* ms = root.getProperty ("macros", {}).getArray())
         for (int i = 0; i < std::min (ms->size(), numMacros); ++i)
             p.macros[(size_t) i] = juce::jlimit (0.0f, 1.0f, (float) (double) (*ms)[i]);
+    if (auto* sc = root.getProperty ("scenes", {}).getArray())
+        for (auto& v : *sc)
+        {
+            Scene scene;
+            scene.name = v.getProperty ("name", "").toString().toStdString();
+            if (auto* boxes = v.getProperty ("params", {}).getDynamicObject())
+                for (auto& b : boxes->getProperties())
+                    if (auto* knobs = b.value.getDynamicObject())
+                    {
+                        auto& into = scene.params[b.name.toString().getIntValue()];
+                        for (auto& k : knobs->getProperties()) into[k.name.toString().toStdString()] = (float) (double) k.value;
+                    }
+            if (auto* ds = v.getProperty ("depths", {}).getDynamicObject())
+                for (auto& d : ds->getProperties()) scene.depths[d.name.toString().toStdString()] = (float) (double) d.value;
+            p.scenes.push_back (std::move (scene));
+        }
+    if (auto ctl = root.getProperty ("scene_control", {}); ctl.isObject())
+    {
+        const auto src = ctl.getProperty ("source", "off").toString();
+        p.sceneControl.source = src == "macro" ? SceneControl::byMacro : src == "timeline" ? SceneControl::byTimeline : SceneControl::off;
+        p.sceneControl.macro = juce::jlimit (0, numMacros - 1, (int) ctl.getProperty ("macro", 0));
+        p.sceneControl.loop = (bool) ctl.getProperty ("loop", true);
+        if (auto* steps = ctl.getProperty ("steps", {}).getArray())
+            for (auto& st : *steps)
+                p.sceneControl.steps.push_back ({ (int) st.getProperty ("scene", 0), (float) (double) st.getProperty ("bars", 4.0),
+                                                  (bool) st.getProperty ("glide", false) });
+    }
     p.nextId = std::max ((int) root.getProperty ("next_id", 1), maxId + 1);
     out = std::move (p);
     return true;

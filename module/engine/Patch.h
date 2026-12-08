@@ -40,6 +40,8 @@ struct Cable
 
     bool toParam() const { return toPort.rfind ("param:", 0) == 0; }
     std::string paramId() const { return toParam() ? toPort.substr (6) : std::string(); }
+    // "from:port>to:port": a cable's name in a scene.
+    std::string key() const { return std::to_string (fromId) + ":" + fromPort + ">" + std::to_string (toId) + ":" + toPort; }
     bool sameEnds (const Cable& o) const
     {
         return fromId == o.fromId && fromPort == o.fromPort && toId == o.toId && toPort == o.toPort;
@@ -62,6 +64,33 @@ struct BoxGroup
     bool split = false;
 };
 
+// SCENES (identity feature 1): a scene is the patch's knobs and cable depths
+// at one moment. With two or more scenes and a SOURCE, the engine plays the
+// knobs and depths that differ between scenes from the scenes: a macro
+// morphs through them in order, or the timeline plays them in bars (a step
+// can glide into the next step's scene: a build). Knobs every scene agrees
+// on stay free.
+struct Scene
+{
+    std::string name;
+    std::map<int, std::map<std::string, float>> params; // box id -> knob -> value
+    std::map<std::string, float> depths;                 // cableKey() -> depth
+};
+struct SceneStep
+{
+    int scene = 0;
+    float bars = 4.0f;
+    bool glide = false; // morph into the next step's scene over this step
+};
+struct SceneControl
+{
+    enum Source { off = 0, byMacro = 1, byTimeline = 2 };
+    int source = off;
+    int macro = 0;          // 0..15
+    bool loop = true;       // the timeline starts again after its last step
+    std::vector<SceneStep> steps;
+};
+
 struct Patch
 {
     static constexpr int formatVersion = 2; // 2: Wavetable DETUNE in cents (was 0..1 = 0..50 ct)
@@ -71,6 +100,8 @@ struct Patch
     std::vector<Cable> cables;
     std::vector<BoxGroup> groups;
     std::array<float, numMacros> macros {}; // the plugin's macro knobs, 0..1
+    std::vector<Scene> scenes;
+    SceneControl sceneControl;
     int nextId = 1;
 
     int add (const std::string& kind, float x = 0, float y = 0); // returns the new id (catalog default run mode)
@@ -88,6 +119,11 @@ struct Patch
     // Adds another patch's boxes, cables and groups under new ids, moved so
     // its top-left box lands at (x, y). Returns the new group's id (0 = none).
     int insert (const Patch& part, float x, float y);
+
+    // SCENES: the patch as it is now, as a scene; a scene's values put back
+    // into the patch's knobs and cable depths.
+    Scene captureScene (const std::string& name) const;
+    void applyScene (const Scene& scene);
 
     std::string toJson() const;
     static bool fromJson (const std::string& json, Patch& out, std::string& error);

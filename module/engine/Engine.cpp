@@ -1,4 +1,6 @@
 #include "Engine.h"
+
+#include <limits>
 #include "compiler/Jit.h"
 #include "compiler/Split.h"
 
@@ -111,6 +113,7 @@ struct PlanCable
     // Per step (audio thread):
     float g0 = 0, g1 = 0, d0 = 0, d1 = 0;
     bool reduced = false;
+    std::vector<float> sceneDepth; // SCENES: the depth in each scene (empty: not scene-controlled)
     bool silent() const { return g0 == 0.0f && g1 == 0.0f; }
 };
 
@@ -126,6 +129,8 @@ struct PlanBox
     std::vector<int> in, out;      // cable indices
     bool connected[maxPorts] {};
     bool modded[maxParams] {};
+    // SCENES: knob p in scene k at [p * numScenes + k]; NaN = every scene agrees (the knob stays free).
+    std::vector<float> sceneVals;
 };
 
 struct PlanGroup
@@ -146,6 +151,12 @@ struct Engine::Plan
     std::vector<float> cableScratch; // 2 * maxChunk per cable (reduced signals)
     std::vector<float> inAudio, inMod, curves, base, zero;
     std::vector<float> outSum;
+    // SCENES (Patch::scenes): what plays them, and this step's place (audio thread).
+    int numScenes = 0;
+    SceneControl sceneControl;
+    double timelineBeats = 0.0;
+    int sceneA = 0, sceneB = 0;
+    float sceneF = 0.0f;
 };
 
 // ------------------------------------------------------------------ engine
@@ -497,6 +508,56 @@ bool Engine::setPatch (const Patch& original, std::string* error)
         else if (to.perNote && to.group == from.group) pc.transfer = Transfer::SameVoice;
         else if (pc.fromType == PortType::Audio && pc.toType == PortType::Audio) pc.transfer = Transfer::ReduceSum;
         else pc.transfer = Transfer::ReduceMenu;
+    }
+
+    // 6b. SCENES: the knobs and depths that differ between scenes follow them.
+    const int numScenes = (int) original.scenes.size();
+    if (numScenes >= 2 && original.sceneControl.source != SceneControl::off)
+    {
+        plan->numScenes = numScenes;
+        plan->sceneControl = original.sceneControl;
+        for (auto& st : plan->sceneControl.steps) st.scene = std::clamp (st.scene, 0, numScenes - 1);
+        for (auto& st : plan->sceneControl.steps) plan->timelineBeats += std::max (0.0f, st.bars) * 4.0;
+        for (auto& box : plan->boxes)
+        {
+            if (box.dying) continue;
+            const auto* m = original.find (box.shared->moduleId);
+            if (m == nullptr) continue;
+            const auto& kind = *box.shared->kind;
+            std::vector<float> vals (kind.params.size() * (size_t) numScenes, std::numeric_limits<float>::quiet_NaN());
+            bool any = false;
+            for (size_t p = 0; p < kind.params.size(); ++p)
+            {
+                const auto& def = kind.params[p];
+                const auto own = m->params.find (def.id);
+                const float now = own != m->params.end() ? own->second : def.def;
+                bool differs = false;
+                for (int k = 0; k < numScenes; ++k)
+                {
+                    float v = now;
+                    if (auto b = original.scenes[(size_t) k].params.find (m->id); b != original.scenes[(size_t) k].params.end())
+                        if (auto it = b->second.find (def.id); it != b->second.end()) v = std::clamp (it->second, def.min, def.max);
+                    vals[p * (size_t) numScenes + (size_t) k] = v;
+                    differs = differs || v != vals[p * (size_t) numScenes];
+                }
+                if (! differs)
+                    for (int k = 0; k < numScenes; ++k) vals[p * (size_t) numScenes + (size_t) k] = std::numeric_limits<float>::quiet_NaN();
+                any = any || differs;
+            }
+            if (any) box.sceneVals = std::move (vals);
+        }
+        for (auto& pc : plan->cables)
+        {
+            if (pc.target == 0.0f) continue; // fading out
+            std::vector<float> d ((size_t) numScenes, pc.depth);
+            bool differs = false;
+            for (int k = 0; k < numScenes; ++k)
+            {
+                if (auto it = original.scenes[(size_t) k].depths.find (pc.ends.key()); it != original.scenes[(size_t) k].depths.end()) d[(size_t) k] = it->second;
+                differs = differs || d[(size_t) k] != d[0];
+            }
+            if (differs) pc.sceneDepth = std::move (d);
+        }
     }
 
     // 7. Scratch, sized once here so the audio thread never allocates.
@@ -1026,7 +1087,14 @@ void Engine::runBox (Plan& plan, int bi, int n)
     for (int p = 0; p < numParams; ++p)
     {
         const auto& def = kind.params[(size_t) p];
-        const float targetNorm = def.normalise (s.target[p].load (std::memory_order_relaxed));
+        float targetValue = s.target[p].load (std::memory_order_relaxed);
+        if (! box.sceneVals.empty())
+            if (const float* sv = box.sceneVals.data() + (size_t) p * (size_t) plan.numScenes; std::isfinite (sv[0]))
+            {
+                const float va = sv[plan.sceneA], vb = sv[plan.sceneB];
+                targetValue = def.kind == ParamKind::Continuous ? va + (vb - va) * plan.sceneF : (plan.sceneF < 0.5f ? va : vb);
+            }
+        const float targetNorm = def.normalise (targetValue);
         const float s0 = s.smooth[(size_t) p];
         float s1 = def.kind == ParamKind::Continuous ? s0 + (targetNorm - s0) * k : targetNorm;
         if (std::abs (s1 - targetNorm) < 1.0e-5f) s1 = targetNorm;
@@ -1222,18 +1290,54 @@ void Engine::runBox (Plan& plan, int bi, int n)
     }
 }
 
+// SCENES: this step's two scenes and the morph between them.
+void Engine::placeScenes (Plan& plan)
+{
+    const int last = plan.numScenes - 1;
+    const auto& ctl = plan.sceneControl;
+    if (ctl.source == SceneControl::byMacro)
+    {
+        const float pos = std::clamp (macroSnapshot[std::clamp (ctl.macro, 0, 15)], 0.0f, 1.0f) * (float) last;
+        plan.sceneA = std::min ((int) pos, last);
+        plan.sceneB = std::min (plan.sceneA + 1, last);
+        plan.sceneF = pos - (float) plan.sceneA;
+        return;
+    }
+    if (ctl.steps.empty() || plan.timelineBeats <= 0.0) { plan.sceneA = plan.sceneB = 0; plan.sceneF = 0.0f; return; }
+    double t = std::max (0.0, beat);
+    t = ctl.loop ? std::fmod (t, plan.timelineBeats) : std::min (t, plan.timelineBeats - 1.0e-9);
+    const int count = (int) ctl.steps.size();
+    for (int k = 0; k < count; ++k)
+    {
+        const double len = std::max (0.0f, ctl.steps[(size_t) k].bars) * 4.0;
+        if (t < len || k == count - 1)
+        {
+            const auto& st = ctl.steps[(size_t) k];
+            plan.sceneA = st.scene;
+            const bool hasNext = ctl.loop || k + 1 < count;
+            plan.sceneB = st.glide && hasNext ? ctl.steps[(size_t) ((k + 1) % count)].scene : st.scene;
+            plan.sceneF = st.glide && hasNext && len > 0.0 ? (float) std::clamp (t / len, 0.0, 1.0) : 0.0f;
+            return;
+        }
+        t -= len;
+    }
+}
+
 void Engine::runStep (Plan& plan, int n, float* const* out, int offset)
 {
     stepOffset = offset;
     const float fadeStep = (float) n / (float) fadeSamples;
     const float depthK = 1.0f - std::exp (-(float) n / (float) fadeSamples);
+    if (plan.numScenes >= 2) placeScenes (plan);
     for (auto& pc : plan.cables)
     {
         pc.g0 = pc.state->gain.load (std::memory_order_relaxed);
         pc.g1 = towards (pc.g0, pc.target, fadeStep);
         pc.d0 = pc.state->depthNow;
-        pc.d1 = pc.d0 + (pc.depth - pc.d0) * depthK;
-        if (std::abs (pc.d1 - pc.depth) < 1.0e-5f) pc.d1 = pc.depth;
+        const float depth = pc.sceneDepth.empty() ? pc.depth
+                            : pc.sceneDepth[(size_t) plan.sceneA] + (pc.sceneDepth[(size_t) plan.sceneB] - pc.sceneDepth[(size_t) plan.sceneA]) * plan.sceneF;
+        pc.d1 = pc.d0 + (depth - pc.d0) * depthK;
+        if (std::abs (pc.d1 - depth) < 1.0e-5f) pc.d1 = depth;
         pc.reduced = false;
     }
 

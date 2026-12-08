@@ -12,6 +12,7 @@ set(ILANA_MODULE_UI_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/FxPicture.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/GroupView.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/LibraryPopup.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/ScenesPanel.cpp"
 )
 
 # ilanaSynth's FX pictures include its processor header, which names the plugin.
