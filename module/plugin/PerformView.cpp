@@ -68,9 +68,33 @@ struct Pad : juce::Component, private juce::Timer
         g.setColour (down ? accent() : Ui::line);
         g.drawRoundedRectangle (r, 6.0f, down ? 2.0f : 1.0f);
         const bool lit = level > 0.5f;
+        // What the pad does to a wave, drawn faint behind its name (G5).
+        {
+            const auto a = r.reduced (r.getWidth() * 0.16f, 0.0f).withTrimmedTop (r.getHeight() * 0.14f).withTrimmedBottom (r.getHeight() * 0.42f);
+            juce::Path w;
+            const int n = 48;
+            for (int i = 0; i <= n; ++i)
+            {
+                const float t = (float) i / (float) n;
+                float y = 0.0f;
+                switch (pad)
+                {
+                    case 0: y = std::sin (std::fmod (t * 4.0f, 1.0f) * 6.2832f * 1.5f) * 0.8f; break;  // stutter: one slice again and again
+                    case 1: y = std::sin (std::fmod (t * 8.0f, 1.0f) * 6.2832f) * 0.8f; break;         // stutter 2: shorter slices
+                    case 2: y = (1.0f - t) * 2.0f - 1.0f; y *= 0.8f; break;                            // reverse: the ramp backwards
+                    case 3: y = std::sin (t * 6.2832f * (6.0f - 4.5f * t) ) * 0.8f * (1.0f - 0.3f * t); break; // dive: slows and falls
+                    case 4: y = std::sin (t * 6.2832f * 2.0f) * 0.8f * (t < 0.35f ? 1.0f : 0.0f) + (t < 0.35f ? 0.0f : std::sin (0.35f * 6.2832f * 2.0f) * 0.8f); break; // freeze: held
+                    default: y = std::round (std::sin (t * 6.2832f * 2.0f) * 3.0f) / 3.0f * 0.8f; break; // crush: steps
+                }
+                const juce::Point<float> pt (a.getX() + t * a.getWidth(), a.getCentreY() - y * a.getHeight() * 0.5f);
+                if (i == 0) w.startNewSubPath (pt); else w.lineTo (pt);
+            }
+            g.setColour ((lit ? Ui::bg : accent()).withAlpha (lit ? 0.35f : 0.18f + 0.5f * level));
+            g.strokePath (w, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
         g.setColour (lit ? Ui::bg : Ui::text);
         g.setFont (font (TextSize::large, true));
-        auto t = r.reduced (8.0f);
+        auto t = r.reduced (8.0f).withTrimmedTop (r.getHeight() * 0.52f); // (under the wave)
         g.drawText (padNames[pad], t.withTrimmedBottom (t.getHeight() * 0.5f - 4.0f), juce::Justification::centredBottom, false);
         g.setColour (lit ? Ui::bg.withAlpha (0.8f) : Ui::text3);
         g.setFont (font (TextSize::label));
@@ -151,7 +175,7 @@ void PerformView::refresh()
         auto* k = knobs.add (new juce::Slider (juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox));
         addAndMakeVisible (k);
         if (auto* param = processor.getMacro (m)) attachments.add (new juce::SliderParameterAttachment (*param, *k));
-        k->setAlpha (used.count (m) != 0 ? 1.0f : 0.45f);
+        k->setAlpha (used.count (m) != 0 ? 1.0f : 0.4f);
         auto* l = knobLabels.add (new juce::Label ({}, "MACRO " + juce::String (m + 1)));
         l->setJustificationType (juce::Justification::centred);
         l->setFont (font (TextSize::body, true));
@@ -168,6 +192,7 @@ void PerformView::refresh()
                         what.add ((pi >= 0 ? juce::String (k->params[(size_t) pi].name) : juce::String (c.paramId())).toUpperCase());
                     }
         if (p.scenes.size() >= 2 && p.sceneControl.source == SceneControl::byMacro && p.sceneControl.macro == m) what.insert (0, "SCENES");
+        if (what.isEmpty()) what.add ("not cabled");
         what.removeDuplicates (false);
         macroTargets.push_back (what.size() > 3 ? what[0] + ", " + what[1] + ", " + what[2] + juce::String (" +") + juce::String (what.size() - 3) : what.joinIntoString (", "));
     }
@@ -191,6 +216,7 @@ void PerformView::resized()
 {
     sections.clear();
     auto r = getLocalBounds().reduced (24, 18);
+    if (r.getWidth() > 1400) r = r.withSizeKeepingCentre (1400, r.getHeight()); // (a wide window: the page stays together)
     const auto& p = host.currentPatch();
     auto take = [&] (const juce::String& title, int height)
     {
@@ -200,7 +226,7 @@ void PerformView::resized()
         return area.withTrimmedTop (26);
     };
     // MACROS: two rows of eight when all sixteen show.
-    const int perRow = 8, rowsOfKnobs = (knobs.size() + perRow - 1) / perRow, rowH = 150;
+    const int perRow = 8, rowsOfKnobs = (knobs.size() + perRow - 1) / perRow, rowH = 160;
     auto km = take ("MACROS", rowsOfKnobs * rowH);
     const int w = km.getWidth() / perRow;
     for (int i = 0; i < knobs.size(); ++i)
@@ -208,17 +234,16 @@ void PerformView::resized()
         auto cell = juce::Rectangle<int> (km.getX() + (i % perRow) * w, km.getY() + (i / perRow) * rowH, w, rowH);
         cell.removeFromBottom (20); // (what it moves, painted)
         knobLabels[i]->setBounds (cell.removeFromBottom (22));
-        knobs[i]->setBounds (cell.withSizeKeepingCentre (100, 100));
+        knobs[i]->setBounds (cell.removeFromBottom (104).withSizeKeepingCentre (104, 104)); // (its name right under the ring)
     }
     if (! sceneButtons.isEmpty())
     {
         auto sr = take (p.sceneControl.source == SceneControl::byTimeline ? "SCENES (THE TIMELINE PLAYS THEM; A CLICK RECALLS)"
                         : p.sceneControl.source == SceneControl::byMacro ? "SCENES (MACRO " + juce::String (p.sceneControl.macro + 1) + ")" : "SCENES", 52);
-        const int bw = sr.getWidth() / juce::jmax (1, sceneButtons.size()); // (the whole row: big targets)
-        for (auto* b : sceneButtons) b->setBounds (sr.removeFromLeft (bw).reduced (4, 0));
+        for (auto* b : sceneButtons) b->setBounds (sr.removeFromLeft (188).reduced (4, 0)); // (180 x 52 each, from the left)
     }
     // Throw pads: one firm row each (big enough to hit live, not a wall).
-    const int padH = throwBoxes.empty() ? 96 : juce::jlimit (96, 132, r.getHeight() / (int) throwBoxes.size() - 40);
+    const int padH = throwBoxes.empty() ? 96 : juce::jlimit (150, 260, r.getHeight() / (int) throwBoxes.size() - 40);
     for (size_t t = 0; t < throwBoxes.size(); ++t)
     {
         const auto* m = p.find (throwBoxes[t]);
@@ -248,7 +273,7 @@ void PerformView::paintOverChildren (juce::Graphics& g)
         g.drawText (juce::String (juce::roundToInt (knobs[i]->getValue() * 100.0)) + " %", b.withSizeKeepingCentre (b.getWidth(), 24), juce::Justification::centred, false);
         if (i < (int) macroTargets.size() && macroTargets[(size_t) i].isNotEmpty())
         {
-            g.setColour (Ui::text3);
+            g.setColour (knobs[i]->getAlpha() > 0.9f ? accent() : Ui::text3.withAlpha (0.6f));
             g.setFont (font (TextSize::label));
             const auto lr = knobLabels[i]->getBounds().translated (0, 20);
             g.drawFittedText (macroTargets[(size_t) i], lr.withHeight (18), juce::Justification::centred, 1, 0.9f);

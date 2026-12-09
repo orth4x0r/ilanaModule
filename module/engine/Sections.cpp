@@ -216,6 +216,25 @@ bool isParamShown (const KindDef& kind, const std::string& id, const std::functi
         awKnob (id, value, aw, past);
         if (aw && past) return false;
     }
+    // An Airwindows effect with its own Dry/Wet: the box's MIX (left at full)
+    // would be a second knob doing the same job, so it steps aside.
+    if (id.rfind ("fx_aw", 0) == 0 && id.size() > 4 && id.compare (id.size() - 4, 4, "_mix") == 0)
+    {
+        const int pi = kind.paramIndex (id);
+        if (pi >= 0 && value (id) >= kind.params[(size_t) pi].max - 1.0e-4f)
+        {
+            const auto prefix = id.substr (0, id.size() - 4);
+            for (int n = 1; n <= 5; ++n)
+            {
+                bool aw = false, past = false;
+                if (const auto* k = awKnob (prefix + "_p" + std::to_string (n), value, aw, past))
+                {
+                    const std::string name = k->name;
+                    if (name == "Dry/Wet" || name == "Wet" || name == "DryWet" || name == "Wetness" || name == "Mix") return false;
+                }
+            }
+        }
+    }
     auto v = [&] (const char* p) { return value (p); };
     if (kind.id == "lfo")
     {
@@ -291,7 +310,21 @@ std::string paramLabel (const KindDef& kind, int param, const std::function<floa
     {
         // An Airwindows effect's knobs carry its own names (not 1-5).
         bool aw = false, past = false;
-        if (const auto* k = awKnob (def.id, value, aw, past)) return k->name;
+        if (const auto* k = awKnob (def.id, value, aw, past))
+        {
+            // (Airwindows names are cut to 7 letters in the plugins: spelled out where it fits)
+            static const std::pair<const char*, const char*> full[] {
+                { "Pressre", "Pressure" }, { "HighPas", "High Pass" }, { "Highpas", "High Pass" }, { "HeadBmp", "Head Bump" },
+                { "Headbmp", "Head Bump" }, { "NonLin", "Nonlinear" }, { "Nonlin", "Nonlinear" }, { "MeWines", "Mewiness" },
+                { "Mewines", "Mewiness" }, { "Rez", "Resonance" }, { "LowPass", "Low Pass" }, { "Lowpass", "Low Pass" },
+                { "Sustan", "Sustain" }, { "Thrshld", "Threshold" }, { "Thresh", "Threshold" }, { "Freqncy", "Frequency" },
+                { "Rsonant", "Resonant" }, { "Densty", "Density" }, { "Intensy", "Intensity" },
+                { "RmSize", "Room Size" }, { "SideHiP", "Side HP" }, { "MonoBs", "Mono Bass" }, { "Mid HiP", "Mid HP" },
+                { "Feedbk", "Feedback" }, { "FMSpeed", "FM Speed" }, { "FMDepth", "FM Depth" }, { "Compres", "Compress" } };
+            for (auto& [from, to] : full)
+                if (std::string (k->name) == from) return to;
+            return k->name;
+        }
     }
     if (kind.id == "lfo" && def.id.size() == 2 && def.id[0] == 'p')
     {

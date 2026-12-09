@@ -118,13 +118,7 @@ void ModuleEditor::paint (juce::Graphics& g)
     g.drawText ("ilanaModule", head.withTrimmedLeft (16).withWidth (150), juce::Justification::centredLeft, false);
     g.setColour (Ui::text3);
     g.setFont (font (TextSize::label));
-    if (! isPerforming())
-    {
-        // Whole hints dropped from the end when the window is narrow, never cut mid-word.
-        const auto room = head.withTrimmedLeft (366).withTrimmedRight (560);
-        const auto hint = juce::String (juce::CharPointer_UTF8 ("right-click: add a box \xc2\xb7 drag from a port: cable \xc2\xb7 drop a box on a cable: insert \xc2\xb7 ctrl+wheel: zoom \xc2\xb7 shift-drag: pick boxes, ctrl+G: group"));
-        g.drawText (fittedHint (hint, juce::Font (font (TextSize::label)), (float) room.getWidth()), room, juce::Justification::centredLeft, false);
-    }
+    // (the canvas shows one hint at a time, for what's happening: see Canvas::currentHint)
     g.setColour (Ui::text2);
     g.setFont (font (TextSize::body, false, true));
     if (! isPerforming())

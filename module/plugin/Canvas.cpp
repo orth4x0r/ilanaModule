@@ -54,6 +54,11 @@ struct Canvas::World : public juce::Component,
             if (std::abs (liveOf (c)) > 1.0e-3f) { anyLive = true; break; }
         if (anyLive || wasLive) repaint();
         wasLive = anyLive;
+        if (const auto hint = canvas.currentHint(); hint != canvas.shownHint)
+        {
+            canvas.shownHint = hint;
+            canvas.repaint (0, canvas.getHeight() - 44, canvas.getWidth(), 44);
+        }
         // Notes (F4): a new note-on flashes the per-note cards; held keys light Notes In.
         const int ons = canvas.host.noteOnCount();
         std::uint64_t keys[2] {};
@@ -65,6 +70,8 @@ struct Canvas::World : public juce::Component,
             if (ons != lastOns) v->noteFlash();
             else v->tickFlash();
             if (keysMoved) v->keysChanged();
+            if (v->showsFx() && canvas.host.boxMeter (vid, Meter::output) > 1.0f) v->glitch();
+            else if (v->glitchUntil > 0.0 && juce::Time::getMillisecondCounterHiRes() >= v->glitchUntil) { v->glitchUntil = 0.0; v->repaint(); }
         }
         lastOns = ons;
     }
@@ -166,8 +173,10 @@ struct Canvas::World : public juce::Component,
             {
                 juce::Path dashed;
                 const float dashes[] { 5.0f, 4.0f };
-                juce::PathStrokeType (1.8f).createDashedStroke (dashed, path, dashes, 2);
-                g.setColour (colour.withMultipliedAlpha (0.6f + 0.4f * live));
+                // (quiet until its box is hovered or it carries something: many of them hatch the canvas otherwise)
+                const bool lit = canvas.hoverBox != 0 && fade > 0.99f;
+                juce::PathStrokeType (lit ? 2.0f : 1.3f).createDashedStroke (dashed, path, dashes, 2);
+                g.setColour (colour.withMultipliedAlpha (lit ? 1.0f : 0.45f + 0.55f * live));
                 g.fillPath (dashed);
                 // A pulse riding toward the knob while the modulator moves.
                 if (live > 1.0e-3f)
@@ -237,6 +246,32 @@ Canvas::~Canvas()
 
 juce::Component& Canvas::getWorld() { return *world; }
 
+juce::String Canvas::currentHint() const
+{
+    const auto dot = juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  "));
+    if (drag.active) return "drop on a port" + dot + "on empty canvas: pick a box to add";
+    if (lassoing) return "let go to pick the boxes inside";
+    if (! picked.empty()) return "ctrl+G: group" + dot + "drag: move them together" + dot + "click the canvas: let go";
+    if (host.currentPatch().modules.size() <= 1) return "right-click: add a box";
+    return "right-click: add a box" + dot + "drag from a port: cable" + dot + "ctrl+wheel: zoom" + dot + "shift-drag: pick";
+}
+
+void Canvas::paintOverChildren (juce::Graphics& g)
+{
+    const auto text = currentHint();
+    const auto f = juce::Font (font (TextSize::label));
+    const float w = juce::GlyphArrangement::getStringWidth (f, text) + 24.0f;
+    if (w > (float) getWidth() - 24.0f) return;
+    const auto pill = juce::Rectangle<float> (12.0f, (float) getHeight() - 36.0f, w, 24.0f);
+    g.setColour (Ui::bg.withAlpha (0.85f));
+    g.fillRoundedRectangle (pill, 12.0f);
+    g.setColour (Ui::line);
+    g.drawRoundedRectangle (pill, 12.0f, 1.0f);
+    g.setColour (Ui::text3);
+    g.setFont (f);
+    g.drawText (text, pill, juce::Justification::centred, false);
+}
+
 void Canvas::setHoverBox (int id)
 {
     if (id == hoverBox) return;
@@ -260,7 +295,7 @@ void Canvas::refresh()
         }
         auto& v = *it->second;
         v.sync (m);
-        v.setDetail (zoom < 0.38f ? 2 : zoom < 0.6f ? 1 : 0);
+        v.setDetail (BoxView::detailFor (zoom));
         std::vector<std::pair<int, float>> mods;
         for (auto& c : patch.cables)
             if (c.toId == m.id && c.toParam())
@@ -316,6 +351,29 @@ void Canvas::refresh()
         };
         std::vector<const BoxGroup*> open;
         for (auto& g : patch.groups) if (! g.folded && ! g.members.empty()) open.push_back (&g);
+        // Inside a split block, parts side by side keep room for both port
+        // names between them (their chain is what the view is for).
+        for (auto* g : open)
+        {
+            if (! g->split) continue;
+            std::vector<BoxView*> parts;
+            for (int m : g->members) if (auto* v = findView (m)) parts.push_back (v);
+            std::sort (parts.begin(), parts.end(), [] (auto* a, auto* b) { return a->getX() < b->getX(); });
+            constexpr int minGap = 96;
+            for (size_t i = 1; i < parts.size(); ++i)
+            {
+                int shift = 0;
+                for (size_t j = 0; j < i; ++j)
+                {
+                    const auto a = card (parts[j]), b = card (parts[i]);
+                    if (a.getBottom() < b.getY() || b.getBottom() < a.getY()) continue; // (not side by side)
+                    if (a.getX() >= b.getX()) continue;
+                    shift = juce::jmax (shift, a.getRight() + minGap - b.getX());
+                }
+                if (shift > 0)
+                    for (size_t k = i; k < parts.size(); ++k) parts[k]->setTopLeftPosition (parts[k]->getX() + shift, parts[k]->getY());
+            }
+        }
         std::sort (open.begin(), open.end(), [&] (auto* a, auto* b)
         {
             const auto ra = frameOf (*a), rb = frameOf (*b);
@@ -639,7 +697,7 @@ void Canvas::updateTransform()
 {
     world->setTransform (juce::AffineTransform::scale (zoom).translated (pan.x, pan.y));
     // Level of detail: text that would be too small to read on screen goes.
-    const int lod = zoom < 0.36f ? 2 : zoom < 0.46f ? 1 : 0;
+    const int lod = BoxView::detailFor (zoom);
     for (auto& [vid, v] : views) v->setDetail (lod);
     repaint();
     if (onViewChanged) onViewChanged();

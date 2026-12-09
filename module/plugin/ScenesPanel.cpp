@@ -239,8 +239,10 @@ void ScenesPanel::resized()
     r.removeFromTop (8);
     auto tl = r.removeFromTop (rowH);
     timelineLabel.setBounds (tl.removeFromLeft (90));
-    loop.setBounds (tl.removeFromRight (80));
     for (int i = (int) p.scenes.size(); i < rows.size(); ++i) rows[i]->setBounds (r.removeFromTop (rowH));
-    addStepButton.setBounds (r.removeFromTop (rowH).removeFromLeft (90).reduced (0, 2));
+    auto last = r.removeFromTop (rowH); // (+ STEP and Loop together: both shape the timeline's length)
+    addStepButton.setBounds (last.removeFromLeft (90).reduced (0, 2));
+    last.removeFromLeft (12);
+    loop.setBounds (last.removeFromLeft (80));
 }
 } // namespace ilm
