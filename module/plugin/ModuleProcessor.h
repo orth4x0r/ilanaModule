@@ -7,6 +7,7 @@
 
 #include "Engine.h"
 #include "McpServer.h"
+#include "ParameterEchoGuard.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -43,7 +44,7 @@ public:
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return true; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 0.0; }
+    double getTailLengthSeconds() const override { return 10.0; } // (reverb, delay and feedback boxes ring on; as ilanaSynth)
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
     void setCurrentProgram (int) override {}
@@ -78,6 +79,7 @@ private:
     std::vector<MidiEvent> midiOut;
     juce::AudioBuffer<float> inputCopy; // the Audio In box's input, out of the buffer the engine clears
     std::array<juce::AudioParameterFloat*, Patch::numMacros> macroParams {};
+    ParameterEchoGuard echoGuard; // (after the parameters it listens to, which the base class owns: it goes first)
     std::unique_ptr<McpServer> mcp;
 };
 } // namespace ilm

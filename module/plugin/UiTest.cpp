@@ -94,9 +94,42 @@ int main (int argc, char** argv)
         check (other.getPatch().toJson() == proc.getPatch().toJson(), "state saves and loads the patch");
     }
 
+    // Host quirks: a block longer than prepared, an empty one, a quick second prepare with another size.
+    {
+        ModuleProcessor odd;
+        odd.setPlayConfigDetails (0, 2, 44100.0, 64);
+        odd.prepareToPlay (44100.0, 64);
+        odd.prepareToPlay (48000.0, 1024);
+        juce::AudioBuffer<float> big (2, 4099), none (2, 0);
+        juce::MidiBuffer midi;
+        midi.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100), 1500);
+        odd.processBlock (big, midi);
+        float peak = 0.0f;
+        for (int c = 0; c < 2; ++c) peak = juce::jmax (peak, big.getMagnitude (c, 0, big.getNumSamples()));
+        juce::MidiBuffer empty;
+        odd.processBlock (none, empty);
+        check (peak > 0.0f && std::isfinite (peak), "a block longer than prepared, a 0-sample block and a re-prepare are fine");
+    }
+
+
+    // Live's late echo of a macro edit (from the audio thread, mid-gesture) doesn't step the parameter back.
+    {
+        auto* macro = proc.getMacro (2);
+        macro->beginChangeGesture();
+        HandEdit::set (*macro, 0.4f);
+        HandEdit::set (*macro, 0.6f);
+        std::thread host ([macro] { macro->setValueNotifyingHost (0.4f); });
+        host.join();
+        const float now = macro->get();
+        macro->endChangeGesture();
+        check (std::abs (now - 0.6f) < 1.0e-4f, "a host echo of an earlier macro value is put back (" + std::to_string (now) + ")");
+        HandEdit::set (*macro, 0.0f);
+    }
+
     {
         std::unique_ptr<ModuleEditor> editor (dynamic_cast<ModuleEditor*> (proc.createEditor()));
         check (editor != nullptr, "editor opens");
+        check (IlanaTheme::menuOptions (&editor->getCanvas()).getParentComponent() == editor.get(), "menus and combo lists open inside the editor");
         editor->setSize (1060, 720);
         auto& canvas = editor->getCanvas();
         canvas.fitAll (true);

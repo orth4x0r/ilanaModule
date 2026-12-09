@@ -105,7 +105,7 @@ struct StepRow : juce::Component
     // (a stored scene that's out of range shows nothing and is kept, not rewritten to -1)
     SceneStep value() const { return { scene.getSelectedId() > 0 ? scene.getSelectedId() - 1 : stored, barChoices[juce::jlimit (0, 6, bars.getSelectedId() - 1)], glide.getToggleState() }; }
     int stored;
-    juce::ComboBox scene, bars;
+    PressCombo scene, bars;
     juce::ToggleButton glide { "Glide" };
     CrossButton del;
 };

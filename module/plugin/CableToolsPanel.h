@@ -5,6 +5,7 @@
 #pragma once
 
 #include "Canvas.h"
+#include "PressCombo.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -32,7 +33,7 @@ private:
     juce::Label title, gainLabel { {}, "GAIN" }, polarityLabel { {}, "POLARITY" }, curveLabel { {}, "CURVE" },
         quantizeLabel { {}, "QUANTIZE" }, slewLabel { {}, "SLEW" }, delayLabel { {}, "DELAY" }, info;
     juce::Slider gain, curve, slew, delay;
-    juce::ComboBox polarity, quantize;
+    PressCombo polarity, quantize;
     juce::TextButton reset { "RESET" };
 };
 } // namespace ilm

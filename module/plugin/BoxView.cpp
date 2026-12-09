@@ -22,6 +22,8 @@
 #include "gui/LfoSimView.h"
 #include "dsp/Wavetable.h"
 #include "gui/IlanaLookAndFeel.h"
+#include "PressCombo.h"
+#include "gui/HeldSliderAttachment.h"
 
 #include <cmath>
 
@@ -248,7 +250,7 @@ struct BoxView::Control
     bool knob = false;
     std::string label;      // macro knobs: their name
     std::unique_ptr<juce::Component> comp;
-    std::unique_ptr<juce::SliderParameterAttachment> attachment;
+    std::unique_ptr<HeldSliderAttachment> attachment;
     juce::Rectangle<int> labelArea;
     std::vector<int> steps;  // a step row: its params in order (param = the first)
 };
@@ -506,7 +508,7 @@ void BoxView::build()
         }
         else
         {
-            auto m = std::make_unique<juce::ComboBox>();
+            auto m = std::make_unique<PressCombo>();
             // Long "Category / Name" lists (Airwindows, tables): a submenu per
             // category and only the name in the box, so it reads at full size.
             const bool grouped = std::any_of (def.choices.begin(), def.choices.end(), [] (const std::string& c) { return c.find (" / ") != std::string::npos; });
@@ -567,7 +569,7 @@ void BoxView::build()
             auto k = std::make_unique<Knob> (macroDefs[(size_t) (bank + m)]);
             k->setColour (juce::Slider::rotarySliderFillColourId, colour());
             if (auto* param = canvas.getHost().macroParam (bank + m))
-                ctl->attachment = std::make_unique<juce::SliderParameterAttachment> (*param, *k);
+                ctl->attachment = std::make_unique<HeldSliderAttachment> (*param, *k);
             k->onValueChange = [this] { repaint(); }; // (the picture's bars follow)
             ctl->comp = std::move (k);
             addAndMakeVisible (*ctl->comp);
@@ -1670,7 +1672,9 @@ void BoxView::openCode()
     auto panel = std::make_unique<CodePanel> (data.empty() ? defaultCode() : data,
                                               [c, boxId] (const std::string& text) { if (c != nullptr) c->setBoxData (boxId, text); },
                                               [c, boxId] { return c != nullptr ? c->getHost().boxStatus (boxId) : std::string(); });
-    juce::CallOutBox::launchAsynchronously (std::move (panel), getScreenBounds(), nullptr);
+    // (Inside the editor, as the menus: a window of its own opens at 1x and unscaled at 175 %.)
+    auto* host = IlanaTheme::calloutParent (*this);
+    juce::CallOutBox::launchAsynchronously (std::move (panel), host->getLocalArea (this, getLocalBounds()), host);
 }
 
 void BoxView::paintCode (juce::Graphics& g, juce::Rectangle<float> r)
@@ -1850,7 +1854,7 @@ void BoxView::boxMenu()
     juce::Component::SafePointer<BoxView> safe (this);
     juce::Component::SafePointer<Canvas> safeCanvas (&canvas); // (the menu may outlive the editor)
     const int boxId = id;
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [safeCanvas, boxId, safe, pickedNow, inGroup] (int r)
+    m.showMenuAsync (IlanaTheme::menuOptions (this).withMousePosition(), [safeCanvas, boxId, safe, pickedNow, inGroup] (int r)
     {
         auto* cv = safeCanvas.getComponent();
         if (cv == nullptr) return;
@@ -1938,7 +1942,7 @@ void BoxView::dx7Menu()
     m.addSeparator();
     m.addItem (100, "Load a .syx bank...");
     juce::Component::SafePointer<BoxView> safe (this);
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&fileButton), [safe] (int r)
+    m.showMenuAsync (IlanaTheme::menuOptions (&fileButton), [safe] (int r)
     {
         if (safe == nullptr || r == 0) return;
         if (r < 100) { safe->canvas.setBoxData (safe->id, "factory:" + std::to_string (r - 1)); return; }
@@ -1967,7 +1971,7 @@ void BoxView::fileMenu()
     m.addSubMenu ("Play a capture", captures);
     m.addItem (100, "Load a sample, SF2 or SFZ...");
     juce::Component::SafePointer<BoxView> safe (this);
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&fileButton), [safe] (int r)
+    m.showMenuAsync (IlanaTheme::menuOptions (&fileButton), [safe] (int r)
     {
         if (safe == nullptr || r == 0) return;
         if (r >= 200) { safe->canvas.setBoxData (safe->id, Capture::dataForSlot (r - 200)); return; }
