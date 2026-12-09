@@ -24,6 +24,9 @@ CableToolsPanel::CableToolsPanel (CanvasHost& h, const Cable& cable) : host (h),
     {
         s->setSliderStyle (juce::Slider::LinearHorizontal);
         s->setTextBoxStyle (juce::Slider::TextBoxRight, false, 72, 22);
+        // Values end on the menus' right edge (one right edge for the panel).
+        for (auto* child : s->getChildren())
+            if (auto* l = dynamic_cast<juce::Label*> (child)) { l->setJustificationType (juce::Justification::centredRight); l->setBorderSize ({ 1, 0, 1, 2 }); }
         s->onValueChange = [s] { s->updateText(); };
         s->onDragEnd = [this] { apply(); };
         addAndMakeVisible (*s);

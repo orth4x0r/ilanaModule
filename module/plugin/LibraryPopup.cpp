@@ -14,6 +14,7 @@ LibraryPopup::LibraryPopup (std::vector<std::string> savedGroups, std::function<
     search.setFont (font (TextSize::body));
     search.onTextChange = [this] { setFilter (search.getText()); };
     search.onReturnKey = [this] { pickFirst(); };
+    search.addKeyListener (this);
     search.onEscapeKey = [this] { if (auto* parent = findParentComponentOfClass<juce::CallOutBox>()) parent->dismiss(); };
     search.setColour (juce::TextEditor::backgroundColourId, Ui::raised);
     search.setColour (juce::TextEditor::outlineColourId, Ui::line);
@@ -22,11 +23,37 @@ LibraryPopup::LibraryPopup (std::vector<std::string> savedGroups, std::function<
     search.setIndents (10, 7);
     addAndMakeVisible (search);
     list.setModel (this);
-    list.setRowHeight (28);
+    list.setRowHeight (rowH);
     list.setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
     addAndMakeVisible (list);
-    setFilter ({});
     setSize (300, 440);
+    setFilter ({});
+}
+
+int LibraryPopup::firstPickable (int from, int step) const
+{
+    for (int r = from; r >= 0 && r < (int) entries.size(); r += step)
+        if (! entries[(size_t) r].header) return r;
+    return -1;
+}
+
+bool LibraryPopup::keyPressed (const juce::KeyPress& key, juce::Component*)
+{
+    const int step = key == juce::KeyPress::downKey ? 1 : key == juce::KeyPress::upKey ? -1 : 0;
+    if (step == 0) return false;
+    const int row = firstPickable (list.getSelectedRow() + step, step);
+    if (row >= 0) { list.selectRow (row); list.scrollToEnsureRowIsOnscreen (row); }
+    return true;
+}
+
+// Searching, the popup is as tall as what it found (no empty well under three
+// matches); browsing, it keeps the full height to scroll the library.
+void LibraryPopup::fitToResults()
+{
+    const bool searching = search.getText().trim().isNotEmpty();
+    const int rows = juce::jlimit (1, maxRows, (int) entries.size());
+    const int h = searching ? 6 + 30 + 6 + rows * rowH + hintH + 6 : 440;
+    if (getHeight() != h) setSize (getWidth(), h);
 }
 
 void LibraryPopup::setFilter (const juce::String& text)
@@ -77,11 +104,17 @@ void LibraryPopup::setFilter (const juce::String& text)
             entries.push_back ({ false, g, {}, g });
         }
     list.updateContent();
+    const int first = firstPickable (0, 1);
+    if (first >= 0 && text.trim().isNotEmpty()) list.selectRow (first);
+    else list.deselectAllRows();
     list.repaint();
+    fitToResults();
+    repaint();
 }
 
 bool LibraryPopup::pickFirst()
 {
+    if (const int sel = list.getSelectedRow(); sel >= 0 && sel < (int) entries.size() && ! entries[(size_t) sel].header) { pick (entries[(size_t) sel]); return true; }
     for (auto& e : entries)
         if (! e.header) { pick (e); return true; }
     return false;
@@ -100,10 +133,26 @@ void LibraryPopup::resized()
     auto r = getLocalBounds().reduced (6);
     search.setBounds (r.removeFromTop (30));
     r.removeFromTop (6);
+    if (search.getText().trim().isNotEmpty()) r.removeFromBottom (hintH);
     list.setBounds (r);
 }
 
-void LibraryPopup::paint (juce::Graphics& g) { g.fillAll (Ui::bg); }
+void LibraryPopup::paint (juce::Graphics& g)
+{
+    g.fillAll (Ui::bg);
+    if (search.getText().trim().isEmpty()) return;
+    // What Enter does, under the results.
+    const auto hint = getLocalBounds().reduced (12, 6).removeFromBottom (hintH - 4);
+    g.setFont (font (TextSize::tiny, true).withKerningFactor (0.06f));
+    g.setColour (Ui::text3);
+    const int sel = list.getSelectedRow();
+    if (sel < 0 || sel >= (int) entries.size() || entries[(size_t) sel].header)
+        g.drawText ("NOTHING MATCHES", hint, juce::Justification::centredLeft, false);
+    else
+        g.drawFittedText ("ENTER ADDS " + entries[(size_t) sel].text.toUpperCase() + "     UP / DOWN CHOOSES", hint, juce::Justification::centredLeft, 1, 0.9f);
+}
+
+void LibraryPopup::selectedRowsChanged (int) { repaint(); }
 
 void LibraryPopup::paintListBoxItem (int row, juce::Graphics& g, int width, int height, bool selected)
 {

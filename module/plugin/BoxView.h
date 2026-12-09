@@ -56,6 +56,30 @@ public:
     bool isCompact() const { return kind->params.empty(); }
     int knobColumns() const { return knobCols; }
     bool smallPill() const;
+    float modeTextWidth() const; // PER NOTE / ONCE as text
+    // Room to the nearest card on each side (the canvas sets it): port names
+    // take at most half of it, so two boxes' names never run together.
+    void setRooms (int left, int right);
+    // Level of detail by zoom (the canvas sets it): 0 all, 1 no text but the
+    // big title and knobs, 2 the title and the picture on a family slab.
+    void setDetail (int level);
+    int lod = 0;
+    // Hover trace: tells the canvas when the mouse is over this card or any of its controls.
+    struct Hover : juce::MouseListener
+    {
+        explicit Hover (BoxView& v) : view (v) {}
+        void mouseEnter (const juce::MouseEvent&) override { view.hoverChanged(); }
+        void mouseExit (const juce::MouseEvent&) override { view.hoverChanged(); }
+        BoxView& view;
+    } hover { *this };
+    void hoverChanged();
+    // Note flash (F4): a new note lights a PER NOTE card's title dot; it fades.
+    void noteFlash() { if (perNote || kind->id == "notes_in") { flash = 1.0f; repaint(); } }
+    void tickFlash() { if (flash > 0.0f) { flash = juce::jmax (0.0f, flash - 0.09f); repaint(); } }
+    void keysChanged() { if (kind->id == "notes_in") repaint(); }
+    float flash = 0.0f;
+    void applyDetail();
+    int leftRoom = 100000, rightRoom = 100000;
     // An effect's On switch lives on the card's title dot (accent = on, grey = off).
     int powerControl = -1;
     juce::Rectangle<float> powerArea() const;

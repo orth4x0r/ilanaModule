@@ -1,6 +1,7 @@
 // ilanaModule: the right-click library, after Unreal's Blueprint menu: a
 // search field on top (type to filter every box by name, category and
-// library group; Enter takes the first match), the boxes by category under
+// library group; the first match is selected, up/down moves, Enter adds it;
+// the popup is as tall as its results), the boxes by category under
 // it, saved groups last.
 #pragma once
 
@@ -13,7 +14,8 @@
 namespace ilm
 {
 class LibraryPopup : public juce::Component,
-                     private juce::ListBoxModel
+                     private juce::ListBoxModel,
+                     private juce::KeyListener
 {
 public:
     struct Entry
@@ -39,7 +41,12 @@ private:
     void paintListBoxItem (int row, juce::Graphics&, int width, int height, bool selected) override;
     void listBoxItemClicked (int row, const juce::MouseEvent&) override;
     void returnKeyPressed (int row) override;
+    void selectedRowsChanged (int lastRowSelected) override;
     void pick (const Entry& e);
+    bool keyPressed (const juce::KeyPress&, juce::Component*) override; // (up/down in the search field)
+    int firstPickable (int from, int step) const;
+    void fitToResults();
+    static constexpr int rowH = 26, maxRows = 12, hintH = 24;
 
     std::vector<std::string> saved;
     std::function<void (const Entry&)> onPick;

@@ -2,6 +2,9 @@
 // that plays it; the editor edits the patch through this class.
 #pragma once
 
+#include <atomic>
+#include <cstdint>
+
 #include "Engine.h"
 #include "McpServer.h"
 
@@ -50,6 +53,9 @@ public:
     void setStateInformation (const void* data, int sizeInBytes) override;
 
     Engine& getEngine() { return engine; }
+    // Note activity for the canvas (F4): keys held now (by pitch) and a count of note-ons.
+    bool keyHeld (int note) const { return note >= 0 && note < 128 && ((held[note >> 6].load (std::memory_order_relaxed) >> (note & 63)) & 1u) != 0; }
+    int noteOnCount() const { return noteOns.load (std::memory_order_relaxed); }
     // The MCP server (off until the header's MCP button): Claude builds patches live.
     McpServer& getMcp() { return *mcp; }
     // An edit from outside the canvas (MCP): applied, one undo step, the canvas redrawn.
@@ -63,6 +69,8 @@ private:
     void timerCallback() override { engine.collectGarbage(); }
 
     Engine engine;
+    std::atomic<std::uint64_t> held[2] {};
+    std::atomic<int> noteOns { 0 };
     Patch patch;
     std::vector<MidiEvent> events;
     std::vector<MidiEvent> midiOut;

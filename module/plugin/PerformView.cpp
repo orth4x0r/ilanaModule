@@ -2,6 +2,7 @@
 
 #include "gui/IlanaLookAndFeel.h"
 
+#include <cmath>
 #include <set>
 
 namespace ilm
@@ -22,27 +23,82 @@ std::set<int> macrosUsed (const Patch& p)
     return used;
 }
 
-// A pad: lit and held while the mouse is down on it.
-struct Pad : juce::Component
+// What a pad does, from its Throw box's own settings.
+juce::String padHint (const ModuleState& m, int pad)
 {
-    Pad (PerformView& v, int box, int index) : view (v), boxId (box), pad (index) {}
+    auto value = [&m] (const char* id, float def) { const auto it = m.params.find (id); return it != m.params.end() ? it->second : def; };
+    static const char* const divs[] { "1/4", "1/8", "1/16", "1/32", "1/8T", "1/16T", "1/32T" };
+    switch (pad)
+    {
+        case 0: return juce::String ("repeats ") + divs[juce::jlimit (0, 6, (int) value ("div", 2.0f))];
+        case 1: return juce::String ("repeats ") + divs[juce::jlimit (0, 6, (int) value ("div2", 3.0f))];
+        case 2: return "plays backwards";
+        case 3: return "pitch falls over " + juce::String (value ("dive_time", 1.0f), 2).trimCharactersAtEnd ("0").trimCharactersAtEnd (".") + (value ("dive_time", 1.0f) == 1.0f ? " beat" : " beats");
+        case 4: return "holds the sound";
+        default: return juce::String (juce::roundToInt (value ("bits", 5.0f))) + " bits";
+    }
+}
+
+// A pad: held while the mouse is down on it. While held it fills from the
+// bottom with a scan line running up; let go and the fill drains (F5).
+struct Pad : juce::Component, private juce::Timer
+{
+    Pad (PerformView& v, int box, int index, juce::String what) : view (v), boxId (box), pad (index), hint (std::move (what)) {}
     void paint (juce::Graphics& g) override
     {
         const auto r = getLocalBounds().toFloat().reduced (3.0f);
-        g.setColour (down ? accent() : Ui::raised);
+        g.setColour (Ui::raised);
         g.fillRoundedRectangle (r, 6.0f);
+        if (level > 0.001f)
+        {
+            juce::Graphics::ScopedSaveState s (g);
+            juce::Path clip;
+            clip.addRoundedRectangle (r, 6.0f);
+            g.reduceClipRegion (clip);
+            const float top = r.getBottom() - r.getHeight() * level;
+            g.setColour (accent().withAlpha (0.25f + 0.55f * level));
+            g.fillRect (r.withTop (top));
+            if (down)
+            {
+                const float scanY = r.getBottom() - r.getHeight() * std::fmod (phase, 1.0f) * level;
+                g.setColour (Ui::text.withAlpha (0.55f));
+                g.fillRect (r.getX(), scanY, r.getWidth(), 1.5f);
+            }
+        }
         g.setColour (down ? accent() : Ui::line);
-        g.drawRoundedRectangle (r, 6.0f, 1.0f);
-        g.setColour (down ? Ui::bg : Ui::text);
+        g.drawRoundedRectangle (r, 6.0f, down ? 2.0f : 1.0f);
+        const bool lit = level > 0.5f;
+        g.setColour (lit ? Ui::bg : Ui::text);
         g.setFont (font (TextSize::large, true));
-        g.drawText (padNames[pad], r, juce::Justification::centred, false);
+        auto t = r.reduced (8.0f);
+        g.drawText (padNames[pad], t.withTrimmedBottom (t.getHeight() * 0.5f - 4.0f), juce::Justification::centredBottom, false);
+        g.setColour (lit ? Ui::bg.withAlpha (0.8f) : Ui::text3);
+        g.setFont (font (TextSize::label));
+        g.drawText (hint, t.withTrimmedTop (t.getHeight() * 0.5f + 4.0f), juce::Justification::centredTop, false);
     }
     void mouseDown (const juce::MouseEvent&) override { set (true); }
     void mouseUp (const juce::MouseEvent&) override { set (false); }
-    void set (bool on) { down = on; view.pressPad (boxId, pad, on); repaint(); }
+    void set (bool on)
+    {
+        down = on;
+        view.pressPad (boxId, pad, on);
+        if (on) phase = 0.0f;
+        if (! isTimerRunning()) startTimerHz (60);
+        repaint();
+    }
+    void timerCallback() override
+    {
+        // Fill rises in ~80 ms while held, drains in ~250 ms after.
+        level = down ? juce::jmin (1.0f, level + 0.21f) : juce::jmax (0.0f, level - 0.067f);
+        phase += 1.0f / 30.0f;
+        if (! down && level <= 0.0f) stopTimer();
+        repaint();
+    }
     PerformView& view;
     int boxId, pad;
+    juce::String hint;
     bool down = false;
+    float level = 0.0f, phase = 0.0f;
 };
 } // namespace
 
@@ -125,7 +181,7 @@ void PerformView::refresh()
         if (m.kind == "throw")
         {
             throwBoxes.push_back (m.id);
-            for (int pad = 0; pad < 6; ++pad) addAndMakeVisible (pads.add (new Pad (*this, m.id, pad)));
+            for (int pad = 0; pad < 6; ++pad) addAndMakeVisible (pads.add (new Pad (*this, m.id, pad, padHint (m, pad))));
         }
     resized();
     repaint();
@@ -157,12 +213,12 @@ void PerformView::resized()
     if (! sceneButtons.isEmpty())
     {
         auto sr = take (p.sceneControl.source == SceneControl::byTimeline ? "SCENES (THE TIMELINE PLAYS THEM; A CLICK RECALLS)"
-                        : p.sceneControl.source == SceneControl::byMacro ? "SCENES (MACRO " + juce::String (p.sceneControl.macro + 1) + ")" : "SCENES", 44);
-        const int bw = juce::jmin (180, sr.getWidth() / juce::jmax (1, sceneButtons.size()));
+                        : p.sceneControl.source == SceneControl::byMacro ? "SCENES (MACRO " + juce::String (p.sceneControl.macro + 1) + ")" : "SCENES", 52);
+        const int bw = sr.getWidth() / juce::jmax (1, sceneButtons.size()); // (the whole row: big targets)
         for (auto* b : sceneButtons) b->setBounds (sr.removeFromLeft (bw).reduced (4, 0));
     }
-    // Throw pads share what's left of the page (big targets to hit live).
-    const int padH = throwBoxes.empty() ? 96 : juce::jlimit (96, 360, r.getHeight() / (int) throwBoxes.size() - 40);
+    // Throw pads: one firm row each (big enough to hit live, not a wall).
+    const int padH = throwBoxes.empty() ? 96 : juce::jlimit (96, 132, r.getHeight() / (int) throwBoxes.size() - 40);
     for (size_t t = 0; t < throwBoxes.size(); ++t)
     {
         const auto* m = p.find (throwBoxes[t]);

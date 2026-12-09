@@ -15,6 +15,8 @@ MutatePanel::MutatePanel (CanvasHost& h) : host (h)
     {
         s->setSliderStyle (juce::Slider::LinearHorizontal);
         s->setTextBoxStyle (juce::Slider::TextBoxRight, false, 64, 22);
+        for (auto* child : s->getChildren()) // (values end on the buttons' right edge)
+            if (auto* l = dynamic_cast<juce::Label*> (child)) { l->setJustificationType (juce::Justification::centredRight); l->setBorderSize ({ 1, 0, 1, 2 }); }
         addAndMakeVisible (*s);
     }
     for (auto* s : { &amount, &driftAmount, &driftRate }) s->onValueChange = [s] { s->updateText(); };
@@ -37,7 +39,8 @@ MutatePanel::MutatePanel (CanvasHost& h) : host (h)
     make.onClick = [this] { makeVariations(); };
     backButton.onClick = [this] { back(); };
     backButton.setEnabled (false);
-    info.setText (juce::String ((int) m.locks.size()) + " locked (a box's right-click menu: Lock from Mutate). Cables never move.", juce::dontSendNotification);
+    updateInfo();
+    for (auto* l : { &title, &amountLabel, &driftLabel, &driftAmountLabel, &driftRateLabel, &info }) l->setBorderSize ({}); // (one left edge)
     info.setColour (juce::Label::textColourId, Ui::text3);
     for (auto* c : std::initializer_list<juce::Component*> { &title, &amountLabel, &driftLabel, &info, &make, &backButton, &drift, &driftAmountLabel, &driftRateLabel })
         addAndMakeVisible (*c);
@@ -51,6 +54,15 @@ MutatePanel::MutatePanel (CanvasHost& h) : host (h)
         addAndMakeVisible (b);
     }
     setSize (440, 300);
+}
+
+void MutatePanel::updateInfo()
+{
+    const int locks = (int) host.currentPatch().mutate.locks.size();
+    const juce::String lockText = juce::String (locks) + " locked (a box's right-click menu: Lock from Mutate). Cables never move.";
+    info.setText (current >= 0 ? "Playing variation " + juce::String (current + 1) + " of 8. BACK returns to the patch you had. " + lockText
+                  : variations.empty() ? "MAKE 8 rolls eight variations to audition. " + lockText : "Pick 1-8 to hear one. " + lockText,
+                  juce::dontSendNotification);
 }
 
 void MutatePanel::edit (const Patch& next, const juce::String& what)
@@ -84,6 +96,7 @@ void MutatePanel::makeVariations()
     for (int i = 0; i < 8; ++i) variations.push_back (mutatePatch (base, base.mutate.amount, seed + (std::uint32_t) i * 7919u));
     for (auto* b : picks) { b->setEnabled (true); b->setToggleState (false, juce::dontSendNotification); }
     current = -1;
+    updateInfo();
 }
 
 void MutatePanel::audition (int index)
@@ -93,6 +106,7 @@ void MutatePanel::audition (int index)
     for (int i = 0; i < picks.size(); ++i) picks[i]->setToggleState (i == index, juce::dontSendNotification);
     backButton.setEnabled (true);
     edit (variations[(size_t) index], "mutate");
+    updateInfo();
 }
 
 void MutatePanel::back()
@@ -103,6 +117,7 @@ void MutatePanel::back()
     edit (o, "mutate back");
     current = -1;
     for (auto* b : picks) b->setToggleState (false, juce::dontSendNotification);
+    updateInfo();
 }
 
 void MutatePanel::paint (juce::Graphics& g)
@@ -128,7 +143,8 @@ void MutatePanel::resized()
     make.setBounds (row.removeFromRight (90).reduced (0, 3));
     row.removeFromRight (8);
     const int w = row.getWidth() / 8;
-    for (auto* b : picks) b->setBounds (row.removeFromLeft (w).reduced (2, 3));
+    for (int i = 0; i < picks.size(); ++i) // (first pick on the labels' left edge)
+        picks[i]->setBounds (row.removeFromLeft (w).withTrimmedLeft (i == 0 ? 0 : 4).reduced (0, 3));
     r.removeFromTop (12);
     auto d = r.removeFromTop (28);
     driftLabel.setBounds (d.removeFromLeft (80));
