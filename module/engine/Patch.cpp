@@ -78,6 +78,7 @@ void Patch::remove (int id)
         g.members.erase (std::remove (g.members.begin(), g.members.end(), id), g.members.end());
     groups.erase (std::remove_if (groups.begin(), groups.end(), [] (auto& g) { return g.members.empty(); }), groups.end());
     for (auto& sc : scenes) sc.params.erase (id);
+    hostSlots.erase (std::remove_if (hostSlots.begin(), hostSlots.end(), [id] (auto& h) { return h.box == id; }), hostSlots.end());
     // A lock is "<id>.<knob>" or "<id>.*": drop the removed box's.
     const auto prefix = std::to_string (id) + ".";
     mutate.locks.erase (std::remove_if (mutate.locks.begin(), mutate.locks.end(),
@@ -307,6 +308,19 @@ std::string Patch::toJson() const
         ctl->setProperty ("steps", steps);
         root->setProperty ("scene_control", juce::var (ctl));
     }
+    if (! hostSlots.empty())
+    {
+        juce::Array<juce::var> hs;
+        for (auto& h : hostSlots)
+        {
+            auto* o = new juce::DynamicObject();
+            o->setProperty ("slot", h.slot);
+            o->setProperty ("box", h.box);
+            o->setProperty ("knob", juce::String (h.knob));
+            hs.add (juce::var (o));
+        }
+        root->setProperty ("host_slots", hs);
+    }
     {
         const MutateSettings fresh;
         if (mutate.amount != fresh.amount || mutate.drift || mutate.driftAmount != fresh.driftAmount || mutate.driftRate != fresh.driftRate || ! mutate.locks.empty())
@@ -474,12 +488,24 @@ bool Patch::fromJson (const std::string& json, Patch& out, std::string& error)
         if (auto* locks = mo.getProperty ("locks", {}).getArray())
             for (auto& l : *locks) p.mutate.locks.push_back (l.toString().toStdString());
     }
+    if (auto* hs = root.getProperty ("host_slots", {}).getArray())
+        for (auto& v : *hs)
+        {
+            HostSlot h;
+            h.slot = (int) v.getProperty ("slot", -1);
+            h.box = (int) v.getProperty ("box", 0);
+            h.knob = v.getProperty ("knob", "").toString().toStdString();
+            const bool taken = std::any_of (p.hostSlots.begin(), p.hostSlots.end(), [&] (auto& o)
+                                            { return o.slot == h.slot || (o.box == h.box && o.knob == h.knob); });
+            if (h.slot >= 0 && h.slot < numHostSlots && h.box > 0 && ! h.knob.empty() && ! taken) p.hostSlots.push_back (std::move (h));
+        }
     // Drop what points at nothing, so the engine isn't handed a broken patch.
     {
         std::set<int> ids;
         for (auto& m : p.modules) ids.insert (m.id);
         p.cables.erase (std::remove_if (p.cables.begin(), p.cables.end(),
                                         [&] (auto& c) { return ids.count (c.fromId) == 0 || ids.count (c.toId) == 0; }), p.cables.end());
+        p.hostSlots.erase (std::remove_if (p.hostSlots.begin(), p.hostSlots.end(), [&] (auto& h) { return ids.count (h.box) == 0; }), p.hostSlots.end());
         std::set<int> groupIds;
         for (auto& g : p.groups)
             g.members.erase (std::remove_if (g.members.begin(), g.members.end(), [&] (int id) { return ids.count (id) == 0; }), g.members.end());

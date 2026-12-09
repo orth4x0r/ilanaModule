@@ -48,6 +48,8 @@ public:
 
     // Re-reads the patch: boxes added, removed, moved; knob values.
     void refresh();
+    // One knob's new value (host automation): drawn at once, no sweep.
+    void showKnobValue (int moduleId, const std::string& paramId, float value);
 
     float getZoom() const { return zoom; }
     void setZoom (float z, juce::Point<float> anchorInCanvas);

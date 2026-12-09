@@ -32,6 +32,9 @@ public:
 
     // New values from the patch (and layout, if the kind's look changed).
     void sync (const ModuleState& state);
+    // One knob's value from outside (host automation): shown at once, no
+    // sweep; a knob under the hand keeps the hand's.
+    void showKnob (const std::string& paramId, float value);
 
     int getId() const { return id; }
     const KindDef& getKind() const { return *kind; }
