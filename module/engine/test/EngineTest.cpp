@@ -1481,6 +1481,49 @@ void testToolbox()
     }
 }
 
+// Releasing the held key while an arp note sounds sends its NoteOff (it used to be written into a dead buffer).
+void testArpRelease()
+{
+    for (const bool allOff : { false, true })
+    {
+        Engine e;
+        e.prepare (sr, block);
+        Patch p;
+        const int ar = p.add ("arp"), mo = p.add ("midi_out");
+        p.connect (ar, "notes", mo, "notes");
+        p.set (ar, "gate", 1.0f); // each arp note holds to the next step: the key-up lands while one sounds
+        check (build (e, p), "arp patch builds");
+        std::vector<float> L (block), R (block);
+        float* chans[2] = { L.data(), R.data() };
+        MidiEvent midi[64];
+        int ons = 0, offs = 0;
+        bool held[128] {};
+        const int keyUpBlock = (int) (0.61 * sr) / block;
+        for (int b = 0; b < (int) (1.5 * sr) / block; ++b)
+        {
+            e.setTransport (120.0, (double) b * block / sr * 2.0, true);
+            MidiEvent in[1];
+            int n = 0;
+            if (b == 0) in[n++] = on (60);
+            if (b == keyUpBlock)
+            {
+                if (allOff) { MidiEvent m; m.type = MidiEvent::AllOff; in[n++] = m; }
+                else in[n++] = off (60);
+            }
+            int count = 0;
+            e.process (chans, block, in, n, 2, midi, &count, 64);
+            for (int k = 0; k < count; ++k)
+            {
+                if (midi[k].type == MidiEvent::NoteOn) { ++ons; held[midi[k].note & 127] = true; }
+                if (midi[k].type == MidiEvent::NoteOff) { ++offs; held[midi[k].note & 127] = false; }
+            }
+        }
+        const bool stuck = std::any_of (std::begin (held), std::end (held), [] (bool h) { return h; });
+        check (ons > 0 && ! stuck, std::string ("arp: ") + (allOff ? "All Notes Off" : "key-up") + " while a note sounds leaves nothing stuck ("
+                                       + std::to_string (ons) + " on, " + std::to_string (offs) + " off)");
+    }
+}
+
 // The Euclid sequencer's pattern and the Notes In key split.
 void testEuclidAndSplit()
 {
@@ -2707,6 +2750,7 @@ int main (int argc, char** argv)
     testMacros();
     testToolbox();
     testEuclidAndSplit();
+    testArpRelease();
     testWestAndBody();
     testCapture();
     testThrow();

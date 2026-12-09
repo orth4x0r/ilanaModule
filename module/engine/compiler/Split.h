@@ -98,6 +98,7 @@ struct SplitExpansion
     // A member box's knob: the block box and its param id ("<memberId>.<knob>").
     std::map<int, int> blockOfMember;                 // member id -> block box id
     std::map<int, int> groupOfBlock;                  // block box id -> group id (negative: a lone part)
+    std::map<std::string, std::string> originalCableKey; // a rewired cable's key -> its key in the unexpanded patch (scenes' depths)
     std::map<int, std::string> codeOfBlock;           // block box id -> the Faust program (for tests)
 };
 

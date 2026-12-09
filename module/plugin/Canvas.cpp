@@ -579,6 +579,7 @@ int Canvas::groupBoxes (std::vector<int> ids, const std::string& name)
 void Canvas::setFolded (int groupId, bool folded)
 {
     Patch next = host.currentPatch();
+    if (std::none_of (next.groups.begin(), next.groups.end(), [groupId] (auto& g) { return g.id == groupId; })) return; // (gone meanwhile: no empty undo step)
     for (auto& g : next.groups)
         if (g.id == groupId)
         {
@@ -611,6 +612,7 @@ bool Canvas::canSplitBox (int boxId) const
 void Canvas::setGroupSplit (int groupId, bool split)
 {
     Patch next = host.currentPatch();
+    if (std::none_of (next.groups.begin(), next.groups.end(), [groupId] (auto& g) { return g.id == groupId; })) return; // (gone meanwhile: no empty undo step)
     for (auto& g : next.groups)
         if (g.id == groupId) g.split = split;
     host.applyEdit (next, split ? "compile as one block" : "run as boxes");
@@ -637,6 +639,7 @@ bool Canvas::groupIsAllParts (int groupId) const
 void Canvas::ungroup (int groupId)
 {
     Patch next = host.currentPatch();
+    if (std::none_of (next.groups.begin(), next.groups.end(), [groupId] (auto& g) { return g.id == groupId; })) return; // (gone meanwhile: no empty undo step)
     next.groups.erase (std::remove_if (next.groups.begin(), next.groups.end(), [groupId] (auto& g) { return g.id == groupId; }), next.groups.end());
     host.applyEdit (next, "ungroup");
     refresh();
@@ -645,6 +648,7 @@ void Canvas::ungroup (int groupId)
 void Canvas::renameGroup (int groupId, const std::string& name)
 {
     Patch next = host.currentPatch();
+    if (std::none_of (next.groups.begin(), next.groups.end(), [groupId] (auto& g) { return g.id == groupId; })) return; // (gone meanwhile: no empty undo step)
     for (auto& g : next.groups)
         if (g.id == groupId) g.name = name;
     host.applyEdit (next, "rename group");
@@ -664,6 +668,7 @@ void Canvas::setBoxData (int boxId, const std::string& data)
 void Canvas::setGroupColour (int groupId, uint32_t colour)
 {
     Patch next = host.currentPatch();
+    if (std::none_of (next.groups.begin(), next.groups.end(), [groupId] (auto& g) { return g.id == groupId; })) return; // (gone meanwhile: no empty undo step)
     for (auto& g : next.groups)
         if (g.id == groupId) g.colour = colour;
     host.applyEdit (next, "group colour");
@@ -693,11 +698,17 @@ void Canvas::moveGroup (int groupId, juce::Point<float> delta)
         if (g.id == groupId)
         {
             // Clamp the delta once, so the members keep their layout at the edge.
-            float lowX = 1.0e9f, lowY = 1.0e9f;
+            float lowX = 1.0e9f, lowY = 1.0e9f, roomX = 1.0e9f, roomY = 1.0e9f;
             for (int id : g.members)
-                if (auto* m = next.find (id)) { lowX = std::min (lowX, m->x); lowY = std::min (lowY, m->y); }
-            if (lowX > 1.0e8f) { lowX = g.x; lowY = g.y; } // no members left
-            const float dx = std::max (delta.x, -lowX), dy = std::max (delta.y, -lowY);
+                if (auto* m = next.find (id))
+                {
+                    lowX = std::min (lowX, m->x); lowY = std::min (lowY, m->y);
+                    const auto* v = findView (id);
+                    roomX = std::min (roomX, (float) worldSize - (m->x + (float) (v != nullptr ? v->getWidth() : 2 * BoxView::side)));
+                    roomY = std::min (roomY, (float) worldSize - (m->y + (float) (v != nullptr ? v->getHeight() : 200)));
+                }
+            if (lowX > 1.0e8f) { lowX = g.x; lowY = g.y; roomX = roomY = 1.0e9f; } // no members left
+            const float dx = juce::jlimit (-lowX, std::max (-lowX, roomX), delta.x), dy = juce::jlimit (-lowY, std::max (-lowY, roomY), delta.y);
             for (int id : g.members)
                 if (auto* m = next.find (id)) { m->x += dx; m->y += dy; }
             if (g.folded || g.members.empty()) { g.x += dx; g.y += dy; }
@@ -1117,7 +1128,7 @@ void Canvas::mouseUp (const juce::MouseEvent& e)
         setPicked (std::move (ids));
         world->repaint();
     }
-    if (depthCable >= 0) host.knobGestureEnded();
+    if (depthCable >= 0 || rerouteCable >= 0) host.knobGestureEnded();
     depthCable = -1;
     rerouteCable = rerouteIndex = -1;
     panning = false;
@@ -1170,6 +1181,7 @@ int Canvas::addBox (const std::string& kind, juce::Point<float> at)
 void Canvas::removeBox (int id)
 {
     Patch next = host.currentPatch();
+    if (next.find (id) == nullptr) return;
     next.remove (id);
     if (selected == id) selected = 0;
     host.applyEdit (next, "delete");
@@ -1201,7 +1213,9 @@ void Canvas::askPerNote (int id)
 void Canvas::togglePerNote (int id)
 {
     Patch next = host.currentPatch();
-    if (auto* m = next.find (id)) m->perNote = ! m->perNote;
+    auto* m = next.find (id);
+    if (m == nullptr) return;
+    m->perNote = ! m->perNote;
     host.applyEdit (next, "per note / once");
     refresh();
 }
@@ -1258,6 +1272,7 @@ void Canvas::moveBox (int id, juce::Point<float> to)
                         const float gap = 100.0f, side = (float) BoxView::side;
                         m->x = src->x + (float) sv->getWidth() - 2.0f * side + gap;
                         m->y = src->y;
+                        m->x = juce::jlimit (0.0f, (float) worldSize - (float) v->getWidth(), m->x);
                         const float myRight = m->x + (float) v->getWidth() - side; // card right
                         float shift = 0.0f;
                         for (auto& other : next.modules)
@@ -1271,7 +1286,12 @@ void Canvas::moveBox (int id, juce::Point<float> to)
                                 }
                         if (shift > 0.0f)
                             for (auto& other : next.modules)
-                                if (other.id != id && other.x > src->x + 1.0f) other.x += shift;
+                                if (other.id != id && other.x > src->x + 1.0f)
+                                {
+                                    const auto* ov = findView (other.id);
+                                    const float w = ov != nullptr ? (float) ov->getWidth() : (float) (2 * BoxView::side);
+                                    other.x = std::max (other.x, std::min (other.x + shift, (float) worldSize - w));
+                                }
                     }
                 }
             }
