@@ -221,10 +221,11 @@ public:
         const bool noteStart = note != nullptr && note->started;
 
         // The native build arrived: swap (at a note start at once, else fading).
-        if (Instance* inc = slot.incoming.load (std::memory_order_acquire);
-            inc != nullptr && fadeLeft == 0 && slot.outgoing.load (std::memory_order_acquire) == nullptr)
+        Instance* inc = nullptr;
+        if (fadeLeft == 0 && slot.outgoing.load (std::memory_order_acquire) == nullptr)
+            inc = slot.incoming.exchange (nullptr, std::memory_order_acq_rel);
+        if (inc != nullptr)
         {
-            slot.incoming.store (nullptr, std::memory_order_release);
             std::unique_ptr<Instance> next (inc);
             Zones nextZones;
             bind (next.get(), nextZones);
@@ -800,7 +801,11 @@ bool buildBlock (const Block& b, const Patch& patch, KindDef& kind, BlockProgram
             prog.outputs.push_back ({ port, k, audio });
         }
     }
-    if (outs.empty()) outs.push_back ("0.0"); // nothing leaves: a silent output the box ignores
+    if (outs.empty()) // nothing leaves: a silent output the box ignores (into activeBuf, so compute() always has a target per Faust output)
+    {
+        outs.push_back ("0.0");
+        prog.outputs.push_back ({ -1, 0, false });
+    }
     if (! actives.empty())
     {
         // The parts that keep a voice: one more output, above 0 while any still sounds.
