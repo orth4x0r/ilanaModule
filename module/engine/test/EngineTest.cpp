@@ -16,6 +16,7 @@
 #include "dsp/WavetableDoc.h"
 #include "dsp/WavetableOscillator.h"
 
+#include <set>
 #include <juce_core/juce_core.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 
@@ -1687,6 +1688,40 @@ void testScenes()
                && back.sceneControl.source == SceneControl::byTimeline && back.sceneControl.steps.size() == 2
                && back.scenes[0].depths.size() == p.cables.size(),
            "scenes: the patch file keeps scenes, depths and the timeline");
+    // Scenes reach the note boxes: the timeline chains patterns into a song (pattern A for a bar, then B).
+    {
+        Patch q;
+        const int sq = q.add ("seq"), mo = q.add ("midi_out");
+        q.connect (sq, "notes", mo, "notes");
+        for (int st = 1; st <= 16; ++st) q.set (sq, "step" + std::to_string (st), 0.0f);
+        q.set (sq, "root", 48.0f);
+        q.scenes.push_back (q.captureScene ("A"));
+        q.set (sq, "root", 60.0f);
+        for (int st = 1; st <= 16; st += 2) q.set (sq, "step" + std::to_string (st), 7.0f);
+        q.scenes.push_back (q.captureScene ("B"));
+        q.set (sq, "root", 36.0f); // the box's own knob: neither scene
+        q.sceneControl.source = SceneControl::byTimeline;
+        q.sceneControl.steps = { { 0, 1.0f, false }, { 1, 1.0f, false } };
+        Engine e;
+        e.prepare (sr, block);
+        check (build (e, q), "scenes: sequencer song patch builds");
+        std::vector<float> L (block), R (block);
+        float* chans[2] = { L.data(), R.data() };
+        MidiEvent midi[64];
+        std::set<int> barA, barB, barC;
+        for (int64_t pos = 0; pos < (int64_t) (sr * 5.9); pos += block) // 120 BPM: a bar is 2 s; A, B, then A again (loop)
+        {
+            e.setTransport (120.0, (double) pos / sr * 2.0, true);
+            int count = 0;
+            e.process (chans, block, nullptr, 0, 2, midi, &count, 64);
+            for (int k = 0; k < count; ++k)
+                if (midi[k].type == MidiEvent::NoteOn)
+                    (pos < (int64_t) (sr * 1.95) ? barA : pos < (int64_t) (sr * 3.95) ? barB : barC).insert (midi[k].note);
+        }
+        auto list = [] (const std::set<int>& n) { std::string t; for (int x : n) t += std::to_string (x) + " "; return t; };
+        check (barA == std::set<int> { 48 } && barB == std::set<int> { 60, 67 } && barC == std::set<int> { 48 },
+               "scenes: the timeline chains sequencer patterns (bar 1: " + list (barA) + "bar 2: " + list (barB) + "bar 3: " + list (barC) + ")");
+    }
     Patch applied = back;
     applied.applyScene (applied.scenes[0]);
     check (applied.find (o)->params["level"] == 0.1f, "scenes: recalling a scene puts its knobs back");
