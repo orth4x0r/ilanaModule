@@ -64,7 +64,8 @@ public:
     struct Layout { int steps, rate, gate, swing, velocity; };
     explicit StepSource (Layout l) : layout (l) {}
 
-    void prepare (double) override {}
+    // (Only prepare clears the clock: reset() may run per voice.)
+    void prepare (double) override { lastStep = LLONG_MIN; held = -1; lastBeat = 0.0; offBeat = 0.0; }
     void reset() override {}
 
     // Per voice: the notes stream's gate, velocity and key, as Notes In.
@@ -240,7 +241,14 @@ public:
     }
     void keyInput (int note, float velocity) override
     {
-        if (numKeys >= (int) keys.size()) return;
+        if (numKeys >= (int) keys.size())
+        {
+            // Full: never lose a note-off; it takes the place of the newest note-on.
+            if (note < 0 || velocity > 0.0f) return;
+            for (int k = numKeys - 1; k >= 0; --k)
+                if (keys[(size_t) k].note >= 0 && keys[(size_t) k].velocity > 0.0f) { keys[(size_t) k] = { note, velocity }; return; }
+            return;
+        }
         keys[(size_t) numKeys++] = { note, velocity };
     }
     int generateNotes (const NoteGenArgs& a, NoteEvent* events, int max) override
@@ -280,7 +288,7 @@ public:
     }
 private:
     struct Key { int note = 0; float velocity = 0.0f; };
-    std::array<Key, 64> keys {};
+    std::array<Key, 256> keys {};
     int numKeys = 0;
     double sampleRate = 48000.0;
     juce::MidiBuffer in, out;
@@ -585,6 +593,7 @@ public:
     enum { pVoices, pRoot, pVelocity };
     enum { inGate, inPitch, inVelocity, inTrig };
     CvNotesModule() : StepSource ({ 0, 0, 0, 0, 0 }) {}
+    void prepare (double rate) override { StepSource::prepare (rate); wasGate = false; held = -1; }
 
     int generateNotes (const NoteGenArgs& a, NoteEvent* out, int max) override
     {

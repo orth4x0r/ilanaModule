@@ -500,6 +500,7 @@ void BoxView::build()
                 canvas.getHost().knobMoved (id, pid, values[pid]);
                 canvas.getHost().knobGestureEnded();
                 relayoutLater();
+                followBank();
             };
             ctl->comp = std::move (b);
         }
@@ -538,6 +539,7 @@ void BoxView::build()
                 canvas.getHost().knobMoved (id, pid, values[pid]);
                 canvas.getHost().knobGestureEnded();
                 relayoutLater();
+                followBank();
             };
             ctl->comp = std::move (m);
         }
@@ -555,6 +557,7 @@ void BoxView::build()
             return d;
         }();
         const int bank = value ("bank") > 0.5f ? 8 : 0;
+        builtBank = bank;
         for (int m = 0; m < 8; ++m)
         {
             auto ctl = std::make_unique<Control>();
@@ -853,7 +856,6 @@ void BoxView::sync (const ModuleState& state)
         else repaint(); // the CODE box's lines
         if (kind->id == "dx7") fillVoiceNames();
     }
-    const float bankBefore = value ("bank");
     for (auto& c : controls)
     {
         if (c->param < 0) continue;
@@ -884,13 +886,16 @@ void BoxView::sync (const ModuleState& state)
         else if (auto* m = dynamic_cast<juce::ComboBox*> (c->comp.get())) m->setSelectedId ((int) std::lround (v - def.min) + 1, juce::dontSendNotification);
     }
     relayoutLater();
-    // The Macros box's bank changed: its eight knobs follow (later, not inside the menu's own callback).
-    if (kind->id == "macros" && value ("bank") != bankBefore)
-    {
-        juce::Component::SafePointer<BoxView> safe (this);
-        juce::MessageManager::callAsync ([safe] { if (safe != nullptr) { safe->build(); safe->resized(); safe->repaint(); } });
-    }
+    followBank();
     repaint();
+}
+
+// The Macros box's bank changed: its eight knobs follow (later, not inside the control's own callback).
+void BoxView::followBank()
+{
+    if (kind->id != "macros" || (value ("bank") > 0.5f ? 8 : 0) == builtBank) return;
+    juce::Component::SafePointer<BoxView> safe (this);
+    juce::MessageManager::callAsync ([safe] { if (safe != nullptr) { safe->build(); safe->resized(); safe->repaint(); } });
 }
 
 float BoxView::value (const std::string& paramId) const
@@ -1655,10 +1660,10 @@ bool BoxView::hasButtonRow() const { return kind->takesFile || kind->id == "code
 void BoxView::openCode()
 {
     const int boxId = id;
-    auto& c = canvas;
+    juce::Component::SafePointer<Canvas> c (&canvas); // (the panel may outlive the editor)
     auto panel = std::make_unique<CodePanel> (data.empty() ? defaultCode() : data,
-                                              [&c, boxId] (const std::string& text) { c.setBoxData (boxId, text); },
-                                              [&c, boxId] { return c.getHost().boxStatus (boxId); });
+                                              [c, boxId] (const std::string& text) { if (c != nullptr) c->setBoxData (boxId, text); },
+                                              [c, boxId] { return c != nullptr ? c->getHost().boxStatus (boxId) : std::string(); });
     juce::CallOutBox::launchAsynchronously (std::move (panel), getScreenBounds(), nullptr);
 }
 
@@ -1792,7 +1797,8 @@ void BoxView::mouseDrag (const juce::MouseEvent& e)
     else if (dragging == Drag::Move)
     {
         const auto at = e.getEventRelativeTo (getParentComponent()).getPosition() - grabOffset;
-        setTopLeftPosition (juce::jmax (0, at.x), juce::jmax (0, at.y));
+        const auto* world = getParentComponent();
+        setTopLeftPosition (juce::jlimit (0, juce::jmax (0, world->getWidth() - getWidth()), at.x), juce::jlimit (0, juce::jmax (0, world->getHeight() - getHeight()), at.y));
         getParentComponent()->repaint();
     }
 }
@@ -1836,10 +1842,12 @@ void BoxView::boxMenu()
     m.addSeparator();
     m.addItem (3, "Delete");
     juce::Component::SafePointer<BoxView> safe (this);
-    Canvas* cv = &canvas;
+    juce::Component::SafePointer<Canvas> safeCanvas (&canvas); // (the menu may outlive the editor)
     const int boxId = id;
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [cv, boxId, safe, pickedNow, inGroup] (int r)
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [safeCanvas, boxId, safe, pickedNow, inGroup] (int r)
     {
+        auto* cv = safeCanvas.getComponent();
+        if (cv == nullptr) return;
         if (r == 7)
         {
             Patch next = cv->getHost().currentPatch();
@@ -1863,8 +1871,11 @@ void BoxView::boxMenu()
             if (s == nullptr) return;
             Patch next = cv->getHost().currentPatch();
             const int copy = next.add (s->kind, s->x + 40.0f, s->y + 40.0f);
-            next.find (copy)->params = s->params;
-            next.find (copy)->perNote = s->perNote;
+            ModuleState dup = *s; // all of it: params, per-note, data (file, code), label
+            dup.id = copy;
+            dup.x = s->x + 40.0f;
+            dup.y = s->y + 40.0f;
+            *next.find (copy) = dup;
             cv->getHost().applyEdit (next, "duplicate");
             cv->refresh();
         }

@@ -221,13 +221,15 @@ void GroupView::menu()
     m.addSeparator();
     m.addItem (3, "Ungroup");
     juce::Component::SafePointer<GroupView> safe (this);
-    Canvas* cv = &canvas;
+    juce::Component::SafePointer<Canvas> safeCanvas (&canvas); // (the menu and rename window may outlive the editor)
     const int groupId = id;
     const bool wasFolded = folded;
     const bool wasSplit = split;
     const auto oldName = name;
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [cv, groupId, wasFolded, wasSplit, oldName, safe] (int r)
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [safeCanvas, groupId, wasFolded, wasSplit, oldName, safe] (int r)
     {
+        auto* cv = safeCanvas.getComponent();
+        if (cv == nullptr) return;
         if (r == 1) cv->setFolded (groupId, ! wasFolded);
         if (r == 5) cv->setGroupSplit (groupId, ! wasSplit);
         if (r == 3) cv->ungroup (groupId);
@@ -246,9 +248,9 @@ void GroupView::menu()
             box->addTextEditor ("name", oldName);
             box->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
             box->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-            box->enterModalState (true, juce::ModalCallbackFunction::create ([cv, groupId, box] (int result)
+            box->enterModalState (true, juce::ModalCallbackFunction::create ([safeCanvas, groupId, box] (int result)
             {
-                if (result == 1) cv->renameGroup (groupId, box->getTextEditorContents ("name").toStdString());
+                if (result == 1 && safeCanvas != nullptr) safeCanvas->renameGroup (groupId, box->getTextEditorContents ("name").toStdString());
             }), true);
         }
     });

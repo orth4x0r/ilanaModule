@@ -129,6 +129,7 @@ public:
         dry.clear();
         engine = std::make_unique<Processor::FxEngine> (host);
         tracked.assign (spec.params.size(), 0);
+        trackable = trackSpecFor (spec.id) != nullptr; // only those kinds have the TRACK knobs
         if (const auto* t = trackSpecFor (spec.id))
             for (size_t i = 0; i < spec.params.size(); ++i)
             {
@@ -156,7 +157,7 @@ public:
             values[i] = a.param ((int) i);
         // TRACK: the tracked knobs follow the newest note (OFFSET in semitones).
         trackHz = 0.0;
-        if (const int track = (int) spec.params.size(); a.param (track) > 0.5f)
+        if (const int track = (int) spec.params.size(); trackable && a.param (track) > 0.5f)
             if (const auto* note = trackNote (a, 1); note != nullptr && note->note >= 0 && note->hz > 0.0)
             {
                 trackHz = note->hz * std::exp2 ((double) a.param (track + 1) / 12.0);
@@ -264,6 +265,7 @@ private:
     const KindParams& params;
     std::vector<float> values;
     std::vector<int> tracked; // per knob: 0 no, 1 Hz, 2 ms (TUNED FX)
+    bool trackable = false;
     double trackHz = 0.0;
 
     // What the engine shares with a processor, the box's own.

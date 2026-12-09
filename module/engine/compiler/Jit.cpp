@@ -6,6 +6,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <filesystem>
 #include <fstream>
 #include <map>
 #include <mutex>
@@ -70,6 +71,26 @@ std::mutex& cacheFolderLock()
 {
     static std::mutex m;
     return m;
+}
+
+// Keeps the newest few native builds (a Code box edited again and again
+// writes one per text) and drops stray temp files.
+void pruneCache (const std::filesystem::path& folder)
+{
+    namespace fs = std::filesystem;
+    constexpr size_t keep = 200;
+    std::error_code ec;
+    std::vector<std::pair<fs::file_time_type, fs::path>> files;
+    for (fs::directory_iterator it (folder, ec), end; ! ec && it != end; it.increment (ec))
+    {
+        const auto ext = it->path().extension();
+        if (ext == ".ilmjit") files.push_back ({ it->last_write_time (ec), it->path() });
+        else if (ext == ".tmp" && fs::file_time_type::clock::now() - it->last_write_time (ec) > std::chrono::hours (1))
+            fs::remove (it->path(), ec);
+    }
+    if (files.size() <= keep) return;
+    std::sort (files.begin(), files.end(), [] (auto& a, auto& b) { return a.first > b.first; });
+    for (size_t i = keep; i < files.size(); ++i) fs::remove (files[i].second, ec);
 }
 } // namespace
 
@@ -215,7 +236,9 @@ private:
 
 class FaustProgram;
 
-// The background worker: native builds, one at a time.
+// The background worker: native builds, one at a time. Its state is shared
+// with the thread so that a thread left running at unload never touches freed
+// memory.
 class Worker
 {
 public:
@@ -227,34 +250,46 @@ public:
     void queue (std::shared_ptr<FaustProgram> p)
     {
         {
-            const std::lock_guard<std::mutex> l (lock);
-            jobs.push_back (std::move (p));
-            if (! thread.joinable()) thread = std::thread ([this] { run(); });
+            const std::lock_guard<std::mutex> l (st->lock);
+            st->jobs.push_back (std::move (p));
+            if (! thread.joinable()) thread = std::thread ([s = st] { run (s); });
         }
-        wake.notify_all();
+        st->wake.notify_all();
     }
     bool waitIdle (int ms)
     {
-        std::unique_lock<std::mutex> l (lock);
-        return idle.wait_for (l, std::chrono::milliseconds (ms), [this] { return jobs.empty() && ! busy; });
+        std::unique_lock<std::mutex> l (st->lock);
+        return st->idle.wait_for (l, std::chrono::milliseconds (ms), [this] { return st->jobs.empty() && ! st->busy; });
     }
     ~Worker()
     {
         {
-            const std::lock_guard<std::mutex> l (lock);
-            quit = true;
+            const std::lock_guard<std::mutex> l (st->lock);
+            st->quit = true;
         }
-        wake.notify_all();
-        if (thread.joinable()) thread.join();
+        st->wake.notify_all();
+        if (! thread.joinable()) return;
+        // Don't block unload on a long LLVM compile: wait a little, then let go.
+        std::unique_lock<std::mutex> l (st->lock);
+        if (st->idle.wait_for (l, std::chrono::seconds (2), [this] { return st->finished; }))
+        {
+            l.unlock();
+            thread.join();
+        }
+        else thread.detach();
     }
 
 private:
-    void run();
-    std::mutex lock;
-    std::condition_variable wake, idle;
-    std::deque<std::weak_ptr<FaustProgram>> jobs;
+    struct State
+    {
+        std::mutex lock;
+        std::condition_variable wake, idle;
+        std::deque<std::weak_ptr<FaustProgram>> jobs;
+        bool quit = false, busy = false, finished = false;
+    };
+    static void run (std::shared_ptr<State> st);
+    std::shared_ptr<State> st = std::make_shared<State>();
     std::thread thread;
-    bool quit = false, busy = false;
 };
 
 class FaustProgram final : public Program, public std::enable_shared_from_this<FaustProgram>
@@ -283,18 +318,27 @@ public:
 
     void attach (Slot* slot) override
     {
+        bool late = false;
         {
             const std::lock_guard<std::mutex> l (lock);
             slots.insert (slot);
+            // The native build landed before this copy attached: the worker
+            // hands it over (making it takes the faust lock).
+            late = nativeHolder != nullptr;
+            if (late) pending.insert (slot);
         }
-        const std::lock_guard<std::mutex> g (slotsLock());
-        allSlots().insert (slot);
+        {
+            const std::lock_guard<std::mutex> g (slotsLock());
+            allSlots().insert (slot);
+        }
+        if (late) Worker::get().queue (shared_from_this());
     }
     void detach (Slot* slot) override
     {
         {
             const std::lock_guard<std::mutex> l (lock);
             slots.erase (slot);
+            pending.erase (slot);
         }
         const std::lock_guard<std::mutex> g (slotsLock());
         allSlots().erase (slot);
@@ -328,7 +372,7 @@ public:
 
     void buildNative()
     {
-        if (native()) return;
+        if (native()) { publishPending(); return; }
         const auto t0 = std::chrono::steady_clock::now();
         std::string e;
         auto f = std::make_shared<Factory>();
@@ -348,6 +392,20 @@ public:
         publish (std::move (f));
     }
 
+    // Copies that attached after the native build landed.
+    void publishPending()
+    {
+        std::shared_ptr<Factory> f;
+        std::vector<std::pair<Slot*, int>> targets;
+        {
+            const std::lock_guard<std::mutex> l (lock);
+            f = nativeHolder;
+            for (auto* s : pending) targets.push_back ({ s, s->sampleRate.load() });
+            pending.clear();
+        }
+        if (f != nullptr) handOver (f, std::move (targets));
+    }
+
 private:
     std::unique_ptr<Instance> makeFrom (const std::shared_ptr<Factory>& f)
     {
@@ -364,23 +422,33 @@ private:
 
     void publish (std::shared_ptr<Factory> f)
     {
-        std::set<Slot*> targets;
+        std::vector<std::pair<Slot*, int>> targets;
         {
             const std::lock_guard<std::mutex> l (lock);
             nativeHolder = f;
             nativeFactory.store (f->llvm);
-            targets = slots;
+            // The rate is read here, under the lock: a Slot in `slots` is alive.
+            for (auto* s : slots) targets.push_back ({ s, s->sampleRate.load() });
+            pending.clear();
         }
-        // Each running copy gets its own native copy, made here, ready to swap.
-        for (auto* s : targets)
-        {
-            auto inst = makeFrom (f);
-            if (inst == nullptr) continue;
-            inst->init (s->sampleRate.load());
-            const std::lock_guard<std::mutex> l (lock);
-            if (slots.count (s) == 0) continue; // detached meanwhile
-            delete s->incoming.exchange (inst.release());
-        }
+        handOver (f, std::move (targets));
+    }
+
+    // Each running copy gets its own native copy, made here, ready to swap.
+    void handOver (const std::shared_ptr<Factory>& f, std::vector<std::pair<Slot*, int>> targets)
+    {
+        for (auto [s, rate] : targets)
+            for (int tries = 0; tries < 3; ++tries)
+            {
+                auto inst = makeFrom (f);
+                if (inst == nullptr) break;
+                inst->init (rate);
+                const std::lock_guard<std::mutex> l (lock);
+                if (slots.count (s) == 0) break; // detached meanwhile
+                if (const int now = s->sampleRate.load(); now != rate) { rate = now; continue; } // prepare() moved the rate
+                delete s->incoming.exchange (inst.release());
+                break;
+            }
     }
 
     std::string cachePath() const
@@ -405,14 +473,21 @@ private:
     {
         const auto path = cachePath();
         if (path.empty()) return false;
-        if (! std::ifstream (path).good()) return false;
+        std::error_code ec;
+        const auto size = std::filesystem::file_size (path, ec);
+        if (ec) return false;
         std::string e;
         auto f = std::make_shared<Factory>();
+        if (size >= 64) // anything smaller is not a machine file
         {
             const std::lock_guard<std::recursive_mutex> l (faustLock());
             f->llvm = readDSPFactoryFromMachineFile (path, getDSPMachineTarget(), e);
         }
-        if (f->llvm == nullptr) return false;
+        if (f->llvm == nullptr)
+        {
+            std::filesystem::remove (path, ec); // truncated or stale: rebuild it
+            return false;
+        }
         ++hits;
         const std::lock_guard<std::mutex> l (lock);
         nativeHolder = f;
@@ -420,37 +495,49 @@ private:
         return true;
     }
 
+    // Written beside the file and renamed in, so a crash or a second process
+    // never leaves a half file under the real name.
     void saveCached (llvm_dsp_factory* f)
     {
         const auto path = cachePath();
         if (path.empty()) return;
-        const std::lock_guard<std::recursive_mutex> l (faustLock());
-        writeDSPFactoryToMachineFile (f, path, getDSPMachineTarget());
+        static std::atomic<unsigned> counter { 0 };
+        const auto tmp = path + "." + std::to_string ((unsigned long long) std::chrono::steady_clock::now().time_since_epoch().count())
+                       + "." + std::to_string (counter++) + ".tmp";
+        bool ok;
+        {
+            const std::lock_guard<std::recursive_mutex> l (faustLock());
+            ok = writeDSPFactoryToMachineFile (f, tmp, getDSPMachineTarget());
+        }
+        std::error_code ec;
+        if (ok) std::filesystem::rename (tmp, path, ec);
+        if (! ok || ec) std::filesystem::remove (tmp, ec);
+        if (counter % 20 == 0) pruneCache (std::filesystem::path (path).parent_path());
     }
 
     mutable std::mutex lock;
     std::shared_ptr<Factory> interpHolder, nativeHolder;
     std::atomic<llvm_dsp_factory*> nativeFactory { nullptr };
-    std::set<Slot*> slots;
+    std::set<Slot*> slots, pending;
     std::string nativeErr;
     double msInterp = 0.0;
     std::atomic<double> msNative { 0.0 };
 };
 
-void Worker::run()
+void Worker::run (std::shared_ptr<State> st)
 {
     for (;;)
     {
         std::shared_ptr<FaustProgram> job;
         {
-            std::unique_lock<std::mutex> l (lock);
-            busy = false;
-            idle.notify_all();
-            wake.wait (l, [this] { return quit || ! jobs.empty(); });
-            if (quit) return;
-            job = jobs.front().lock();
-            jobs.pop_front();
-            busy = job != nullptr;
+            std::unique_lock<std::mutex> l (st->lock);
+            st->busy = false;
+            st->idle.notify_all();
+            st->wake.wait (l, [&] { return st->quit || ! st->jobs.empty(); });
+            if (st->quit) { st->finished = true; st->idle.notify_all(); return; }
+            job = st->jobs.front().lock();
+            st->jobs.pop_front();
+            st->busy = job != nullptr;
         }
         if (job != nullptr)
         {
@@ -510,17 +597,45 @@ bool waitIdle (int milliseconds) { return Worker::get().waitIdle (milliseconds);
 
 bool probe (const std::string& code, int& inputs, int& outputs, std::string& error)
 {
-    const std::lock_guard<std::recursive_mutex> l (faustLock());
-    Args args;
-    std::string e;
-    auto* f = createInterpreterDSPFactoryFromString ("ilanaModuleProbe", code, args.count(), args.data(), e);
-    if (f == nullptr) { error = e.empty() ? "it doesn't compile" : e; return false; }
-    auto* d = f->createDSPInstance();
-    inputs = d != nullptr ? d->getNumInputs() : 0;
-    outputs = d != nullptr ? d->getNumOutputs() : 0;
-    delete d;
-    deleteInterpreterDSPFactory (f);
-    return true;
+    // Remembered per text: an expansion probes every Code box, and a miss waits
+    // behind any native compile (they share libfaust's one lock).
+    struct Probed { bool ok; int in, out; std::string err; };
+    static std::mutex cl;
+    static std::map<std::string, Probed> cache;
+    {
+        const std::lock_guard<std::mutex> g (cl);
+        if (auto it = cache.find (code); it != cache.end())
+        {
+            inputs = it->second.in; outputs = it->second.out; error = it->second.err;
+            return it->second.ok;
+        }
+    }
+    Probed r { true, 0, 0, {} };
+    {
+        const std::lock_guard<std::recursive_mutex> l (faustLock());
+        Args args;
+        std::string e;
+        auto* f = createInterpreterDSPFactoryFromString ("ilanaModuleProbe", code, args.count(), args.data(), e);
+        if (f == nullptr) { r.ok = false; r.err = e.empty() ? "it doesn't compile" : e; }
+        else
+        {
+            auto* d = f->createDSPInstance();
+            r.in = d != nullptr ? d->getNumInputs() : 0;
+            r.out = d != nullptr ? d->getNumOutputs() : 0;
+            delete d;
+            deleteInterpreterDSPFactory (f);
+        }
+    }
+    {
+        const std::lock_guard<std::mutex> g (cl);
+        if (r.ok) // failures aren't kept: the library folder may not be set yet
+        {
+            if (cache.size() > 256) cache.clear();
+            cache[code] = r;
+        }
+    }
+    inputs = r.in; outputs = r.out; error = r.err;
+    return r.ok;
 }
 
 void setLibraryDirectory (const std::string& folder)
@@ -569,8 +684,11 @@ void setWorkerDelay (int milliseconds) { workerDelay.store (milliseconds); }
 
 void setCacheDirectory (const std::string& folder)
 {
-    const std::lock_guard<std::mutex> l (cacheFolderLock());
-    cacheFolder() = folder;
+    {
+        const std::lock_guard<std::mutex> l (cacheFolderLock());
+        cacheFolder() = folder;
+    }
+    if (! folder.empty()) pruneCache (folder);
 }
 
 void collect()

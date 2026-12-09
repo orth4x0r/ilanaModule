@@ -11,6 +11,7 @@ namespace
 {
 constexpr int headerHeight = 44;
 constexpr size_t maxUndo = 200;
+bool coalesces (const juce::String& what) { return what == "depth" || what == "mutate"; }
 }
 
 ModuleEditor::ModuleEditor (ModuleProcessor& p) : juce::AudioProcessorEditor (p), processor (p)
@@ -46,7 +47,7 @@ ModuleEditor::ModuleEditor (ModuleProcessor& p) : juce::AudioProcessorEditor (p)
         redoStack.clear();
         lastWhat = what;
         gestureOpen = false;
-        canvas->refresh();
+        refreshViews();
         return true;
     };
     importButton.setTooltip ("Import an ilanaSynth preset as boxes (or drop a .ilanapreset on the window)");
@@ -58,7 +59,7 @@ ModuleEditor::ModuleEditor (ModuleProcessor& p) : juce::AudioProcessorEditor (p)
     {
         undoStack.clear();
         redoStack.clear();
-        canvas->refresh();
+        refreshViews();
         showPerform (PerformView::hasSomething (processor.getPatch())); // a new patch opens on its play page
     };
     setResizable (true, true);
@@ -180,8 +181,8 @@ void ModuleEditor::mcpClicked()
 
 void ModuleEditor::pushUndo (const juce::String& what)
 {
-    // A drag of a cable's depth is one step, however many moves it makes.
-    if (gestureOpen && what == lastWhat && what == "depth") return;
+    // A drag of a cable's depth (or a run of Mutate auditions) is one step.
+    if (gestureOpen && what == lastWhat && coalesces (what)) return;
     undoStack.push_back (processor.getPatch().toJson());
     if (undoStack.size() > maxUndo) undoStack.erase (undoStack.begin());
     redoStack.clear();
@@ -199,14 +200,14 @@ bool ModuleEditor::applyEdit (const Patch& next, const juce::String& what)
         DBG ("ilanaModule: edit refused: " << error);
         return false;
     }
-    if (! (gestureOpen && what == lastWhat && what == "depth"))
+    if (! (gestureOpen && what == lastWhat && coalesces (what)))
     {
         undoStack.push_back (before);
         if (undoStack.size() > maxUndo) undoStack.erase (undoStack.begin());
         redoStack.clear();
     }
     lastWhat = what;
-    gestureOpen = what == "depth";
+    gestureOpen = coalesces (what);
     if (perform != nullptr && perform->isVisible())
     {
         // (Later: the edit may come from one of the page's own buttons.)
@@ -229,33 +230,35 @@ void ModuleEditor::knobGestureEnded()
     lastWhat.clear();
 }
 
-bool ModuleEditor::undo()
+// The canvas, and the play page when it's showing, redraw from the patch.
+void ModuleEditor::refreshViews()
 {
-    if (undoStack.empty()) return false;
-    Patch p;
-    std::string error;
-    if (! Patch::fromJson (undoStack.back(), p, error)) return false;
-    redoStack.push_back (processor.getPatch().toJson());
-    undoStack.pop_back();
-    processor.applyPatch (p);
-    gestureOpen = false;
     canvas->refresh();
-    return true;
+    if (perform != nullptr && perform->isVisible()) perform->refresh();
 }
 
-bool ModuleEditor::redo()
+// Apply first, then move the entry between the stacks; an entry that
+// doesn't parse is dropped (it would block every older step).
+bool ModuleEditor::stepHistory (std::vector<std::string>& from, std::vector<std::string>& to)
 {
-    if (redoStack.empty()) return false;
-    Patch p;
-    std::string error;
-    if (! Patch::fromJson (redoStack.back(), p, error)) return false;
-    undoStack.push_back (processor.getPatch().toJson());
-    redoStack.pop_back();
-    processor.applyPatch (p);
-    gestureOpen = false;
-    canvas->refresh();
-    return true;
+    while (! from.empty())
+    {
+        Patch p;
+        std::string error;
+        if (! Patch::fromJson (from.back(), p, error)) { from.pop_back(); continue; }
+        const auto now = processor.getPatch().toJson();
+        if (! processor.applyPatch (p, &error)) return false;
+        from.pop_back();
+        to.push_back (now);
+        gestureOpen = false;
+        refreshViews();
+        return true;
+    }
+    return false;
 }
+
+bool ModuleEditor::undo() { return stepHistory (undoStack, redoStack); }
+bool ModuleEditor::redo() { return stepHistory (redoStack, undoStack); }
 
 bool ModuleEditor::keyPressed (const juce::KeyPress& key)
 {

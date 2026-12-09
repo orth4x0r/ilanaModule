@@ -102,24 +102,26 @@ struct Canvas::World : public juce::Component,
             g.setColour (accent().withAlpha (0.7f));
             g.drawRect (canvas.lasso, 1.5f);
         }
-        if (canvas.drag.active)
+        auto* dragView = canvas.drag.active ? canvas.findView (canvas.drag.boxId) : nullptr;
+        const size_t dragPorts = dragView == nullptr ? 0 : (canvas.drag.fromOutput ? dragView->getKind().outputs.size() : dragView->getKind().inputs.size());
+        if (dragView != nullptr && canvas.drag.port >= 0 && (size_t) canvas.drag.port < dragPorts)
         {
             juce::Point<float> a, b;
             if (canvas.drag.fromOutput)
             {
-                a = canvas.outputPoint (canvas.drag.boxId, canvas.findView (canvas.drag.boxId)->getKind().outputs[(size_t) canvas.drag.port].id);
+                a = canvas.outputPoint (canvas.drag.boxId, dragView->getKind().outputs[(size_t) canvas.drag.port].id);
                 b = canvas.drag.end;
             }
             else
             {
                 a = canvas.drag.end;
-                b = canvas.inputPoint (canvas.drag.boxId, canvas.findView (canvas.drag.boxId)->getKind().inputs[(size_t) canvas.drag.port].id);
+                b = canvas.inputPoint (canvas.drag.boxId, dragView->getKind().inputs[(size_t) canvas.drag.port].id);
             }
             juce::Path p;
             const float dx = juce::jmax (40.0f, std::abs (b.x - a.x) * 0.5f);
             p.startNewSubPath (a);
             p.cubicTo (a.translated (dx, 0.0f), b.translated (-dx, 0.0f), b);
-            const auto& kind = canvas.findView (canvas.drag.boxId)->getKind();
+            const auto& kind = dragView->getKind();
             const auto type = canvas.drag.fromOutput ? kind.outputs[(size_t) canvas.drag.port].type : kind.inputs[(size_t) canvas.drag.port].type;
             g.setColour (PinStyle::colour (type).withAlpha (0.9f));
             g.strokePath (p, juce::PathStrokeType (2.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
@@ -324,6 +326,19 @@ void Canvas::refresh()
     for (auto it = views.begin(); it != views.end();)
         if (! seen.count (it->first)) it = views.erase (it);
         else ++it;
+
+    // State that points at a box or port that's gone (an outside edit, undo) is dropped.
+    {
+        auto* dv = drag.active ? findView (drag.boxId) : nullptr;
+        const int dn = dv == nullptr ? 0 : (int) (drag.fromOutput ? dv->getKind().outputs.size() : dv->getKind().inputs.size());
+        if (drag.active && (dv == nullptr || drag.port < 0 || drag.port >= dn)) { drag = {}; lassoing = false; }
+        if (selected != 0 && findView (selected) == nullptr) selected = 0;
+        if (hoverBox != 0 && findView (hoverBox) == nullptr) hoverBox = 0;
+        const int nc = (int) patch.cables.size();
+        if (depthCable >= nc) depthCable = -1;
+        if (rerouteCable >= nc) { rerouteCable = -1; rerouteIndex = -1; }
+        if (clickCable >= nc) clickCable = -1;
+    }
 
     // Boxes grow (parity added knobs; a menu shows more): a card that would
     // sit on top of the card above it is drawn just under it instead, so
@@ -565,7 +580,16 @@ void Canvas::setFolded (int groupId, bool folded)
 {
     Patch next = host.currentPatch();
     for (auto& g : next.groups)
-        if (g.id == groupId) g.folded = folded;
+        if (g.id == groupId)
+        {
+            g.folded = folded;
+            if (folded) // the card sits where its boxes are now
+            {
+                bool first = true;
+                for (int id : g.members)
+                    if (const auto* m = next.find (id)) { g.x = first ? m->x : std::min (g.x, m->x); g.y = first ? m->y : std::min (g.y, m->y); first = false; }
+            }
+        }
     host.applyEdit (next, folded ? "fold" : "open");
     refresh();
 }
@@ -630,8 +654,9 @@ void Canvas::renameGroup (int groupId, const std::string& name)
 void Canvas::setBoxData (int boxId, const std::string& data)
 {
     Patch next = host.currentPatch();
-    for (auto& m : next.modules)
-        if (m.id == boxId) m.data = data;
+    auto* box = next.find (boxId);
+    if (box == nullptr) return; // (the box is gone: no empty undo step)
+    box->data = data;
     host.applyEdit (next, "load file");
     refresh();
 }
@@ -655,7 +680,7 @@ bool Canvas::insertSavedGroup (const std::string& name, juce::Point<float> world
     Patch part;
     if (! GroupLibrary::load (name, part)) return false;
     Patch next = host.currentPatch();
-    next.insert (part, worldAt.x, worldAt.y);
+    next.insert (part, juce::jlimit (0.0f, (float) worldSize - 600.0f, worldAt.x), juce::jlimit (0.0f, (float) worldSize - 400.0f, worldAt.y));
     const bool ok = host.applyEdit (next, "add saved group");
     refresh();
     return ok;
@@ -667,14 +692,15 @@ void Canvas::moveGroup (int groupId, juce::Point<float> delta)
     for (auto& g : next.groups)
         if (g.id == groupId)
         {
-            g.x = std::max (0.0f, g.x + delta.x);
-            g.y = std::max (0.0f, g.y + delta.y);
+            // Clamp the delta once, so the members keep their layout at the edge.
+            float lowX = g.x, lowY = g.y;
             for (int id : g.members)
-                if (auto* m = next.find (id))
-                {
-                    m->x = std::max (0.0f, m->x + delta.x);
-                    m->y = std::max (0.0f, m->y + delta.y);
-                }
+                if (auto* m = next.find (id)) { lowX = std::min (lowX, m->x); lowY = std::min (lowY, m->y); }
+            const float dx = std::max (delta.x, -lowX), dy = std::max (delta.y, -lowY);
+            g.x += dx;
+            g.y += dy;
+            for (int id : g.members)
+                if (auto* m = next.find (id)) { m->x += dx; m->y += dy; }
         }
     host.applyEdit (next, "move group");
     refresh();
@@ -707,6 +733,9 @@ void Canvas::previewGroupMove (int groupId, juce::Point<float> delta)
 
 void Canvas::updateTransform()
 {
+    // Some of the world stays in view, so the canvas can't be panned away.
+    pan.x = juce::jlimit (100.0f - (float) worldSize * zoom, juce::jmax (100.0f, (float) getWidth() - 100.0f), pan.x);
+    pan.y = juce::jlimit (100.0f - (float) worldSize * zoom, juce::jmax (100.0f, (float) getHeight() - 100.0f), pan.y);
     world->setTransform (juce::AffineTransform::scale (zoom).translated (pan.x, pan.y));
     // Level of detail: text that would be too small to read on screen goes.
     const int lod = BoxView::detailFor (zoom);
@@ -993,6 +1022,7 @@ void Canvas::mouseDown (const juce::MouseEvent& e)
             Patch next = host.currentPatch();
             next.cables[(size_t) h].depth = 0.5f;
             host.applyEdit (next, "depth");
+            host.knobGestureEnded(); // (a later drag is its own step)
             depthCable = -1;
             world->repaint();
         }
@@ -1060,12 +1090,21 @@ void Canvas::mouseUp (const juce::MouseEvent& e)
     {
         // A plain click on a cable: its tools, unless a second click makes
         // it a double-click (a reroute dot).
-        const int stamp = clickStamp, cable = clickCable;
-        juce::Component::SafePointer<Canvas> safe (this);
-        juce::Timer::callAfterDelay (juce::MouseEvent::getDoubleClickTimeout() + 30, [safe, stamp, cable]
+        const int stamp = clickStamp;
+        const auto& cs = host.currentPatch().cables;
+        if (clickCable < (int) cs.size())
         {
-            if (safe != nullptr && safe->clickStamp == stamp) safe->showCableTools (cable);
-        });
+            const Cable clicked = cs[(size_t) clickCable];
+            juce::Component::SafePointer<Canvas> safe (this);
+            juce::Timer::callAfterDelay (juce::MouseEvent::getDoubleClickTimeout() + 30, [safe, stamp, clicked]
+            {
+                if (safe == nullptr || safe->clickStamp != stamp) return;
+                // (the cable is found by its ends: the patch may have changed meanwhile)
+                const auto& now = safe->host.currentPatch().cables;
+                for (size_t i = 0; i < now.size(); ++i)
+                    if (now[i].sameEnds (clicked)) { safe->showCableTools ((int) i); break; }
+            });
+        }
     }
     clickCable = -1;
     if (lassoing)
@@ -1110,6 +1149,7 @@ bool Canvas::keyPressed (const juce::KeyPress& key)
 
 void Canvas::boxSelected (int id)
 {
+    ++clickStamp; // (a pending cable click is over)
     if (selected == id) return;
     selected = id;
     for (auto& [i, v] : views) v->repaint();
@@ -1118,7 +1158,8 @@ void Canvas::boxSelected (int id)
 int Canvas::addBox (const std::string& kind, juce::Point<float> at)
 {
     Patch next = host.currentPatch();
-    const int id = next.add (kind, juce::jmax (0.0f, at.x - (float) BoxView::side), juce::jmax (0.0f, at.y - 16.0f));
+    const int id = next.add (kind, juce::jlimit (0.0f, (float) (worldSize - 2 * BoxView::side), at.x - (float) BoxView::side),
+                             juce::jlimit (0.0f, (float) worldSize - 400.0f, at.y - 16.0f));
     if (! host.applyEdit (next, "add " + juce::String (kind))) return 0;
     refresh();
     boxSelected (id);
@@ -1181,8 +1222,9 @@ void Canvas::moveBox (int id, juce::Point<float> to)
     Patch next = host.currentPatch();
     auto* m = next.find (id);
     if (m == nullptr) return;
-    m->x = juce::jmax (0.0f, to.x);
-    m->y = juce::jmax (0.0f, to.y);
+    const auto* shown = findView (id);
+    m->x = juce::jlimit (0.0f, (float) (worldSize - (shown != nullptr ? shown->getWidth() : 2 * BoxView::side)), to.x);
+    m->y = juce::jlimit (0.0f, (float) (worldSize - (shown != nullptr ? shown->getHeight() : 200)), to.y);
 
     // Dropped on an audio cable, a box with an audio in and out and no cables
     // yet goes into it (drop-on-cable insert).

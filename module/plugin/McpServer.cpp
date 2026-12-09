@@ -8,7 +8,10 @@
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
+#include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <mutex>
 #include <thread>
 
 namespace ilm
@@ -38,6 +41,68 @@ juce::var tool (const char* name, const char* description, juce::var inputSchema
 }
 
 std::string str (const juce::var& v) { return v.toString().toStdString(); }
+
+// A whole number argument; false if it is missing or not a number.
+bool intArg (const juce::var& args, const char* key, int& out)
+{
+    const auto v = args[key];
+    if (! (v.isInt() || v.isInt64() || v.isDouble())) return false;
+    const double d = (double) v;
+    if (! std::isfinite (d) || d != std::floor (d) || std::abs (d) > 2.0e9) return false;
+    out = (int) d;
+    return true;
+}
+bool numberArg (const juce::var& v, float& out)
+{
+    if (! (v.isInt() || v.isInt64() || v.isDouble())) return false;
+    const double d = (double) v;
+    if (! std::isfinite (d)) return false;
+    out = (float) d;
+    return true;
+}
+// "host" or "host:port" -> host (lower case); [::1] keeps its brackets. Empty if malformed.
+juce::String hostOf (juce::String authority)
+{
+    authority = authority.trim().toLowerCase();
+    juce::String host, rest;
+    if (authority.startsWithChar ('['))
+    {
+        const int close = authority.indexOfChar (']');
+        if (close < 0) return {};
+        host = authority.substring (0, close + 1);
+        rest = authority.substring (close + 1);
+    }
+    else
+    {
+        const int colon = authority.indexOfChar (':');
+        host = colon < 0 ? authority : authority.substring (0, colon);
+        rest = colon < 0 ? juce::String() : authority.substring (colon);
+    }
+    if (rest.isNotEmpty() && ! (rest.startsWithChar (':') && rest.length() > 1 && rest.substring (1).containsOnly ("0123456789"))) return {};
+    return host;
+}
+bool localHost (const juce::String& h) { return h == "localhost" || h == "127.0.0.1" || h == "[::1]"; }
+// An Origin header: http(s)://<local host>[:port], nothing after.
+bool localOrigin (const juce::String& origin)
+{
+    juce::String rest;
+    if (origin.startsWithIgnoreCase ("http://")) rest = origin.substring (7);
+    else if (origin.startsWithIgnoreCase ("https://")) rest = origin.substring (8);
+    else return false;
+    return localHost (hostOf (rest));
+}
+
+// Puts a knob value into the patch, clamped to the knob's range. Returns an error text ("" = ok).
+juce::String setKnob (Patch& p, int id, const KindDef& k, const juce::String& knob, const juce::var& v)
+{
+    const int idx = k.paramIndex (knob.toStdString());
+    if (idx < 0) return "!" + juce::String (k.id) + " has no knob '" + knob + "'";
+    float x = 0.0f;
+    if (! numberArg (v, x)) return "!knob '" + knob + "' needs a number";
+    const auto& d = k.params[(size_t) idx];
+    p.set (id, knob.toStdString(), d.max > d.min ? juce::jlimit (d.min, d.max, x) : x);
+    return {};
+}
 
 juce::var kindSummary (const KindDef& k)
 {
@@ -106,13 +171,42 @@ juce::var mcpToolList()
     return t;
 }
 
-McpServer::McpServer (Host h) : juce::Thread ("ilanaModule MCP"), host (std::move (h)) {}
+struct McpServer::Job
+{
+    std::function<juce::var()> fn;
+    juce::var result;
+    juce::WaitableEvent done;
+    std::atomic<int> state { 0 }; // 0 waiting, 1 running on the message thread, 2 cancelled
+    bool claim() { int e = 0; return state.compare_exchange_strong (e, 1); }
+    bool cancel() { int e = 0; return state.compare_exchange_strong (e, 2); }
+};
+struct McpServer::Jobs
+{
+    std::mutex lock;
+    std::vector<std::shared_ptr<Job>> pending;
+    bool closed = false;
+    void forget (const std::shared_ptr<Job>& j)
+    {
+        const std::lock_guard<std::mutex> l (lock);
+        pending.erase (std::remove (pending.begin(), pending.end(), j), pending.end());
+    }
+};
 
-McpServer::~McpServer() { stop(); }
+McpServer::McpServer (Host h) : juce::Thread ("ilanaModule MCP"), host (std::move (h)), jobs (std::make_shared<Jobs>()) {}
+
+McpServer::~McpServer()
+{
+    stop();
+    jobs.reset(); // queued jobs hold a weak_ptr to this: they find it gone and skip
+}
 
 bool McpServer::start (int first)
 {
     stop();
+    {
+        const std::lock_guard<std::mutex> l (jobs->lock);
+        jobs->closed = false;
+    }
     for (int p = first; p < first + 10; ++p)
     {
         auto s = std::make_unique<juce::StreamingSocket>();
@@ -133,8 +227,17 @@ void McpServer::stop()
     if (! listening && listener == nullptr) return;
     listening = false;
     signalThreadShouldExit();
+    // The server thread may be waiting on the message thread (this one): cancel
+    // what it waits for first, so the join below can't deadlock.
+    {
+        const std::lock_guard<std::mutex> l (jobs->lock);
+        jobs->closed = true;
+        for (auto& j : jobs->pending)
+            if (j->cancel()) j->done.signal();
+        jobs->pending.clear();
+    }
     if (listener != nullptr) listener->close();
-    stopThread (3000);
+    stopThread (5000);
     listener.reset();
 }
 
@@ -155,14 +258,32 @@ void McpServer::run()
 
 void McpServer::serve (juce::StreamingSocket& client)
 {
+    // The whole request (head and body) must arrive within 10 s.
+    const auto deadline = juce::Time::getMillisecondCounter() + 10000u;
+    auto readSome = [&] (char* buf, int size) -> int // bytes, or <= 0 (closed, timed out, shutting down)
+    {
+        for (;;)
+        {
+            if (threadShouldExit() || (int) (deadline - juce::Time::getMillisecondCounter()) <= 0) return -1;
+            const int ready = client.waitUntilReady (true, 200);
+            if (ready < 0) return -1;
+            if (ready == 1) return client.read (buf, size, false);
+        }
+    };
+    auto reply = [&client] (const char* status, const std::string& type, const std::string& content)
+    {
+        std::string out = std::string ("HTTP/1.1 ") + status + "\r\nContent-Type: " + type + "\r\nContent-Length: " + std::to_string (content.size())
+                          + "\r\nConnection: close\r\n\r\n" + content;
+        client.write (out.data(), (int) out.size());
+    };
+
     // Read the head, then Content-Length bytes.
     std::string in;
     char buf[4096];
     size_t headEnd = std::string::npos;
     while (headEnd == std::string::npos && in.size() < 65536)
     {
-        if (client.waitUntilReady (true, 5000) != 1) return;
-        const int n = client.read (buf, sizeof (buf), false);
+        const int n = readSome (buf, sizeof (buf));
         if (n <= 0) return;
         in.append (buf, (size_t) n);
         headEnd = in.find ("\r\n\r\n");
@@ -171,32 +292,21 @@ void McpServer::serve (juce::StreamingSocket& client)
     const juce::String head (in.substr (0, headEnd));
     auto lines = juce::StringArray::fromLines (head);
     const auto requestLine = lines[0];
-    juce::String origin;
-    int length = 0;
+    juce::String origin, hostHeader, contentType;
+    bool hasOrigin = false, hasHost = false;
+    juce::int64 length = 0;
     for (auto& l : lines)
     {
         const auto key = l.upToFirstOccurrenceOf (":", false, false).trim().toLowerCase();
         const auto value = l.fromFirstOccurrenceOf (":", false, false).trim();
-        if (key == "content-length") length = value.getIntValue();
-        if (key == "origin") origin = value;
+        if (key == "content-length") length = value.getLargeIntValue();
+        if (key == "origin") { origin = value; hasOrigin = true; }
+        if (key == "host") { hostHeader = value; hasHost = true; }
+        if (key == "content-type") contentType = value;
     }
-    std::string body = in.substr (headEnd + 4);
-    while ((int) body.size() < length && length < (16 << 20))
-    {
-        if (client.waitUntilReady (true, 5000) != 1) break;
-        const int n = client.read (buf, sizeof (buf), false);
-        if (n <= 0) break;
-        body.append (buf, (size_t) n);
-    }
-
-    auto reply = [&client] (const char* status, const std::string& type, const std::string& content)
-    {
-        std::string out = std::string ("HTTP/1.1 ") + status + "\r\nContent-Type: " + type + "\r\nContent-Length: " + std::to_string (content.size())
-                          + "\r\nConnection: close\r\n\r\n" + content;
-        client.write (out.data(), (int) out.size());
-    };
-    // Only pages on this computer may call it (MCP's rule against DNS rebinding).
-    if (origin.isNotEmpty() && ! (origin.startsWith ("http://127.0.0.1") || origin.startsWith ("http://localhost") || origin.startsWith ("https://127.0.0.1") || origin.startsWith ("https://localhost")))
+    // Only pages on this computer may call it (MCP's rule against DNS rebinding):
+    // an Origin that is exactly a local host, and a Host that is one too.
+    if ((hasOrigin && ! localOrigin (origin)) || (hasHost && ! localHost (hostOf (hostHeader))))
     {
         reply ("403 Forbidden", "text/plain", "origin not allowed");
         return;
@@ -207,6 +317,26 @@ void McpServer::serve (juce::StreamingSocket& client)
         else reply ("404 Not Found", "text/plain", "POST JSON-RPC to /mcp");
         return;
     }
+    // application/json can't be sent cross-site without a preflight we never grant.
+    if (! contentType.trim().toLowerCase().startsWith ("application/json"))
+    {
+        reply ("415 Unsupported Media Type", "text/plain", "Content-Type must be application/json");
+        return;
+    }
+    if (length < 0 || length >= (16 << 20))
+    {
+        reply ("413 Payload Too Large", "text/plain", "body too large");
+        return;
+    }
+    std::string body = in.substr (headEnd + 4);
+    while ((juce::int64) body.size() < length)
+    {
+        const int n = readSome (buf, sizeof (buf));
+        if (n <= 0) return; // timed out or closed: no answer to half a request
+        body.append (buf, (size_t) n);
+    }
+    body.resize ((size_t) std::min<juce::int64> ((juce::int64) body.size(), length));
+
     const auto answer = handle (body);
     if (answer.empty()) reply ("202 Accepted", "text/plain", "");
     else reply ("200 OK", "application/json", answer);
@@ -216,16 +346,43 @@ juce::var McpServer::onMessageThread (std::function<juce::var()> fn)
 {
     auto* mm = juce::MessageManager::getInstanceWithoutCreating();
     if (mm == nullptr || mm->isThisTheMessageThread()) return fn();
-    struct Job
-    {
-        std::function<juce::var()> fn;
-        juce::var result;
-        juce::WaitableEvent done;
-    };
     auto job = std::make_shared<Job>();
     job->fn = std::move (fn);
-    juce::MessageManager::callAsync ([job] { job->result = job->fn(); job->done.signal(); });
-    if (! job->done.wait (20000)) return obj ({ { "error", "the plugin's window thread didn't answer" } });
+    const auto token = jobs; // alive while the server is
+    {
+        const std::lock_guard<std::mutex> l (token->lock);
+        if (token->closed)
+        {
+            // Not run; but let whatever fn holds go on the message thread.
+            juce::MessageManager::callAsync ([f = std::move (job->fn)] {});
+            return obj ({ { "error", "the server is shutting down" } });
+        }
+        token->pending.push_back (job);
+    }
+    std::weak_ptr<Jobs> alive = token;
+    juce::MessageManager::callAsync ([job, alive]
+    {
+        // Runs only if the server still exists and nobody gave up on it.
+        const auto j = alive.lock();
+        if (j != nullptr && job->claim())
+        {
+            job->result = job->fn();
+            j->forget (job);
+            job->done.signal();
+        }
+        else job->cancel();
+        job->fn = nullptr; // whatever it captured dies here, on the message thread
+    });
+    if (! job->done.wait (20000))
+    {
+        if (job->cancel()) // never started: it won't run now
+        {
+            token->forget (job);
+            return obj ({ { "error", "the plugin's window thread didn't answer" } });
+        }
+        job->done.wait (30000); // already running: let it finish
+    }
+    if (job->state.load() == 2) return obj ({ { "error", "the server is shutting down" } });
     return job->result;
 }
 
@@ -327,16 +484,14 @@ juce::var McpServer::callTool (const juce::String& name, const juce::var& args, 
             if (a.hasProperty ("code")) m->data = str (a["code"]);
             if (auto* knobs = a["knobs"].getDynamicObject())
                 for (auto& nv : knobs->getProperties())
-                {
-                    if (findKind (kind)->paramIndex (nv.name.toString().toStdString()) < 0) return "!" + juce::String (kind) + " has no knob '" + nv.name.toString() + "'";
-                    p.set (id, nv.name.toString().toStdString(), (float) (double) nv.value);
-                }
+                    if (const auto e = setKnob (p, id, *findKind (kind), nv.name.toString(), nv.value); e.isNotEmpty()) return e;
             return juce::String (juce::JSON::toString (obj ({ { "id", id } }), true));
         }));
     }
     if (name == "remove_box")
     {
-        const int id = (int) args["id"];
+        int id = 0;
+        if (! intArg (args, "id", id)) return error ("id must be a box id (a whole number)");
         return result (edit ("mcp: remove box", [id] (Patch& p)
         {
             if (p.find (id) == nullptr) return juce::String ("!no box " + juce::String (id));
@@ -346,15 +501,24 @@ juce::var McpServer::callTool (const juce::String& name, const juce::var& args, 
     }
     if (name == "connect" || name == "disconnect")
     {
-        const int from = (int) args["from"], to = (int) args["to"];
+        int from = 0, to = 0;
+        if (! intArg (args, "from", from) || ! intArg (args, "to", to)) return error ("from and to must be box ids (whole numbers)");
         const auto fromPort = str (args["from_port"]), toPort = str (args["to_port"]);
         const bool knob = toPort.rfind ("param:", 0) == 0;
-        const float depth = args.hasProperty ("depth") ? (float) (double) args["depth"] : (knob ? 0.5f : 1.0f);
+        float depth = knob ? 0.5f : 1.0f;
+        if (args.hasProperty ("depth") && ! numberArg (args["depth"], depth)) return error ("depth must be a number");
+        depth = juce::jlimit (-16.0f, 16.0f, depth); // the range of a cable's depth knob
         const bool add = name == "connect";
         return result (edit (add ? "mcp: connect" : "mcp: disconnect", [=] (Patch& p)
         {
             if (p.find (from) == nullptr || p.find (to) == nullptr) return juce::String ("!no such box");
-            if (! add) { p.disconnect (from, fromPort, to, toPort); return juce::String ("ok"); }
+            if (! add)
+            {
+                const Cable probe { from, fromPort, to, toPort };
+                if (std::none_of (p.cables.begin(), p.cables.end(), [&] (const Cable& c) { return c.sameEnds (probe); })) return juce::String ("!no such cable");
+                p.disconnect (from, fromPort, to, toPort);
+                return juce::String ("ok");
+            }
             const auto* fk = findKind (p.find (from)->kind);
             const auto* tk = findKind (p.find (to)->kind);
             const int op = fk->outputIndex (fromPort);
@@ -369,7 +533,8 @@ juce::var McpServer::callTool (const juce::String& name, const juce::var& args, 
     }
     if (name == "cable_tools")
     {
-        const int from = (int) args["from"], to = (int) args["to"];
+        int from = 0, to = 0;
+        if (! intArg (args, "from", from) || ! intArg (args, "to", to)) return error ("from and to must be box ids (whole numbers)");
         const auto fromPort = str (args["from_port"]), toPort = str (args["to_port"]);
         return result (edit ("mcp: cable tools", [=] (Patch& p)
         {
@@ -382,7 +547,7 @@ juce::var McpServer::callTool (const juce::String& name, const juce::var& args, 
                     if (args.hasProperty ("quantize")) t.quantize = juce::jlimit (0, (int) CableTools::quantizeNames().size() - 1, (int) args["quantize"]);
                     if (args.hasProperty ("slew_ms")) t.slewMs = juce::jlimit (0.0f, CableTools::maxSlewMs, (float) (double) args["slew_ms"]);
                     if (args.hasProperty ("delay_ms")) t.delayMs = juce::jlimit (0.0f, CableTools::maxDelayMs, (float) (double) args["delay_ms"]);
-                    if (args.hasProperty ("depth")) c.depth = (float) (double) args["depth"];
+                    if (args.hasProperty ("depth")) { float d = c.depth; if (numberArg (args["depth"], d)) c.depth = juce::jlimit (-16.0f, 16.0f, d); }
                     return juce::String ("ok: ") + (t.active() ? juce::String (t.badge()) : juce::String ("plain wire"));
                 }
             return juce::String ("!no such cable");
@@ -390,7 +555,8 @@ juce::var McpServer::callTool (const juce::String& name, const juce::var& args, 
     }
     if (name == "set_knobs")
     {
-        const int id = (int) args["id"];
+        int id = 0;
+        if (! intArg (args, "id", id)) return error ("id must be a box id (a whole number)");
         const auto knobs = args["knobs"];
         return result (edit ("mcp: knobs", [id, knobs] (Patch& p)
         {
@@ -399,16 +565,14 @@ juce::var McpServer::callTool (const juce::String& name, const juce::var& args, 
             const auto* k = findKind (m->kind);
             if (auto* o = knobs.getDynamicObject())
                 for (auto& nv : o->getProperties())
-                {
-                    if (k->paramIndex (nv.name.toString().toStdString()) < 0) return "!" + juce::String (k->id) + " has no knob '" + nv.name.toString() + "'";
-                    p.set (id, nv.name.toString().toStdString(), (float) (double) nv.value);
-                }
+                    if (const auto e = setKnob (p, id, *k, nv.name.toString(), nv.value); e.isNotEmpty()) return e;
             return juce::String ("ok");
         }));
     }
     if (name == "set_code")
     {
-        const int id = (int) args["id"];
+        int id = 0;
+        if (! intArg (args, "id", id)) return error ("id must be a box id (a whole number)");
         const auto code = str (args["code"]);
         const auto r = edit ("mcp: code", [id, code] (Patch& p)
         {
@@ -424,14 +588,25 @@ juce::var McpServer::callTool (const juce::String& name, const juce::var& args, 
     }
     if (name == "box_status")
     {
-        const int id = (int) args["id"];
-        return onMessageThread ([this, id] { return juce::var (juce::String (host.status (id))); });
+        int id = 0;
+        if (! intArg (args, "id", id)) return error ("id must be a box id (a whole number)");
+        return result (onMessageThread ([this, id]
+        {
+            if (host.patch().find (id) == nullptr) return juce::var ("!no box " + juce::String (id));
+            return juce::var (juce::String (host.status (id)));
+        }));
     }
     if (name == "make_group")
     {
         std::vector<int> ids;
         if (auto* a = args["ids"].getArray())
-            for (auto& v : *a) ids.push_back ((int) v);
+            for (auto& v : *a)
+            {
+                int id = 0;
+                if (! intArg (juce::var (obj ({ { "v", v } })), "v", id)) return error ("ids must be box ids (whole numbers)");
+                if (std::find (ids.begin(), ids.end(), id) != ids.end()) return error ("box " + juce::String (id) + " is listed twice");
+                ids.push_back (id);
+            }
         const auto gname = str (args["name"]);
         const bool split = (bool) args.getProperty ("split", false);
         return result (edit ("mcp: group", [ids, gname, split] (Patch& p)
@@ -445,6 +620,7 @@ juce::var McpServer::callTool (const juce::String& name, const juce::var& args, 
                 for (auto& other : p.groups) other.members.erase (std::remove (other.members.begin(), other.members.end(), id), other.members.end());
                 g.members.push_back (id);
             }
+            p.groups.erase (std::remove_if (p.groups.begin(), p.groups.end(), [] (const BoxGroup& o) { return o.members.empty(); }), p.groups.end()); // left empty
             if (g.members.empty()) return juce::String ("!no boxes");
             g.id = p.nextId++;
             g.x = p.find (g.members.front())->x;
@@ -455,7 +631,8 @@ juce::var McpServer::callTool (const juce::String& name, const juce::var& args, 
     }
     if (name == "save_group")
     {
-        const int gid = (int) args["group"];
+        int gid = 0;
+        if (! intArg (args, "group", gid)) return error ("group must be a group id (a whole number)");
         return result (onMessageThread ([this, gid]
         {
             const auto part = host.patch().extractGroup (gid);
@@ -486,8 +663,17 @@ juce::var McpServer::callTool (const juce::String& name, const juce::var& args, 
             if (! engine->setPatch (host.patch(), &err)) return juce::var ("!" + juce::String (err));
             return juce::var ("ok");
         });
+        // The engine goes back to the message thread to be destroyed (its teardown is message-thread work).
+        struct Release
+        {
+            McpServer& server;
+            std::shared_ptr<Engine> e;
+            ~Release() { server.onMessageThread ([e = std::move (e)]() mutable { e.reset(); return juce::var(); }); }
+        } engineRelease { *this, std::move (engine) };
+        auto& eng = *engineRelease.e;
         if (built.toString().startsWith ("!")) return error (built.toString().substring (1));
-        jit::waitIdle (20000);
+        for (int waited = 0; waited < 20000 && ! jit::waitIdle (200) && ! threadShouldExit(); waited += 200) {}
+        if (threadShouldExit()) return error ("the server is shutting down");
 
         juce::AudioBuffer<float> out (2, (int) std::ceil ((seconds + release) * sr));
         out.clear();
@@ -495,18 +681,18 @@ juce::var McpServer::callTool (const juce::String& name, const juce::var& args, 
         std::vector<float> scratch ((size_t) block * 2);
         auto render = [&] (int start, int count, bool keep, const std::vector<MidiEvent>& firstEvents)
         {
-            for (int pos = 0; pos < count; pos += block)
+            for (int pos = 0; pos < count && ! threadShouldExit(); pos += block)
             {
                 const int n = juce::jmin (block, count - pos);
                 chans[0] = keep ? out.getWritePointer (0, start + pos) : scratch.data();
                 chans[1] = keep ? out.getWritePointer (1, start + pos) : scratch.data() + block;
                 const auto& ev = pos == 0 ? firstEvents : std::vector<MidiEvent> {};
-                engine->process (chans, n, ev.data(), (int) ev.size());
+                eng.process (chans, n, ev.data(), (int) ev.size());
             }
         };
         // A moment of silence first: tables and copies the patch asks for get built.
         render (0, block * 4, false, {});
-        std::this_thread::sleep_for (std::chrono::milliseconds (400));
+        for (int i = 0; i < 4 && ! threadShouldExit(); ++i) std::this_thread::sleep_for (std::chrono::milliseconds (100));
         std::vector<MidiEvent> on, off;
         for (int n : notes) { MidiEvent e; e.type = MidiEvent::NoteOn; e.note = n; e.value = velocity; on.push_back (e); e.type = MidiEvent::NoteOff; e.value = 0.0f; off.push_back (e); }
         const int held = (int) (seconds * sr);
@@ -527,7 +713,14 @@ juce::var McpServer::callTool (const juce::String& name, const juce::var& args, 
         const double rms = std::sqrt (sum / juce::jmax (1, out.getNumSamples() * 2));
         auto folder = previewFolder();
         folder.createDirectory();
-        const auto file = folder.getChildFile ("preview-" + juce::Time::getCurrentTime().formatted ("%H%M%S") + ".wav");
+        // Keep the newest few previews; a name of its own so calls in one second don't clash.
+        {
+            auto old = folder.findChildFiles (juce::File::findFiles, false, "preview-*.wav");
+            std::sort (old.begin(), old.end(), [] (const juce::File& a, const juce::File& b) { return a.getLastModificationTime() > b.getLastModificationTime(); });
+            for (int i = 9; i < old.size(); ++i) old.getReference (i).deleteFile(); // 9 left + the new one
+        }
+        const auto file = folder.getChildFile ("preview-" + juce::Time::getCurrentTime().formatted ("%Y%m%d-%H%M%S") + "-"
+                                               + juce::String::toHexString (juce::Random::getSystemRandom().nextInt()) + ".wav");
         if (std::unique_ptr<juce::OutputStream> stream = file.createOutputStream())
         {
             juce::WavAudioFormat wav;

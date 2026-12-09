@@ -56,7 +56,11 @@ private:
     juce::var callTool (const juce::String& name, const juce::var& args, bool& isError);
     juce::var onMessageThread (std::function<juce::var()> fn);
 
+    struct Job;  // one message-thread call in flight
+    struct Jobs; // the ones pending (stop() cancels them); also the "server is alive" token
+
     Host host;
+    std::shared_ptr<Jobs> jobs;
     std::unique_ptr<juce::StreamingSocket> listener;
     std::atomic<bool> listening { false };
     int port = 0;

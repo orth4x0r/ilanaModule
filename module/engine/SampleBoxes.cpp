@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <map>
 #include <mutex>
 
@@ -35,6 +36,11 @@ namespace ilm
 namespace
 {
 std::mutex cacheLock;
+std::map<std::string, std::uint32_t>& failedAt() // failed loads: retried after a few seconds
+{
+    static std::map<std::string, std::uint32_t> c;
+    return c;
+}
 std::map<std::string, std::shared_ptr<SampleData>>& cache()
 {
     static std::map<std::string, std::shared_ptr<SampleData>> c;
@@ -82,8 +88,12 @@ std::shared_ptr<SampleData> loadBoxSample (const std::string& data, std::string*
         const std::lock_guard<std::mutex> hold (cacheLock);
         if (auto it = cache().find (key); it != cache().end())
         {
-            if (error != nullptr) *error = errors()[key];
-            return it->second;
+            const auto f = failedAt().find (key);
+            if (it->second != nullptr || f == failedAt().end() || juce::Time::getMillisecondCounter() - f->second < 3000)
+            {
+                if (error != nullptr) *error = errors()[key];
+                return it->second;
+            }
         }
     }
     std::shared_ptr<SampleData> loaded;
@@ -99,8 +109,10 @@ std::shared_ptr<SampleData> loadBoxSample (const std::string& data, std::string*
         loaded = MultiSample::isMultiSampleFile (file) ? MultiSample::load (file, why) : decodeAudio (file, why);
     }
     const std::lock_guard<std::mutex> hold (cacheLock);
-    // (A failed load is cached too, as nullptr, so a missing file isn't read at every edit.)
+    // (A failed load is kept as nullptr for a few seconds, then retried.)
     cache()[key] = loaded;
+    if (loaded == nullptr) failedAt()[key] = juce::Time::getMillisecondCounter();
+    else failedAt().erase (key);
     errors()[key] = why.toStdString();
     if (error != nullptr) *error = why.toStdString();
     return loaded;
@@ -219,7 +231,7 @@ public:
             const double pitch = a.param (pTuned) > 0.5f ? hz / root : std::exp2 (((double) a.param (pSemi) + (double) a.param (pFine) / 100.0) / 12.0);
             player.setPlaybackRatio (played->sampleRate / sampleRate * pitch);
         }
-        if (start) player.trigger (random.nextFloat());
+        if (start) { player.trigger (random.nextFloat()); wasGate = true; } // key down, even if released within this step
         if (note != nullptr && ! note->gate && wasGate) player.release();
         wasGate = note != nullptr && note->gate;
 
@@ -271,11 +283,14 @@ public:
             playing = true;
             zone = whole != nullptr && ! whole->zones.empty() ? whole->zoneFor (note->note, std::clamp ((int) std::lround (note->velocity * 127.0f), 1, 127)) : nullptr;
             zoneOf = whole;
+            started = true;
         }
         if (whole != zoneOf) zone = nullptr;
         const SampleData* played = zone != nullptr ? zone->data.get() : whole;
         gate = note != nullptr && note->gate;
-        tail = gate ? (int) (sampleRate * (a.param (gSize) / 1000.0f + 0.05f)) : std::max (0, tail - a.n);
+        // A note started and released inside one step still gets its grains (full tail).
+        tail = gate || started ? (int) (sampleRate * (a.param (gSize) / 1000.0f + 0.05f)) : std::max (0, tail - a.n);
+        started = false;
 
         GranularOsc::Params gp;
         gp.sample = played;
@@ -319,7 +334,7 @@ private:
     double sampleRate = 48000.0;
     juce::uint32 seed = 1;
     int tail = 0;
-    bool playing = false, gate = false;
+    bool playing = false, gate = false, started = false;
 };
 
 

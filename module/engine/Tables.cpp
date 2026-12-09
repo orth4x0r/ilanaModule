@@ -13,6 +13,7 @@
 #include <mutex>
 #include <thread>
 #include <condition_variable>
+#include <chrono>
 #include <deque>
 #include <tuple>
 
@@ -53,7 +54,11 @@ public:
             quit = true;
         }
         wake.notify_all();
-        if (worker.joinable()) worker.join();
+        // Not a join: this runs while the library unloads, where a thread that
+        // still has to exit can't finish. Give it a moment, then let it go.
+        if (! worker.joinable()) return;
+        for (int i = 0; i < 100 && ! finished.load(); ++i) std::this_thread::sleep_for (std::chrono::milliseconds (2));
+        worker.detach();
     }
 
     const Wavetable* get (const Key& key)
@@ -98,21 +103,27 @@ private:
         started = true;
         worker = std::thread ([this]
         {
-            for (;;)
-            {
-                Key key;
-                {
-                    std::unique_lock<std::mutex> l (lock);
-                    wake.wait (l, [this] { return quit || ! wanted.empty(); });
-                    if (quit) return;
-                    key = wanted.front();
-                }
-                auto table = build (key);
-                const std::lock_guard<std::mutex> l (lock);
-                wanted.erase (std::find (wanted.begin(), wanted.end(), key));
-                built[key] = std::move (table);
-            }
+            run();
+            finished.store (true); // (the last touch of this object)
         });
+    }
+
+    void run()
+    {
+        for (;;)
+        {
+            Key key;
+            {
+                std::unique_lock<std::mutex> l (lock);
+                wake.wait (l, [this] { return quit || ! wanted.empty(); });
+                if (quit) return;
+                key = wanted.front();
+            }
+            auto table = build (key);
+            const std::lock_guard<std::mutex> l (lock);
+            wanted.erase (std::find (wanted.begin(), wanted.end(), key));
+            built[key] = std::move (table);
+        }
     }
 
     std::mutex lock;
@@ -121,6 +132,7 @@ private:
     std::map<Key, std::unique_ptr<Wavetable>> built;
     std::thread worker;
     bool started = false, quit = false;
+    std::atomic<bool> finished { false };
 };
 
 Spectral& spectralStore()

@@ -19,20 +19,23 @@ MutatePanel::MutatePanel (CanvasHost& h) : host (h)
             if (auto* l = dynamic_cast<juce::Label*> (child)) { l->setJustificationType (juce::Justification::centredRight); l->setBorderSize ({ 1, 0, 1, 2 }); }
         addAndMakeVisible (*s);
     }
-    for (auto* s : { &amount, &driftAmount, &driftRate }) s->onValueChange = [s] { s->updateText(); };
+    // (typed values apply on change; a drag applies when it ends)
+    amount.onValueChange = [this] { amount.updateText(); if (! amount.isMouseButtonDown()) commit (amount, &MutateSettings::amount); };
+    driftAmount.onValueChange = [this] { driftAmount.updateText(); if (! driftAmount.isMouseButtonDown()) commit (driftAmount, &MutateSettings::driftAmount); };
+    driftRate.onValueChange = [this] { driftRate.updateText(); if (! driftRate.isMouseButtonDown()) commit (driftRate, &MutateSettings::driftRate); };
     amount.setRange (0.01, 1.0, 0.01);
     amount.setValue (m.amount, juce::dontSendNotification);
     amount.textFromValueFunction = [] (double v) { return juce::String (juce::roundToInt (v * 100.0)) + " %"; };
-    amount.onDragEnd = [this] { const float v = (float) amount.getValue(); settings ([v] (MutateSettings& s) { s.amount = v; }); };
+    amount.onDragEnd = [this] { commit (amount, &MutateSettings::amount); };
     driftAmount.setRange (0.01, 1.0, 0.01);
     driftAmount.setValue (m.driftAmount, juce::dontSendNotification);
     driftAmount.textFromValueFunction = [] (double v) { return juce::String (juce::roundToInt (v * 100.0)) + " %"; };
-    driftAmount.onDragEnd = [this] { const float v = (float) driftAmount.getValue(); settings ([v] (MutateSettings& s) { s.driftAmount = v; }); };
+    driftAmount.onDragEnd = [this] { commit (driftAmount, &MutateSettings::driftAmount); };
     driftRate.setRange (0.005, 2.0, 0.005);
     driftRate.setSkewFactorFromMidPoint (0.1);
     driftRate.setValue (m.driftRate, juce::dontSendNotification);
     driftRate.textFromValueFunction = [] (double v) { return juce::String (v, 3) + " Hz"; };
-    driftRate.onDragEnd = [this] { const float v = (float) driftRate.getValue(); settings ([v] (MutateSettings& s) { s.driftRate = v; }); };
+    driftRate.onDragEnd = [this] { commit (driftRate, &MutateSettings::driftRate); };
     for (auto* s : { &amount, &driftAmount, &driftRate }) s->updateText();
     drift.setToggleState (m.drift, juce::dontSendNotification);
     drift.onClick = [this] { const bool on = drift.getToggleState(); settings ([on] (MutateSettings& s) { s.drift = on; }); };
@@ -85,6 +88,13 @@ void MutatePanel::settings (const std::function<void (MutateSettings&)>& change)
     edit (next, "mutate settings");
 }
 
+void MutatePanel::commit (juce::Slider& s, float MutateSettings::* field)
+{
+    const float v = (float) s.getValue();
+    if (host.currentPatch().mutate.*field == v) return; // (already in the patch)
+    settings ([v, field] (MutateSettings& m) { m.*field = v; });
+}
+
 void MutatePanel::makeVariations()
 {
     if (original.empty()) original = host.currentPatch().toJson();
@@ -105,7 +115,9 @@ void MutatePanel::audition (int index)
     current = index;
     for (int i = 0; i < picks.size(); ++i) picks[i]->setToggleState (i == index, juce::dontSendNotification);
     backButton.setEnabled (true);
-    edit (variations[(size_t) index], "mutate");
+    Patch v = variations[(size_t) index];
+    v.mutate = host.currentPatch().mutate; // (the settings now, not those at MAKE)
+    edit (v, "mutate"); // (the editor folds a run of these into one undo step)
     updateInfo();
 }
 

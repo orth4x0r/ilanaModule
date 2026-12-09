@@ -27,7 +27,7 @@ CableToolsPanel::CableToolsPanel (CanvasHost& h, const Cable& cable) : host (h),
         // Values end on the menus' right edge (one right edge for the panel).
         for (auto* child : s->getChildren())
             if (auto* l = dynamic_cast<juce::Label*> (child)) { l->setJustificationType (juce::Justification::centredRight); l->setBorderSize ({ 1, 0, 1, 2 }); }
-        s->onValueChange = [s] { s->updateText(); };
+        s->onValueChange = [this, s] { s->updateText(); if (! s->isMouseButtonDown()) apply(); }; // (typed values; a drag applies at its end)
         s->onDragEnd = [this] { apply(); };
         addAndMakeVisible (*s);
     }
@@ -60,8 +60,10 @@ CableToolsPanel::CableToolsPanel (CanvasHost& h, const Cable& cable) : host (h),
     {
         Cable plain = ends;
         plain.tools = {};
+        const double depth = gain.getValue(); // (the panel's live depth, not the one at open)
         readFrom (plain);
-        gain.setValue (audio ? 1.0 : gain.getValue(), juce::dontSendNotification);
+        gain.setValue (audio ? 1.0 : depth, juce::dontSendNotification);
+        gain.updateText();
         apply();
     };
     info.setText (audio ? "On audio, SLEW is a gentle low-pass and QUANTIZE a crusher." : "QUANTIZE Semitones snaps a KEY or pitch signal to notes.", juce::dontSendNotification);

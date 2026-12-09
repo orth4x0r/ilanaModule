@@ -47,6 +47,8 @@ public:
 
 private:
     void pushUndo (const juce::String& what);
+    void refreshViews();
+    bool stepHistory (std::vector<std::string>& from, std::vector<std::string>& to);
     void importClicked();
     void showReport (const juce::String& name, const juce::StringArray& report, bool ok);
 

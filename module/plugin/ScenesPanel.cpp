@@ -80,7 +80,7 @@ struct SceneRow : juce::Component
 // One timeline step: scene, length in bars, glide, delete.
 struct StepRow : juce::Component
 {
-    StepRow (int numScenes, const SceneStep& st)
+    StepRow (int numScenes, const SceneStep& st) : stored (st.scene)
     {
         for (int s = 0; s < numScenes; ++s) scene.addItem ("Scene " + juce::String (s + 1), s + 1);
         scene.setSelectedId (st.scene + 1, juce::dontSendNotification);
@@ -102,7 +102,9 @@ struct StepRow : juce::Component
         r.removeFromRight (6);
         scene.setBounds (r);
     }
-    SceneStep value() const { return { scene.getSelectedId() - 1, barChoices[juce::jlimit (0, 6, bars.getSelectedId() - 1)], glide.getToggleState() }; }
+    // (a stored scene that's out of range shows nothing and is kept, not rewritten to -1)
+    SceneStep value() const { return { scene.getSelectedId() > 0 ? scene.getSelectedId() - 1 : stored, barChoices[juce::jlimit (0, 6, bars.getSelectedId() - 1)], glide.getToggleState() }; }
+    int stored;
     juce::ComboBox scene, bars;
     juce::ToggleButton glide { "Glide" };
     CrossButton del;
