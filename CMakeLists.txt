@@ -51,13 +51,10 @@ FetchContent_Declare(eigen
     SOURCE_DIR ${ILANA_STRETCH_DEPS}/eigen
     SOURCE_SUBDIR none
 )
-FetchContent_Declare(pffft
-    URL https://bitbucket.org/jpommier/pffft/get/0aec0327a691.tar.gz
-    URL_HASH SHA256=29b3b0bf83ace5e32ad4fb26a99fe13284240a4d4f1b762970aa19c3821ddb1f
-    SOURCE_DIR ${ILANA_STRETCH_DEPS}/pffft
-    SOURCE_SUBDIR none
-)
-FetchContent_MakeAvailable(signalsmith_stretch signalsmith_linear bungee eigen pffft)
+# pffft is vendored in third_party/pffft (Bitbucket commit 0aec0327a691; the
+# Bitbucket download answers 410 Gone since 2026).
+FetchContent_MakeAvailable(signalsmith_stretch signalsmith_linear bungee eigen)
+set(ILANA_PFFFT_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/pffft)
 
 file(GLOB ILANA_BUNGEE_SOURCES ${ILANA_STRETCH_DEPS}/bungee/src/*.cpp)
 add_library(ilanaStretch STATIC
@@ -68,15 +65,15 @@ add_library(ilanaStretch STATIC
     src/dsp/stretch/StretchPaul.cpp
     src/dsp/stretch/StretchResample.cpp
     ${ILANA_BUNGEE_SOURCES}
-    ${ILANA_STRETCH_DEPS}/pffft/pffft.c
-    ${ILANA_STRETCH_DEPS}/pffft/fftpack.c
+    ${ILANA_PFFFT_DIR}/pffft.c
+    ${ILANA_PFFFT_DIR}/fftpack.c
 )
 target_include_directories(ilanaStretch PRIVATE
     ${ILANA_STRETCH_DEPS}
     ${ILANA_STRETCH_DEPS}/signalsmith-stretch
     ${ILANA_STRETCH_DEPS}/bungee
     ${ILANA_STRETCH_DEPS}/eigen
-    ${ILANA_STRETCH_DEPS}/pffft
+    ${ILANA_PFFFT_DIR}
 )
 target_compile_definitions(ilanaStretch PRIVATE
     BUNGEE_VERSION="2.4.8" BUNGEE_VISIBILITY= BUNGEE_SELF_TEST=0
