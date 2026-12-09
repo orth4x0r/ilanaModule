@@ -94,20 +94,33 @@ void GroupView::paint (juce::Graphics& g)
         g.fillRoundedRectangle (frame, 14.0f);
         g.setColour (tint.withAlpha (0.28f));
         g.drawRoundedRectangle (frame, 14.0f, 1.4f);
-        const auto t = tabArea().reduced (0.0f, 2.0f);
+        // The tab sits on the frame (its bottom is the frame's top edge, square corners there).
+        const auto t = tabArea().withTrimmedTop (4.0f).withBottom (frame.getY() + 1.0f).withTrimmedLeft (1.0f);
+        juce::Path tp;
+        tp.addRoundedRectangle (t.getX(), t.getY(), t.getWidth(), t.getHeight(), 8.0f, 8.0f, true, true, false, false);
         g.setColour (Ui::bg.brighter (0.08f));
-        g.fillRoundedRectangle (t, 8.0f);
+        g.fillPath (tp);
         g.setColour (tint.withAlpha (tint == groupColour ? 0.0f : 0.22f));
-        g.fillRoundedRectangle (t, 8.0f);
+        g.fillPath (tp);
         g.setColour (tint.withAlpha (0.5f));
-        g.drawRoundedRectangle (t.reduced (0.5f), 8.0f, 1.0f);
+        g.strokePath (tp, juce::PathStrokeType (1.0f));
         g.setColour (Ui::text);
         g.setFont (far ? font (juce::jmin (13.0f / z, t.getHeight() * 0.85f), true) : font (TextSize::title, true).withKerningFactor (0.06f));
         g.drawText (label, t.reduced (12.0f, 0.0f), juce::Justification::centredLeft, true);
         if (far) return;
-        g.setColour (Ui::text3);
-        g.setFont (font (TextSize::tiny));
-        g.drawText (boxes, t.reduced (12.0f, 0.0f), juce::Justification::centredRight, true);
+        // How a split block runs, with a state dot (green compiled, amber building, red error).
+        const auto st = t.reduced (12.0f, 0.0f);
+        const auto sf = juce::Font (font (TextSize::label, true).withKerningFactor (0.04f));
+        const float sw = juce::GlyphArrangement::getStringWidth (sf, boxes);
+        g.setFont (sf);
+        g.setColour (Ui::text2);
+        g.drawText (boxes, st, juce::Justification::centredRight, true);
+        if (split)
+        {
+            const auto dotColour = status.startsWith ("ERROR") ? juce::Colour (0xffe5534b) : status == "NATIVE" ? juce::Colour (0xff57c278) : juce::Colour (0xffe0a33a);
+            g.setColour (dotColour);
+            g.fillEllipse (juce::Rectangle<float> (6.0f, 6.0f).withCentre ({ st.getRight() - sw - 9.0f, st.getCentreY() }));
+        }
         return;
     }
 
