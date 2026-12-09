@@ -42,6 +42,8 @@ juce_add_plugin(ilanaModule
     IS_MIDI_EFFECT FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE
     COPY_PLUGIN_AFTER_BUILD FALSE
+    MICROPHONE_PERMISSION_ENABLED TRUE
+    MICROPHONE_PERMISSION_TEXT "ilanaModule processes the audio input through its Audio In box."
     VST3_CATEGORIES Instrument Synth
 )
 target_sources(ilanaModule PRIVATE ${ILANA_MODULE_UI_SOURCES} ${ILANA_MODULE_ENGINE_SOURCES})

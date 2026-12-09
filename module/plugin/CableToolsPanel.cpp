@@ -42,7 +42,7 @@ CableToolsPanel::CableToolsPanel (CanvasHost& h, const Cable& cable) : host (h),
         gain.textFromValueFunction = [] (double v) { return juce::String (juce::roundToInt (v * 100.0)) + " %"; };
     }
     curve.setRange (-1.0, 1.0, 0.01);
-    curve.textFromValueFunction = [] (double v) { return v == 0.0 ? juce::String ("straight") : (v > 0 ? "exp " : "log ") + juce::String (std::abs (v), 2); };
+    curve.textFromValueFunction = [] (double v) { return std::abs (v) < 1e-4 ? juce::String ("straight") : (v > 0 ? "exp " : "log ") + juce::String (std::abs (v), 2); };
     slew.setRange (0.0, CableTools::maxSlewMs, 0.1);
     slew.setSkewFactorFromMidPoint (60.0);
     slew.textFromValueFunction = [] (double v) { return v <= 0.0 ? juce::String ("off") : juce::String (v, v < 10 ? 1 : 0) + " ms"; };
@@ -94,13 +94,16 @@ void CableToolsPanel::apply()
     for (auto& c : next.cables)
         if (c.sameEnds (ends))
         {
+            // On ARM64, JUCE's NormalisableRange::snapToLegalValue computes
+            // (-1.0 + 0.01 * 100.0) with FMA as ~2.08e-17 instead of 0.0.
+            auto zeroNear = [] (double v) { return std::abs (v) < 1e-6 ? 0.0f : (float) v; };
             CableTools t;
-            t.curve = (float) curve.getValue();
-            t.slewMs = (float) slew.getValue();
-            t.delayMs = (float) delay.getValue();
+            t.curve = zeroNear (curve.getValue());
+            t.slewMs = zeroNear (slew.getValue());
+            t.delayMs = zeroNear (delay.getValue());
             t.polarity = juce::jmax (0, polarity.getSelectedId() - 1);
             t.quantize = juce::jmax (0, quantize.getSelectedId() - 1);
-            const float depth = depthTouched ? (float) gain.getValue() : c.depth; // (never rewrite a depth the panel's range can't show)
+            const float depth = depthTouched ? zeroNear (gain.getValue()) : c.depth; // (never rewrite a depth the panel's range can't show)
             if (t == c.tools && depth == c.depth) return; // wheel ticks call this twice
             c.tools = t;
             c.depth = depth;

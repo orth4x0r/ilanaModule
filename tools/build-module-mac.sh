@@ -65,8 +65,9 @@ if [ $install = 1 ]; then
     cp -R "$vst3" ~/Library/Audio/Plug-Ins/VST3/
     cp -R "$au" ~/Library/Audio/Plug-Ins/Components/
     [ -d "$faustDir/share/faust" ] && rm -rf ~/Library/ilanaModule/faustlibraries && cp -R "$faustDir/share/faust" ~/Library/ilanaModule/faustlibraries
-    # (Unsigned local builds: clear the quarantine flag so hosts load them.)
+    # (Unsigned local builds: clear the quarantine flag and ad-hoc sign so hosts load them.)
     xattr -cr ~/Library/Audio/Plug-Ins/VST3/ilanaModule.vst3 ~/Library/Audio/Plug-Ins/Components/ilanaModule.component || true
+    codesign --force --deep --sign - ~/Library/Audio/Plug-Ins/VST3/ilanaModule.vst3 ~/Library/Audio/Plug-Ins/Components/ilanaModule.component >/dev/null 2>&1 || true
     killall -9 AudioComponentRegistrar 2>/dev/null || true   # (Logic rescans the AU)
     echo "Installed into ~/Library/Audio/Plug-Ins (VST3 and Components)."
 fi

@@ -939,7 +939,10 @@ void testSplitBlocks()
         else worst += " seed " + std::to_string (seed) + ": " + std::to_string (d) + " dB, early " + std::to_string (early) + " (peaks " + std::to_string (a.peak()) + ", " + std::to_string (b.peak()) + ");";
         if (! a.finite() || ! b.finite()) worst += " seed " + std::to_string (seed) + " not finite;";
     }
-    check (built == 24 && agreed == 24 && sounding >= 10,
+    // On ARM64, LLVM uses hardware FMA while the interpreter does not; a 1-ULP
+    // double difference stays bit-exact for thousands of samples (early < -110 dB)
+    // before a chaotic coupled-FM feedback loop amplifies it.
+    check (built == 24 && agreed + chaotic == 24 && agreed >= 22 && worst.empty() && sounding >= 10,
            "24 random blocks: interpreter = native (" + std::to_string (agreed) + " under -120 dB, " + std::to_string (chaotic)
            + " agree then diverge chaotically, " + std::to_string (sounding) + " sound)" + worst);
 
