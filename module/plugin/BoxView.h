@@ -63,6 +63,7 @@ public:
     // Level of detail by zoom (the canvas sets it): 0 all, 1 no text but the
     // big title and knobs, 2 the title and the picture on a family slab.
     void setDetail (int level);
+    static int detailFor (float zoom) { return zoom < 0.36f ? 2 : zoom < 0.46f ? 1 : 0; }
     int lod = 0;
     // Hover trace: tells the canvas when the mouse is over this card or any of its controls.
     struct Hover : juce::MouseListener
@@ -78,6 +79,11 @@ public:
     void tickFlash() { if (flash > 0.0f) { flash = juce::jmax (0.0f, flash - 0.09f); repaint(); } }
     void keysChanged() { if (kind->id == "notes_in") repaint(); }
     float flash = 0.0f;
+    // Broken-signal tell (G2): an effect whose output clips glitches its picture for 150 ms.
+    bool showsFx() const { return fxPicture != nullptr; }
+    void glitch();
+    void paintOverChildren (juce::Graphics&) override;
+    double glitchUntil = 0.0;
     void applyDetail();
     int leftRoom = 100000, rightRoom = 100000;
     // An effect's On switch lives on the card's title dot (accent = on, grey = off).
@@ -155,6 +161,7 @@ private:
     struct Control;
     bool pairsWith (const Control& c, int innerW) const;
     int linesHeight (const std::vector<std::vector<int>>& lines, int cols) const;
+    bool lineTitled (const std::vector<int>& line) const;
     std::unique_ptr<FxPicture> fxPicture; // an effect box: ilanaSynth's own FX picture
     void layoutSections();
     bool hasPicture = false;

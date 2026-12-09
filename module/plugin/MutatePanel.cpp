@@ -134,8 +134,8 @@ void MutatePanel::resized()
     r.removeFromTop (4);
     // (Every slider the same length: names in one column, sliders to the edge.)
     auto a = r.removeFromTop (30);
-    amountLabel.setBounds (a.removeFromLeft (80));
-    amount.setBounds (a);
+    amountLabel.setBounds (a.removeFromLeft (92));
+    amount.setBounds (a.withTrimmedLeft (-11)); // (track on the same edge as the switch below)
     r.removeFromTop (6);
     auto row = r.removeFromTop (34);
     backButton.setBounds (row.removeFromRight (70).reduced (0, 3));
@@ -147,14 +147,14 @@ void MutatePanel::resized()
         picks[i]->setBounds (row.removeFromLeft (w).withTrimmedLeft (i == 0 ? 0 : 4).reduced (0, 3));
     r.removeFromTop (12);
     auto d = r.removeFromTop (28);
-    driftLabel.setBounds (d.removeFromLeft (80));
-    drift.setBounds (d);
+    driftLabel.setBounds (d.removeFromLeft (92));
+    drift.setBounds (d.withTrimmedLeft (-4));
     auto da = r.removeFromTop (30);
-    driftAmountLabel.setBounds (da.removeFromLeft (80));
-    driftAmount.setBounds (da);
+    driftAmountLabel.setBounds (da.removeFromLeft (92).withTrimmedLeft (12)); // (DRIFT's own rows, set in under it)
+    driftAmount.setBounds (da.withTrimmedLeft (-11));
     auto dr = r.removeFromTop (30);
-    driftRateLabel.setBounds (dr.removeFromLeft (80));
-    driftRate.setBounds (dr);
+    driftRateLabel.setBounds (dr.removeFromLeft (92).withTrimmedLeft (12));
+    driftRate.setBounds (dr.withTrimmedLeft (-11));
     r.removeFromTop (8);
     info.setBounds (r.removeFromTop (40));
 }

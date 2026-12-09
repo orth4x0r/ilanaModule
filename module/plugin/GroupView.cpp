@@ -75,6 +75,9 @@ juce::Point<float> GroupView::outputPos (int boxId, const std::string& port) con
 
 void GroupView::paint (juce::Graphics& g)
 {
+    // Zoomed out, the name keeps ~13 px on screen and the small text goes (as on cards).
+    const float z = juce::jmax (0.05f, canvas.getZoom());
+    const bool far = BoxView::detailFor (z) >= 1;
     const auto label = (folded ? juce::String (juce::CharPointer_UTF8 ("\xe2\x96\xb8  ")) : juce::String (juce::CharPointer_UTF8 ("\xe2\x96\xbe  ")))
                      + name.toUpperCase();
     auto boxes = juce::String (count) + (count == 1 ? " box" : " boxes");
@@ -99,8 +102,9 @@ void GroupView::paint (juce::Graphics& g)
         g.setColour (tint.withAlpha (0.5f));
         g.drawRoundedRectangle (t.reduced (0.5f), 8.0f, 1.0f);
         g.setColour (Ui::text);
-        g.setFont (font (TextSize::title, true).withKerningFactor (0.06f));
+        g.setFont (far ? font (juce::jmin (13.0f / z, t.getHeight() * 0.85f), true) : font (TextSize::title, true).withKerningFactor (0.06f));
         g.drawText (label, t.reduced (12.0f, 0.0f), juce::Justification::centredLeft, true);
+        if (far) return;
         g.setColour (Ui::text3);
         g.setFont (font (TextSize::tiny));
         g.drawText (boxes, t.reduced (12.0f, 0.0f), juce::Justification::centredRight, true);
@@ -109,8 +113,15 @@ void GroupView::paint (juce::Graphics& g)
 
     const auto card = cardArea();
     paintCard (g, card, 10.0f, tint);
-    paintCardTitle (g, card.toNearestInt().withHeight (BoxView::header).reduced (12, 0), label, tint);
-    g.setColour (Ui::text3);
+    if (far)
+    {
+        g.setColour (Ui::text);
+        g.setFont (font (juce::jmin (13.0f / z, (float) BoxView::header * 0.8f), true));
+        g.drawFittedText (label, card.toNearestInt().withHeight (BoxView::header).reduced (12, 0), juce::Justification::centredLeft, 1, 0.6f);
+    }
+    else
+        paintCardTitle (g, card.toNearestInt().withHeight (BoxView::header).reduced (12, 0), label, tint);
+    g.setColour (far ? juce::Colours::transparentBlack : Ui::text3);
     g.setFont (font (TextSize::tiny));
     g.drawText (boxes + " (double-click to open)", card.withTrimmedTop ((float) BoxView::header).withHeight (24.0f).reduced (12.0f, 0.0f),
                 juce::Justification::centredLeft, true);
@@ -124,7 +135,7 @@ void GroupView::paint (juce::Graphics& g)
         g.fillEllipse (juce::Rectangle<float> (13.0f, 13.0f).withCentre (p));
         g.setColour (juce::Colours::white);
         g.drawEllipse (juce::Rectangle<float> (11.0f, 11.0f).withCentre (p), 2.2f);
-        g.setColour (Ui::text2);
+        g.setColour (far ? juce::Colours::transparentBlack : Ui::text2);
         g.drawText (ins[i].label, juce::Rectangle<float> (p.x + 12.0f, p.y - 10.0f, card.getWidth() * 0.5f - 14.0f, 20.0f),
                     juce::Justification::centredLeft, true);
     }
@@ -135,7 +146,7 @@ void GroupView::paint (juce::Graphics& g)
         g.fillEllipse (juce::Rectangle<float> (13.0f, 13.0f).withCentre (p));
         g.setColour (juce::Colours::white);
         g.drawEllipse (juce::Rectangle<float> (11.0f, 11.0f).withCentre (p), 2.2f);
-        g.setColour (Ui::text2);
+        g.setColour (far ? juce::Colours::transparentBlack : Ui::text2);
         g.drawText (outs[i].label, juce::Rectangle<float> (card.getCentreX() + 2.0f, p.y - 10.0f, card.getWidth() * 0.5f - 14.0f, 20.0f),
                     juce::Justification::centredRight, true);
     }

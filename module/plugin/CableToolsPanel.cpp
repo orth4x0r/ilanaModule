@@ -126,7 +126,8 @@ void CableToolsPanel::resized()
     {
         auto line = r.removeFromTop (28);
         l.setBounds (line.removeFromLeft (92));
-        c.setBounds (line);
+        // (a slider's track starts a thumb's radius in: pulled left so tracks and menus share one edge)
+        c.setBounds (dynamic_cast<juce::Slider*> (&c) != nullptr ? line.withTrimmedLeft (-11) : line);
         r.removeFromTop (6);
     };
     row (gainLabel, gain);

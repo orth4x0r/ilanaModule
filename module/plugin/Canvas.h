@@ -115,6 +115,10 @@ public:
     bool runsPerNote (int moduleId) const;
 
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
+    // One hint at a time, bottom left, for what's going on now.
+    juce::String currentHint() const;
+    juce::String shownHint;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
