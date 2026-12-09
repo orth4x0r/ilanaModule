@@ -895,7 +895,13 @@ void BoxView::followBank()
 {
     if (kind->id != "macros" || (value ("bank") > 0.5f ? 8 : 0) == builtBank) return;
     juce::Component::SafePointer<BoxView> safe (this);
-    juce::MessageManager::callAsync ([safe] { if (safe != nullptr) { safe->build(); safe->resized(); safe->repaint(); } });
+    juce::MessageManager::callAsync ([safe]
+    {
+        if (safe == nullptr) return;
+        // Not under a hand on a knob (build() would delete it mid-gesture): try again shortly.
+        if (safe->isMouseButtonDownAnywhere() || safe->isMouseButtonDown (true)) { juce::Timer::callAfterDelay (120, [safe] { if (safe != nullptr) safe->followBank(); }); return; }
+        safe->build(); safe->resized(); safe->repaint();
+    });
 }
 
 float BoxView::value (const std::string& paramId) const
@@ -1443,7 +1449,7 @@ void BoxView::paintPicture (juce::Graphics& g, juce::Rectangle<float> r)
         plot ([data] (float t) { return data[juce::jlimit (0, Wavetable::frameSize - 1, (int) (t * (float) (Wavetable::frameSize - 1)))]; }, -1.1f, 1.1f);
         g.setColour (Ui::text3.withAlpha (0.4f));
         g.setFont (font (TextSize::tiny, true));
-        const auto names = Tables::names();
+        const auto& names = cachedTableNames();
         const int ti = (int) value ("table");
         if (ti >= 0 && ti < (int) names.size())
             g.drawText (juce::String (names[(size_t) ti]).toUpperCase(), r.withHeight (12.0f), juce::Justification::topLeft, false);

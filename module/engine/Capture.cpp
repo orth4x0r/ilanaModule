@@ -38,7 +38,7 @@ struct Store
     std::atomic<bool> running { false }, finished { false };
     // Not a join: this runs while the library unloads, where a thread that
     // still has to exit can't finish. Give it a moment, then let it go.
-    ~Store()
+    void shutdown()
     {
         running = false;
         if (! worker.joinable()) return;
@@ -49,8 +49,12 @@ struct Store
 
 Store& store()
 {
-    static Store s;
-    return s;
+    // Heap-allocated and never freed: a worker that outlives the shutdown wait
+    // below must not touch a destroyed Store. The guard only stops the worker.
+    static Store* s = new Store;
+    struct Guard { Store* st; ~Guard() { st->shutdown(); } };
+    static Guard guard { s };
+    return *s;
 }
 
 void build (Slot& s)

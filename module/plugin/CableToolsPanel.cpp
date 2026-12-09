@@ -27,7 +27,7 @@ CableToolsPanel::CableToolsPanel (CanvasHost& h, const Cable& cable) : host (h),
         // Values end on the menus' right edge (one right edge for the panel).
         for (auto* child : s->getChildren())
             if (auto* l = dynamic_cast<juce::Label*> (child)) { l->setJustificationType (juce::Justification::centredRight); l->setBorderSize ({ 1, 0, 1, 2 }); }
-        s->onValueChange = [this, s] { s->updateText(); if (! s->isMouseButtonDown()) apply(); }; // (typed values; a drag applies at its end)
+        s->onValueChange = [this, s] { if (s == &gain) depthTouched = true; s->updateText(); if (! s->isMouseButtonDown()) apply(); }; // (typed values; a drag applies at its end)
         s->onDragEnd = [this] { apply(); };
         addAndMakeVisible (*s);
     }
@@ -64,6 +64,7 @@ CableToolsPanel::CableToolsPanel (CanvasHost& h, const Cable& cable) : host (h),
         readFrom (plain);
         gain.setValue (audio ? 1.0 : depth, juce::dontSendNotification);
         gain.updateText();
+        depthTouched = true;
         apply();
     };
     info.setText (audio ? "On audio, SLEW is a gentle low-pass and QUANTIZE a crusher." : "QUANTIZE Semitones snaps a KEY or pitch signal to notes.", juce::dontSendNotification);
@@ -93,12 +94,16 @@ void CableToolsPanel::apply()
     for (auto& c : next.cables)
         if (c.sameEnds (ends))
         {
-            c.depth = (float) gain.getValue();
-            c.tools.curve = (float) curve.getValue();
-            c.tools.slewMs = (float) slew.getValue();
-            c.tools.delayMs = (float) delay.getValue();
-            c.tools.polarity = juce::jmax (0, polarity.getSelectedId() - 1);
-            c.tools.quantize = juce::jmax (0, quantize.getSelectedId() - 1);
+            CableTools t;
+            t.curve = (float) curve.getValue();
+            t.slewMs = (float) slew.getValue();
+            t.delayMs = (float) delay.getValue();
+            t.polarity = juce::jmax (0, polarity.getSelectedId() - 1);
+            t.quantize = juce::jmax (0, quantize.getSelectedId() - 1);
+            const float depth = depthTouched ? (float) gain.getValue() : c.depth; // (never rewrite a depth the panel's range can't show)
+            if (t == c.tools && depth == c.depth) return; // wheel ticks call this twice
+            c.tools = t;
+            c.depth = depth;
             host.applyEdit (next, "cable tools");
             if (onEdited) onEdited();
             return;
@@ -111,6 +116,7 @@ void CableToolsPanel::setTools (const CableTools& t, float depth)
     c.tools = t;
     c.depth = depth;
     readFrom (c);
+    depthTouched = true;
     apply();
 }
 

@@ -54,6 +54,8 @@ bool save (const Patch& part, std::string& savedAs)
 
 bool load (const std::string& name, Patch& out)
 {
+    // A name from the list, never a path.
+    if (name.empty() || name.find_first_of ("/\\") != std::string::npos || name.find ("..") != std::string::npos) return false;
     const auto file = dir().getChildFile (juce::String (name) + extension);
     if (! file.existsAsFile()) return false;
     std::string error;

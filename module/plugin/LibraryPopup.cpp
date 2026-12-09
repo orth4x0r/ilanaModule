@@ -97,7 +97,7 @@ void LibraryPopup::setFilter (const juce::String& text)
     }
     bool savedHeader = false;
     for (auto& g : saved)
-        if (matches (juce::String (g).toLowerCase() + " saved group"))
+        if (matches (juce::String (g).toLowerCase()))
         {
             if (! savedHeader && words.isEmpty()) entries.push_back ({ true, "SAVED GROUPS", {}, {} });
             savedHeader = true;
