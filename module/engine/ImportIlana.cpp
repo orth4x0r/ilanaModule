@@ -382,6 +382,11 @@ private:
         const auto* kind = findKind ("lfo");
         for (const auto& par : kind->params)
             if (has (s + "_" + par.id)) bind (l, par.id, s + "_" + par.id);
+        if (has (s + "_trigger") && i (s + "_trigger") == 3)
+        {
+            note ("LFO " + std::to_string (n) + ": the Generative trigger plays as Free here");
+            p.set (l, "trigger", 1.0f);
+        }
         const int shape = i (s + "_shape");
         if (shape == LfoShapes::Draw)
         {
@@ -862,7 +867,11 @@ private:
         else if (mode == 4)
         {
             box = add ("audio_in", label);
-            bind (box, "gain", "in_gain", [] (float db) { return std::clamp (juce::Decibels::decibelsToGain (db), 0.0f, 2.0f); });
+            // The oscillator's level folds into the gain (the box has no level knob).
+            const float level = has (pre + "_level") ? v (pre + "_level") : 1.0f;
+            if (juce::Decibels::decibelsToGain (v ("in_gain")) * level > 2.0f) note (label + ": Audio In louder than +6 dB is held at +6 dB here");
+            bind (box, "gain", "in_gain", [level] (float db) { return std::clamp (juce::Decibels::decibelsToGain (db) * level, 0.0f, 2.0f); });
+            if (v (pre + "_pan") != 0.0f) note (label + ": Audio In's pan is left out");
         }
         else return;
 
@@ -925,12 +934,14 @@ private:
             bind (b, "fine", pre + "_fine", [offset] (float x) { return std::clamp (x + offset, -100.0f, 100.0f); });
             bind (b, "level", pre + "_level", [g] (float x) { return x * g; });
             const float position = (float) u / (float) (count - 1) * 2.0f - 1.0f;
-            bind (b, "pan", pre + "_spread", [position] (float x) { return std::clamp (x * position, -1.0f, 1.0f); });
+            // ilanaSynth adds the string's spread offset to the oscillator's pan.
+            bind (b, "pan", pre + "_pan", [position, spreadV = v (pre + "_spread")] (float x) { return std::clamp (x + spreadV * position, -1.0f, 1.0f); });
+            bindRoute (b, "pan", pre + "_spread", [position, basePan = v (pre + "_pan")] (float x) { return std::clamp (basePan + x * position, -1.0f, 1.0f); });
             if (std::abs (fine + offset) > 100.0f) note (label + ": a unison string past 100 cents is held at 100 here");
             boxes.push_back (b);
         }
         // (bind on the original added a second fine/level binding: drop the first.)
-        for (const char* param : { "fine", "level" })
+        for (const char* param : { "fine", "level", "pan" })
         {
             auto& list = owners[pre + "_" + param];
             for (size_t k = 0; k < list.size(); ++k)
@@ -1697,6 +1708,7 @@ private:
             const auto param = route.param.toStdString() == "fx_aw_algo" ? std::string ("algorithm") : route.param.toStdString();
             const auto* def = paramDef (fx->second, param);
             if (def == nullptr) { note ("An FX LFO on " + param + " has no knob here"); continue; }
+            if (def->kind != ParamKind::Continuous) { note ("An FX LFO on " + param + " is left out (ilanaSynth ignores routes to a choice or toggle)"); continue; }
             p.connect (lfo->second, "out", fx->second, "param:" + param, route.amount * settings->settings.depth);
         }
     }
@@ -2003,6 +2015,8 @@ private:
             rowH = std::max (rowH, cardHeight (m.kind));
             ++inRow;
         }
+        // Keep every box inside the 8000 world (a big preset could run past it).
+        for (auto& m : p.modules) { m.x = std::clamp (m.x, 0.0f, 7400.0f); m.y = std::clamp (m.y, 0.0f, 7600.0f); }
     }
 
     juce::ValueTree state;

@@ -100,7 +100,7 @@ public:
             else { lastL = wl; lastR = wr; }
             a.audioOut[0][0][i] = inL + (wl - inL) * wet;
             a.audioOut[0][1][i] = inR + (wr - inR) * wet;
-            write = (write + 1) % size;
+            if (! keep) write = (write + 1) % size; // no hole in the history while input isn't recorded
             ++t;
         }
     }

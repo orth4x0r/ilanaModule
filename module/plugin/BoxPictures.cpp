@@ -22,6 +22,14 @@
 
 namespace ilm
 {
+const std::vector<std::string>& cachedTableNames()
+{
+    static std::vector<std::string> names;
+    static int builtFor = -1;
+    if (const int c = Tables::count(); c != builtFor || names.empty()) { names = Tables::names(); builtFor = c; }
+    return names;
+}
+
 using namespace IlanaTheme;
 
 namespace
@@ -207,7 +215,7 @@ bool paintBoxPicture (juce::Graphics& g, juce::Rectangle<float> r, const KindDef
     {
         // The table's first frame, as the Wavetable box draws it.
         const int ti = (int) value ("table");
-        const auto names = Tables::names();
+        const auto& names = cachedTableNames();
         p.hline (0.0f, -1.1f, 1.1f);
         if (const auto* table = Tables::get (ti); table != nullptr && table->getNumFrames() > 0)
         {
@@ -741,15 +749,30 @@ bool paintBoxPicture (juce::Graphics& g, juce::Rectangle<float> r, const KindDef
         if (const auto* take = Capture::current (slot); take != nullptr && take->buffer.getNumSamples() > 0)
         {
             const int n = take->buffer.getNumSamples(), columns = juce::jmax (1, (int) p.r.getWidth());
-            float peak = 1.0e-6f;
-            for (int c = 0; c < take->buffer.getNumChannels(); ++c) peak = juce::jmax (peak, take->buffer.getMagnitude (c, 0, n));
+            // The outline is scanned once per take (and width), not on every paint.
+            struct Outline { const void* take = nullptr; std::uint32_t version = 0; int columns = 0, n = 0; std::vector<float> lo, hi; };
+            static Outline cache[Capture::numSlots];
+            auto& o = cache[slot];
+            if (o.take != take || o.version != Capture::version (slot) || o.columns != columns || o.n != n)
+            {
+                float peak = 1.0e-6f;
+                for (int c = 0; c < take->buffer.getNumChannels(); ++c) peak = juce::jmax (peak, take->buffer.getMagnitude (c, 0, n));
+                o.take = take; o.version = Capture::version (slot); o.columns = columns; o.n = n;
+                o.lo.assign ((size_t) columns, 0.0f);
+                o.hi.assign ((size_t) columns, 0.0f);
+                const float* src = take->buffer.getReadPointer (0);
+                for (int x = 0; x < columns; ++x)
+                {
+                    const int a = (int) ((int64_t) x * n / columns), b = juce::jmax (a + 1, (int) ((int64_t) (x + 1) * n / columns));
+                    float lo = 0.0f, hi = 0.0f;
+                    for (int i = a; i < b && i < n; ++i) { const float v = src[i] / peak; lo = juce::jmin (lo, v); hi = juce::jmax (hi, v); }
+                    o.lo[(size_t) x] = lo; o.hi[(size_t) x] = hi;
+                }
+            }
             g.setColour (tint.withAlpha (0.8f));
             for (int x = 0; x < columns; ++x)
             {
-                const int a = x * n / columns, b = juce::jmax (a + 1, (x + 1) * n / columns);
-                float lo = 0.0f, hi = 0.0f;
-                for (int i = a; i < b && i < n; ++i) { const float v = take->buffer.getSample (0, i) / peak; lo = juce::jmin (lo, v); hi = juce::jmax (hi, v); }
-                const auto top = p.at ((float) x / (float) columns, hi, -1.05f, 1.05f), bottom = p.at ((float) x / (float) columns, lo, -1.05f, 1.05f);
+                const auto top = p.at ((float) x / (float) columns, o.hi[(size_t) x], -1.05f, 1.05f), bottom = p.at ((float) x / (float) columns, o.lo[(size_t) x], -1.05f, 1.05f);
                 g.fillRect (juce::Rectangle<float> (top.x, top.y, 1.0f, juce::jmax (1.0f, bottom.y - top.y)));
             }
             right = juce::String ((double) n / take->sampleRate, 2) + " S";

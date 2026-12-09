@@ -60,6 +60,18 @@ bool numberArg (const juce::var& v, float& out)
     out = (float) d;
     return true;
 }
+// An optional number argument: true if absent or a finite number (out keeps its default when absent).
+bool optNumber (const juce::var& args, const char* key, double& out)
+{
+    if (! args.hasProperty (key)) return true;
+    float f = 0.0f;
+    if (! numberArg (args[key], f)) return false;
+    out = (double) args[key];
+    return true;
+}
+// Keep a box inside the 8000 world (room for the box itself).
+float worldX (double x) { return (float) juce::jlimit (0.0, 7400.0, std::isfinite (x) ? x : 0.0); }
+float worldY (double y) { return (float) juce::jlimit (0.0, 7600.0, std::isfinite (y) ? y : 0.0); }
 // "host" or "host:port" -> host (lower case); [::1] keeps its brackets. Empty if malformed.
 juce::String hostOf (juce::String authority)
 {
@@ -466,6 +478,7 @@ juce::var McpServer::callTool (const juce::String& name, const juce::var& args, 
             std::string err;
             Patch next;
             if (! Patch::fromJson (json, next, err)) return juce::String ("!bad patch JSON: " + err);
+            for (auto& m : next.modules) { m.x = worldX (m.x); m.y = worldY (m.y); }
             p = next;
             return juce::String ("ok");
         }));
@@ -475,9 +488,11 @@ juce::var McpServer::callTool (const juce::String& name, const juce::var& args, 
         const auto kind = str (args["kind"]);
         if (findKind (kind) == nullptr) return error ("no kind '" + juce::String (kind) + "' (see list_kinds)");
         const auto a = args;
-        return result (edit ("mcp: add box", [kind, a] (Patch& p)
+        double bx = 0.0, by = 0.0;
+        if (! optNumber (a, "x", bx) || ! optNumber (a, "y", by)) return error ("x and y must be numbers");
+        return result (edit ("mcp: add box", [kind, a, bx, by] (Patch& p)
         {
-            const int id = p.add (kind, (float) (double) a.getProperty ("x", 0.0), (float) (double) a.getProperty ("y", 0.0));
+            const int id = p.add (kind, worldX (bx), worldY (by));
             auto* m = p.find (id);
             if (a.hasProperty ("label")) m->label = str (a["label"]);
             if (a.hasProperty ("per_note") && findKind (kind)->canSwitch()) m->perNote = (bool) a["per_note"];
@@ -536,18 +551,24 @@ juce::var McpServer::callTool (const juce::String& name, const juce::var& args, 
         int from = 0, to = 0;
         if (! intArg (args, "from", from) || ! intArg (args, "to", to)) return error ("from and to must be box ids (whole numbers)");
         const auto fromPort = str (args["from_port"]), toPort = str (args["to_port"]);
+        double polarityV = 0, curveV = 0, quantizeV = 0, slewV = 0, delayV = 0, depthV = 0;
+        for (auto [key, out] : { std::pair<const char*, double*> { "polarity", &polarityV }, { "curve", &curveV }, { "quantize", &quantizeV },
+                                 { "slew_ms", &slewV }, { "delay_ms", &delayV }, { "depth", &depthV } })
+            if (! optNumber (args, key, *out)) return error (juce::String (key) + " must be a number");
+        const bool hasPolarity = args.hasProperty ("polarity"), hasCurve = args.hasProperty ("curve"), hasQuantize = args.hasProperty ("quantize"),
+                   hasSlew = args.hasProperty ("slew_ms"), hasDelay = args.hasProperty ("delay_ms"), hasDepth = args.hasProperty ("depth");
         return result (edit ("mcp: cable tools", [=] (Patch& p)
         {
             for (auto& c : p.cables)
                 if (c.fromId == from && c.fromPort == fromPort && c.toId == to && c.toPort == toPort)
                 {
                     auto& t = c.tools;
-                    if (args.hasProperty ("polarity")) t.polarity = juce::jlimit (0, (int) CableTools::polarityNames().size() - 1, (int) args["polarity"]);
-                    if (args.hasProperty ("curve")) t.curve = juce::jlimit (-1.0f, 1.0f, (float) (double) args["curve"]);
-                    if (args.hasProperty ("quantize")) t.quantize = juce::jlimit (0, (int) CableTools::quantizeNames().size() - 1, (int) args["quantize"]);
-                    if (args.hasProperty ("slew_ms")) t.slewMs = juce::jlimit (0.0f, CableTools::maxSlewMs, (float) (double) args["slew_ms"]);
-                    if (args.hasProperty ("delay_ms")) t.delayMs = juce::jlimit (0.0f, CableTools::maxDelayMs, (float) (double) args["delay_ms"]);
-                    if (args.hasProperty ("depth")) { float d = c.depth; if (numberArg (args["depth"], d)) c.depth = juce::jlimit (-16.0f, 16.0f, d); }
+                    if (hasPolarity) t.polarity = (int) juce::jlimit (0.0, (double) CableTools::polarityNames().size() - 1, polarityV);
+                    if (hasCurve) t.curve = (float) juce::jlimit (-1.0, 1.0, curveV);
+                    if (hasQuantize) t.quantize = (int) juce::jlimit (0.0, (double) CableTools::quantizeNames().size() - 1, quantizeV);
+                    if (hasSlew) t.slewMs = (float) juce::jlimit (0.0, (double) CableTools::maxSlewMs, slewV);
+                    if (hasDelay) t.delayMs = (float) juce::jlimit (0.0, (double) CableTools::maxDelayMs, delayV);
+                    if (hasDepth) c.depth = (float) juce::jlimit (-16.0, 16.0, depthV);
                     return juce::String ("ok: ") + (t.active() ? juce::String (t.badge()) : juce::String ("plain wire"));
                 }
             return juce::String ("!no such cable");
@@ -646,11 +667,19 @@ juce::var McpServer::callTool (const juce::String& name, const juce::var& args, 
     {
         std::vector<int> notes;
         if (auto* a = args["notes"].getArray())
-            for (auto& v : *a) notes.push_back (juce::jlimit (0, 127, (int) v));
+            for (auto& v : *a)
+            {
+                float f = 0.0f;
+                if (! numberArg (v, f)) return error ("notes must be numbers");
+                notes.push_back (juce::jlimit (0, 127, (int) juce::jlimit (-1000.0f, 1000.0f, f)));
+            }
         if (notes.empty()) notes.push_back (60);
-        const double seconds = juce::jlimit (0.05, 10.0, (double) args.getProperty ("seconds", 1.5));
-        const double release = juce::jlimit (0.0, 10.0, (double) args.getProperty ("release", 0.5));
-        const float velocity = juce::jlimit (0.0f, 1.0f, (float) (double) args.getProperty ("velocity", 0.8));
+        double secondsV = 1.5, releaseV = 0.5, velocityV = 0.8;
+        if (! optNumber (args, "seconds", secondsV) || ! optNumber (args, "release", releaseV) || ! optNumber (args, "velocity", velocityV))
+            return error ("seconds, release and velocity must be numbers");
+        const double seconds = juce::jlimit (0.05, 10.0, secondsV);
+        const double release = juce::jlimit (0.0, 10.0, releaseV);
+        const float velocity = (float) juce::jlimit (0.0, 1.0, velocityV);
         const double sr = host.sampleRate ? juce::jmax (8000.0, host.sampleRate()) : 48000.0;
         constexpr int block = 256;
 

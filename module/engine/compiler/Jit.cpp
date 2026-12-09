@@ -489,6 +489,7 @@ private:
             return false;
         }
         ++hits;
+        std::filesystem::last_write_time (path, std::filesystem::file_time_type::clock::now(), ec); // (pruneCache keeps the recently used)
         const std::lock_guard<std::mutex> l (lock);
         nativeHolder = f;
         nativeFactory.store (f->llvm);
@@ -595,13 +596,20 @@ std::shared_ptr<Program> compile (const std::string& code)
 
 bool waitIdle (int milliseconds) { return Worker::get().waitIdle (milliseconds); }
 
+namespace
+{
+struct Probed { bool ok; int in, out; std::string err; };
+std::mutex& probeLock() { static std::mutex m; return m; }
+std::map<std::string, Probed>& probeCache() { static std::map<std::string, Probed> c; return c; }
+} // namespace
+
 bool probe (const std::string& code, int& inputs, int& outputs, std::string& error)
 {
-    // Remembered per text: an expansion probes every Code box, and a miss waits
-    // behind any native compile (they share libfaust's one lock).
-    struct Probed { bool ok; int in, out; std::string err; };
-    static std::mutex cl;
-    static std::map<std::string, Probed> cache;
+    // Remembered per text (the cache is cleared when the library folder changes):
+    // an expansion probes every Code box, and a miss waits behind any native
+    // compile (they share libfaust's one lock).
+    auto& cl = probeLock();
+    auto& cache = probeCache();
     {
         const std::lock_guard<std::mutex> g (cl);
         if (auto it = cache.find (code); it != cache.end())
@@ -628,11 +636,8 @@ bool probe (const std::string& code, int& inputs, int& outputs, std::string& err
     }
     {
         const std::lock_guard<std::mutex> g (cl);
-        if (r.ok) // failures aren't kept: the library folder may not be set yet
-        {
-            if (cache.size() > 256) cache.clear();
-            cache[code] = r;
-        }
+        if (cache.size() > 256) cache.clear();
+        cache[code] = r; // (failures too: setLibraryDirectory clears them)
     }
     inputs = r.in; outputs = r.out; error = r.err;
     return r.ok;
@@ -642,6 +647,8 @@ void setLibraryDirectory (const std::string& folder)
 {
     const std::lock_guard<std::recursive_mutex> l (faustLock());
     libraryFolder() = folder;
+    const std::lock_guard<std::mutex> g (probeLock());
+    probeCache().clear();
 }
 
 std::unique_ptr<Sound> makeSound (const double* data, int parts, int partLength)

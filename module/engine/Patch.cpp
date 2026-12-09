@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <map>
+#include <set>
 
 namespace ilm
 {
@@ -76,6 +77,11 @@ void Patch::remove (int id)
     for (auto& g : groups)
         g.members.erase (std::remove (g.members.begin(), g.members.end(), id), g.members.end());
     groups.erase (std::remove_if (groups.begin(), groups.end(), [] (auto& g) { return g.members.empty(); }), groups.end());
+    for (auto& sc : scenes) sc.params.erase (id);
+    // A lock is "<id>.<knob>" or "<id>.*": drop the removed box's.
+    const auto prefix = std::to_string (id) + ".";
+    mutate.locks.erase (std::remove_if (mutate.locks.begin(), mutate.locks.end(),
+                                        [&] (auto& l) { return l.compare (0, prefix.size(), prefix) == 0; }), mutate.locks.end());
 }
 
 Patch Patch::extractGroup (int groupId) const
@@ -348,6 +354,7 @@ bool Patch::fromJson (const std::string& json, Patch& out, std::string& error)
     Patch p;
     p.name = root.getProperty ("name", "").toString().toStdString();
     int maxId = 0;
+    std::set<int> oldWavetables; // format-1 wavetable boxes (DETUNE changed unit)
     if (auto* mods = root.getProperty ("modules", {}).getArray())
         for (auto& v : *mods)
         {
@@ -367,8 +374,11 @@ bool Patch::fromJson (const std::string& json, Patch& out, std::string& error)
                 // Format 1: DETUNE 0..1 spread the outer voices +-50 cents.
                 const auto it = m.params.find ("detune");
                 m.params["detune"] = (it != m.params.end() ? it->second : 0.2f) * 50.0f;
+                oldWavetables.insert (m.id);
             }
             if (m.id <= 0) { error = "module without an id"; return false; }
+            for (auto& other : p.modules)
+                if (other.id == m.id) { error = "two modules with id " + std::to_string (m.id); return false; }
             maxId = std::max (maxId, m.id);
             p.modules.push_back (std::move (m));
         }
@@ -381,6 +391,8 @@ bool Patch::fromJson (const std::string& json, Patch& out, std::string& error)
             c.toId = (int) v.getProperty ("to", 0);
             c.toPort = v.getProperty ("to_port", "").toString().toStdString();
             c.depth = (float) v.getProperty ("depth", 1.0);
+            // Format 1 DETUNE was 0..1 (50 ct); now 0..200 ct: keep the sweep the same.
+            if (c.toPort == "param:detune" && oldWavetables.count (c.toId) > 0) c.depth *= 0.25f;
             c.reduce = reduceFrom (v.getProperty ("reduce", "newest").toString());
             if (auto* pts = v.getProperty ("via", {}).getArray())
                 for (auto& pt : *pts)
@@ -426,9 +438,20 @@ bool Patch::fromJson (const std::string& json, Patch& out, std::string& error)
                     {
                         auto& into = scene.params[b.name.toString().getIntValue()];
                         for (auto& k : knobs->getProperties()) into[k.name.toString().toStdString()] = (float) (double) k.value;
+                        if (oldWavetables.count (b.name.toString().getIntValue()) > 0)
+                            if (auto d = into.find ("detune"); d != into.end()) d->second *= 50.0f;
                     }
             if (auto* ds = v.getProperty ("depths", {}).getDynamicObject())
-                for (auto& d : ds->getProperties()) scene.depths[d.name.toString().toStdString()] = (float) (double) d.value;
+                for (auto& d : ds->getProperties())
+                {
+                    float depth = (float) (double) d.value;
+                    const auto key = d.name.toString().toStdString();
+                    const auto gt = key.find ('>');
+                    if (gt != std::string::npos && key.compare (gt + 1 + key.substr (gt + 1).find (':') + 1, std::string::npos, "param:detune") == 0
+                        && oldWavetables.count (std::atoi (key.c_str() + gt + 1)) > 0)
+                        depth *= 0.25f;
+                    scene.depths[key] = depth;
+                }
             p.scenes.push_back (std::move (scene));
         }
     if (auto ctl = root.getProperty ("scene_control", {}); ctl.isObject())
@@ -450,6 +473,19 @@ bool Patch::fromJson (const std::string& json, Patch& out, std::string& error)
         p.mutate.driftRate = juce::jlimit (0.001f, 10.0f, (float) (double) mo.getProperty ("drift_rate", 0.05));
         if (auto* locks = mo.getProperty ("locks", {}).getArray())
             for (auto& l : *locks) p.mutate.locks.push_back (l.toString().toStdString());
+    }
+    // Drop what points at nothing, so the engine isn't handed a broken patch.
+    {
+        std::set<int> ids;
+        for (auto& m : p.modules) ids.insert (m.id);
+        p.cables.erase (std::remove_if (p.cables.begin(), p.cables.end(),
+                                        [&] (auto& c) { return ids.count (c.fromId) == 0 || ids.count (c.toId) == 0; }), p.cables.end());
+        std::set<int> groupIds;
+        for (auto& g : p.groups)
+            g.members.erase (std::remove_if (g.members.begin(), g.members.end(), [&] (int id) { return ids.count (id) == 0; }), g.members.end());
+        p.groups.erase (std::remove_if (p.groups.begin(), p.groups.end(),
+                                        [&] (auto& g) { return g.members.empty() || g.id <= 0 || ids.count (g.id) > 0 || ! groupIds.insert (g.id).second; }),
+                        p.groups.end());
     }
     p.nextId = std::max ((int) root.getProperty ("next_id", 1), maxId + 1);
     out = std::move (p);

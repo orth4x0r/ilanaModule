@@ -72,6 +72,7 @@ ModuleEditor::ModuleEditor (ModuleProcessor& p) : juce::AudioProcessorEditor (p)
 
 void ModuleEditor::showMutate()
 {
+    knobGestureEnded(); // a new visit never folds into an earlier run of auditions
     auto panel = std::make_unique<MutatePanel> (*this);
     panel->onEdited = [this] { refreshCanvasSoon(); };
     juce::CallOutBox::launchAsynchronously (std::move (panel), mutateButton.getBounds(), this);
@@ -247,7 +248,7 @@ bool ModuleEditor::stepHistory (std::vector<std::string>& from, std::vector<std:
         std::string error;
         if (! Patch::fromJson (from.back(), p, error)) { from.pop_back(); continue; }
         const auto now = processor.getPatch().toJson();
-        if (! processor.applyPatch (p, &error)) return false;
+        if (! processor.applyPatch (p, &error)) { from.pop_back(); continue; } // refused (e.g. a Code box that no longer compiles): skip it, try the next
         from.pop_back();
         to.push_back (now);
         gestureOpen = false;

@@ -214,7 +214,7 @@ private:
     LfoSim sim;
     LfoSmoother smoother;
     std::atomic<const ShapeTable*> table { nullptr };
-    std::array<std::shared_ptr<const ShapeTable>, 4> recent;
+    std::array<std::shared_ptr<const ShapeTable>, 64> recent;
     unsigned recentNext = 0;
     juce::Random random { 0x1e7 }; // its own generator (ilanaSynth's randomness rule)
 };

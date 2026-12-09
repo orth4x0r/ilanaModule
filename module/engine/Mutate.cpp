@@ -48,7 +48,10 @@ Patch mutatePatch (const Patch& patch, float amount, std::uint32_t seed)
     // Modulation depths (cables into knobs), -1..1, and only where the target box isn't locked whole.
     for (auto& c : next.cables)
         if (c.toParam() && ! mutateLocked (patch, c.toId, "*") && ! mutateLocked (patch, c.toId, c.paramId()))
-            c.depth = std::clamp (c.depth + std::clamp (step (rng), -1.0f, 1.0f) * a, -1.0f, 1.0f);
+            {
+            const float limit = std::max (1.0f, std::abs (c.depth)); // an imported depth beyond 1 isn't cut back
+            c.depth = std::clamp (c.depth + std::clamp (step (rng), -1.0f, 1.0f) * a, -limit, limit);
+        }
     return next;
 }
 } // namespace ilm

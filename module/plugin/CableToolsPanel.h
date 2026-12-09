@@ -28,6 +28,7 @@ private:
     CanvasHost& host;
     Cable ends;
     bool audio = false;
+    bool depthTouched = false; // the user (or setTools) set the depth; else apply() keeps the cable's own
     juce::Label title, gainLabel { {}, "GAIN" }, polarityLabel { {}, "POLARITY" }, curveLabel { {}, "CURVE" },
         quantizeLabel { {}, "QUANTIZE" }, slewLabel { {}, "SLEW" }, delayLabel { {}, "DELAY" }, info;
     juce::Slider gain, curve, slew, delay;

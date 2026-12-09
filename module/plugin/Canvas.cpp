@@ -693,14 +693,15 @@ void Canvas::moveGroup (int groupId, juce::Point<float> delta)
         if (g.id == groupId)
         {
             // Clamp the delta once, so the members keep their layout at the edge.
-            float lowX = g.x, lowY = g.y;
+            float lowX = 1.0e9f, lowY = 1.0e9f;
             for (int id : g.members)
                 if (auto* m = next.find (id)) { lowX = std::min (lowX, m->x); lowY = std::min (lowY, m->y); }
+            if (lowX > 1.0e8f) { lowX = g.x; lowY = g.y; } // no members left
             const float dx = std::max (delta.x, -lowX), dy = std::max (delta.y, -lowY);
-            g.x += dx;
-            g.y += dy;
             for (int id : g.members)
                 if (auto* m = next.find (id)) { m->x += dx; m->y += dy; }
+            if (g.folded || g.members.empty()) { g.x += dx; g.y += dy; }
+            else { g.x = lowX + dx; g.y = lowY + dy; } // recomputed from the members
         }
     host.applyEdit (next, "move group");
     refresh();

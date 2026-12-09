@@ -47,7 +47,7 @@ class Spectral
 public:
     using Key = std::tuple<const Wavetable*, int, int, bool>;
 
-    ~Spectral()
+    void shutdown()
     {
         {
             const std::lock_guard<std::mutex> l (lock);
@@ -137,8 +137,12 @@ private:
 
 Spectral& spectralStore()
 {
-    static Spectral s;
-    return s;
+    // Heap-allocated and never freed: a worker still running after the shutdown
+    // wait must not touch a destroyed map or mutex. The guard only stops it.
+    static Spectral* s = new Spectral;
+    struct Guard { Spectral* sp; ~Guard() { sp->shutdown(); } };
+    static Guard guard { s };
+    return *s;
 }
 } // namespace
 

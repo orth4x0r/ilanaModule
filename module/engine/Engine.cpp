@@ -1014,7 +1014,6 @@ void Engine::handleEvent (Plan& plan, const MidiEvent& e)
             g.state->heldCount = 0;
             g.state->pedalHeld.fill (false);
             g.state->releaseLate.fill (false);
-            g.state->pedal = false;
             if (g.shared->kind->takesKeys && ! g.shared->modules.empty()) g.shared->modules[0]->keyInput (-1, 0.0f);
             continue;
         }
@@ -1135,19 +1134,25 @@ void Engine::sendMidi (Plan& plan, int offset)
         const int channel = std::clamp ((int) s.target[kind.paramIndex ("channel")].load (std::memory_order_relaxed), 1, 16);
         const bool fed = ! box.dying && box.connected[0] && box.group >= 0;
         const GroupState* gs = fed ? plan.groups[(size_t) box.group].state : nullptr;
-        for (int v = 0; v < maxVoices; ++v)
-        {
-            int& sent = s.midiSent[(size_t) v];
-            const NoteInfo* voice = gs != nullptr ? &gs->voices[(size_t) v] : nullptr;
-            const bool restart = voice != nullptr && voice->started && voice->gate;
-            const bool keep = voice != nullptr && voice->gate && voice->note == sent && channel == s.midiChannel;
-            // (A dropped event leaves `sent` as it was: tried again next step.)
-            if (sent >= 0 && (restart || ! keep))
-                if (push (MidiEvent::NoteOff, s.midiChannel, sent, 0.0f)) sent = -1;
-            // Legato and mono change a held voice's note without a restart: a held voice with nothing sent gets its note on.
-            if (voice != nullptr && voice->gate && sent < 0)
-                if (push (MidiEvent::NoteOn, channel, voice->note, std::max (voice->velocity, 1.0f / 127.0f))) sent = voice->note;
-        }
+        // All NoteOffs first, then the NoteOns: a voice taking a pitch another voice just released
+        // must not have its new note ended by that release.
+        for (int pass = 0; pass < 2; ++pass)
+            for (int v = 0; v < maxVoices; ++v)
+            {
+                int& sent = s.midiSent[(size_t) v];
+                const NoteInfo* voice = gs != nullptr ? &gs->voices[(size_t) v] : nullptr;
+                if (pass == 0)
+                {
+                    const bool restart = voice != nullptr && voice->started && voice->gate;
+                    const bool keep = voice != nullptr && voice->gate && voice->note == sent && channel == s.midiChannel;
+                    // (A dropped event leaves `sent` as it was: tried again next step.)
+                    if (sent >= 0 && (restart || ! keep))
+                        if (push (MidiEvent::NoteOff, s.midiChannel, sent, 0.0f)) sent = -1;
+                }
+                // Legato and mono change a held voice's note without a restart: a held voice with nothing sent gets its note on.
+                else if (voice != nullptr && voice->gate && sent < 0)
+                    if (push (MidiEvent::NoteOn, channel, voice->note, std::max (voice->velocity, 1.0f / 127.0f))) sent = voice->note;
+            }
         s.midiChannel = channel;
     }
 }

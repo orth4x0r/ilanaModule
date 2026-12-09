@@ -144,6 +144,15 @@ public:
             left.processBlock (inL + start, outL + start, len);
             right.processBlock (inR + start, outR + start, len);
         }
+        // A state that blew up to NaN/inf would stay dead for good: clear it and go silent for this block.
+        bool bad = false;
+        for (int i = 0; i < a.n && ! bad; ++i) bad = ! std::isfinite (outL[i]) || ! std::isfinite (outR[i]);
+        if (bad)
+        {
+            left.reset(); right.reset();
+            std::fill_n (outL, a.n, 0.0f);
+            std::fill_n (outR, a.n, 0.0f);
+        }
     }
 private:
     double sampleRate = 48000.0;

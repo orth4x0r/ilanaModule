@@ -371,7 +371,7 @@ public:
                     recording = true;
                     takeSlot = slot;
                     pos = 0;
-                    const int cap = Capture::capacity (slot);
+                    const int cap = take->buffer.getNumSamples();
                     target = lengthChoice == 0 ? cap : std::min (cap, (int) (beats[lengthChoice] * 60.0 / bpm * sampleRate));
                 }
             }
