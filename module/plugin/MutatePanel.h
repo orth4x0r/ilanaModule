@@ -20,6 +20,7 @@ public:
 
     void makeVariations();
     void audition (int index);
+    void updateInfo();
     void back();
     int numVariations() const { return (int) variations.size(); }
     std::function<void()> onEdited;

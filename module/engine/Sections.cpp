@@ -4,6 +4,7 @@
 // knobs do (the main knobs, time, steps, euclid, mix), from the ids
 // ilanaSynth gave them.
 #include "Catalog.h"
+#include "dsp/airwindows/Categories.h"
 
 #include <juce_core/juce_core.h>
 
@@ -181,8 +182,40 @@ namespace ilm
 {
 // Knobs that only matter for some settings (playable first: ilana's depth
 // rule). A hidden knob keeps its value and its cables.
+namespace
+{
+// An Airwindows box's knob "fx_<id>_pN": the chosen algorithm's own knob
+// (its name, or nothing past the knobs it has), else nullptr.
+const airwindows::Knob* awKnob (const std::string& id, const std::function<float (const std::string&)>& value, bool& isAw, bool& past)
+{
+    isAw = past = false;
+    if (id.rfind ("fx_aw", 0) != 0) return nullptr;
+    const auto p = id.rfind ("_p");
+    if (p == std::string::npos || p + 2 >= id.size() || ! std::isdigit ((unsigned char) id[p + 2])) return nullptr;
+    const auto prefix = id.substr (3, p - 3); // "awtape" (or "aw", the all-in-one)
+    const int knob = std::atoi (id.c_str() + p + 2) - 1;
+    const int choice = (int) std::lround (value ("fx_" + prefix + "_algo"));
+    int algorithm = -1;
+    if (prefix == "aw") algorithm = choice;
+    else
+        for (auto& m : airwindows::categoryModules())
+            if (prefix == m.id && choice >= 0 && choice < (int) m.algorithms.size()) algorithm = m.algorithms[(size_t) choice];
+    if (algorithm < 0 || algorithm >= airwindows::count() || knob < 0 || knob >= 5) return nullptr;
+    isAw = true;
+    const auto& info = airwindows::registry()[(size_t) algorithm];
+    if (knob >= info.numKnobs) { past = true; return nullptr; }
+    return &info.knobs[knob];
+}
+} // namespace
+
 bool isParamShown (const KindDef& kind, const std::string& id, const std::function<float (const std::string&)>& value)
 {
+    {
+        // An Airwindows effect shows only the knobs it has.
+        bool aw = false, past = false;
+        awKnob (id, value, aw, past);
+        if (aw && past) return false;
+    }
     auto v = [&] (const char* p) { return value (p); };
     if (kind.id == "lfo")
     {
@@ -255,6 +288,11 @@ bool isParamShown (const KindDef& kind, const std::string& id, const std::functi
 std::string paramLabel (const KindDef& kind, int param, const std::function<float (const std::string&)>& value)
 {
     const auto& def = kind.params[(size_t) param];
+    {
+        // An Airwindows effect's knobs carry its own names (not 1-5).
+        bool aw = false, past = false;
+        if (const auto* k = awKnob (def.id, value, aw, past)) return k->name;
+    }
     if (kind.id == "lfo" && def.id.size() == 2 && def.id[0] == 'p')
     {
         const int shape = (int) value ("shape");

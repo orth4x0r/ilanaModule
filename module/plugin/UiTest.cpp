@@ -99,8 +99,12 @@ int main (int argc, char** argv)
         check (editor != nullptr, "editor opens");
         editor->setSize (1060, 720);
         auto& canvas = editor->getCanvas();
-        canvas.fitAll();
+        canvas.fitAll (true);
         snapshot (*editor, folder, "1-default-patch");
+        for (auto& m : proc.getPatch().modules)
+            if (m.kind == "filter") canvas.setHoverBox (m.id);
+        snapshot (*editor, folder, "1b-hover-trace");
+        canvas.setHoverBox (0);
 
         const auto start = proc.getPatch().toJson();
         const int before = (int) proc.getPatch().modules.size();
@@ -184,6 +188,10 @@ int main (int argc, char** argv)
 
         canvas.setZoom (1.4f, { 300.0f, 300.0f });
         snapshot (*editor, folder, "3-zoomed");
+        canvas.setZoom (0.42f, { 0.0f, 0.0f });
+        snapshot (*editor, folder, "3b-far-titles");
+        canvas.setZoom (0.32f, { 0.0f, 0.0f });
+        snapshot (*editor, folder, "3c-far-slabs");
         editor->setSize (1600, 900);
         canvas.fitAll();
         snapshot (*editor, folder, "4-big-window");

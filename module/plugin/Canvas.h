@@ -32,6 +32,9 @@ struct CanvasHost
     virtual std::string blockStatus (int /*groupId*/) { return {}; }
     // The status of the compiled block a box runs in (a CODE box): "", "INTERP", "NATIVE" or "ERROR: ...".
     virtual std::string boxStatus (int /*moduleId*/) { return {}; }
+    // Note activity: a key held now, and how many note-ons so far (a new one flashes per-note boxes).
+    virtual bool keyHeld (int /*note*/) { return false; }
+    virtual int noteOnCount() { return 0; }
 };
 
 class BoxView;
@@ -48,7 +51,9 @@ public:
 
     float getZoom() const { return zoom; }
     void setZoom (float z, juce::Point<float> anchorInCanvas);
-    void fitAll();
+    // readable: never below the zoom card text stays legible at (opening a
+    // patch); the view then starts at the patch's top left.
+    void fitAll (bool readable = false);
     std::function<void()> onViewChanged;
 
     // Gestures, also used by tests (all in world coordinates).
@@ -96,6 +101,9 @@ public:
 
     // For BoxView.
     CanvasHost& getHost() { return host; }
+    // The card under the mouse (0 = none): its cables stay lit, the rest fade.
+    void setHoverBox (int id);
+    int getHoverBox() const { return hoverBox; }
     juce::Component& getWorld();
     void portPressed (BoxView& box, int port, bool output, const juce::MouseEvent& e);
     void modPortPressed (BoxView& box, int param, const juce::MouseEvent& e);
@@ -123,7 +131,10 @@ private:
         int boxId = 0, port = 0;
         bool fromOutput = true;
         juce::Point<float> end;
+        int snapBox = 0;          // port magnet: the port the end snapped to (0 = none)
+        std::string snapPort;
     };
+    void snapDrag();
 
     void updateTransform();
     juce::Point<float> toWorld (juce::Point<float> canvasPoint) const;
@@ -148,6 +159,7 @@ private:
     std::map<int, std::unique_ptr<GroupView>> groupViews;
     std::vector<int> picked;
     bool lassoing = false;
+    int hoverBox = 0;
     juce::Rectangle<float> lasso;
     float zoom = 0.8f;
     juce::Point<float> pan { 20.0f, 20.0f };

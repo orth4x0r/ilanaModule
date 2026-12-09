@@ -66,14 +66,15 @@ Patch ModuleProcessor::defaultPatch()
 {
     Patch p;
     p.name = "Init";
-    // (A box is its card plus room either side for port names: 356 px wide.)
+    // (A box is its card plus room either side for port names: 356 px wide,
+    // 424 for a 4 column card. Gaps leave both boxes' port names whole.)
     const int notes = p.add ("notes_in", 0, 300);
-    const int osc = p.add ("wavetable", 360, 80);
-    const int env = p.add ("env", 360, 640);
-    const int filter = p.add ("filter", 720, 80);
-    const int lfo = p.add ("lfo", 720, 640);
-    const int vca = p.add ("vca", 1080, 140);
-    const int out = p.add ("out", 1440, 200);
+    const int osc = p.add ("wavetable", 400, 80);
+    const int env = p.add ("env", 400, 900);
+    const int filter = p.add ("filter", 880, 80);
+    const int lfo = p.add ("lfo", 880, 640);
+    const int vca = p.add ("vca", 1280, 140);
+    const int out = p.add ("out", 1680, 200);
     p.connect (notes, "notes", osc, "notes");
     p.connect (notes, "notes", env, "notes");
     p.connect (osc, "out", filter, "in");
@@ -132,9 +133,18 @@ void ModuleProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         MidiEvent e;
         e.sample = juce::jlimit (0, buffer.getNumSamples(), meta.samplePosition);
         e.channel = m.getChannel();
-        if (m.isNoteOn()) { e.type = MidiEvent::NoteOn; e.note = m.getNoteNumber(); e.value = m.getFloatVelocity(); }
-        else if (m.isNoteOff()) { e.type = MidiEvent::NoteOff; e.note = m.getNoteNumber(); }
-        else if (m.isAllNotesOff() || m.isAllSoundOff()) e.type = MidiEvent::AllOff;
+        if (m.isNoteOn())
+        {
+            e.type = MidiEvent::NoteOn; e.note = m.getNoteNumber(); e.value = m.getFloatVelocity();
+            held[e.note >> 6].fetch_or (std::uint64_t (1) << (e.note & 63), std::memory_order_relaxed);
+            noteOns.fetch_add (1, std::memory_order_relaxed);
+        }
+        else if (m.isNoteOff())
+        {
+            e.type = MidiEvent::NoteOff; e.note = m.getNoteNumber();
+            held[e.note >> 6].fetch_and (~(std::uint64_t (1) << (e.note & 63)), std::memory_order_relaxed);
+        }
+        else if (m.isAllNotesOff() || m.isAllSoundOff()) { e.type = MidiEvent::AllOff; held[0] = 0; held[1] = 0; }
         else if (m.isPitchWheel()) { e.type = MidiEvent::Bend; e.value = (float) (m.getPitchWheelValue() - 8192) / 8192.0f; }
         else if (m.isController()) { e.type = MidiEvent::Controller; e.note = m.getControllerNumber(); e.value = (float) m.getControllerValue() / 127.0f; }
         else if (m.isChannelPressure()) { e.type = MidiEvent::Pressure; e.note = -1; e.value = (float) m.getChannelPressureValue() / 127.0f; }

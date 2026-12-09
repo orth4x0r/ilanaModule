@@ -65,7 +65,7 @@ ModuleEditor::ModuleEditor (ModuleProcessor& p) : juce::AudioProcessorEditor (p)
     setResizeLimits (720, 480, 3200, 2000);
     setSize (1060, 720);
     setWantsKeyboardFocus (true);
-    canvas->fitAll();
+    canvas->fitAll (true);
     showPerform (PerformView::hasSomething (processor.getPatch()));
 }
 
@@ -283,7 +283,7 @@ bool ModuleEditor::importPreset (const juce::File& file, juce::StringArray& repo
     for (const auto& n : result.notes) report.add (n);
     if (! applyEdit (result.patch, "import preset")) return false;
     canvas->refresh();
-    canvas->fitAll();
+    canvas->fitAll (true);
     return true;
 }
 

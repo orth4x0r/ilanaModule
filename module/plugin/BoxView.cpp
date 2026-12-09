@@ -73,9 +73,21 @@ juce::String unitText (const ParamDef& p, float v)
 }
 
 // A knob from ilanaSynth's look, with the value written in its cap.
-class Knob : public juce::Slider
+class Knob : public juce::Slider,
+             private juce::Timer
 {
 public:
+    // A value set from outside (Mutate, a scene, undo) sweeps the arc from
+    // where it was over 180 ms (F6); the value itself is already the new one.
+    void sweepTo (double v)
+    {
+        const double was = getValue();
+        setValue (v, juce::dontSendNotification);
+        if (std::abs (valueToProportionOfLength (v) - valueToProportionOfLength (was)) < 0.01 || ! isShowing()) return;
+        sweepFrom = (float) valueToProportionOfLength (was);
+        sweepStart = juce::Time::getMillisecondCounterHiRes();
+        startTimerHz (60);
+    }
     explicit Knob (const ParamDef& d) : def (d)
     {
         setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
@@ -100,7 +112,13 @@ public:
         const float radius = juce::jmin (bounds.getWidth(), bounds.getHeight()) * 0.5f - 4.0f;
         const auto params = getRotaryParameters();
         const float start = params.startAngleRadians, end = params.endAngleRadians;
-        const float pos = (float) valueToProportionOfLength (v);
+        float pos = (float) valueToProportionOfLength (v);
+        if (isTimerRunning()) // (sweeping: ease out from the old place)
+        {
+            const float t = juce::jlimit (0.0f, 1.0f, (float) ((juce::Time::getMillisecondCounterHiRes() - sweepStart) / 180.0));
+            const float e = 1.0f - (1.0f - t) * (1.0f - t) * (1.0f - t);
+            pos = sweepFrom + (pos - sweepFrom) * e;
+        }
         const float origin = getMinimum() < 0.0 && getMaximum() > 0.0 ? (float) valueToProportionOfLength (0.0) : 0.0f;
         const float a0 = start + origin * (end - start), a1 = start + pos * (end - start);
         const auto colour = findColour (juce::Slider::rotarySliderFillColourId);
@@ -145,6 +163,13 @@ public:
         }
     }
     const ParamDef& def;
+    float sweepFrom = 0.0f;
+    double sweepStart = 0.0;
+    void timerCallback() override
+    {
+        if (juce::Time::getMillisecondCounterHiRes() - sweepStart >= 180.0) stopTimer();
+        repaint();
+    }
 };
 } // namespace
 
@@ -261,6 +286,7 @@ juce::Colour BoxView::colourFor (const KindDef& kind)
 BoxView::BoxView (Canvas& c, const ModuleState& state) : canvas (c), id (state.id), kind (findKind (state.kind))
 {
     jassert (kind != nullptr);
+    addMouseListener (&hover, true);
     perNote = state.perNote;
     userLabel = state.label;
     data = state.data;
@@ -296,7 +322,17 @@ BoxView::BoxView (Canvas& c, const ModuleState& state) : canvas (c), id (state.i
     build();
 }
 
-BoxView::~BoxView() = default;
+BoxView::~BoxView()
+{
+    removeMouseListener (&hover);
+    if (canvas.getHoverBox() == id) canvas.setHoverBox (0);
+}
+
+void BoxView::hoverChanged()
+{
+    if (isMouseOver (true)) canvas.setHoverBox (id);
+    else if (canvas.getHoverBox() == id) canvas.setHoverBox (0);
+}
 
 void BoxView::build()
 {
@@ -585,6 +621,23 @@ void BoxView::layoutSections()
     for (size_t i = 0; i < controls.size(); ++i)
         if (! placed[i]) rest.controls.push_back ((int) i);
     if (! rest.controls.empty()) sections.push_back (std::move (rest));
+    // A section title that only repeats what's there goes: the box's own
+    // name (DELAY in Delay), or the name of its one control (MIX over MIX).
+    const auto boxTitle = juce::String (userLabel.empty() ? kind->name : userLabel).toUpperCase();
+    for (auto& sec : sections)
+    {
+        if (sec.title == boxTitle) sec.title = {};
+        else if (sec.controls.size() == 1)
+        {
+            const auto& c = *controls[(size_t) sec.controls[0]];
+            const auto name = juce::String (c.label.empty() && c.param >= 0 ? kind->params[(size_t) c.param].name : c.label).toUpperCase();
+            if (name == sec.title && c.steps.empty()) sec.title = {};
+        }
+    }
+    if (lod >= 2) applyDetail();
+    // An effect switched off reads as off: the whole box at 65 %.
+    if (powerControl >= 0)
+        setAlpha (value (kind->params[(size_t) controls[(size_t) powerControl]->param].id) > 0.5f ? 1.0f : 0.65f);
 }
 
 void BoxView::updateSize()
@@ -666,7 +719,9 @@ void BoxView::sync (const ModuleState& state)
         if (fxPicture != nullptr) fxPicture->set (def.id, v);
         if (auto* k = dynamic_cast<juce::Slider*> (c->comp.get()))
         {
-            if (! k->isMouseButtonDown()) k->setValue (v, juce::dontSendNotification);
+            if (k->isMouseButtonDown()) {}
+            else if (auto* knob = dynamic_cast<Knob*> (k)) knob->sweepTo (v);
+            else k->setValue (v, juce::dontSendNotification);
         }
         else if (auto* b = dynamic_cast<juce::ToggleButton*> (c->comp.get())) b->setToggleState (v > 0.5f, juce::dontSendNotification);
         else if (auto* m = dynamic_cast<juce::ComboBox*> (c->comp.get())) m->setSelectedItemIndex ((int) std::lround (v - def.min), juce::dontSendNotification);
@@ -757,8 +812,40 @@ bool BoxView::smallPill() const
 {
     if (isCompact()) return true;
     const auto title = juce::String (userLabel.empty() ? kind->name : userLabel).toUpperCase();
-    const float room = cardArea().getWidth() - 24.0f - 90.0f - (hasFamilyColour (colour()) ? 14.0f : 0.0f);
+    const float room = cardArea().getWidth() - 24.0f - modeTextWidth() - 8.0f - (powerControl >= 0 ? 32.0f : 0.0f) - (hasFamilyColour (colour()) ? 14.0f : 0.0f);
     return juce::GlyphArrangement::getStringWidth (cardTitleFont(), title) > room;
+}
+
+float BoxView::modeTextWidth() const
+{
+    const auto f = juce::Font (font (TextSize::tiny, true).withKerningFactor (0.06f));
+    return juce::GlyphArrangement::getStringWidth (f, perNote ? "PER NOTE" : "ONCE") + 4.0f;
+}
+
+void BoxView::setDetail (int level)
+{
+    if (level == lod) return;
+    lod = level;
+    applyDetail();
+    repaint();
+}
+
+void BoxView::applyDetail()
+{
+    // Level 1 only drops the small text (painted); level 2 hides every
+    // control (layoutSections shows what the settings allow again).
+    if (lod < 2) { layoutSections(); return; }
+    for (auto& c : controls)
+        if (c->comp->isVisible()) c->comp->setVisible (false);
+    if (fxPicture != nullptr) fxPicture->component().setVisible (true);
+}
+
+void BoxView::setRooms (int left, int right)
+{
+    if (left == leftRoom && right == rightRoom) return;
+    leftRoom = left;
+    rightRoom = right;
+    repaint();
 }
 
 juce::Rectangle<float> BoxView::vectorPad() const
@@ -773,9 +860,9 @@ juce::Rectangle<float> BoxView::vectorPad() const
 
 juce::Rectangle<float> BoxView::powerArea() const
 {
-    const auto c = cardArea();
-    // (over the title's tag dot)
-    return juce::Rectangle<float> (18.0f, 18.0f).withCentre ({ c.getX() + 15.0f, c.getY() + (float) header * 0.5f });
+    // (just left of PER NOTE / ONCE)
+    const auto p = pillArea();
+    return juce::Rectangle<float> (28.0f, 20.0f).withCentre ({ p.getX() - 20.0f, p.getCentreY() });
 }
 
 juce::Rectangle<float> BoxView::pillArea() const
@@ -783,7 +870,8 @@ juce::Rectangle<float> BoxView::pillArea() const
     const auto c = cardArea();
     // A compact part's PER NOTE / ONCE is a small round tag (its title needs the room).
     if (smallPill()) return { c.getRight() - 30.0f, c.getY() + 9.0f, 20.0f, 20.0f };
-    return { c.getRight() - 84.0f, c.getY() + 9.0f, 74.0f, 20.0f };
+    const float w = modeTextWidth();
+    return { c.getRight() - 10.0f - w, c.getY() + 9.0f, w, 20.0f };
 }
 
 void BoxView::resized()
@@ -908,28 +996,48 @@ void BoxView::paint (juce::Graphics& g)
         g.drawRoundedRectangle (card.reduced (0.5f), 10.0f, 1.5f);
     }
 
-    // Header: tag, name, PER NOTE / ONCE.
+    // Header: tag, name, then (right) an effect's on switch and PER NOTE / ONCE
+    // as quiet text in one form everywhere (the polish review: no loud pills).
     auto head = card.toNearestInt().withHeight (header).reduced (12, 0);
-    paintCardTitle (g, head.withTrimmedRight (smallPill() ? 26 : 90), juce::String (userLabel.empty() ? kind->name : userLabel).toUpperCase(), tint);
-    if (powerControl >= 0)
+    const auto title = juce::String (userLabel.empty() ? kind->name : userLabel).toUpperCase();
+    const int rightUse = (int) (card.getRight() - pillArea().getX()) - 12 + (powerControl >= 0 ? 34 : 0) + 6;
+    if (lod >= 1)
     {
-        const bool on = values[kind->params[(size_t) controls[(size_t) powerControl]->param].id] > 0.5f;
-        const auto r = powerArea().reduced (3.0f);
-        g.setColour (Ui::bg);
-        g.fillEllipse (r);
-        g.setColour (on ? tint : Ui::text3.withAlpha (0.6f));
-        g.drawEllipse (r.reduced (0.75f), 1.5f);
-        if (on) g.fillEllipse (r.reduced (3.5f));
+        // Zoomed out: the title big enough to read on screen (~13 px).
+        const float z = juce::jmax (0.05f, canvas.getZoom());
+        g.setColour (Ui::text);
+        g.setFont (font (juce::jmin (13.0f / z, (float) header * 0.8f), true));
+        g.drawFittedText (title, head.withTrimmedRight (lod >= 2 ? 0 : rightUse), juce::Justification::centredLeft, 1, 0.6f);
     }
-    const auto pill = pillArea();
-    const auto pc = perNote ? perNoteColour : onceColour;
-    const bool fixed = ! kind->canSwitch();
-    g.setColour (pc.withAlpha (fixed ? 0.08f : 0.14f));
-    g.fillRoundedRectangle (pill, 10.0f);
-    g.setColour (pc.withAlpha (fixed ? 0.35f : 0.8f));
-    g.drawRoundedRectangle (pill.reduced (0.5f), 10.0f, 1.0f);
-    g.setFont (font (TextSize::tiny, true).withKerningFactor (0.06f));
-    g.drawText (smallPill() ? (perNote ? "N" : "1") : (perNote ? "PER NOTE" : "ONCE"), pill, juce::Justification::centred, false);
+    else
+        paintCardTitle (g, head.withTrimmedRight (rightUse), title, tint);
+    if (flash > 0.0f && lod == 0) // (a note just started: the title dot rings out)
+    {
+        const auto at = juce::Point<float> ((float) head.getX() + 3.0f, (float) head.getCentreY());
+        const float rad = 4.0f + 7.0f * (1.0f - flash);
+        g.setColour (tint.withAlpha (0.75f * flash));
+        g.drawEllipse (juce::Rectangle<float> (rad * 2.0f, rad * 2.0f).withCentre (at), 1.5f);
+    }
+    if (powerControl >= 0 && lod < 2)
+    {
+        // A mini switch: knob right + box colour = on, knob left + grey = off.
+        const bool on = values[kind->params[(size_t) controls[(size_t) powerControl]->param].id] > 0.5f;
+        const auto r = powerArea().withSizeKeepingCentre (24.0f, 14.0f);
+        g.setColour (on ? tint.withAlpha (0.35f) : Ui::track);
+        g.fillRoundedRectangle (r, 7.0f);
+        g.setColour (on ? tint : Ui::line);
+        g.drawRoundedRectangle (r.reduced (0.5f), 7.0f, 1.0f);
+        g.setColour (on ? tint.brighter (0.4f) : Ui::text3);
+        g.fillEllipse (juce::Rectangle<float> (10.0f, 10.0f).withCentre ({ on ? r.getRight() - 7.0f : r.getX() + 7.0f, r.getCentreY() }));
+    }
+    if (lod < 2)
+    {
+        const auto pill = pillArea();
+        const bool fixed = ! kind->canSwitch();
+        g.setColour ((perNote ? perNoteColour : onceColour).withAlpha (fixed ? 0.45f : 0.85f));
+        g.setFont (font (TextSize::tiny, true).withKerningFactor (0.06f));
+        g.drawText (smallPill() ? (perNote ? "N" : "1") : (perNote ? "PER NOTE" : "ONCE"), pill, juce::Justification::centredRight, false);
+    }
 
     if (hasPicture && fxPicture == nullptr)
     {
@@ -938,6 +1046,18 @@ void BoxView::paint (juce::Graphics& g)
         paintPicture (g, well.reduced (6.0f, 6.0f));
     }
 
+    if (lod >= 2)
+    {
+        // Far out: the box is a slab of its family colour under its picture.
+        const float top = card.getY() + (float) header + (hasPicture ? (float) pictureH() + 8.0f : 0.0f);
+        if (card.getBottom() - top > 12.0f)
+        {
+            g.setColour (tint.withAlpha (0.16f));
+            g.fillRoundedRectangle (card.withTop (top).reduced (8.0f, 6.0f), 6.0f);
+        }
+    }
+    if (lod == 0)
+    {
     // Section titles: the name between two rules (ilanaSynth's group label).
     for (auto& sec : sections)
     {
@@ -992,6 +1112,8 @@ void BoxView::paint (juce::Graphics& g)
         }
     }
 
+    }
+
     // Ports (Blueprint style): coloured by type, filled when plugged in,
     // named outside the card.
     const auto& patch = canvas.getHost().currentPatch();
@@ -1002,14 +1124,27 @@ void BoxView::paint (juce::Graphics& g)
         return false;
     };
     g.setFont (font (TextSize::tiny).withStyle ("Italic"));
+    // A port's name on a page-colour pill (cables pass under it, never through
+    // it), as wide as its room: half the gap to the next card, at most the side.
+    auto portName = [&g, this] (const juce::String& text, juce::Rectangle<float> r, bool right)
+    {
+        if (r.getWidth() < 22.0f) return; // (no room between two cards: left out rather than run together)
+        if (lod >= 1) return;             // (zoomed out: too small to read)
+        const float w = juce::jmin (r.getWidth(), juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), text) + 6.0f);
+        const auto pill = right ? r.withLeft (r.getRight() - w) : r.withWidth (w);
+        g.setColour (Ui::bg.withAlpha (0.85f));
+        g.fillRoundedRectangle (pill.expanded (1.0f, 0.0f), 3.0f);
+        g.setColour (Ui::text3);
+        g.drawFittedText (text, pill.reduced (3.0f, 0.0f).toNearestInt(), right ? juce::Justification::centredRight : juce::Justification::centredLeft, 1, 0.7f);
+    };
+    const float inRoom = juce::jmin ((float) side - 14.0f, (float) leftRoom * 0.5f - 12.0f);
+    const float outRoom = juce::jmin ((float) side - 14.0f, (float) rightRoom * 0.5f - 12.0f);
     for (int i = 0; i < (int) kind->inputs.size(); ++i)
     {
         const auto p = inputPos (i);
         const auto& def = kind->inputs[(size_t) i];
         PinStyle::paint (g, p, def.type, plugged (true, def.id), Ui::bg);
-        g.setColour (Ui::text3);
-        // (Squeezed a little rather than spilling into the next box's names.)
-        g.drawFittedText (juce::String (def.name).toUpperCase(), juce::Rectangle<float> (p.x - side + 4.0f, p.y - 7.0f, side - 14.0f, 14.0f).toNearestInt(), juce::Justification::centredRight, 1, 0.7f);
+        portName (juce::String (def.name).toUpperCase(), juce::Rectangle<float> (p.x - 10.0f - inRoom, p.y - 7.0f, inRoom, 14.0f), true);
     }
     // (Out's output is the plugin's own: not a port to wire.)
     for (int i = 0; kind->id != "out" && i < (int) kind->outputs.size(); ++i)
@@ -1017,8 +1152,7 @@ void BoxView::paint (juce::Graphics& g)
         const auto p = outputPos (i);
         const auto& def = kind->outputs[(size_t) i];
         PinStyle::paint (g, p, def.type, plugged (false, def.id), Ui::bg);
-        g.setColour (Ui::text3);
-        g.drawFittedText (juce::String (def.name).toUpperCase(), juce::Rectangle<float> (p.x + 10.0f, p.y - 7.0f, side - 14.0f, 14.0f).toNearestInt(), juce::Justification::centredLeft, 1, 0.7f);
+        portName (juce::String (def.name).toUpperCase(), juce::Rectangle<float> (p.x + 10.0f, p.y - 7.0f, outRoom, 14.0f), false);
     }
     // Modulation ports: a small diamond-ish ring, named "> KNOB".
     for (auto& [param, depth] : modulated)
@@ -1030,8 +1164,19 @@ void BoxView::paint (juce::Graphics& g)
         g.drawEllipse (juce::Rectangle<float> (11.0f, 11.0f).withCentre (p), 2.2f);
         g.fillEllipse (juce::Rectangle<float> (4.0f, 4.0f).withCentre (p));
         g.setFont (font (TextSize::tiny, true));
-        g.drawFittedText (juce::String (juce::CharPointer_UTF8 ("\xe2\x86\x92 ")) + juce::String (kind->params[(size_t) param].name).toUpperCase(),
-                          juce::Rectangle<float> (p.x - side, p.y - 7.0f, side - 10.0f, 14.0f).toNearestInt(), juce::Justification::centredRight, 1, 0.7f);
+        {
+            const auto text = juce::String (juce::CharPointer_UTF8 ("\xe2\x86\x92 ")) + juce::String (kind->params[(size_t) param].name).toUpperCase();
+            const auto r = juce::Rectangle<float> (p.x - 10.0f - inRoom, p.y - 7.0f, inRoom, 14.0f);
+            if (r.getWidth() >= 22.0f && lod == 0)
+            {
+                const float w = juce::jmin (r.getWidth(), juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), text) + 6.0f);
+                const auto pill = r.withLeft (r.getRight() - w);
+                g.setColour (Ui::bg.withAlpha (0.85f));
+                g.fillRoundedRectangle (pill.expanded (1.0f, 0.0f), 3.0f);
+                g.setColour (modColour);
+                g.drawFittedText (text, pill.reduced (3.0f, 0.0f).toNearestInt(), juce::Justification::centredRight, 1, 0.7f);
+            }
+        }
     }
 }
 
@@ -1246,16 +1391,23 @@ void BoxView::paintPicture (juce::Graphics& g, juce::Rectangle<float> r)
         // A small keyboard (two octaves) in the group's colour.
         const int whites = 14;
         const float w = r.getWidth() / (float) whites;
+        // Held keys light in the box colour (every octave folds onto these two).
+        auto lit = [this] (int pitchIn24)
+        {
+            for (int n = pitchIn24; n < 128; n += 24) if (canvas.getHost().keyHeld (n)) return true;
+            return false;
+        };
+        static const int whitePitch[] { 0, 2, 4, 5, 7, 9, 11 };
         for (int i = 0; i < whites; ++i)
         {
-            g.setColour (Ui::text.withAlpha (0.85f));
+            g.setColour (lit ((i / 7) * 12 + whitePitch[i % 7]) ? tint : Ui::text.withAlpha (0.85f));
             g.fillRect (juce::Rectangle<float> (r.getX() + w * (float) i + 0.5f, r.getY(), w - 1.0f, r.getHeight()));
         }
         static const int blackAfter[] { 0, 1, 3, 4, 5 };
         for (int oct = 0; oct < 2; ++oct)
             for (int b : blackAfter)
             {
-                g.setColour (Ui::well);
+                g.setColour (lit (oct * 12 + whitePitch[b] + 1) ? tint.darker (0.3f) : Ui::well);
                 g.fillRect (juce::Rectangle<float> (r.getX() + w * (float) (oct * 7 + b + 1) - w * 0.3f, r.getY(), w * 0.6f, r.getHeight() * 0.6f));
             }
         return;
@@ -1347,6 +1499,7 @@ void BoxView::mouseDown (const juce::MouseEvent& e)
         if (auto* b = dynamic_cast<juce::ToggleButton*> (controls[(size_t) powerControl]->comp.get()))
         {
             b->setToggleState (! b->getToggleState(), juce::sendNotificationSync);
+            setAlpha (b->getToggleState() ? 1.0f : 0.65f);
             repaint();
             return;
         }

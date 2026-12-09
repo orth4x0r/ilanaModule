@@ -10,6 +10,22 @@ namespace
 constexpr int rowH = 30, width = 420;
 const float barChoices[] { 0.5f, 1.0f, 2.0f, 4.0f, 8.0f, 16.0f, 32.0f };
 
+// Delete: a drawn cross (a letter X reads as a typo next to words).
+struct CrossButton : juce::Button
+{
+    CrossButton() : juce::Button ("delete") { setTooltip ("Delete"); }
+    void paintButton (juce::Graphics& g, bool over, bool down) override
+    {
+        const auto r = getLocalBounds().toFloat().reduced (1.0f);
+        g.setColour (down ? Ui::line : over ? Ui::raised : Ui::panel);
+        g.fillRoundedRectangle (r, 5.0f);
+        const auto c = r.withSizeKeepingCentre (9.0f, 9.0f);
+        g.setColour (over ? Ui::text : Ui::text3);
+        g.drawLine ({ c.getTopLeft(), c.getBottomRight() }, 1.6f);
+        g.drawLine ({ c.getBottomLeft(), c.getTopRight() }, 1.6f);
+    }
+};
+
 // One scene: its name, RECALL, STORE (overwrite), delete.
 struct SceneRow : juce::Component
 {
@@ -18,10 +34,27 @@ struct SceneRow : juce::Component
         name.setText (n, juce::dontSendNotification);
         name.setEditable (false, true);
         name.onTextChange = [this] { renamed (name.getText()); };
-        for (auto* b : { &recall, &store, &del }) addAndMakeVisible (*b);
+        for (auto* b : std::initializer_list<juce::Component*> { &recall, &store, &del }) addAndMakeVisible (*b);
         addAndMakeVisible (name);
+        name.setBorderSize ({}); // (names share the left edge with the buttons below)
+        // STORE overwrites: quiet until hovered, and it says SAVED when it did.
+        store.setColour (juce::TextButton::buttonColourId, Ui::panel);
+        store.setColour (juce::TextButton::textColourOffId, Ui::text3);
         recall.onClick = [this] { panel.recall (index); };
-        store.onClick = [this] { panel.store (index); };
+        store.onClick = [this]
+        {
+            juce::Component::SafePointer<SceneRow> safe (this);
+            panel.store (index);
+            if (safe == nullptr) return;
+            store.setButtonText ("SAVED");
+            store.setColour (juce::TextButton::textColourOffId, accent());
+            juce::Timer::callAfterDelay (900, [safe]
+            {
+                if (safe == nullptr) return;
+                safe->store.setButtonText ("STORE");
+                safe->store.setColour (juce::TextButton::textColourOffId, Ui::text3);
+            });
+        };
         del.onClick = [this] { panel.remove (index); };
         recall.setTooltip ("Put this scene's knobs and cable depths into the patch");
         store.setTooltip ("Save the patch as it is now into this scene");
@@ -40,7 +73,8 @@ struct SceneRow : juce::Component
     ScenesPanel& panel;
     int index;
     juce::Label name;
-    juce::TextButton recall { "RECALL" }, store { "STORE" }, del { "X" };
+    juce::TextButton recall { "RECALL" }, store { "STORE" };
+    CrossButton del;
 };
 
 // One timeline step: scene, length in bars, glide, delete.
@@ -71,13 +105,14 @@ struct StepRow : juce::Component
     SceneStep value() const { return { scene.getSelectedId() - 1, barChoices[juce::jlimit (0, 6, bars.getSelectedId() - 1)], glide.getToggleState() }; }
     juce::ComboBox scene, bars;
     juce::ToggleButton glide { "Glide" };
-    juce::TextButton del { "X" };
+    CrossButton del;
 };
 } // namespace
 
 ScenesPanel::ScenesPanel (CanvasHost& h) : host (h)
 {
     title.setFont (juce::FontOptions (15.0f, juce::Font::bold));
+    for (auto* l : { &title, &sourceLabel, &timelineLabel }) l->setBorderSize ({}); // (one left edge)
     for (auto* c : std::initializer_list<juce::Component*> { &title, &storeButton, &addStepButton, &source, &loop, &sourceLabel, &timelineLabel })
         addAndMakeVisible (*c);
     source.addItem ("Off (the patch's own knobs)", 1);
