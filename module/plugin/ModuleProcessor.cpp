@@ -165,7 +165,7 @@ void ModuleProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         {
             if (const auto b = pos->getBpm()) bpm = *b;
             if (const auto q = pos->getPpqPosition()) beat = *q;
-            playing = pos->getIsPlaying();
+            playing = pos->getIsPlaying() && pos->getPpqPosition().hasValue(); // no PPQ: the engine's own clock runs
         }
     for (int m = 0; m < Patch::numMacros; ++m)
         engine.setMacro (m, macroParams[(size_t) m]->get());

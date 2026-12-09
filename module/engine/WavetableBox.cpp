@@ -63,6 +63,7 @@ public:
     void prepare (double sr) override
     {
         sampleRate = sr;
+        Tables::startWorkers();
         bank.setSampleRate (sr);
         noise.prepare (sr);
         reset();

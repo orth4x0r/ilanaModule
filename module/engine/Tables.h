@@ -31,6 +31,10 @@ const Wavetable* fromData (const std::string& data);
 // is asked for). step is 0..63 (amount * 63).
 const Wavetable* spectral (const Wavetable* base, int mode, int step, bool blend);
 // Tests and offline renders: build spectral copies on the asking thread.
+// Per thread (the audio thread of the instance that renders offline).
 void setSpectralSynchronous (bool synchronous);
 bool spectralSynchronous();
+// Message thread (prepare / table edits): start the worker thread now, so the
+// audio thread never creates it.
+void startWorkers();
 } // namespace ilm::Tables

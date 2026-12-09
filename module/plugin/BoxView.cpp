@@ -1857,6 +1857,7 @@ void BoxView::boxMenu()
         if (r == 7)
         {
             Patch next = cv->getHost().currentPatch();
+            if (next.find (boxId) == nullptr) return; // (gone meanwhile)
             const auto key = std::to_string (boxId) + ".*";
             auto& locks = next.mutate.locks;
             if (auto it = std::find (locks.begin(), locks.end(), key); it != locks.end()) locks.erase (it);

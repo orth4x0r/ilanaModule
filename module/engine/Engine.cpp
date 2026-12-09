@@ -402,7 +402,18 @@ bool Engine::setPatch (const Patch& original, std::string* error)
         live[m.id] = s;
         if (original.scenes.size() >= 2)
             for (const auto& scene : original.scenes)
+            {
                 if (const auto sp = scene.params.find (m.id); sp != scene.params.end()) s->warmScene (sp->second);
+                else if (original.find (m.id) == nullptr) // a split block: its members' knobs ("<member>.<knob>")
+                {
+                    std::map<std::string, float> merged;
+                    for (const auto& [member, block] : expansion.blockOfMember)
+                        if (block == m.id)
+                            if (const auto mp = scene.params.find (member); mp != scene.params.end())
+                                for (const auto& [knob, v] : mp->second) merged[std::to_string (member) + "." + knob] = v;
+                    if (! merged.empty()) s->warmScene (merged);
+                }
+            }
         PlanBox b;
         b.shared = s;
         b.isOut = kind.id == "out";
@@ -640,21 +651,33 @@ bool Engine::setPatch (const Patch& original, std::string* error)
         {
             if (box.dying) continue;
             const auto* m = original.find (box.shared->moduleId);
-            if (m == nullptr) continue;
+            const auto* bm = m == nullptr ? patch.find (box.shared->moduleId) : nullptr; // (a split block)
+            if (m == nullptr && bm == nullptr) continue;
             const auto& kind = *box.shared->kind;
             std::vector<float> vals (kind.params.size() * (size_t) numScenes, std::numeric_limits<float>::quiet_NaN());
             bool any = false;
             for (size_t p = 0; p < kind.params.size(); ++p)
             {
                 const auto& def = kind.params[p];
-                const auto own = m->params.find (def.id);
-                const float now = own != m->params.end() ? own->second : def.def;
+                // A block's knob "<member>.<knob>" belongs to that member's box in the scenes ("~c" depth knobs to none).
+                int owner = m != nullptr ? m->id : 0;
+                std::string knob = def.id;
+                if (m == nullptr)
+                {
+                    const auto dot = def.id.find ('.');
+                    if (dot == std::string::npos || dot == 0 || ! std::all_of (def.id.begin(), def.id.begin() + (long) dot, [] (char ch) { return ch >= '0' && ch <= '9'; })) continue;
+                    owner = std::atoi (def.id.substr (0, dot).c_str());
+                    knob = def.id.substr (dot + 1);
+                }
+                const auto& ownParams = (m != nullptr ? m : bm)->params;
+                const auto own = ownParams.find (def.id);
+                const float now = own != ownParams.end() ? own->second : def.def;
                 bool differs = false;
                 for (int k = 0; k < numScenes; ++k)
                 {
                     float v = now;
-                    if (auto b = original.scenes[(size_t) k].params.find (m->id); b != original.scenes[(size_t) k].params.end())
-                        if (auto it = b->second.find (def.id); it != b->second.end()) v = std::clamp (it->second, def.min, def.max);
+                    if (auto b = original.scenes[(size_t) k].params.find (owner); b != original.scenes[(size_t) k].params.end())
+                        if (auto it = b->second.find (knob); it != b->second.end()) v = std::clamp (it->second, def.min, def.max);
                     vals[p * (size_t) numScenes + (size_t) k] = v;
                     differs = differs || v != vals[p * (size_t) numScenes];
                 }
@@ -671,7 +694,8 @@ bool Engine::setPatch (const Patch& original, std::string* error)
             bool differs = false;
             for (int k = 0; k < numScenes; ++k)
             {
-                if (auto it = original.scenes[(size_t) k].depths.find (pc.ends.key()); it != original.scenes[(size_t) k].depths.end()) d[(size_t) k] = it->second;
+                const auto ok = expansion.originalCableKey.find (pc.ends.key());
+                if (auto it = original.scenes[(size_t) k].depths.find (ok != expansion.originalCableKey.end() ? ok->second : pc.ends.key()); it != original.scenes[(size_t) k].depths.end()) d[(size_t) k] = it->second;
                 differs = differs || d[(size_t) k] != d[0];
             }
             if (differs) pc.sceneDepth = std::move (d);
@@ -688,8 +712,22 @@ bool Engine::setPatch (const Patch& original, std::string* error)
         {
             if (box.dying) continue;
             const auto& kind = *box.shared->kind;
+            const bool isBlock = original.find (box.shared->moduleId) == nullptr;
             for (size_t p = 0; p < kind.params.size() && p < (size_t) maxParams; ++p)
-                box.driftable[p] = mutable_ (kind, kind.params[p]) && ! mutateLocked (original, box.shared->moduleId, kind.params[p].id);
+            {
+                const auto& id = kind.params[p].id;
+                bool locked = false;
+                if (isBlock)
+                {
+                    // A block's own cable-depth knobs ("~c<j>") never drift; "<member>.<knob>" follows the member's lock.
+                    if (! id.empty() && id[0] == '~') continue;
+                    const auto dot = id.find ('.');
+                    if (dot != std::string::npos && dot > 0)
+                        locked = mutateLocked (original, std::atoi (id.substr (0, dot).c_str()), id.substr (dot + 1));
+                }
+                else locked = mutateLocked (original, box.shared->moduleId, id);
+                box.driftable[p] = mutable_ (kind, kind.params[p]) && ! locked;
+            }
             if (box.shared->driftNow.size() != kind.params.size())
             {
                 box.shared->driftNow.assign (kind.params.size(), 0.0f);
@@ -1101,8 +1139,8 @@ void Engine::generateNotes (Plan& plan, int n)
         a.inputs = inputs;
         a.peaks = peaks;
         a.connected = connected;
-        NoteEvent ev[16];
-        const int count = g.shared->modules[0]->generateNotes (a, ev, 16);
+        NoteEvent ev[160];
+        const int count = g.shared->modules[0]->generateNotes (a, ev, 160);
         for (int k = 0; k < count; ++k)
         {
             if (ev[k].velocity > 0.0f) startNote (plan, gi, ev[k].note, ev[k].velocity);

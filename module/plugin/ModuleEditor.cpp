@@ -11,7 +11,7 @@ namespace
 {
 constexpr int headerHeight = 44;
 constexpr size_t maxUndo = 200;
-bool coalesces (const juce::String& what) { return what == "depth" || what == "mutate"; }
+bool coalesces (const juce::String& what) { return what == "depth" || what == "mutate" || what == "move reroute"; }
 }
 
 ModuleEditor::ModuleEditor (ModuleProcessor& p) : juce::AudioProcessorEditor (p), processor (p)

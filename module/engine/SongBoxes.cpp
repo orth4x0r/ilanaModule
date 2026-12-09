@@ -95,7 +95,7 @@ public:
         // A jump (the host moved its playhead, started, or the rate changed):
         // pick up at the next step from here.
         if (lastStep == LLONG_MIN || stepBeats != lastStepBeats || b0 < lastBeat - 1.0e-6 || b0 > lastBeat + 0.25)
-            lastStep = (long long) std::ceil (b0 / stepBeats - 1.0e-9) - 1;
+            lastStep = (long long) std::floor (b0 / stepBeats + 1.0e-9) - 2;
         lastStepBeats = stepBeats;
 
         const int steps = std::clamp ((int) a.params[layout.steps], 1, numSteps);
@@ -112,6 +112,7 @@ public:
             }
             if (at >= b1) break;
             lastStep = next;
+            if (at < b0 - 1.0e-9) continue; // already past (before a jump's target)
             if (held >= 0)
             {
                 emit (held, 0.0f);
@@ -349,7 +350,17 @@ public:
 
     int generateNotes (const NoteGenArgs& a, NoteEvent* out, int max) override
     {
-        count = 0; outBuf = out; outMax = max;
+        count = 0; outBuf = out; outMax = max; inGenerate = true;
+        // NoteOffs queued by key releases between steps go out first.
+        {
+            int kept = 0;
+            for (int k = 0; k < numPending; ++k)
+            {
+                if (count < outMax) out[count++] = { pending[(size_t) k], 0.0f };
+                else pending[(size_t) kept++] = pending[(size_t) k];
+            }
+            numPending = kept;
+        }
         const bool wasEmpty = numHeld == 0;
         const bool pedal = a.controls != nullptr && a.controls->cc[64] >= 0.5f;
         if (pedalDown && ! pedal)
@@ -384,6 +395,12 @@ public:
             if (toNext < exactStep * 0.25) toNext += exactStep;
             return std::max (16, (int) std::lround (toNext));
         };
+        // A DIV or tempo change: the old step's countdown must not outlast the new step.
+        if (exactStep != lastExactStep)
+        {
+            if (lastExactStep > 0.0 && counter > 0) counter = std::min (counter, toNextStep (0));
+            lastExactStep = exactStep;
+        }
 
         int pos = 0;
         while (pos < a.n)
@@ -474,7 +491,11 @@ public:
             ratchetCounter -= advance;
             pos += advance;
         }
-        return count;
+        inGenerate = false;
+        outBuf = nullptr; outMax = 0;
+        const int produced = count;
+        count = 0;
+        return produced;
     }
 
 private:
@@ -501,7 +522,7 @@ private:
     }
     void emit (int note, float velocity)
     {
-        if (outBuf != nullptr && count < outMax) outBuf[count++] = { note, velocity };
+        if (inGenerate && outBuf != nullptr && count < outMax) outBuf[count++] = { note, velocity };
     }
     void play (int note, int velocity)
     {
@@ -510,7 +531,11 @@ private:
     }
     void releaseSounding()
     {
-        for (int k = 0; k < numActive; ++k) emit (active[(size_t) k], 0.0f);
+        for (int k = 0; k < numActive; ++k)
+        {
+            if (inGenerate) emit (active[(size_t) k], 0.0f);
+            else if (numPending < (int) pending.size()) pending[(size_t) numPending++] = active[(size_t) k];
+        }
         numActive = 0;
         gateRemaining = 0;
     }
@@ -580,6 +605,10 @@ private:
     juce::Random random { 0xa49 };
     NoteEvent* outBuf = nullptr;
     int count = 0, outMax = 0;
+    bool inGenerate = false;
+    std::array<int, 64> pending {};
+    int numPending = 0;
+    double lastExactStep = 0.0;
 };
 
 // CV TO NOTES: a note source played by signals (the split Sequencer's

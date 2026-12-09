@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <thread>
@@ -71,8 +72,18 @@ public:
 
     static TableSounds& get()
     {
-        static TableSounds t;
-        return t;
+        // Heap-allocated and never freed: a worker still running after the
+        // shutdown wait must not touch a destroyed map or mutex.
+        static TableSounds* t = new TableSounds;
+        struct Guard { TableSounds* p; ~Guard() { p->shutdown(); } };
+        static Guard guard { t };
+        return *t;
+    }
+    // Message thread: have the worker running before the audio thread asks.
+    void ensureStarted()
+    {
+        const std::lock_guard<std::mutex> l (lock);
+        start();
     }
     // Audio thread: the sound if it is built, else nullptr (and it is asked for).
     const jit::Sound* find (const Wavetable* table)
@@ -83,31 +94,35 @@ public:
             const std::lock_guard<std::mutex> l (lock);
             auto& e = built[table];
             if (e == nullptr) e = build (table);
+            e->used = nowMs();
             return e->sound.get();
         }
         std::unique_lock<std::mutex> l (lock, std::try_to_lock);
         if (! l.owns_lock()) return nullptr;
-        if (auto it = built.find (table); it != built.end()) return it->second->sound.get();
+        if (auto it = built.find (table); it != built.end())
+        {
+            it->second->used = nowMs();
+            return it->second->sound.get();
+        }
         if (std::find (wanted.begin(), wanted.end(), table) == wanted.end() && wanted.size() < 64)
         {
             wanted.push_back (table);
-            if (! started)
-            {
-                started = true;
-                worker = std::thread ([this] { run(); });
-            }
-            wake.notify_one();
+            if (started) wake.notify_one(); // (started off the audio thread: see ensureStarted)
         }
         return nullptr;
     }
-    ~TableSounds()
+    void shutdown()
     {
         {
             const std::lock_guard<std::mutex> l (lock);
             quit = true;
         }
         wake.notify_all();
-        if (worker.joinable()) worker.join();
+        // Not a join: this runs while the library unloads, where a thread that
+        // still has to exit can't finish. Give it a moment, then let it go.
+        if (! worker.joinable()) return;
+        for (int i = 0; i < 100 && ! finished.load(); ++i) std::this_thread::sleep_for (std::chrono::milliseconds (2));
+        worker.detach();
     }
 
 private:
@@ -116,7 +131,40 @@ private:
     {
         std::vector<double> data;
         std::unique_ptr<jit::Sound> sound;
+        int64_t used = 0;
     };
+    // Entries are kept while a block asks for them every block; one unasked for
+    // a long while (its table is gone or unused) is retired by the worker and
+    // freed after a grace period, never on the audio thread. (Keyed by address:
+    // this outlives a retired spectral copy's own grace period.)
+    static constexpr size_t budget = 32;
+    static constexpr int64_t idleMs = 90000, graceMs = 60000;
+    static int64_t nowMs()
+    {
+        return (int64_t) std::chrono::duration_cast<std::chrono::milliseconds> (std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+    void start() // (lock held)
+    {
+        if (started) return;
+        started = true;
+        worker = std::thread ([this]
+        {
+            run();
+            finished.store (true); // (the last touch of this object)
+        });
+    }
+    void sweep() // (worker, lock held)
+    {
+        const int64_t now = nowMs();
+        retired.erase (std::remove_if (retired.begin(), retired.end(), [now] (const auto& r) { return now - r.second > graceMs; }), retired.end());
+        for (auto it = built.begin(); it != built.end() && built.size() > budget;)
+            if (it->second != nullptr && now - it->second->used > idleMs)
+            {
+                retired.emplace_back (std::move (it->second), now);
+                it = built.erase (it);
+            }
+            else ++it;
+    }
     static std::unique_ptr<Entry> build (const Wavetable* t)
     {
         auto e = std::make_unique<Entry>();
@@ -140,13 +188,16 @@ private:
             const Wavetable* t = nullptr;
             {
                 std::unique_lock<std::mutex> l (lock);
-                wake.wait (l, [this] { return quit || ! wanted.empty(); });
+                wake.wait_for (l, std::chrono::seconds (5), [this] { return quit || ! wanted.empty(); });
                 if (quit) return;
+                sweep();
+                if (wanted.empty()) continue;
                 t = wanted.front();
             }
             auto e = build (t);
             const std::lock_guard<std::mutex> l (lock);
             wanted.erase (std::find (wanted.begin(), wanted.end(), t));
+            e->used = nowMs();
             built[t] = std::move (e);
         }
     }
@@ -154,8 +205,10 @@ private:
     std::condition_variable wake;
     std::vector<const Wavetable*> wanted;
     std::map<const Wavetable*, std::unique_ptr<Entry>> built;
+    std::vector<std::pair<std::unique_ptr<Entry>, int64_t>> retired;
     std::thread worker;
     bool started = false, quit = false;
+    std::atomic<bool> finished { false };
 };
 
 // --------------------------------------------------- one running copy
@@ -174,6 +227,8 @@ public:
     void prepare (double sr) override
     {
         sampleRate = sr;
+        TableSounds::get().ensureStarted();
+        Tables::startWorkers();
         slot.sampleRate.store ((int) std::lround (sr));
         delete slot.incoming.exchange (nullptr); // built for the old rate; attach() below asks again
         if (cur != nullptr) { cur->init ((int) std::lround (sr)); bind (cur.get(), zones); }
@@ -221,10 +276,11 @@ public:
         const bool noteStart = note != nullptr && note->started;
 
         // The native build arrived: swap (at a note start at once, else fading).
-        if (Instance* inc = slot.incoming.load (std::memory_order_acquire);
-            inc != nullptr && fadeLeft == 0 && slot.outgoing.load (std::memory_order_acquire) == nullptr)
+        Instance* inc = nullptr;
+        if (fadeLeft == 0 && slot.outgoing.load (std::memory_order_acquire) == nullptr)
+            inc = slot.incoming.exchange (nullptr, std::memory_order_acq_rel);
+        if (inc != nullptr)
         {
-            slot.incoming.store (nullptr, std::memory_order_release);
             std::unique_ptr<Instance> next (inc);
             Zones nextZones;
             bind (next.get(), nextZones);
@@ -282,6 +338,8 @@ public:
             const auto& d = prog->outputs[(size_t) o];
             outs[o] = d.port < 0 ? activeBuf : d.audio ? a.audioOut[d.port][d.ch] : a.modOut[d.port];
         }
+        // (should the program have more outputs than listed, they land in a sink, never a stray pointer)
+        for (int o = std::max (0, numOut); o < 256 && o < numOut + 16; ++o) outs[o] = sinkBuf;
         const double hz = note != nullptr && note->note >= 0 ? note->hz : 130.8128;
         const double beatStep = a.bpm / (60.0 * sampleRate);
         auto setFreq = [&] (Instance* inst)
@@ -393,6 +451,7 @@ private:
     double sampleRate = 48000.0;
     std::vector<float> constants, temp;
     float activeBuf[maxChunk] {};
+    float sinkBuf[maxChunk] {};
     float active = 0.0f;
 };
 } // namespace
@@ -400,7 +459,7 @@ private:
 const std::string& faustPrelude()
 {
     static const std::string p = R"FAUST(declare name "ilanaModule split block";
-SR = min(192000.0, max(1.0, fconstant(int fSamplingFreq, <math.h>)));
+SR = min(768000.0, max(1.0, fconstant(int fSamplingFreq, <math.h>)));
 PI = 3.141592653589793;
 TWOPI = 6.283185307179586;
 wrap(x) = x - floor(x);
@@ -800,7 +859,11 @@ bool buildBlock (const Block& b, const Patch& patch, KindDef& kind, BlockProgram
             prog.outputs.push_back ({ port, k, audio });
         }
     }
-    if (outs.empty()) outs.push_back ("0.0"); // nothing leaves: a silent output the box ignores
+    if (outs.empty()) // nothing leaves: a silent output the box ignores (into activeBuf, so compute() always has a target per Faust output)
+    {
+        outs.push_back ("0.0");
+        prog.outputs.push_back ({ -1, 0, false });
+    }
     if (! actives.empty())
     {
         // The parts that keep a voice: one more output, above 0 while any still sounds.
@@ -1004,6 +1067,7 @@ bool expandSplits (const Patch& in, SplitExpansion& out, SplitKindCache& cache, 
             }
             else r.toPort = paramKey (c.toId, c.toPort);
         }
+        if (r.key() != c.key()) out.originalCableKey[r.key()] = c.key();
         out.patch.cables.push_back (std::move (r));
     }
     return true;
