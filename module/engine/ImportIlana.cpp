@@ -1017,7 +1017,10 @@ private:
         if (! std::isfinite (rate) || rate < 1000.0 || rate > 400000.0 || channels < 1 || channels > 2 || length < 2 || length > (int) (rate * 120.0))
             return false;
         juce::MemoryBlock block;
-        if (! block.fromBase64Encoding (tree.getProperty ("data").toString())) return false;
+        if (! block.fromBase64Encoding (tree.getProperty ("data").toString()) || block.getSize() == 0) return false;
+        // Check the claimed length against what the data can hold (gzip packs at
+        // most ~1032:1) before allocating for it.
+        if ((double) length * channels * 2.0 > (double) block.getSize() * 1032.0 + 1024.0) return false;
         juce::MemoryInputStream in (block, false);
         juce::GZIPDecompressorInputStream zip (in);
         juce::AudioBuffer<float> buffer (channels, length);

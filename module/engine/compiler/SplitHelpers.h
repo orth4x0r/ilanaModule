@@ -2,9 +2,11 @@
 #pragma once
 
 #include "../Catalog.h"
+#include "../Patch.h"
 
 #include <cmath>
-#include <cstdio>
+#include <locale>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -13,12 +15,26 @@ namespace ilm::splitgen
 inline std::string num (double v)
 {
     if (! std::isfinite (v)) v = 0.0;
-    char b[40];
-    std::snprintf (b, sizeof (b), "%.17g", v);
-    std::string s (b);
+    std::ostringstream os; // the classic locale: "0.5", never "0,5"
+    os.imbue (std::locale::classic());
+    os.precision (17);
+    os << v;
+    std::string s = os.str();
     if (s.find_first_of (".eEn") == std::string::npos) s += ".0";
     if (s[0] == '-') s = "(" + s + ")";
     return s;
+}
+
+// A cable like `like` (reduce, tools, route) between new ends. If those ends
+// are already wired the depths add, so two cables merged into one keep both.
+inline void connectLike (Patch& patch, const Cable& like, int from, const std::string& fromPort, int to, const std::string& toPort, float depth)
+{
+    const Cable probe { from, fromPort, to, toPort };
+    for (auto& e : patch.cables)
+        if (e.sameEnds (probe)) { e.depth += depth; return; }
+    if (! patch.connect (from, fromPort, to, toPort, depth, like.reduce)) return;
+    patch.cables.back().tools = like.tools;
+    patch.cables.back().via = like.via;
 }
 
 inline std::string clampExpr (const std::string& x, double lo, double hi)

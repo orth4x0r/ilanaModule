@@ -109,6 +109,8 @@ private:
     void measure();
     void relayoutIfNeeded();
     void relayoutLater();
+    void followBank();
+    int builtBank = 0; // the Macros bank the knobs were built for
     juce::Rectangle<float> pillArea() const;
     float value (const std::string& paramId) const;
     void boxMenu();

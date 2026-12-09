@@ -1,6 +1,6 @@
 // ilanaModule identity feature 7, MUTATE: the panel behind the header's
 // MUTATE button. MAKE 8 builds eight nearby versions (Mutate.h); click one
-// to hear it (each is one undo step), BACK returns to where you started.
+// to hear it (a run of them is one undo step), BACK returns to where you started.
 // DRIFT lets the free knobs wander while the patch plays. Locks: a box's
 // right-click menu ("Lock from Mutate").
 #pragma once
@@ -27,6 +27,7 @@ public:
 
 private:
     void edit (const Patch& next, const juce::String& what);
+    void commit (juce::Slider& s, float MutateSettings::* field);
     void settings (const std::function<void (MutateSettings&)>& change);
     CanvasHost& host;
     juce::Label title { {}, "MUTATE" }, amountLabel { {}, "AMOUNT" }, driftLabel { {}, "DRIFT" }, info, driftAmountLabel { {}, "  AMOUNT" }, driftRateLabel { {}, "  RATE" };

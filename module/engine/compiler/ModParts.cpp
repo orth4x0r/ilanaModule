@@ -526,7 +526,7 @@ struct Splitter
     const ModuleState src;
     const KindDef* kind;
     BoxGroup g;
-    bool lost = false;
+    bool lost = false, approx = false; // approx: knobs the parts have no copy of
 
     Splitter (Patch& p, int boxId) : patch (p), src (*p.find (boxId)), kind (findKind (src.kind)) { g.split = true; }
 
@@ -555,7 +555,7 @@ struct Splitter
     }
     int finish (const std::string& name)
     {
-        g.name = lost ? name + " (split, some cables dropped)" : name + " (split)";
+        g.name = lost ? name + " (split, some cables dropped)" : approx ? name + " (split, approximated)" : name + " (split)";
         patch.remove (src.id);
         g.id = patch.nextId++;
         g.x = src.x;
@@ -597,15 +597,15 @@ int splitEnv (Patch& patch, int boxId)
 
     for (auto& c : s.cables())
     {
-        if (c.fromId == boxId) { patch.connect (vel, "out", c.toId, c.toPort, c.depth, c.reduce); continue; }
+        if (c.fromId == boxId) { connectLike (patch, c, vel, "out", c.toId, c.toPort, c.depth); continue; }
         if (! c.toParam()) // notes
         {
-            for (int id : st) patch.connect (c.fromId, c.fromPort, id, "notes", c.depth, c.reduce);
-            patch.connect (c.fromId, c.fromPort, vel, "notes", c.depth, c.reduce);
+            for (int id : st) connectLike (patch, c, c.fromId, c.fromPort, id, "notes", c.depth);
+            connectLike (patch, c, c.fromId, c.fromPort, vel, "notes", c.depth);
             continue;
         }
         const auto p = c.paramId();
-        auto to = [&] (int id, const char* knob) { patch.connect (c.fromId, c.fromPort, id, std::string ("param:") + knob, c.depth, c.reduce); };
+        auto to = [&] (int id, const char* knob) { connectLike (patch, c, c.fromId, c.fromPort, id, std::string ("param:") + knob, c.depth); };
         if (p == "delay") to (st[0], "time");
         else if (p == "attack") to (st[1], "time");
         else if (p == "hold") to (st[2], "time");
@@ -636,15 +636,17 @@ int splitLfo (Patch& patch, int boxId)
     patch.set (sh, "smooth", s.value ("smooth"));
     for (int k = 1; k <= 16; ++k) patch.set (sh, "step" + std::to_string (k), s.value ("step" + std::to_string (k)));
     if (shape == 6 || shape == 8) patch.find (sh)->data = s.src.data;
+    // The parts have no Trigger (Free, Beat), Loop or Stereo.
+    if ((int) s.value ("trigger") != 0 || s.value ("loop") > 0.5f || s.value ("stereo") > 0.0f) s.approx = true;
     patch.connect (clock, "phase", sh, "phase", 1.0f);
     patch.connect (clock, "restart", sh, "reset", 1.0f);
     for (auto& c : s.cables())
     {
-        if (c.fromId == boxId) { patch.connect (sh, c.fromPort == "out_b" ? "out_b" : "out", c.toId, c.toPort, c.depth, c.reduce); continue; }
-        if (! c.toParam()) { patch.connect (c.fromId, c.fromPort, clock, "notes", c.depth, c.reduce); continue; }
+        if (c.fromId == boxId) { connectLike (patch, c, sh, c.fromPort == "out_b" ? "out_b" : "out", c.toId, c.toPort, c.depth); continue; }
+        if (! c.toParam()) { connectLike (patch, c, c.fromId, c.fromPort, clock, "notes", c.depth); continue; }
         const auto p = c.paramId();
-        if (p == "rate" || p == "phase") patch.connect (c.fromId, c.fromPort, clock, "param:" + p, c.depth, c.reduce);
-        else if (p == "smooth" || p.rfind ("step", 0) == 0) patch.connect (c.fromId, c.fromPort, sh, "param:" + p, c.depth, c.reduce);
+        if (p == "rate" || p == "phase") connectLike (patch, c, c.fromId, c.fromPort, clock, "param:" + p, c.depth);
+        else if (p == "smooth" || p.rfind ("step", 0) == 0) connectLike (patch, c, c.fromId, c.fromPort, sh, "param:" + p, c.depth);
         else s.lost = true;
     }
     return s.finish ("LFO");
@@ -667,11 +669,11 @@ int splitMseg (Patch& patch, int boxId)
     patch.connect (clock, "phase", pts, "phase", 1.0f);
     for (auto& c : s.cables())
     {
-        if (c.fromId == boxId) { patch.connect (pts, "out", c.toId, c.toPort, c.depth, c.reduce); continue; }
-        if (! c.toParam()) { patch.connect (c.fromId, c.fromPort, clock, "notes", c.depth, c.reduce); continue; }
+        if (c.fromId == boxId) { connectLike (patch, c, pts, "out", c.toId, c.toPort, c.depth); continue; }
+        if (! c.toParam()) { connectLike (patch, c, c.fromId, c.fromPort, clock, "notes", c.depth); continue; }
         const auto p = c.paramId();
-        if (p == "rate") patch.connect (c.fromId, c.fromPort, clock, "param:rate", c.depth, c.reduce);
-        else if (p.rfind ("level", 0) == 0 || p.rfind ("time", 0) == 0) patch.connect (c.fromId, c.fromPort, pts, "param:" + p, c.depth, c.reduce);
+        if (p == "rate") connectLike (patch, c, c.fromId, c.fromPort, clock, "param:rate", c.depth);
+        else if (p.rfind ("level", 0) == 0 || p.rfind ("time", 0) == 0) connectLike (patch, c, c.fromId, c.fromPort, pts, "param:" + p, c.depth);
         else s.lost = true;
     }
     return s.finish ("MSEG");
@@ -693,17 +695,17 @@ int splitWest (Patch& patch, int boxId)
     {
         if (c.fromId == boxId)
         {
-            if (c.fromPort == "gate") patch.connect (vac, "out", c.toId, c.toPort, c.depth, c.reduce);
-            else patch.connect (lpg, "out", c.toId, c.toPort, c.depth, c.reduce);
+            if (c.fromPort == "gate") connectLike (patch, c, vac, "out", c.toId, c.toPort, c.depth);
+            else connectLike (patch, c, lpg, "out", c.toId, c.toPort, c.depth);
             continue;
         }
-        if (c.toPort == "in") { patch.connect (c.fromId, c.fromPort, fold, "in", c.depth, c.reduce); continue; }
-        if (c.toPort == "notes") { patch.connect (c.fromId, c.fromPort, vac, "notes", c.depth, c.reduce); continue; }
-        if (c.toPort == "control") { patch.connect (c.fromId, c.fromPort, vac, "control", c.depth, c.reduce); continue; }
+        if (c.toPort == "in") { connectLike (patch, c, c.fromId, c.fromPort, fold, "in", c.depth); continue; }
+        if (c.toPort == "notes") { connectLike (patch, c, c.fromId, c.fromPort, vac, "notes", c.depth); continue; }
+        if (c.toPort == "control") { connectLike (patch, c, c.fromId, c.fromPort, vac, "control", c.depth); continue; }
         const auto p = c.paramId();
-        if (p == "fold" || p == "symmetry" || p == "stages") patch.connect (c.fromId, c.fromPort, fold, "param:" + p, c.depth, c.reduce);
-        else if (p == "decay" || p == "strike" || p == "open") patch.connect (c.fromId, c.fromPort, vac, "param:" + p, c.depth, c.reduce);
-        else if (p == "mode" || p == "resonance") patch.connect (c.fromId, c.fromPort, lpg, "param:" + p, c.depth, c.reduce);
+        if (p == "fold" || p == "symmetry" || p == "stages") connectLike (patch, c, c.fromId, c.fromPort, fold, "param:" + p, c.depth);
+        else if (p == "decay" || p == "strike" || p == "open") connectLike (patch, c, c.fromId, c.fromPort, vac, "param:" + p, c.depth);
+        else if (p == "mode" || p == "resonance") connectLike (patch, c, c.fromId, c.fromPort, lpg, "param:" + p, c.depth);
         else s.lost = true;
     }
     return s.finish ("WEST");
@@ -736,11 +738,11 @@ int splitSeq (Patch& patch, int boxId)
     patch.connect (clock, "trig", notes, "trig", 1.0f);
     for (auto& c : s.cables())
     {
-        if (c.fromId == boxId) { patch.connect (notes, c.fromPort, c.toId, c.toPort, c.depth, c.reduce); continue; }
+        if (c.fromId == boxId) { connectLike (patch, c, notes, c.fromPort, c.toId, c.toPort, c.depth); continue; }
         const auto p = c.toParam() ? c.paramId() : std::string();
-        if (p == "gate" || p == "swing") patch.connect (c.fromId, c.fromPort, clock, "param:" + p, c.depth, c.reduce);
-        else if (p == "density") patch.connect (c.fromId, c.fromPort, chance, "param:chance", c.depth, c.reduce);
-        else if (p.rfind ("step", 0) == 0 && p.size() > 4) patch.connect (c.fromId, c.fromPort, steps, "param:" + p, c.depth, c.reduce);
+        if (p == "gate" || p == "swing") connectLike (patch, c, c.fromId, c.fromPort, clock, "param:" + p, c.depth);
+        else if (p == "density") connectLike (patch, c, c.fromId, c.fromPort, chance, "param:chance", c.depth);
+        else if (p.rfind ("step", 0) == 0 && p.size() > 4) connectLike (patch, c, c.fromId, c.fromPort, steps, "param:" + p, c.depth);
         else s.lost = true; // note sources' knobs don't take cables
     }
     return s.finish ("Sequencer");

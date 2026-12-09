@@ -175,6 +175,7 @@ public:
     {
         sampleRate = sr;
         slot.sampleRate.store ((int) std::lround (sr));
+        delete slot.incoming.exchange (nullptr); // built for the old rate; attach() below asks again
         if (cur != nullptr) { cur->init ((int) std::lround (sr)); bind (cur.get(), zones); }
         fadeFrom.reset();
         fadeLeft = 0;
@@ -185,6 +186,7 @@ public:
             prog->jit->attach (&slot);
             attached = true;
         }
+        else if (attached && ! (cur != nullptr && cur->native())) prog->jit->attach (&slot); // asks again for the native copy, now at this rate
     }
 
     void reset() override
@@ -476,6 +478,13 @@ bool buildBlock (const Block& b, const Patch& patch, KindDef& kind, BlockProgram
     std::vector<const Cable*> internal;
     for (auto& c : patch.cables)
         if (inBlock (c.fromId) && inBlock (c.toId)) internal.push_back (&c);
+    // Expansion runs before the engine checks ports: a bad from_port stops here.
+    for (auto* c : internal)
+        if (kindOf[c->fromId] == nullptr || kindOf[c->fromId]->outputIndex (c->fromPort) < 0)
+        {
+            error = "split block '" + b.name + "': a cable comes from a port that doesn't exist (" + std::to_string (c->fromId) + ":" + c->fromPort + ")";
+            return false;
+        }
     std::map<const Cable*, int> depthParam;
     for (size_t j = 0; j < internal.size(); ++j)
     {
@@ -645,6 +654,7 @@ bool buildBlock (const Block& b, const Patch& patch, KindDef& kind, BlockProgram
     {
         const auto* fk = kindOf[c.fromId];
         const int op = fk->outputIndex (c.fromPort);
+        if (op < 0) return { "0.0" }; // checked above; never index with -1
         const auto type = fk->outputs[(size_t) op].type;
         std::vector<std::string> ch;
         if (type == PortType::Table) return { std::to_string (tableOut[{ c.fromId, op }]) };
@@ -1613,20 +1623,20 @@ int splitWavetable (Patch& patch, int boxId)
     const float fmAmt = value ("fm_amt");
     for (auto& c : moved)
     {
-        if (c.fromId == boxId) { patch.connect (read, "out", c.toId, c.toPort, c.depth, c.reduce); continue; }
+        if (c.fromId == boxId) { connectLike (patch, c, read, "out", c.toId, c.toPort, c.depth); continue; }
         if (c.toPort == "notes")
         {
-            patch.connect (c.fromId, c.fromPort, phase, "notes", c.depth, c.reduce);
+            connectLike (patch, c, c.fromId, c.fromPort, phase, "notes", c.depth);
             continue;
         }
-        if (c.toPort == "fm") { if (fmAmt > 0.0f) patch.connect (c.fromId, c.fromPort, phase, "pm", c.depth * fmAmt, c.reduce); continue; }
+        if (c.toPort == "fm") { if (fmAmt > 0.0f) connectLike (patch, c, c.fromId, c.fromPort, phase, "pm", c.depth * fmAmt); continue; }
         if (! c.toParam()) { lost = true; continue; } // the FM / Ring warps' source
         const auto p = c.paramId();
-        if (p == "pos" || p == "level" || p == "pan") patch.connect (c.fromId, c.fromPort, read, "param:" + p, c.depth, c.reduce);
-        else if (p == "oct" || p == "semi" || p == "fine" || p == "ratio") patch.connect (c.fromId, c.fromPort, phase, "param:" + p, c.depth, c.reduce);
-        else if (p == "warp_amt" && w1 > 0) patch.connect (c.fromId, c.fromPort, warps.front(), "param:amount", c.depth, c.reduce);
-        else if (p == "warp2_amt" && w2 > 0) patch.connect (c.fromId, c.fromPort, warps.back(), "param:amount", c.depth, c.reduce);
-        else if (p == "spectral_amt" && tableOut != table) patch.connect (c.fromId, c.fromPort, tableOut, "param:amount", c.depth, c.reduce);
+        if (p == "pos" || p == "level" || p == "pan") connectLike (patch, c, c.fromId, c.fromPort, read, "param:" + p, c.depth);
+        else if (p == "oct" || p == "semi" || p == "fine" || p == "ratio") connectLike (patch, c, c.fromId, c.fromPort, phase, "param:" + p, c.depth);
+        else if (p == "warp_amt" && w1 > 0) connectLike (patch, c, c.fromId, c.fromPort, warps.front(), "param:amount", c.depth);
+        else if (p == "warp2_amt" && w2 > 0) connectLike (patch, c, c.fromId, c.fromPort, warps.back(), "param:amount", c.depth);
+        else if (p == "spectral_amt" && tableOut != table) connectLike (patch, c, c.fromId, c.fromPort, tableOut, "param:amount", c.depth);
         else lost = true;
     }
     g.name = lost ? "Wavetable (split, 1 voice)" : "Wavetable (split)";
@@ -1682,21 +1692,21 @@ int splitModalEngine (Patch& patch, int boxId)
         if (c.fromId == boxId)
         {
             patch.disconnect (c.fromId, c.fromPort, c.toId, c.toPort);
-            patch.connect (room, "out", c.toId, c.toPort, c.depth, c.reduce);
+            connectLike (patch, c, room, "out", c.toId, c.toPort, c.depth);
             for (auto& cc : patch.cables)
                 if (cc.fromId == room && cc.toId == c.toId && cc.toPort == c.toPort) { cc.tools = c.tools; cc.via = c.via; }
             continue;
         }
         if (c.toPort == "notes")
         {
-            patch.connect (c.fromId, c.fromPort, body, "notes", c.depth, c.reduce);
-            patch.connect (c.fromId, c.fromPort, room, "notes", c.depth, c.reduce);
+            connectLike (patch, c, c.fromId, c.fromPort, body, "notes", c.depth);
+            connectLike (patch, c, c.fromId, c.fromPort, room, "notes", c.depth);
             continue;
         }
         // The body's knobs move the Body box (and the string box's own body, for BUZZ).
         if (c.toParam())
             if (const auto p = c.paramId(); p == "me_body" || p == "me_body_b" || p == "me_morph" || p == "modal_size")
-                patch.connect (c.fromId, c.fromPort, body, "param:" + p, c.depth, c.reduce);
+                connectLike (patch, c, c.fromId, c.fromPort, body, "param:" + p, c.depth);
     }
     patch.connect (boxId, "out", body, "in", 1.0f);
     patch.connect (body, "out", room, "in", 1.0f);
@@ -1765,22 +1775,22 @@ int splitFm (Patch& patch, int boxId)
         if (c.fromId == boxId || c.toId == boxId) moved.push_back (c);
     for (auto& c : moved)
     {
-        if (c.fromId == boxId) { patch.connect (vca, "out", c.toId, c.toPort, c.depth, c.reduce); continue; }
+        if (c.fromId == boxId) { connectLike (patch, c, vca, "out", c.toId, c.toPort, c.depth); continue; }
         if (! c.toParam()) // notes
         {
-            for (int id : opId) patch.connect (c.fromId, c.fromPort, id, "notes", c.depth, c.reduce);
+            for (int id : opId) connectLike (patch, c, c.fromId, c.fromPort, id, "notes", c.depth);
             continue;
         }
         const auto p = c.paramId();
-        auto toOps = [&] (const std::string& knob) { for (int id : opId) patch.connect (c.fromId, c.fromPort, id, "param:" + knob, c.depth, c.reduce); };
-        if (p == "level") patch.connect (c.fromId, c.fromPort, vca, "param:gain", c.depth, c.reduce);
+        auto toOps = [&] (const std::string& knob) { for (int id : opId) connectLike (patch, c, c.fromId, c.fromPort, id, "param:" + knob, c.depth); };
+        if (p == "level") connectLike (patch, c, c.fromId, c.fromPort, vca, "param:gain", c.depth);
         else if (p == "oct" || p == "semi" || p == "fine") toOps (p);
         else if (p == "feedback" && algo.feedbackOperator >= 0 && algo.feedbackOperator < ops)
-            patch.connect (c.fromId, c.fromPort, opId[(size_t) algo.feedbackOperator], "param:feedback", c.depth, c.reduce);
+            connectLike (patch, c, c.fromId, c.fromPort, opId[(size_t) algo.feedbackOperator], "param:feedback", c.depth);
         else if (p.rfind ("ratio", 0) == 0 || p.rfind ("level", 0) == 0)
         {
             const int o = std::atoi (p.c_str() + (p[0] == 'r' ? 5 : 5)) - 1;
-            if (o >= 0 && o < ops) patch.connect (c.fromId, c.fromPort, opId[(size_t) o], "param:" + p.substr (0, 5), c.depth, c.reduce);
+            if (o >= 0 && o < ops) connectLike (patch, c, c.fromId, c.fromPort, opId[(size_t) o], "param:" + p.substr (0, 5), c.depth);
         }
     }
     // The FM box leaves (and any group it was in).

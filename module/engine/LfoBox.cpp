@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <array>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -23,22 +24,29 @@ namespace
 constexpr double syncBeats[] { 4.0, 2.0, 1.0, 0.5, 0.25, 0.125, 2.0 / 3.0, 1.0 / 3.0, 1.0 / 6.0, 0.75, 0.375 };
 constexpr int drawSteps = 64;
 
-// A Draw or Curve shape's table, parsed once per distinct text and kept for
-// the plugin's life (the audio thread holds plain pointers).
+// A Draw or Curve shape's table, parsed once per distinct text. The cache
+// holds weak refs; each LFO keeps its recent tables alive (the audio thread
+// holds a plain pointer), so dropped shapes are freed.
 struct ShapeTable
 {
     bool curve = false;
     std::vector<float> values; // Draw: 64 points; Curve: LfoCurve::tableSize
 };
 
-const ShapeTable* shapeTableFor (const std::string& data)
+std::shared_ptr<const ShapeTable> shapeTableFor (const std::string& data)
 {
     static std::mutex lock;
-    static std::map<std::string, std::unique_ptr<ShapeTable>> cache;
+    static std::map<std::string, std::weak_ptr<const ShapeTable>> cache;
     if (data.empty()) return nullptr;
     const std::lock_guard<std::mutex> guard (lock);
-    if (auto it = cache.find (data); it != cache.end()) return it->second.get();
-    auto t = std::make_unique<ShapeTable>();
+    if (auto it = cache.find (data); it != cache.end())
+    {
+        if (auto live = it->second.lock()) return live;
+        cache.erase (it);
+    }
+    for (auto it = cache.begin(); it != cache.end();) // forget freed shapes
+        it = it->second.expired() ? cache.erase (it) : std::next (it);
+    auto t = std::make_shared<ShapeTable>();
     const juce::String text (data);
     if (text.startsWith ("curve:"))
     {
@@ -57,7 +65,9 @@ const ShapeTable* shapeTableFor (const std::string& data)
             t->values[(size_t) i] = juce::jlimit (-1.0f, 1.0f, parts[i].getFloatValue());
     }
     else return nullptr;
-    return (cache[data] = std::move (t)).get();
+    std::shared_ptr<const ShapeTable> out = std::move (t);
+    cache[data] = out;
+    return out;
 }
 
 float tableValue (const std::vector<float>& t, double phase)
@@ -87,7 +97,13 @@ public:
         lastShape = -1;
         beatIndex = -1;
     }
-    void setData (const std::string& data) override { table.store (shapeTableFor (data), std::memory_order_release); }
+    void setData (const std::string& data) override
+    {
+        // Keep the last few tables alive: the audio thread may still be reading the old one.
+        auto t = shapeTableFor (data);
+        table.store (t.get(), std::memory_order_release);
+        recent[recentNext++ % recent.size()] = std::move (t);
+    }
 
     void process (const ProcessArgs& a) override
     {
@@ -198,6 +214,8 @@ private:
     LfoSim sim;
     LfoSmoother smoother;
     std::atomic<const ShapeTable*> table { nullptr };
+    std::array<std::shared_ptr<const ShapeTable>, 4> recent;
+    unsigned recentNext = 0;
     juce::Random random { 0x1e7 }; // its own generator (ilanaSynth's randomness rule)
 };
 
@@ -263,7 +281,8 @@ ParamDef toggle (std::string id, std::string name, bool def)
 // the data is neither).
 std::vector<float> lfoTableValues (const std::string& data, bool& curve)
 {
-    const auto* t = shapeTableFor (data);
+    const auto hold = shapeTableFor (data);
+    const auto* t = hold.get();
     curve = t != nullptr && t->curve;
     return t != nullptr ? t->values : std::vector<float> {};
 }

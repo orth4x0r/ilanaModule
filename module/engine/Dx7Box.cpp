@@ -38,6 +38,13 @@ std::map<std::string, std::shared_ptr<const Dx7Bank>>& bankCache()
     static std::map<std::string, std::shared_ptr<const Dx7Bank>> c;
     return c;
 }
+// A failed load keeps its error and time: retried after a few seconds (paint calls this).
+struct Failure { std::string why; std::uint32_t at; };
+std::map<std::string, Failure>& bankFailures()
+{
+    static std::map<std::string, Failure> c;
+    return c;
+}
 
 void addVoice (Dx7Bank& bank, const Dx7::Voice& v)
 {
@@ -107,14 +114,22 @@ std::shared_ptr<const Dx7Bank> loadDx7Bank (const std::string& data, std::string
         const std::lock_guard<std::mutex> hold (bankLock);
         if (auto it = bankCache().find (key); it != bankCache().end())
         {
-            if (error != nullptr && it->second == nullptr) *error = "can't load " + key;
             return it->second;
+        }
+        if (auto f = bankFailures().find (key); f != bankFailures().end())
+        {
+            if (juce::Time::getMillisecondCounter() - f->second.at < 3000)
+            {
+                if (error != nullptr) *error = f->second.why.empty() ? "can't load " + key : f->second.why;
+                return nullptr;
+            }
         }
     }
     std::string why;
     auto bank = makeBank (key, why);
     const std::lock_guard<std::mutex> hold (bankLock);
-    bankCache()[key] = bank;
+    if (bank != nullptr) { bankCache()[key] = bank; bankFailures().erase (key); }
+    else bankFailures()[key] = { why, juce::Time::getMillisecondCounter() };
     if (error != nullptr) *error = why;
     return bank;
 }
@@ -184,9 +199,12 @@ public:
             start (*n, a);
         else if (playing)
             followLfoKnobs (a);
+        // keyDown is set by start(), so a note-on+off inside one step still releases.
         if (playing && wasGate && (n == nullptr || ! n->gate))
+        {
             note.keyUp();
-        wasGate = n != nullptr && n->gate;
+            wasGate = false;
+        }
         if (! playing || ! note.isActive())
         {
             std::fill (L, L + a.n, 0.0f);
@@ -276,7 +294,7 @@ private:
     void start (const NoteInfo& n, const ProcessArgs& a)
     {
         const auto* b = bank.load (std::memory_order_acquire);
-        if (b == nullptr || b->voices.empty()) { playing = false; return; }
+        if (b == nullptr || b->voices.empty()) { playing = false; wasGate = false; return; }
         voice = b->voices[(size_t) std::clamp ((int) std::lround (a.param (pVoice)), 0, (int) b->voices.size() - 1)];
         stored = voice;
         lfoOffsets = lfoKnobs (a);
@@ -296,6 +314,7 @@ private:
         current = previous = note.getGains();
         pitchRate = 1.0;
         playing = true;
+        wasGate = true; // key is down until a block sees gate low
     }
 
     // LFO RATE, PITCH DEPTH and AMP DEPTH move the voice's own LFO settings

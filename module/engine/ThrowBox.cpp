@@ -44,7 +44,7 @@ public:
     void reset() override
     {
         for (auto& h : history) std::fill (h.begin(), h.end(), 0.0f);
-        write = 0; active = -1; pending = -1; wet = 0.0f;
+        write = 0; active = -1; pending = -1; wet = 0.0f; xf = 0.0f;
         held.fill (false);
     }
 
@@ -57,8 +57,14 @@ public:
         for (int i = 0; i < a.n; ++i)
         {
             const float inL = a.audioIn[0][0][i], inR = a.audioIn[0][1][i];
-            history[0][(size_t) write] = inL;
-            history[1][(size_t) write] = inR;
+            // Reverse, freeze and a stutter's slice read what was captured at the press:
+            // stop recording while they need it (else live audio overwrites it).
+            const bool keep = active == reverse || active == freeze || ((active == stutter || active == stutter2) && t >= sliceLen);
+            if (! keep)
+            {
+                history[0][(size_t) write] = inL;
+                history[1][(size_t) write] = inR;
+            }
 
             // Pads: the newest press wins; letting go of it falls back to another still held.
             const double beat = a.beat + (double) i * beatPerSample;
@@ -84,6 +90,11 @@ public:
 
             float wl = inL, wr = inR;
             if (active >= 0) render (a, wl, wr, inL, inR);
+            if (xf > 0.0f) // pad swap: short crossfade from the old throw's last sample
+            {
+                wl += (fromL - wl) * xf; wr += (fromR - wr) * xf;
+                xf = std::max (0.0f, xf - fade);
+            }
             wet = active >= 0 ? std::min (1.0f, wet + fade) : std::max (0.0f, wet - fade);
             if (active < 0 && wet > 0.0f) { wl = lastL; wr = lastR; } // fade out from the throw's last sample
             else { lastL = wl; lastR = wr; }
@@ -97,6 +108,7 @@ public:
 private:
     void start (int pad, const ProcessArgs& a, double beatPerSample)
     {
+        if (active >= 0) { fromL = lastL; fromR = lastR; xf = 1.0f; }
         active = pad;
         t = 0;
         pressAt = write;
@@ -133,7 +145,7 @@ private:
             }
             case reverse:
             {
-                const double back = std::min ((double) t, (double) size - 2.0);
+                const double back = (double) (t % (size - 2)); // pre-press audio only, looped
                 l = at (0, back); r = at (1, back);
                 return;
             }
@@ -175,7 +187,7 @@ private:
     int size = 1, write = 0, pressAt = 0, sliceLen = 4800, holdCount = 0;
     long long t = 0;
     double diveLen = 24000.0, readPos = 0.0, rate = 1.0;
-    float bits = 6.0f, heldL = 0.0f, heldR = 0.0f, lastL = 0.0f, lastR = 0.0f, wet = 0.0f;
+    float bits = 6.0f, heldL = 0.0f, heldR = 0.0f, lastL = 0.0f, lastR = 0.0f, wet = 0.0f, fromL = 0.0f, fromR = 0.0f, xf = 0.0f;
     int active = -1, pending = -1;
     std::array<bool, numPads> held {};
     std::array<std::vector<float>, 2> history;

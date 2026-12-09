@@ -262,7 +262,8 @@ public:
                 auto& b = buf[(size_t) c];
                 const float wet = b[(size_t) r0] + (b[(size_t) r1] - b[(size_t) r0]) * frac;
                 const float x = a.audioIn[0][c][i];
-                b[(size_t) write] = x + wet * fb;
+                const float fed = x + wet * fb;
+                b[(size_t) write] = std::isfinite (fed) ? fed : 0.0f; // a NaN/inf must not circulate
                 a.audioOut[0][c][i] = x * (1.0f - mix) + wet * mix;
             }
             if (++write >= size) write = 0;
@@ -392,6 +393,7 @@ public:
                 a.audioOut[0][c][i] = high ? x - lp : lp;
             }
         }
+        for (auto& v : z) if (! std::isfinite (v)) v = 0.0f; // don't latch NaN/inf
     }
 private:
     float sr = 48000.0f;
@@ -429,6 +431,8 @@ public:
                 a.audioOut[3][c][i] = v2 + hp;
             }
         }
+        for (size_t c = 0; c < 2; ++c) // don't latch NaN/inf
+            if (! std::isfinite (ic1[c]) || ! std::isfinite (ic2[c])) ic1[c] = ic2[c] = 0.0f;
     }
 private:
     float sr = 48000.0f;

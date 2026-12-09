@@ -103,8 +103,12 @@ struct Pad : juce::Component, private juce::Timer
         g.setFont (font (TextSize::label));
         g.drawText (hint, t.withTrimmedTop (t.getHeight() * 0.5f + 4.0f), juce::Justification::centredTop, false);
     }
+    ~Pad() override { if (down) view.pressPad (boxId, pad, false); }
     void mouseDown (const juce::MouseEvent&) override { set (true); }
     void mouseUp (const juce::MouseEvent&) override { set (false); }
+    void mouseExit (const juce::MouseEvent&) override { release(); }
+    void visibilityChanged() override { if (! isVisible()) release(); }
+    void release() { if (down) set (false); } // (never leave the engine's param held)
     void set (bool on)
     {
         down = on;
@@ -131,6 +135,19 @@ struct Pad : juce::Component, private juce::Timer
 
 PerformView::PerformView (ModuleProcessor& p, CanvasHost& h) : processor (p), host (h) { refresh(); startTimerHz (15); }
 PerformView::~PerformView() { stopTimer(); attachments.clear(); }
+
+void PerformView::visibilityChanged()
+{
+    if (isVisible()) return;
+    for (auto* c : pads) if (auto* p = dynamic_cast<Pad*> (c)) p->release(); // (the page was hidden with a pad held)
+}
+
+void PerformView::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& d)
+{
+    const int was = scrollY;
+    scrollY = juce::jmax (0, scrollY - juce::roundToInt (d.deltaY * 400.0f));
+    if (scrollY != was) resized();
+}
 
 bool PerformView::hasSomething (const Patch& p)
 {
@@ -219,6 +236,7 @@ void PerformView::resized()
     sections.clear();
     auto r = getLocalBounds().reduced (24, 18);
     if (r.getWidth() > 1400) r = r.withSizeKeepingCentre (1400, r.getHeight()); // (a wide window: the page stays together)
+    r.translate (0, -scrollY); // (the page scrolls when its rows don't fit)
     const auto& p = host.currentPatch();
     auto take = [&] (const juce::String& title, int height)
     {
@@ -254,6 +272,8 @@ void PerformView::resized()
         const int pw = pr.getWidth() / 6;
         for (int i = 0; i < 6; ++i) pads[(int) t * 6 + i]->setBounds (pr.removeFromLeft (pw).reduced (4, 0));
     }
+    const int maxScroll = juce::jmax (0, r.getY() + scrollY - getHeight() + 18);
+    if (scrollY > maxScroll) { scrollY = maxScroll; resized(); }
 }
 
 int PerformView::activeScene() const

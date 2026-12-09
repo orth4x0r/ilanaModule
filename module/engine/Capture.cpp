@@ -18,7 +18,10 @@ namespace
 {
 struct Slot
 {
-    std::array<std::unique_ptr<SampleData>, 3> takes;
+    // The takes are never freed (a recorder or a Sampler may still hold one):
+    // growing swaps in new ones and keeps the old in `owned`.
+    std::array<std::atomic<SampleData*>, 3> takes {};
+    std::vector<std::unique_ptr<SampleData>> owned; // under the store's lock
     std::atomic<int> capacity { 0 };
     std::atomic<int> currentIndex { -1 }, previousIndex { -1 };
     std::atomic<std::uint32_t> version { 0 };
@@ -32,11 +35,15 @@ struct Store
     std::array<Slot, numSlots> slots;
     std::mutex lock; // prepareSlot and the table builds
     std::thread worker;
-    std::atomic<bool> running { false };
+    std::atomic<bool> running { false }, finished { false };
+    // Not a join: this runs while the library unloads, where a thread that
+    // still has to exit can't finish. Give it a moment, then let it go.
     ~Store()
     {
         running = false;
-        if (worker.joinable()) worker.join();
+        if (! worker.joinable()) return;
+        for (int i = 0; i < 100 && ! finished.load(); ++i) std::this_thread::sleep_for (std::chrono::milliseconds (2));
+        worker.detach();
     }
 };
 
@@ -52,7 +59,7 @@ void build (Slot& s)
     if (v == s.tableVersion) return;
     const int index = s.currentIndex.load (std::memory_order_acquire);
     if (index < 0) return;
-    const auto& take = *s.takes[(size_t) index];
+    const auto& take = *s.takes[(size_t) index].load (std::memory_order_acquire);
     const int length = take.buffer.getNumSamples();
     const int frameSize = Wavetable::frameSize;
     std::vector<std::vector<float>> frames;
@@ -90,6 +97,7 @@ void startWorker()
             }
             std::this_thread::sleep_for (std::chrono::milliseconds (60));
         }
+        st.finished.store (true); // (the last touch of the store)
     });
 }
 } // namespace
@@ -103,29 +111,36 @@ void prepareSlot (int slot, double rate)
     auto& s = st.slots[(size_t) slot];
     const int wanted = (int) (rate * maxSeconds) + 1;
     if (s.capacity.load() >= wanted) return;
-    // Growing replaces the memory: only before any take plays from it.
+    // Growing swaps the memory: only before any take plays from it. The old
+    // takes are kept (another instance may be recording into one); a recorder
+    // still on an old take just fails to publish. The takes go in before the
+    // capacity, which beginTake reads first.
     if (s.currentIndex.load() >= 0) return;
     for (auto& t : s.takes)
     {
-        t = std::make_unique<SampleData>();
-        t->buffer.setSize (2, wanted);
-        t->buffer.clear();
-        t->name = "Capture " + juce::String (slot + 1);
+        auto take = std::make_unique<SampleData>();
+        take->buffer.setSize (2, wanted);
+        take->buffer.clear();
+        take->name = "Capture " + juce::String (slot + 1);
+        t.store (take.get(), std::memory_order_release);
+        s.owned.push_back (std::move (take));
     }
-    s.capacity = wanted;
+    s.capacity.store (wanted, std::memory_order_release);
 }
 
 SampleData* beginTake (int slot)
 {
     if (slot < 0 || slot >= numSlots) return nullptr;
     auto& s = store().slots[(size_t) slot];
-    if (s.capacity.load (std::memory_order_acquire) <= 0) return nullptr;
+    const int cap = s.capacity.load (std::memory_order_acquire);
+    if (cap <= 0) return nullptr;
     const int cur = s.currentIndex.load(), prev = s.previousIndex.load();
     for (int i = 0; i < 3; ++i)
         if (i != cur && i != prev)
         {
-            auto* t = s.takes[(size_t) i].get();
-            t->buffer.setSize (2, s.capacity.load(), false, false, true); // (no allocation: within its memory)
+            auto* t = s.takes[(size_t) i].load (std::memory_order_acquire);
+            if (t == nullptr) return nullptr;
+            t->buffer.setSize (2, cap, false, false, true); // (no allocation: within its memory)
             return t;
         }
     return nullptr;
@@ -138,7 +153,7 @@ void publish (int slot, SampleData* take, int length, double rate)
     if (slot < 0 || slot >= numSlots || take == nullptr || length <= 0) return;
     auto& s = store().slots[(size_t) slot];
     int index = -1;
-    for (int i = 0; i < 3; ++i) if (s.takes[(size_t) i].get() == take) index = i;
+    for (int i = 0; i < 3; ++i) if (s.takes[(size_t) i].load() == take) index = i;
     if (index < 0) return;
     take->buffer.setSize (2, std::min (length, s.capacity.load()), true, false, true);
     take->sampleRate = rate;
@@ -152,7 +167,7 @@ const SampleData* current (int slot)
     if (slot < 0 || slot >= numSlots) return nullptr;
     auto& s = store().slots[(size_t) slot];
     const int index = s.currentIndex.load (std::memory_order_acquire);
-    return index < 0 ? nullptr : s.takes[(size_t) index].get();
+    return index < 0 ? nullptr : s.takes[(size_t) index].load (std::memory_order_acquire);
 }
 
 std::uint32_t version (int slot) { return slot < 0 || slot >= numSlots ? 0 : store().slots[(size_t) slot].version.load(); }

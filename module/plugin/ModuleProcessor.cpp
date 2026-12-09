@@ -92,12 +92,14 @@ bool ModuleProcessor::applyPatch (const Patch& next, std::string* error)
 {
     if (! engine.setPatch (next, error)) return false;
     patch = next;
+    keepRawState = false;
     return true;
 }
 
 void ModuleProcessor::setKnob (int moduleId, const std::string& paramId, float value)
 {
     patch.set (moduleId, paramId, value);
+    keepRawState = false;
     engine.setParam (moduleId, paramId, value);
 }
 
@@ -105,6 +107,7 @@ void ModuleProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     engine.prepare (sampleRate, samplesPerBlock);
     inputCopy.setSize (2, juce::jmax (1, samplesPerBlock), false, true, false);
+    held[0] = 0; held[1] = 0;
 }
 
 bool ModuleProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -164,7 +167,6 @@ void ModuleProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
             if (const auto q = pos->getPpqPosition()) beat = *q;
             playing = pos->getIsPlaying();
         }
-    engine.setTransport (bpm, beat, playing);
     for (int m = 0; m < Patch::numMacros; ++m)
         engine.setMacro (m, macroParams[(size_t) m]->get());
 
@@ -186,18 +188,38 @@ void ModuleProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
             chans[2 * b + 1] = main.getWritePointer (1);
         }
     }
-    // The input shares the buffer the engine clears: copy it out first.
-    if (const auto* in = getBus (true, 0); in != nullptr && in->isEnabled() && in->getNumberOfChannels() > 0
-        && buffer.getNumSamples() <= inputCopy.getNumSamples())
+    // The input shares the buffer the engine clears: copy it out first. A host
+    // block longer than inputCopy runs in pieces of that length.
+    const auto* in = getBus (true, 0);
+    const bool haveInput = in != nullptr && in->isEnabled() && in->getNumberOfChannels() > 0;
+    const int total = buffer.getNumSamples();
+    const int piece = haveInput ? juce::jmax (1, inputCopy.getNumSamples()) : juce::jmax (1, total);
+    int sent = 0, firstEvent = 0, pos = 0;
+    float* part[2 * numOutBuses];
+    do
     {
-        auto inBuf = getBusBuffer (buffer, true, 0);
-        for (int c = 0; c < 2; ++c)
-            inputCopy.copyFrom (c, 0, inBuf, juce::jmin (c, inBuf.getNumChannels() - 1), 0, buffer.getNumSamples());
-        engine.setInput (inputCopy.getReadPointer (0), inputCopy.getReadPointer (1));
-    }
-    int sent = 0;
-    engine.process (chans, buffer.getNumSamples(), events.data(), (int) events.size(), 2 * numOutBuses,
-                    midiOut.data(), &sent, (int) midiOut.size());
+        const int len = juce::jmin (piece, total - pos);
+        const bool last = pos + len >= total;
+        int count = 0; // this piece's events, their offsets made its own (events at its end start the next)
+        while (firstEvent + count < (int) events.size() && (last || events[(size_t) (firstEvent + count)].sample < pos + len))
+            events[(size_t) (firstEvent + count++)].sample -= pos;
+        for (int c = 0; c < 2 * numOutBuses; ++c) part[c] = chans[c] + pos;
+        if (haveInput)
+        {
+            auto inBuf = getBusBuffer (buffer, true, 0);
+            for (int c = 0; c < 2; ++c)
+                inputCopy.copyFrom (c, 0, inBuf, juce::jmin (c, inBuf.getNumChannels() - 1), pos, len);
+            engine.setInput (inputCopy.getReadPointer (0), inputCopy.getReadPointer (1));
+        }
+        engine.setTransport (bpm, beat + (double) pos * bpm / (60.0 * juce::jmax (1.0, getSampleRate())), playing);
+        int got = 0;
+        engine.process (part, len, events.data() + firstEvent, count, 2 * numOutBuses,
+                        midiOut.data() + sent, &got, (int) midiOut.size() - sent);
+        for (int k = 0; k < got; ++k) midiOut[(size_t) (sent + k)].sample += pos;
+        sent += got;
+        firstEvent += count;
+        pos += len;
+    } while (pos < total);
 
     midi.clear();
     for (int k = 0; k < sent; ++k)
@@ -215,6 +237,7 @@ juce::AudioProcessorEditor* ModuleProcessor::createEditor() { return new ModuleE
 
 void ModuleProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
+    if (keepRawState) { destData.replaceAll (rawState.data(), rawState.size()); return; }
     for (int m = 0; m < Patch::numMacros; ++m)
         patch.macros[(size_t) m] = macroParams[(size_t) m]->get();
     const auto json = patch.toJson();
@@ -225,8 +248,16 @@ void ModuleProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
     Patch loaded;
     std::string error;
-    if (! Patch::fromJson (std::string ((const char*) data, (size_t) sizeInBytes), loaded, error)) return;
-    if (! applyPatch (loaded)) return;
+    if (data == nullptr || sizeInBytes <= 0) return;
+    const std::string raw ((const char*) data, (size_t) sizeInBytes);
+    if (! Patch::fromJson (raw, loaded, error) || ! applyPatch (loaded, &error))
+    {
+        // Keep the session's own bytes: the next save writes them back, not the default patch.
+        rawState = raw;
+        keepRawState = true;
+        juce::Logger::writeToLog ("ilanaModule: the saved state did not load (" + juce::String (error) + "); keeping it as it is");
+        return;
+    }
     for (int m = 0; m < Patch::numMacros; ++m)
         macroParams[(size_t) m]->setValueNotifyingHost (loaded.macros[(size_t) m]);
     if (onPatchReplaced) onPatchReplaced();

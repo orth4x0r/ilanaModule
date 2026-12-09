@@ -36,6 +36,12 @@ public:
             const double rate = a.param (pSync) > 0.5f ? (a.bpm / 60.0) / divBeats[std::clamp ((int) a.param (pDiv), 0, 10)]
                                                       : (double) a.param (pRate);
             phase = std::fmod (phase + seconds * rate, 1.0);
+            // Synced and playing: locked to the host beat (end of this step).
+            if (a.param (pSync) > 0.5f && a.playing)
+            {
+                const double cycles = (a.beat + seconds * a.bpm / 60.0) / divBeats[std::clamp ((int) a.param (pDiv), 0, 10)];
+                phase = cycles - std::floor (cycles);
+            }
             const auto p = pointOnPath (a, phase);
             x = p.x + (x - 0.5f);
             y = p.y + (y - 0.5f);

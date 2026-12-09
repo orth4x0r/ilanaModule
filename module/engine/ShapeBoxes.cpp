@@ -310,7 +310,8 @@ public:
     void reset() override
     {
         for (auto& b : banks) for (auto& ch : b.state) ch = {};
-        for (auto& b : banks) b.key = -1.0;
+        for (auto& b : banks) b.index = -1;
+        bLive = false;
     }
     void process (const ProcessArgs& a) override
     {
@@ -320,7 +321,13 @@ public:
         const bool direct = a.param (pDirect) > 0.5f;
         const bool morphing = a.param (pMorph) > 0.0f || a.paramMoving (pMorph);
         configure (banks[0], (int) a.param (pBody), size, hz, direct);
-        configure (banks[1], (int) a.param (pBodyB), size, hz, direct);
+        // Bank B is only kept (and run) while MORPH is up; it starts from silence.
+        if (morphing)
+        {
+            configure (banks[1], (int) a.param (pBodyB), size, hz, direct);
+            if (! bLive) for (auto& s : banks[1].state) s = {};
+        }
+        bLive = morphing;
         const float gain = std::pow (10.0f, a.param (pGain) / 20.0f);
         for (int c = 0; c < 2; ++c)
             for (int i = 0; i < a.n; ++i)
@@ -341,7 +348,11 @@ private:
     struct State { std::array<float, maxModes> x1 {}, x2 {}, y1 {}, y2 {}; };
     struct Bank
     {
-        double key = -1.0;            // what it was built for (body, size, Hz, direct)
+        // what it was built for
+        int index = -1;
+        float size = 0.0f;
+        double hz = 0.0;
+        bool withDirect = false;
         int count = 0;
         float direct = 1.0f;
         std::array<Coef, maxModes> c {};
@@ -350,9 +361,9 @@ private:
     void configure (Bank& b, int index, float size, double hz, bool withDirect)
     {
         const auto& part = ModalEngineParts::body (index);
-        const double key = index * 1.0e7 + size * 1.0e4 + (part.fixedPitch ? 0.0 : hz) + (withDirect ? 0.5 : 0.0);
-        if (key == b.key) return;
-        b.key = key;
+        const double keyHz = part.fixedPitch ? 0.0 : hz;
+        if (index == b.index && size == b.size && keyHz == b.hz && withDirect == b.withDirect) return;
+        b.index = index; b.size = size; b.hz = keyHz; b.withDirect = withDirect;
         const int modes = std::min (maxModes, (int) part.modes.size());
         double loudest = -200.0;
         for (int j = 0; j < modes; ++j) loudest = std::max (loudest, (double) part.modes[(size_t) j].db);
@@ -393,6 +404,7 @@ private:
     }
     double sampleRate = 48000.0;
     std::array<Bank, 2> banks;
+    bool bLive = false;
 };
 } // namespace
 

@@ -72,6 +72,8 @@ private:
     std::atomic<std::uint64_t> held[2] {};
     std::atomic<int> noteOns { 0 };
     Patch patch;
+    std::string rawState;      // a saved state that failed to load: kept and saved back until a real edit
+    bool keepRawState = false;
     std::vector<MidiEvent> events;
     std::vector<MidiEvent> midiOut;
     juce::AudioBuffer<float> inputCopy; // the Audio In box's input, out of the buffer the engine clears
