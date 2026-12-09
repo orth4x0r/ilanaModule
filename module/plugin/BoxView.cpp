@@ -88,8 +88,42 @@ juce::String fittingPortName (const juce::String& name, const juce::Font& f, flo
         { "DEPTH", "DPT" }, { "SPREAD", "SPRD" }, { "STRIKE", "STRK" }, { "BEND", "BND" }, { "GATE", "GT" } };
     auto t = name;
     for (auto& [from, to] : shorts) t = t.replace (from, to);
-    return fits (t) ? t : juce::String();
+    if (fits (t)) return t;
+    // Last resort (a blank port is worse than a terse one): the words' initials, or three letters.
+    const auto words = juce::StringArray::fromTokens (name, " ", "");
+    juce::String tiny;
+    if (words.size() > 1) for (auto& w : words) tiny << w.substring (0, 1);
+    else tiny = name.substring (0, 3);
+    return fits (tiny) ? tiny : juce::String();
 }
+
+// A switch row: its name on the labels' left edge (small caps, as menus'
+// names) and a mini switch at the controls' column (switchX), the same
+// switch as an effect's power. Pairs share a row, half each.
+class SwitchRow : public juce::ToggleButton
+{
+public:
+    using juce::ToggleButton::ToggleButton;
+    int switchX = -1; // (-1: right after the name)
+    void paintButton (juce::Graphics& g, bool over, bool) override
+    {
+        const auto r = getLocalBounds().toFloat();
+        const auto f = juce::Font (font (TextSize::tiny, true).withKerningFactor (0.06f));
+        const auto text = getButtonText().toUpperCase();
+        const float tw = juce::GlyphArrangement::getStringWidth (f, text);
+        const float sx = switchX >= 0 ? (float) switchX : tw + 10.0f;
+        g.setFont (f);
+        g.setColour (over ? Ui::text2 : Ui::text3);
+        g.drawText (text, r.withWidth (juce::jmax (0.0f, sx - 6.0f)), juce::Justification::centredLeft, false);
+        const bool on = getToggleState();
+        const auto sw = juce::Rectangle<float> (sx, r.getCentreY() - 7.0f, 24.0f, 14.0f);
+        const auto tint = findColour (juce::ToggleButton::tickColourId);
+        g.setColour (on ? tint.withAlpha (0.35f) : Ui::track);
+        g.fillRoundedRectangle (sw, 7.0f);
+        g.setColour (on ? tint.brighter (0.4f) : Ui::text3);
+        g.fillEllipse (juce::Rectangle<float> (10.0f, 10.0f).withCentre ({ on ? sw.getRight() - 7.0f : sw.getX() + 7.0f, sw.getCentreY() }));
+    }
+};
 
 // A knob from ilanaSynth's look, with the value written in its cap.
 class Knob : public juce::Slider,
@@ -145,13 +179,15 @@ public:
 
         juce::Path track;
         track.addCentredArc (c.x, c.y, radius, radius, 0.0f, start, end, true);
-        g.setColour (Ui::track.interpolatedWith (juce::Colours::white, hover ? 0.05f : 0.0f));
+        // (a ring at its default still reads: the track a step brighter than the card)
+        g.setColour (Ui::track.interpolatedWith (Ui::text, hover ? 0.2f : 0.14f));
         g.strokePath (track, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         if (std::abs (a1 - a0) > 0.01f)
         {
             juce::Path arc;
             arc.addCentredArc (c.x, c.y, radius, radius, 0.0f, juce::jmin (a0, a1), juce::jmax (a0, a1), true);
-            g.setColour (colour);
+            const bool restingFar = (int) getProperties().getWithDefault ("lod", 0) >= 1 && std::abs (v - def.def) < 1.0e-4f * juce::jmax (1.0f, std::abs (def.max - def.min));
+            g.setColour (restingFar ? colour.withMultipliedAlpha (0.35f) : colour);
             g.strokePath (arc, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
         // A modulated knob: a thin outer arc from the value as far as the
@@ -166,6 +202,17 @@ public:
             g.strokePath (mod, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
         const auto dot = c + juce::Point<float> (std::sin (a1), -std::cos (a1)) * radius;
+        // Where it was before Mutate / a scene / undo moved it: a ghost dot, fading over 2 s.
+        if (isTimerRunning())
+        {
+            const float age = (float) (juce::Time::getMillisecondCounterHiRes() - sweepStart);
+            const float ag = start + sweepFrom * (end - start);
+            g.setColour (Ui::text.withAlpha (0.5f * juce::jlimit (0.0f, 1.0f, 1.0f - age / 2000.0f)));
+            g.drawEllipse (juce::Rectangle<float> (6.0f, 6.0f).withCentre (c + juce::Point<float> (std::sin (ag), -std::cos (ag)) * radius), 1.2f);
+        }
+        // Zoomed out, a knob left at its default steps back: what was set stands out.
+        const bool far = (int) getProperties().getWithDefault ("lod", 0) >= 1;
+        if (far && std::abs (v - def.def) < 1.0e-4f * juce::jmax (1.0f, std::abs (def.max - def.min))) return;
         g.setColour (Ui::text);
         g.fillEllipse (juce::Rectangle<float> (5.0f, 5.0f).withCentre (dot));
 
@@ -187,7 +234,9 @@ public:
     double sweepStart = 0.0;
     void timerCallback() override
     {
-        if (juce::Time::getMillisecondCounterHiRes() - sweepStart >= 180.0) stopTimer();
+        const double age = juce::Time::getMillisecondCounterHiRes() - sweepStart;
+        if (age >= 2000.0) stopTimer(); // (the ghost of the old place fades by then)
+        else if (age > 200.0 && getTimerInterval() < 50) startTimerHz (15); // (the sweep is over: the fade is slow)
         repaint();
     }
 };
@@ -440,7 +489,8 @@ void BoxView::build()
         }
         else if (def.kind == ParamKind::Toggle)
         {
-            auto b = std::make_unique<juce::ToggleButton> (def.name);
+            auto b = std::make_unique<SwitchRow> (def.name);
+            b->setColour (juce::ToggleButton::tickColourId, colour());
             b->setToggleState (values[pid] > 0.5f, juce::dontSendNotification);
             auto* raw = b.get();
             b->onClick = [this, raw, pid]
@@ -567,9 +617,9 @@ bool BoxView::pairsWith (const Control& c, int innerW) const
 {
     auto* b = dynamic_cast<juce::ToggleButton*> (c.comp.get());
     if (b == nullptr) return false;
-    // (the box, the gap and the name must fit in half the card)
-    const auto f = juce::Font (font (TextSize::body));
-    return 34 + juce::GlyphArrangement::getStringWidthInt (f, b->getButtonText()) <= innerW / 2;
+    // (the name, a gap and the switch must fit in half the card)
+    const auto f = juce::Font (font (TextSize::tiny, true).withKerningFactor (0.06f));
+    return 46 + juce::GlyphArrangement::getStringWidthInt (f, b->getButtonText().toUpperCase()) <= innerW / 2;
 }
 
 // A row of small sections keeps titles only when every section has one and
@@ -746,7 +796,13 @@ void BoxView::updateSize()
     const int portRows = juce::jmax ((int) (kind->inputs.size() + modulated.size()) + (modulated.empty() ? 0 : 1), (int) kind->outputs.size());
     // (a compact part grows to fit its title: MODAL ENGINE ROOM never shrinks)
     const int compactW = juce::jmax (compactWidth, (int) std::ceil (juce::GlyphArrangement::getStringWidth (cardTitleFont(), juce::String (userLabel.empty() ? kind->name : userLabel).toUpperCase())) + 24 + 14 + 12 + (int) std::ceil (modeTextWidth()) + (powerControl >= 0 ? 34 : 0));
-    setSize ((isCompact() ? compactW : knobCols == 4 ? wideCardWidth : cardWidth) + 2 * side, juce::jmax (contentHeight, header + 16 + portRows * 26));
+    // (compact parts in a row share edges: two widths, not one per title)
+    const int compactSnapped = compactW <= compactWidth ? compactWidth : compactW <= 200 ? 200 : compactW;
+    // A long title takes the wide card rather than giving up its PER NOTE / ONCE words.
+    const float titleNeeds = juce::GlyphArrangement::getStringWidth (cardTitleFont(), juce::String (userLabel.empty() ? kind->name : userLabel).toUpperCase())
+                           + 24.0f + modeTextWidth() + 8.0f + (powerControl >= 0 ? 32.0f : 0.0f) + 14.0f;
+    const bool wide = knobCols == 4 || titleNeeds > (float) cardWidth;
+    setSize ((isCompact() ? compactSnapped : wide ? wideCardWidth : cardWidth) + 2 * side, juce::jmax (contentHeight, header + 16 + portRows * 26));
 }
 
 void BoxView::setModulated (const std::vector<std::pair<int, float>>& paramDepths)
@@ -1012,9 +1068,10 @@ void BoxView::resized()
     {
         const auto f = font (TextSize::tiny, true).withKerningFactor (0.06f);
         for (auto& c : controls)
-            if (dynamic_cast<juce::ComboBox*> (c->comp.get()) != nullptr && c->comp->isVisible() && c->param >= 0)
-                nameW = juce::jmax (nameW, (int) std::ceil (juce::GlyphArrangement::getStringWidth (f, juce::String (c->label.empty() ? kind->params[(size_t) c->param].name : c->label).toUpperCase())) + 4);
-        nameW = juce::jmin (nameW, innerW / 2 - 4);
+            if ((dynamic_cast<juce::ComboBox*> (c->comp.get()) != nullptr || (dynamic_cast<SwitchRow*> (c->comp.get()) != nullptr && ! pairsWith (*c, innerW)))
+                && c->comp->isVisible() && c->param >= 0)
+                nameW = juce::jmax (nameW, (int) std::ceil (juce::GlyphArrangement::getStringWidth (f, juce::String (c->label.empty() ? kind->params[(size_t) c->param].name : c->label).toUpperCase())) + 10);
+        nameW = juce::jmin (nameW, innerW * 45 / 100);
     }
     for (auto& sec : sections) sec.titleArea = {};
     for (auto& line : packLines (cols, innerW))
@@ -1066,18 +1123,29 @@ void BoxView::resized()
             {
                 if (pairX >= 0)
                 {
-                    c->comp->setBounds (innerX + innerW / 2, y - menuRow + 2, innerW - innerW / 2, menuRow - 4);
+                    c->comp->setBounds (innerX + innerW / 2 + 6, y - menuRow + 2, innerW - innerW / 2 - 6, menuRow - 4);
+                    if (auto* sw = dynamic_cast<SwitchRow*> (c->comp.get())) sw->switchX = c->comp->getWidth() - 26;
                     c->labelArea = {};
                     pairX = -1;
                     continue;
                 }
-                c->comp->setBounds (innerX, y + 2, innerW / 2, menuRow - 4);
+                c->comp->setBounds (innerX, y + 2, innerW / 2 - 6, menuRow - 4);
+                if (auto* sw = dynamic_cast<SwitchRow*> (c->comp.get())) sw->switchX = c->comp->getWidth() - 26;
                 c->labelArea = {};
                 pairX = innerX;
                 y += menuRow;
                 continue;
             }
             pairX = -1;
+            // A lone switch: its name in the names' column, the switch where menus start.
+            if (auto* sw = dynamic_cast<SwitchRow*> (c->comp.get()))
+            {
+                sw->setBounds (innerX, y + 2, innerW, menuRow - 4);
+                sw->switchX = nameW + 4;
+                c->labelArea = {};
+                y += menuRow;
+                continue;
+            }
             // Menus carry their name at the left (two menus would read alike).
             const bool named = dynamic_cast<juce::ComboBox*> (c->comp.get()) != nullptr;
             c->comp->setBounds (innerX + (named ? nameW + 4 : 0), y + 2, innerW - (named ? nameW + 4 : 0), menuRow - 4);
@@ -1127,7 +1195,7 @@ void BoxView::paint (juce::Graphics& g)
         // Zoomed out: the title big enough to read on screen (~13 px).
         const float z = juce::jmax (0.05f, canvas.getZoom());
         g.setColour (Ui::text);
-        g.setFont (font (juce::jmin (13.0f / z, (float) header * 0.8f), true));
+        g.setFont (font (juce::jmin (15.0f / z, (float) header * 0.85f), true));
         g.drawFittedText (title, head.withTrimmedRight (lod >= 2 ? 0 : rightUse), juce::Justification::centredLeft, 1, 0.6f);
     }
     else if (hasFamilyColour (tint))
@@ -1240,7 +1308,7 @@ void BoxView::paint (juce::Graphics& g)
         if (! c->knob && ! c->labelArea.isEmpty())
         {
             g.setColour (Ui::text3);
-            g.drawFittedText (shown ((int) ci, c->label.empty() ? kind->params[(size_t) c->param].name : c->label), c->labelArea, juce::Justification::centredLeft, 1, 0.8f);
+            g.drawFittedText (shown ((int) ci, c->label.empty() ? kind->params[(size_t) c->param].name : c->label), c->labelArea, juce::Justification::centredLeft, 1, 1.0f); // (never squeezed)
         }
     }
     for (size_t ci = 0; ci < controls.size(); ++ci)
@@ -1250,7 +1318,7 @@ void BoxView::paint (juce::Graphics& g)
         {
             g.setColour (Ui::text2);
             const auto name = c->param >= 0 && c->label.empty() ? kind->params[(size_t) c->param].name : c->label;
-            g.drawFittedText (shown ((int) ci, name), c->labelArea, juce::Justification::centredTop, 1, 0.8f);
+            g.drawFittedText (shown ((int) ci, name), c->labelArea, juce::Justification::centredTop, 1, 1.0f);
         }
     }
 
@@ -1276,8 +1344,8 @@ void BoxView::paint (juce::Graphics& g)
         if (shown.isEmpty()) return;
         const float w = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), shown) + 6.0f;
         const auto pill = right ? r.withLeft (r.getRight() - w) : r.withWidth (w);
-        g.setColour (Ui::bg.withAlpha (0.85f));
-        g.fillRoundedRectangle (pill.expanded (1.0f, 0.0f), 3.0f);
+        g.setColour (Ui::bg); // (solid: a cable's strands never show through the name)
+        g.fillRoundedRectangle (pill.expanded (3.0f, 1.0f), 3.0f);
         g.setColour (Ui::text3);
         g.drawText (shown, pill.reduced (3.0f, 0.0f), right ? juce::Justification::centredRight : juce::Justification::centredLeft, false);
     };

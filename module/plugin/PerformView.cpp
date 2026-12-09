@@ -2,6 +2,7 @@
 
 #include "gui/IlanaLookAndFeel.h"
 
+#include <algorithm>
 #include <cmath>
 #include <set>
 
@@ -75,7 +76,9 @@ struct Pad : juce::Component, private juce::Timer
             const int n = 48;
             for (int i = 0; i <= n; ++i)
             {
-                const float t = (float) i / (float) n;
+                // (held, the drawing plays: it runs along, except FREEZE, which stops)
+                const float t0 = (float) i / (float) n;
+                const float t = down && pad != 4 ? std::fmod (t0 + phase * 0.8f, 1.0f) : t0;
                 float y = 0.0f;
                 switch (pad)
                 {
@@ -86,10 +89,10 @@ struct Pad : juce::Component, private juce::Timer
                     case 4: y = std::sin (t * 6.2832f * 2.0f) * 0.8f * (t < 0.35f ? 1.0f : 0.0f) + (t < 0.35f ? 0.0f : std::sin (0.35f * 6.2832f * 2.0f) * 0.8f); break; // freeze: held
                     default: y = std::round (std::sin (t * 6.2832f * 2.0f) * 3.0f) / 3.0f * 0.8f; break; // crush: steps
                 }
-                const juce::Point<float> pt (a.getX() + t * a.getWidth(), a.getCentreY() - y * a.getHeight() * 0.5f);
+                const juce::Point<float> pt (a.getX() + t0 * a.getWidth(), a.getCentreY() - y * a.getHeight() * 0.5f);
                 if (i == 0) w.startNewSubPath (pt); else w.lineTo (pt);
             }
-            g.setColour ((lit ? Ui::bg : accent()).withAlpha (lit ? 0.35f : 0.18f + 0.5f * level));
+            g.setColour ((lit ? Ui::bg : accent()).withAlpha (lit ? 0.45f : 0.45f + 0.55f * level));
             g.strokePath (w, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
         g.setColour (lit ? Ui::bg : Ui::text);
@@ -192,7 +195,6 @@ void PerformView::refresh()
                         what.add ((pi >= 0 ? juce::String (k->params[(size_t) pi].name) : juce::String (c.paramId())).toUpperCase());
                     }
         if (p.scenes.size() >= 2 && p.sceneControl.source == SceneControl::byMacro && p.sceneControl.macro == m) what.insert (0, "SCENES");
-        if (what.isEmpty()) what.add ("not cabled");
         what.removeDuplicates (false);
         macroTargets.push_back (what.size() > 3 ? what[0] + ", " + what[1] + ", " + what[2] + juce::String (" +") + juce::String (what.size() - 3) : what.joinIntoString (", "));
     }
@@ -227,7 +229,8 @@ void PerformView::resized()
     };
     // MACROS: two rows of eight when all sixteen show.
     const int perRow = 8, rowsOfKnobs = (knobs.size() + perRow - 1) / perRow, rowH = 160;
-    auto km = take ("MACROS", rowsOfKnobs * rowH);
+    const bool someIdle = std::any_of (knobs.begin(), knobs.end(), [] (auto* k) { return k->getAlpha() < 0.9f; });
+    auto km = take (someIdle ? juce::String (juce::CharPointer_UTF8 ("MACROS   \xc2\xb7   DIM ONES AREN'T CABLED TO ANYTHING YET")) : juce::String ("MACROS"), rowsOfKnobs * rowH);
     const int w = km.getWidth() / perRow;
     for (int i = 0; i < knobs.size(); ++i)
     {
@@ -243,7 +246,7 @@ void PerformView::resized()
         for (auto* b : sceneButtons) b->setBounds (sr.removeFromLeft (188).reduced (4, 0)); // (180 x 52 each, from the left)
     }
     // Throw pads: one firm row each (big enough to hit live, not a wall).
-    const int padH = throwBoxes.empty() ? 96 : juce::jlimit (150, 260, r.getHeight() / (int) throwBoxes.size() - 40);
+    const int padH = throwBoxes.empty() ? 96 : juce::jlimit (150, 360, r.getHeight() / (int) throwBoxes.size() - 40);
     for (size_t t = 0; t < throwBoxes.size(); ++t)
     {
         const auto* m = p.find (throwBoxes[t]);
@@ -268,7 +271,7 @@ void PerformView::paintOverChildren (juce::Graphics& g)
     for (int i = 0; i < knobs.size(); ++i)
     {
         const auto b = knobs[i]->getBounds();
-        g.setColour (knobs[i]->getAlpha() > 0.9f ? Ui::text : Ui::text3);
+        g.setColour (knobs[i]->getAlpha() > 0.9f ? Ui::text : Ui::text2); // (an uncabled macro's value still reads)
         g.setFont (font (TextSize::large, true));
         g.drawText (juce::String (juce::roundToInt (knobs[i]->getValue() * 100.0)) + " %", b.withSizeKeepingCentre (b.getWidth(), 24), juce::Justification::centred, false);
         if (i < (int) macroTargets.size() && macroTargets[(size_t) i].isNotEmpty())
@@ -282,6 +285,8 @@ void PerformView::paintOverChildren (juce::Graphics& g)
     // The scene the macro sits on, lit.
     if (const int s = activeScene(); s >= 0 && s < sceneButtons.size())
     {
+        g.setColour (accent().withAlpha (0.12f));
+        g.fillRoundedRectangle (sceneButtons[s]->getBounds().toFloat().reduced (0.5f), 6.0f);
         g.setColour (accent());
         g.drawRoundedRectangle (sceneButtons[s]->getBounds().toFloat().reduced (0.5f), 6.0f, 2.0f);
     }

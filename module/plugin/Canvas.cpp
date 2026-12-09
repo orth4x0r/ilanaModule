@@ -54,10 +54,10 @@ struct Canvas::World : public juce::Component,
             if (std::abs (liveOf (c)) > 1.0e-3f) { anyLive = true; break; }
         if (anyLive || wasLive) repaint();
         wasLive = anyLive;
-        if (const auto hint = canvas.currentHint(); hint != canvas.shownHint)
         {
-            canvas.shownHint = hint;
-            canvas.repaint (0, canvas.getHeight() - 44, canvas.getWidth(), 44);
+            const float age = (float) ((juce::Time::getMillisecondCounterHiRes() - canvas.hintSince) / 1000.0);
+            if (canvas.currentHint() != canvas.shownHint || (age > 4.9f && age < 5.5f))
+                canvas.repaint (0, canvas.getHeight() - 44, canvas.getWidth(), 44);
         }
         // Notes (F4): a new note-on flashes the per-note cards; held keys light Notes In.
         const int ons = canvas.host.noteOnCount();
@@ -168,7 +168,10 @@ struct Canvas::World : public juce::Component,
             const auto type = outType (patch, c.fromId, c.fromPort);
             const float fade = fadeOf (c), live = juce::jlimit (0.0f, 1.0f, std::abs (liveOf (c)));
             const auto colour = PinStyle::colour (type).withMultipliedAlpha (fade); // (by what it carries, as Blueprint's wires)
-            const bool strands = canvas.runsPerNote (c.fromId) && type != PortType::Mod && ! c.toParam();
+            // Per note: a bundle of strands, shown when its box is hovered (at rest
+            // one line, so the busiest signal doesn't outweigh the audio).
+            const bool strands = canvas.runsPerNote (c.fromId) && type != PortType::Mod && ! c.toParam()
+                              && (type != PortType::Notes || (canvas.hoverBox != 0 && (c.fromId == canvas.hoverBox || c.toId == canvas.hoverBox)));
             if (c.toParam())
             {
                 juce::Path dashed;
@@ -259,15 +262,24 @@ juce::String Canvas::currentHint() const
 void Canvas::paintOverChildren (juce::Graphics& g)
 {
     const auto text = currentHint();
+    const double now = juce::Time::getMillisecondCounterHiRes();
+    if (text != shownHint) { shownHint = text; hintSince = now; }
+    // Shown for 5 s after it changes, then it fades (it would sit on cards otherwise).
+    const float age = (float) ((now - hintSince) / 1000.0);
+    const float alpha = age < 5.0f ? 1.0f : juce::jmax (0.0f, 1.0f - (age - 5.0f) / 0.3f);
+    if (alpha <= 0.0f) return;
     const auto f = juce::Font (font (TextSize::label));
     const float w = juce::GlyphArrangement::getStringWidth (f, text) + 24.0f;
     if (w > (float) getWidth() - 24.0f) return;
     const auto pill = juce::Rectangle<float> (12.0f, (float) getHeight() - 36.0f, w, 24.0f);
-    g.setColour (Ui::bg.withAlpha (0.85f));
+    // Never over a card: then it waits.
+    for (auto& [vid, v] : views)
+        if (v->isVisible() && getLocalArea (v.get(), v->cardArea()).intersects (pill)) return;
+    g.setColour (Ui::bg.withAlpha (0.85f * alpha));
     g.fillRoundedRectangle (pill, 12.0f);
-    g.setColour (Ui::line);
+    g.setColour (Ui::line.withMultipliedAlpha (alpha));
     g.drawRoundedRectangle (pill, 12.0f, 1.0f);
-    g.setColour (Ui::text3);
+    g.setColour (Ui::text3.withMultipliedAlpha (alpha));
     g.setFont (f);
     g.drawText (text, pill, juce::Justification::centred, false);
 }
@@ -889,7 +901,19 @@ juce::Point<float> Canvas::badgePoint (const Cable& c) const
     // The middle; a knob cable's depth dot sits there, so a third of the way along.
     // (floats a little above the wire so it never sits on the ports)
     const auto path = cablePath (c);
-    return path.getPointAlongPath (path.getLength() * (c.toParam() ? 0.33f : 0.5f)).translated (0.0f, -14.0f);
+    auto p = path.getPointAlongPath (path.getLength() * (c.toParam() ? 0.33f : 0.5f)).translated (0.0f, -14.0f);
+    // A short cable between close cards: the badge goes above both cards, never on a port or title.
+    const auto pill = juce::Rectangle<float> (110.0f, 20.0f).withCentre (p);
+    float top = p.y;
+    bool hits = false;
+    for (int id : { c.fromId, c.toId })
+        if (auto* v = const_cast<Canvas*> (this)->findView (id))
+        {
+            const auto card = v->cardArea() + v->getPosition().toFloat();
+            if (card.intersects (pill)) { hits = true; top = juce::jmin (top, card.getY() - 14.0f); }
+        }
+    if (hits) p.y = top;
+    return p;
 }
 
 int Canvas::badgeAt (juce::Point<float> w) const

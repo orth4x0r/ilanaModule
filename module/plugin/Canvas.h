@@ -119,6 +119,7 @@ public:
     // One hint at a time, bottom left, for what's going on now.
     juce::String currentHint() const;
     juce::String shownHint;
+    double hintSince = 0.0;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
