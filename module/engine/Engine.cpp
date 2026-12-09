@@ -1109,6 +1109,14 @@ void Engine::generateNotes (Plan& plan, int n)
         float values[maxParams] {};
         const auto& kind = *g.shared->kind;
         for (size_t p = 0; p < kind.params.size(); ++p) values[p] = g.shared->target[p].load (std::memory_order_relaxed);
+        // SCENES reach the note boxes too (a scene can hold another pattern: the timeline chains them into a song).
+        if (const auto& sv = plan.boxes[(size_t) g.box].sceneVals; ! sv.empty())
+            for (size_t p = 0; p < kind.params.size(); ++p)
+                if (const float* v = sv.data() + p * (size_t) plan.numScenes; std::isfinite (v[0]))
+                {
+                    const float va = v[plan.sceneA], vb = v[plan.sceneB];
+                    values[p] = kind.params[p].kind == ParamKind::Continuous ? va + (vb - va) * plan.sceneF : (plan.sceneF < 0.5f ? va : vb);
+                }
         NoteGenArgs a;
         a.n = n;
         a.sampleRate = sampleRate;
