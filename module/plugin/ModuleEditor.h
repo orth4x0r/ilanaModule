@@ -10,6 +10,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
 class IlanaLookAndFeel;
+class DefaultLookAndFeelScope;
 
 namespace ilm
 {
@@ -53,7 +54,10 @@ private:
     void showReport (const juce::String& name, const juce::StringArray& report, bool ok);
 
     ModuleProcessor& processor;
-    std::unique_ptr<IlanaLookAndFeel> look;
+    // (First member, so last to go: the look every child and open menu draws with.)
+    std::unique_ptr<DefaultLookAndFeelScope> defaultLook;
+    IlanaLookAndFeel* look = nullptr;
+    std::unique_ptr<juce::TooltipWindow> tooltipWindow;
     std::unique_ptr<Canvas> canvas;
     std::unique_ptr<PerformView> perform;
     juce::TextButton performTab { "PERFORM" }, patchTab { "PATCH" };

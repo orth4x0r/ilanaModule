@@ -169,7 +169,7 @@ void PerformView::jumpToScene (int scene)
     if (p.sceneControl.source == SceneControl::byMacro && p.scenes.size() >= 2)
     {
         if (auto* m = processor.getMacro (p.sceneControl.macro))
-            m->setValueNotifyingHost ((float) scene / (float) (p.scenes.size() - 1));
+            HandEdit::set (*m, (float) scene / (float) (p.scenes.size() - 1));
         return;
     }
     Patch next = p;
@@ -194,7 +194,7 @@ void PerformView::refresh()
     {
         auto* k = knobs.add (new juce::Slider (juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox));
         addAndMakeVisible (k);
-        if (auto* param = processor.getMacro (m)) attachments.add (new juce::SliderParameterAttachment (*param, *k));
+        if (auto* param = processor.getMacro (m)) attachments.add (new HeldSliderAttachment (*param, *k));
         k->setAlpha (used.count (m) != 0 ? 1.0f : 0.4f);
         auto* l = knobLabels.add (new juce::Label ({}, "MACRO " + juce::String (m + 1)));
         l->setJustificationType (juce::Justification::centred);

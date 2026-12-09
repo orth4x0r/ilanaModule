@@ -30,7 +30,10 @@ ModuleProcessor::ModuleProcessor()
         macroParams[(size_t) m] = p;
         addParameter (p);
     }
+    // Live's late echo of the editor's own edits stays off the macros (ParameterEchoGuard.h).
+    echoGuard.attach (getParameters());
     engine.prepare (48000.0, 512);
+    inputCopy.setSize (2, 512); // (a block before prepareToPlay runs in whole pieces, not one sample at a time)
     // Split blocks' native code is cached here, so a patch opens on it (step 2).
     {
         const auto jitDir = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("ilanaModule").getChildFile ("jit-cache");
@@ -106,6 +109,7 @@ void ModuleProcessor::setKnob (int moduleId, const std::string& paramId, float v
 void ModuleProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     engine.prepare (sampleRate, samplesPerBlock);
+    // (A host block longer than this runs in pieces: processBlock.)
     inputCopy.setSize (2, juce::jmax (1, samplesPerBlock), false, true, false);
     held[0] = 0; held[1] = 0;
 }
@@ -129,6 +133,16 @@ void ModuleProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     if (isNonRealtime()) jit::waitIdle (30000);
     // ... and builds spectral copies and split blocks' tables as it asks for them.
     Tables::setSpectralSynchronous (isNonRealtime());
+    // The clock: the host's tempo and beat (its own runs on when stopped).
+    double bpm = 120.0, beat = 0.0;
+    bool playing = false;
+    if (auto* head = getPlayHead())
+        if (const auto pos = head->getPosition())
+        {
+            if (const auto b = pos->getBpm()) bpm = *b;
+            if (const auto q = pos->getPpqPosition()) beat = *q;
+            playing = pos->getIsPlaying() && pos->getPpqPosition().hasValue(); // no PPQ: the engine's own clock runs
+        }
     events.clear();
     for (const auto meta : midi)
     {
@@ -157,16 +171,6 @@ void ModuleProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     }
     if (buffer.getNumChannels() < 2) { buffer.clear(); midi.clear(); return; }
 
-    // The clock: the host's tempo and beat (its own runs on when stopped).
-    double bpm = 120.0, beat = 0.0;
-    bool playing = false;
-    if (auto* head = getPlayHead())
-        if (const auto pos = head->getPosition())
-        {
-            if (const auto b = pos->getBpm()) bpm = *b;
-            if (const auto q = pos->getPpqPosition()) beat = *q;
-            playing = pos->getIsPlaying() && pos->getPpqPosition().hasValue(); // no PPQ: the engine's own clock runs
-        }
     for (int m = 0; m < Patch::numMacros; ++m)
         engine.setMacro (m, macroParams[(size_t) m]->get());
 

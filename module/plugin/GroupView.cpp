@@ -226,7 +226,7 @@ void GroupView::menu()
     const bool wasFolded = folded;
     const bool wasSplit = split;
     const auto oldName = name;
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [safeCanvas, groupId, wasFolded, wasSplit, oldName, safe] (int r)
+    m.showMenuAsync (IlanaTheme::menuOptions (this).withMousePosition(), [safeCanvas, groupId, wasFolded, wasSplit, oldName, safe] (int r)
     {
         auto* cv = safeCanvas.getComponent();
         if (cv == nullptr) return;

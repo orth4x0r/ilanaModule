@@ -1336,7 +1336,7 @@ void Canvas::cableMenu (int index)
         m.addItem (12, "Average of notes", true, c.reduce == Reduce::Average);
     }
     juce::Component::SafePointer<Canvas> safe (this);
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [safe, c] (int r)
+    m.showMenuAsync (IlanaTheme::menuOptions (this).withMousePosition(), [safe, c] (int r)
     {
         if (safe == nullptr || r <= 0) return;
         if (r == 2)

@@ -16,8 +16,15 @@ bool coalesces (const juce::String& what) { return what == "depth" || what == "m
 
 ModuleEditor::ModuleEditor (ModuleProcessor& p) : juce::AudioProcessorEditor (p), processor (p)
 {
-    look = std::make_unique<IlanaLookAndFeel>();
-    setLookAndFeel (look.get());
+    // One look shared by the open editors and the process default while any is
+    // open: menus, alerts and file browsers shown on the desktop draw in it
+    // too, and its last scope dismisses open menus before the look goes.
+    defaultLook = std::make_unique<DefaultLookAndFeelScope>();
+    look = &defaultLook->get();
+    setLookAndFeel (look);
+    // Menus and combo lists open inside the editor (IlanaTheme::menuOptions), as in ilanaSynth.
+    getProperties().set ("ilanaCalloutHost", true);
+    tooltipWindow = std::make_unique<juce::TooltipWindow> (this, 900);
     canvas = std::make_unique<Canvas> (*this);
     canvas->onViewChanged = [this] { repaint (0, 0, getWidth(), headerHeight); };
     addAndMakeVisible (*canvas);
@@ -103,6 +110,10 @@ ModuleEditor::~ModuleEditor()
 {
     processor.onPatchReplaced = nullptr;
     processor.applyFromOutside = nullptr;
+    // Children first (their attachments and menus use the look), then the look.
+    juce::PopupMenu::dismissAllActiveMenus();
+    tooltipWindow.reset();
+    perform.reset();
     canvas.reset();
     setLookAndFeel (nullptr);
 }

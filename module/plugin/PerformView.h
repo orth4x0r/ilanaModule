@@ -8,6 +8,7 @@
 
 #include "Canvas.h"
 #include "ModuleProcessor.h"
+#include "gui/HeldSliderAttachment.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -37,7 +38,7 @@ private:
     ModuleProcessor& processor;
     CanvasHost& host;
     juce::OwnedArray<juce::Slider> knobs;
-    juce::OwnedArray<juce::SliderParameterAttachment> attachments;
+    juce::OwnedArray<HeldSliderAttachment> attachments; // (after knobs: gone first)
     juce::OwnedArray<juce::Label> knobLabels;
     juce::OwnedArray<juce::TextButton> sceneButtons;
     juce::OwnedArray<juce::Component> pads;
