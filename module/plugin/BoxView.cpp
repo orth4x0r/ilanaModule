@@ -892,6 +892,27 @@ void BoxView::sync (const ModuleState& state)
     repaint();
 }
 
+void BoxView::showKnob (const std::string& paramId, float v)
+{
+    for (auto& c : controls)
+    {
+        if (c->param < 0) continue;
+        const bool here = c->steps.empty() ? kind->params[(size_t) c->param].id == paramId
+                                           : std::any_of (c->steps.begin(), c->steps.end(), [&] (int sp) { return kind->params[(size_t) sp].id == paramId; });
+        if (! here) continue;
+        if (c->comp->isMouseButtonDown()) return;
+        values[paramId] = v;
+        if (fxPicture != nullptr) fxPicture->set (paramId, v);
+        if (auto* k = dynamic_cast<juce::Slider*> (c->comp.get())) k->setValue (v, juce::dontSendNotification);
+        c->comp->repaint();
+        repaint();
+        return;
+    }
+    // (A knob with no control of its own, the vector pad's points: the picture.)
+    values[paramId] = v;
+    repaint();
+}
+
 // The Macros box's bank changed: its eight knobs follow (later, not inside the control's own callback).
 void BoxView::followBank()
 {

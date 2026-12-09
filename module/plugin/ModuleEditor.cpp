@@ -62,6 +62,11 @@ ModuleEditor::ModuleEditor (ModuleProcessor& p) : juce::AudioProcessorEditor (p)
     undoButton.onClick = [this] { undo(); };
     redoButton.onClick = [this] { redo(); };
     fitButton.onClick = [this] { canvas->fitAll(); };
+    // Host automation moved slot knobs: the canvas shows them (no undo step).
+    processor.onHostKnobs = [this] (const std::vector<std::tuple<int, std::string, float>>& moved)
+    {
+        for (auto& [box, knob, value] : moved) canvas->showKnobValue (box, knob, value);
+    };
     processor.onPatchReplaced = [this]
     {
         undoStack.clear();
@@ -110,6 +115,8 @@ ModuleEditor::~ModuleEditor()
 {
     processor.onPatchReplaced = nullptr;
     processor.applyFromOutside = nullptr;
+    processor.onHostKnobs = nullptr;
+    processor.endKnobGestures(); // (a knob destroyed mid-drag: the host's gesture closes)
     // Children first (their attachments and menus use the look), then the look.
     juce::PopupMenu::dismissAllActiveMenus();
     tooltipWindow.reset();
@@ -207,7 +214,7 @@ bool ModuleEditor::applyEdit (const Patch& next, const juce::String& what)
     const auto before = processor.getPatch().toJson();
     std::string error;
     Patch copy = next;
-    if (! processor.applyPatch (copy, &error))
+    if (! processor.applyPatch (copy, &error, what == "import preset")) // (a new patch: its own host slots, none)
     {
         DBG ("ilanaModule: edit refused: " << error);
         return false;
@@ -233,11 +240,13 @@ void ModuleEditor::knobMoved (int moduleId, const std::string& paramId, float va
 {
     if (! gestureOpen || lastWhat != "knob") pushUndo ("knob");
     processor.setKnob (moduleId, paramId, value);
+    processor.touchKnob (moduleId, paramId, value); // the host records it (a slot: "K3 Filter Cutoff")
     canvas->getWorld().repaint();
 }
 
 void ModuleEditor::knobGestureEnded()
 {
+    processor.endKnobGestures();
     gestureOpen = false;
     lastWhat.clear();
 }

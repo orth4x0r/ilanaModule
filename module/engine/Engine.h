@@ -23,6 +23,7 @@
 #include <array>
 #include <map>
 #include <atomic>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -59,6 +60,17 @@ public:
     bool setPatch (const Patch& patch, std::string* error = nullptr);
     // A knob edit: no rebuild, the audio thread picks it up next step.
     void setParam (int moduleId, const std::string& paramId, float value);
+    // Host automation slots (the plugin's "Knob N" parameters). Message
+    // thread: slot s moves box moduleId's knob paramId (moduleId 0 = none);
+    // def turns the slot's 0..1 into the knob's value (a catalog def: it
+    // lives as long as the program). Bind again after every setPatch.
+    static constexpr int maxSlots = 64;
+    void bindSlot (int slot, int moduleId, const std::string& paramId, const ParamDef* def);
+    // Audio thread, before process: the host moved slot s (0..1); its knob
+    // takes the value at the next process, through the knob's smoothing.
+    void setSlotValue (int slot, float normalised);
+    // Message thread (tests): the value a box's knob is heading for.
+    float paramTarget (int moduleId, const std::string& paramId) const;
     // Frees what the audio thread retired (call from a timer / after setPatch).
     void collectGarbage();
 
@@ -124,6 +136,15 @@ private:
     int numOutChannels = 2;                    // audio thread, per block
     MidiEvent* midiOutBuf = nullptr;           // audio thread, per block
     int midiOutCount = 0, midiOutMax = 0;
+    struct SlotBinding
+    {
+        std::atomic<std::int64_t> where { -1 };        // (box id << 32) | knob index in the box's (engine) kind; -1 = none
+        std::atomic<const ParamDef*> def { nullptr };
+        std::atomic<float> value { 0.0f };
+        std::atomic<bool> dirty { false };
+    };
+    std::array<SlotBinding, maxSlots> slots;
+    void applySlots();                         // audio thread
     std::atomic<Plan*> pending { nullptr };
     std::atomic<Plan*> retired { nullptr };
     Plan* active = nullptr;                    // audio thread
@@ -133,7 +154,7 @@ private:
     std::map<int, int> blockOfMember;          // message thread: a split part's box id -> its block's
     std::map<int, int> blockOfGroup;           // message thread: group id -> block box id
     std::map<int, std::string> codeOfBlock;    // message thread: block box id -> its program
-    std::mutex buildLock;
+    mutable std::mutex buildLock;
     std::atomic<int> activeVoiceCount { 0 };
     std::atomic<int> boxCount { 0 };
     int plansBuilt = 0;

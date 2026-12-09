@@ -3,6 +3,9 @@
 #include "compiler/Jit.h"
 #include "ModuleEditor.h"
 
+#include <algorithm>
+#include <limits>
+
 namespace ilm
 {
 juce::AudioProcessor::BusesProperties ModuleProcessor::busLayout()
@@ -30,7 +33,15 @@ ModuleProcessor::ModuleProcessor()
         macroParams[(size_t) m] = p;
         addParameter (p);
     }
-    // Live's late echo of the editor's own edits stays off the macros (ParameterEchoGuard.h).
+    static_assert (Patch::numHostSlots <= Engine::maxSlots);
+    for (int k = 0; k < Patch::numHostSlots; ++k)
+    {
+        auto* p = new SlotParameter (k);
+        slotParams[(size_t) k] = p;
+        addParameter (p);
+    }
+    slotSent.fill (-1.0f);
+    // Live's late echo of the editor's own edits stays off the macros and slots (ParameterEchoGuard.h).
     echoGuard.attach (getParameters());
     engine.prepare (48000.0, 512);
     inputCopy.setSize (2, 512); // (a block before prepareToPlay runs in whole pieces, not one sample at a time)
@@ -56,11 +67,12 @@ ModuleProcessor::ModuleProcessor()
     h.status = [this] (int id) { return engine.boxStatus (id); };
     h.sampleRate = [this] { return getSampleRate() > 0.0 ? getSampleRate() : 48000.0; };
     mcp = std::make_unique<McpServer> (std::move (h));
-    startTimerHz (10);
+    startTimerHz (30); // (also how often automation moves the canvas knobs)
 }
 
 ModuleProcessor::~ModuleProcessor()
 {
+    endKnobGestures();
     mcp->stop();
     stopTimer();
 }
@@ -91,12 +103,162 @@ Patch ModuleProcessor::defaultPatch()
     return p;
 }
 
-bool ModuleProcessor::applyPatch (const Patch& next, std::string* error)
+bool ModuleProcessor::applyPatch (const Patch& next, std::string* error, bool takeSlots)
 {
-    if (! engine.setPatch (next, error)) return false;
-    patch = next;
+    Patch copy = next;
+    if (! takeSlots)
+    {
+        // The host's automation stays on its knobs through undo and edits.
+        copy.hostSlots.clear();
+        for (auto& h : patch.hostSlots)
+        {
+            const auto* was = patch.find (h.box);
+            const auto* now = next.find (h.box);
+            if (was != nullptr && now != nullptr && was->kind == now->kind) copy.hostSlots.push_back (h);
+        }
+    }
+    if (! engine.setPatch (copy, error)) return false;
+    patch = std::move (copy);
     keepRawState = false;
+    syncSlots (true);
     return true;
+}
+
+void ModuleProcessor::syncSlots (bool pushValues)
+{
+    // (Entries that point at nothing a slot can move are dropped.)
+    std::vector<bool> taken ((size_t) Patch::numHostSlots, false);
+    patch.hostSlots.erase (std::remove_if (patch.hostSlots.begin(), patch.hostSlots.end(), [&] (const HostSlot& h)
+    {
+        if (h.slot < 0 || h.slot >= Patch::numHostSlots || taken[(size_t) h.slot]) return true;
+        const auto* m = patch.find (h.box);
+        const auto* kind = m != nullptr ? findKind (m->kind) : nullptr;
+        const int p = kind != nullptr ? kind->paramIndex (h.knob) : -1;
+        if (p < 0 || kind->params[(size_t) p].kind != ParamKind::Continuous) return true;
+        taken[(size_t) h.slot] = true;
+        return false;
+    }), patch.hostSlots.end());
+
+    bool renamed = false;
+    for (int s = 0; s < Patch::numHostSlots; ++s)
+    {
+        auto& st = slotState[(size_t) s];
+        auto* param = slotParams[(size_t) s];
+        const auto entry = std::find_if (patch.hostSlots.begin(), patch.hostSlots.end(), [s] (const HostSlot& h) { return h.slot == s; });
+        if (entry == patch.hostSlots.end() || st.box != entry->box || st.knob != entry->knob)
+        {
+            // A new knob (or none): an open gesture belonged to the old one.
+            if (st.gesture) param->endChangeGesture();
+            st.gesture = false;
+        }
+        if (entry == patch.hostSlots.end())
+        {
+            if (st.box != 0) engine.bindSlot (s, 0, {}, nullptr);
+            st.box = 0;
+            st.knob.clear();
+            st.def = nullptr;
+            renamed |= param->setKnobName ({});
+            continue;
+        }
+        const auto* m = patch.find (entry->box);
+        const auto* kind = findKind (m->kind);
+        const auto& def = kind->params[(size_t) kind->paramIndex (entry->knob)];
+        st.box = entry->box;
+        st.knob = entry->knob;
+        st.def = &def;
+        engine.bindSlot (s, st.box, st.knob, st.def);
+        renamed |= param->setKnobName (juce::String (m->label.empty() ? kind->name : m->label) + " " + juce::String (def.name));
+        if (pushValues && ! st.gesture)
+        {
+            const auto it = m->params.find (st.knob);
+            const float n = def.normalise (it != m->params.end() ? it->second : def.def);
+            if (std::abs (param->get() - n) > 1.0e-6f) param->setValueNotifyingHost (n);
+            st.lastKnown = param->get();
+        }
+    }
+    if (renamed) updateHostDisplay (ChangeDetails().withParameterInfoChanged (true));
+}
+
+int ModuleProcessor::slotOf (int moduleId, const std::string& paramId) const
+{
+    for (int s = 0; s < Patch::numHostSlots; ++s)
+        if (slotState[(size_t) s].box == moduleId && slotState[(size_t) s].knob == paramId) return s;
+    return -1;
+}
+
+int ModuleProcessor::assignSlot (int moduleId, const std::string& paramId, const ParamDef&)
+{
+    if (const int s = slotOf (moduleId, paramId); s >= 0) return s;
+    int pick = -1;
+    for (int s = 0; s < Patch::numHostSlots && pick < 0; ++s)
+        if (slotState[(size_t) s].box == 0) pick = s;
+    if (pick < 0) // all taken: the least recently touched (not one under the hand)
+    {
+        auto oldest = std::numeric_limits<std::uint64_t>::max();
+        for (int s = 0; s < Patch::numHostSlots; ++s)
+            if (! slotState[(size_t) s].gesture && slotState[(size_t) s].touched < oldest) { oldest = slotState[(size_t) s].touched; pick = s; }
+    }
+    if (pick < 0) return -1;
+    patch.hostSlots.erase (std::remove_if (patch.hostSlots.begin(), patch.hostSlots.end(), [pick] (const HostSlot& h) { return h.slot == pick; }),
+                           patch.hostSlots.end());
+    patch.hostSlots.push_back ({ pick, moduleId, paramId });
+    keepRawState = false;
+    syncSlots (false);
+    return slotOf (moduleId, paramId);
+}
+
+void ModuleProcessor::touchKnob (int moduleId, const std::string& paramId, float value)
+{
+    const auto* m = patch.find (moduleId);
+    const auto* kind = m != nullptr ? findKind (m->kind) : nullptr;
+    const int p = kind != nullptr ? kind->paramIndex (paramId) : -1;
+    // (Menus and switches stay off the slots: a choice may load tables, which
+    // only the message thread does.)
+    if (p < 0 || kind->params[(size_t) p].kind != ParamKind::Continuous) return;
+    const auto& def = kind->params[(size_t) p];
+    const int s = assignSlot (moduleId, paramId, def);
+    if (s < 0) return;
+    auto& st = slotState[(size_t) s];
+    auto* param = slotParams[(size_t) s];
+    st.touched = ++touchClock;
+    if (! st.gesture)
+    {
+        param->beginChangeGesture();
+        st.gesture = true;
+    }
+    HandEdit::set (*param, def.normalise (value)); // (marked: the echo guard keeps Live's late echo off it)
+    st.lastKnown = param->get();
+}
+
+void ModuleProcessor::endKnobGestures()
+{
+    for (int s = 0; s < Patch::numHostSlots; ++s)
+        if (auto& st = slotState[(size_t) s]; st.gesture)
+        {
+            st.gesture = false;
+            slotParams[(size_t) s]->endChangeGesture();
+        }
+}
+
+void ModuleProcessor::followHostSlots()
+{
+    std::vector<std::tuple<int, std::string, float>> moved;
+    for (int s = 0; s < Patch::numHostSlots; ++s)
+    {
+        auto& st = slotState[(size_t) s];
+        if (st.box == 0 || st.def == nullptr || st.gesture) continue; // (under the hand: the knob leads)
+        const float v = slotParams[(size_t) s]->get();
+        if (std::abs (v - st.lastKnown) <= 1.0e-6f) continue;
+        st.lastKnown = v;
+        const float value = st.def->denormalise (v);
+        if (patch.find (st.box) == nullptr) continue;
+        // Into the patch without an undo step (automation is the host's);
+        // the engine has it already from the audio thread, this warms it.
+        patch.set (st.box, st.knob, value);
+        engine.setParam (st.box, st.knob, value);
+        moved.emplace_back (st.box, st.knob, value);
+    }
+    if (! moved.empty() && onHostKnobs) onHostKnobs (moved);
 }
 
 void ModuleProcessor::setKnob (int moduleId, const std::string& paramId, float value)
@@ -173,6 +335,14 @@ void ModuleProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
 
     for (int m = 0; m < Patch::numMacros; ++m)
         engine.setMacro (m, macroParams[(size_t) m]->get());
+    // Host slots: a value that moved goes to its knob (automation; our own
+    // edits arrive here too and land where the knob already is).
+    for (int s = 0; s < Patch::numHostSlots; ++s)
+        if (const float v = slotParams[(size_t) s]->get(); v != slotSent[(size_t) s])
+        {
+            slotSent[(size_t) s] = v;
+            engine.setSlotValue (s, v);
+        }
 
     // Every pair the engine can write: a bus the host turned off is the main out.
     float* chans[2 * numOutBuses];
@@ -254,7 +424,7 @@ void ModuleProcessor::setStateInformation (const void* data, int sizeInBytes)
     std::string error;
     if (data == nullptr || sizeInBytes <= 0) return;
     const std::string raw ((const char*) data, (size_t) sizeInBytes);
-    if (! Patch::fromJson (raw, loaded, error) || ! applyPatch (loaded, &error))
+    if (! Patch::fromJson (raw, loaded, error) || ! applyPatch (loaded, &error, true))
     {
         // Keep the session's own bytes: the next save writes them back, not the default patch.
         rawState = raw;

@@ -12,9 +12,41 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include <functional>
+#include <tuple>
 
 namespace ilm
 {
+// A host automation slot ("Knob 3" free, "K3 Filter Cutoff" once a knob has
+// it): an AudioParameterFloat whose name follows its knob.
+class SlotParameter final : public juce::AudioParameterFloat
+{
+public:
+    SlotParameter (int index)
+        : juce::AudioParameterFloat (juce::ParameterID ("slot" + juce::String (index + 1), 1), "Knob " + juce::String (index + 1), 0.0f, 1.0f, 0.0f),
+          number (index + 1)
+    {
+    }
+    // Message thread. "" = free. True when the name changed.
+    bool setKnobName (const juce::String& knob)
+    {
+        const auto next = knob.isEmpty() ? "Knob " + juce::String (number) : "K" + juce::String (number) + " " + knob;
+        const juce::SpinLock::ScopedLockType lock (nameLock);
+        if (next == name) return false;
+        name = next;
+        return true;
+    }
+    juce::String getName (int maximumStringLength) const override
+    {
+        const juce::SpinLock::ScopedLockType lock (nameLock);
+        return maximumStringLength > 0 ? name.substring (0, maximumStringLength) : name;
+    }
+
+private:
+    const int number;
+    mutable juce::SpinLock nameLock;
+    juce::String name { "Knob " + juce::String (number) };
+};
+
 class ModuleProcessor : public juce::AudioProcessor, private juce::Timer
 {
 public:
@@ -26,9 +58,28 @@ public:
 
     // Message thread. A structural edit (boxes, cables, PER NOTE / ONCE):
     // rebuilds the plan; returns false and keeps the old patch if it is bad.
-    bool applyPatch (const Patch& next, std::string* error = nullptr);
+    // The host slots (Patch::hostSlots) are the host's, not the edit's: an
+    // undo or an outside edit keeps the current ones (those whose box is
+    // still there, the same kind); takeSlots (a state, an imported preset)
+    // takes next's.
+    bool applyPatch (const Patch& next, std::string* error = nullptr, bool takeSlots = false);
     // A knob: no rebuild.
     void setKnob (int moduleId, const std::string& paramId, float value);
+
+    // DAW automation (Bitwig style): a canvas knob the user moves gets a host
+    // slot ("Knob N"; its own, else the first free, else the least recently
+    // touched) and the move goes to the host as a gesture, so the host
+    // records it. Continuous knobs only. Message thread.
+    void touchKnob (int moduleId, const std::string& paramId, float value);
+    void endKnobGestures();
+    // The slot a knob has (0-based), -1 = none.
+    int slotOf (int moduleId, const std::string& paramId) const;
+    SlotParameter* getSlot (int index) const { return slotParams[(size_t) index]; }
+    // The host moved slot knobs (automation): already in the patch and the
+    // engine; the editor redraws them. (box id, knob id, value)
+    std::function<void (const std::vector<std::tuple<int, std::string, float>>&)> onHostKnobs;
+    // Copies host slot moves into the patch now (the processor's timer does it; tests call it).
+    void followHostSlots();
     const Patch& getPatch() const { return patch; }
     std::function<void()> onPatchReplaced; // the editor's hook (state loaded)
 
@@ -67,7 +118,23 @@ public:
 
 private:
     static BusesProperties busLayout();
-    void timerCallback() override { engine.collectGarbage(); }
+    void timerCallback() override { engine.collectGarbage(); followHostSlots(); }
+    // The slots from patch.hostSlots: engine bindings, names, and (pushValues)
+    // each slot's value from its knob.
+    void syncSlots (bool pushValues);
+    int assignSlot (int moduleId, const std::string& paramId, const ParamDef& def);
+    struct SlotState
+    {
+        int box = 0;
+        std::string knob;
+        const ParamDef* def = nullptr;
+        std::uint64_t touched = 0;
+        float lastKnown = 0.0f; // the value the slot had when we last set or followed it
+        bool gesture = false;
+    };
+    std::array<SlotState, Patch::numHostSlots> slotState;
+    std::uint64_t touchClock = 0;
+    std::array<float, Patch::numHostSlots> slotSent; // audio thread: the last value given to the engine
 
     Engine engine;
     std::atomic<std::uint64_t> held[2] {};
@@ -79,6 +146,7 @@ private:
     std::vector<MidiEvent> midiOut;
     juce::AudioBuffer<float> inputCopy; // the Audio In box's input, out of the buffer the engine clears
     std::array<juce::AudioParameterFloat*, Patch::numMacros> macroParams {};
+    std::array<SlotParameter*, Patch::numHostSlots> slotParams {};
     ParameterEchoGuard echoGuard; // (after the parameters it listens to, which the base class owns: it goes first)
     std::unique_ptr<McpServer> mcp;
 };

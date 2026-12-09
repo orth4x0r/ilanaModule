@@ -293,6 +293,11 @@ void Canvas::setHoverBox (int id)
     world->repaint();
 }
 
+void Canvas::showKnobValue (int moduleId, const std::string& paramId, float value)
+{
+    if (auto* v = findView (moduleId)) v->showKnob (paramId, value);
+}
+
 void Canvas::refresh()
 {
     const auto& patch = host.currentPatch();

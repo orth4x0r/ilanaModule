@@ -126,6 +126,129 @@ int main (int argc, char** argv)
         HandEdit::set (*macro, 0.0f);
     }
 
+    // DAW automation: a canvas knob the user moves gets a host slot ("Knob N"),
+    // the host gets the gesture; the host's automation moves the knob back.
+    {
+        struct HostLog final : juce::AudioProcessorListener
+        {
+            std::vector<std::pair<int, float>> values;
+            std::vector<int> begins, ends;
+            int infoChanges = 0;
+            void audioProcessorParameterChanged (juce::AudioProcessor*, int index, float v) override { values.push_back ({ index, v }); }
+            void audioProcessorParameterChangeGestureBegin (juce::AudioProcessor*, int index) override { begins.push_back (index); }
+            void audioProcessorParameterChangeGestureEnd (juce::AudioProcessor*, int index) override { ends.push_back (index); }
+            void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails& d) override { if (d.parameterInfoChanged) ++infoChanges; }
+        } log;
+        ModuleProcessor dawProc;
+        dawProc.setPlayConfigDetails (0, 2, 48000.0, 512);
+        dawProc.prepareToPlay (48000.0, 512);
+        dawProc.addListener (&log);
+        check (dawProc.getParameters().size() == Patch::numMacros + Patch::numHostSlots && dawProc.getSlot (0)->getName (128) == "Knob 1"
+                   && dawProc.getSlot (0)->getParameterID() == "slot1" && dawProc.getSlot (0)->isAutomatable(),
+               "host parameters: 16 macros and " + std::to_string (Patch::numHostSlots) + " free knob slots (\"Knob 1\", id slot1)");
+        int filter = 0;
+        for (auto& m : dawProc.getPatch().modules)
+            if (m.kind == "filter") filter = m.id;
+        const auto& fkind = *findKind ("filter");
+        const auto& cutoff = fkind.params[(size_t) fkind.paramIndex ("cutoff")];
+        {
+            std::unique_ptr<ModuleEditor> ed (dynamic_cast<ModuleEditor*> (dawProc.createEditor()));
+            ed->setSize (1060, 720);
+            ed->showPerform (false);
+            auto& canvas = ed->getCanvas();
+            BoxView* fv = nullptr;
+            for (int i = 0; i < canvas.getWorld().getNumChildComponents(); ++i)
+                if (auto* v = dynamic_cast<BoxView*> (canvas.getWorld().getChildComponent (i)); v != nullptr && v->getId() == filter) fv = v;
+            juce::Slider* knob = nullptr;
+            if (fv != nullptr)
+                knob = dynamic_cast<juce::Slider*> (fv->getComponentAt (fv->knobCentre (fkind.paramIndex ("cutoff")).toInt()));
+            check (knob != nullptr, "the filter's CUTOFF knob is on its card");
+            if (knob != nullptr)
+            {
+                knob->setValue (800.0, juce::sendNotificationSync); // (a drag's moves: BoxView's knob -> the editor)
+                knob->setValue (1200.0, juce::sendNotificationSync);
+                ed->knobGestureEnded();                              // (its drag end)
+            }
+            auto* slot = dawProc.getSlot (0);
+            const int index = slot->getParameterIndex();
+            const float want = cutoff.normalise (1200.0f);
+            const bool sent = ! log.values.empty() && log.values.back().first == index && std::abs (log.values.back().second - want) < 1.0e-5f;
+            check (dawProc.slotOf (filter, "cutoff") == 0 && log.begins == std::vector<int> { index } && log.ends == std::vector<int> { index } && sent && log.values.size() == 2,
+                   "a canvas knob drag takes slot 1 and sends the host begin, values (" + std::to_string (log.values.size()) + ", last "
+                       + std::to_string (log.values.empty() ? -1.0f : log.values.back().second) + " = " + std::to_string (want) + "), end");
+            const auto name = slot->getName (128);
+            check (name.startsWith ("K1 ") && name.contains (cutoff.name) && log.infoChanges > 0 && dawProc.getPatch().hostSlots.size() == 1,
+                   "the slot is named after its knob and the host told (\"" + name.toStdString() + "\")");
+
+            // Moving it again reuses its slot; another knob takes the next one.
+            ed->knobMoved (filter, "cutoff", 900.0f);
+            ed->knobMoved (filter, "reso", 0.4f);
+            ed->knobGestureEnded();
+            check (dawProc.slotOf (filter, "cutoff") == 0 && dawProc.slotOf (filter, "reso") == 1 && log.begins.size() == 3 && log.ends.size() == 3,
+                   "a knob keeps its slot; the next knob takes the next free one");
+
+            // The host's automation (no gesture, the audio thread): the engine's knob, then the canvas and the patch.
+            std::thread host ([slot] { slot->setValueNotifyingHost (0.25f); });
+            host.join();
+            juce::AudioBuffer<float> buffer (2, 512);
+            juce::MidiBuffer midi;
+            dawProc.processBlock (buffer, midi);
+            const float hostValue = cutoff.denormalise (0.25f);
+            const float engineNow = dawProc.getEngine().paramTarget (filter, "cutoff");
+            check (std::abs (engineNow - hostValue) < 0.01f * hostValue, "host automation moves the engine's knob on the audio thread ("
+                       + std::to_string (engineNow) + " Hz, want " + std::to_string (hostValue) + ")");
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (150);
+            const float patchNow = dawProc.getPatch().find (filter)->params.at ("cutoff");
+            check (std::abs (patchNow - hostValue) < 0.01f * hostValue && knob != nullptr && std::abs ((float) knob->getValue() - hostValue) < 0.01f * hostValue,
+                   "... and, on the message thread, the patch and the canvas knob (" + std::to_string (patchNow) + ")");
+
+            // An undo keeps the slot (the host's automation lane stays on its knob).
+            ed->undo();
+            check (dawProc.slotOf (filter, "cutoff") == 0, "an undo keeps the knob's host slot");
+
+            // Saved with the state; a new instance has the same slots, names and values.
+            juce::MemoryBlock state;
+            dawProc.getStateInformation (state);
+            ModuleProcessor other;
+            other.setStateInformation (state.getData(), (int) state.getSize());
+            check (other.slotOf (filter, "cutoff") == 0 && other.slotOf (filter, "reso") == 1 && other.getSlot (0)->getName (128) == name
+                       && std::abs (other.getSlot (0)->get() - slot->get()) < 1.0e-5f,
+                   "host slots survive saving and loading the plugin state");
+
+            // A box removed frees its slots.
+            canvas.removeBox (filter);
+            check (dawProc.slotOf (filter, "cutoff") < 0 && dawProc.slotOf (filter, "reso") < 0 && dawProc.getPatch().hostSlots.empty() && slot->getName (128) == "Knob 1",
+                   "removing a box frees its host slots");
+            dawProc.editorBeingDeleted (ed.get());
+        }
+        dawProc.removeListener (&log);
+
+        // All slots taken: the least recently touched knob gives its slot up.
+        {
+            ModuleProcessor full;
+            Patch many;
+            std::vector<int> boxes;
+            for (int b = 0; b < 12; ++b) boxes.push_back (many.add ("filter", 400.0f * (float) b, 0.0f));
+            full.applyPatch (many);
+            static const char* const knobs[] { "cutoff", "reso", "morph", "drive" };
+            for (int i = 0; i < Patch::numHostSlots; ++i)
+            {
+                full.touchKnob (boxes[(size_t) (i / 4)], knobs[i % 4], 0.5f);
+                full.endKnobGestures();
+            }
+            full.touchKnob (boxes[0], "cutoff", 900.0f); // (slot 1 touched again: now the newest)
+            full.endKnobGestures();
+            const int last = Patch::numHostSlots;
+            full.touchKnob (boxes[(size_t) (last / 4)], knobs[last % 4], 0.5f);
+            full.endKnobGestures();
+            full.touchKnob (boxes[0], "type", 1.0f); // (a menu: no slot)
+            full.endKnobGestures();
+            check (full.slotOf (boxes[0], "cutoff") == 0 && full.slotOf (boxes[0], "reso") < 0 && full.slotOf (boxes[(size_t) (last / 4)], knobs[last % 4]) == 1
+                       && full.slotOf (boxes[0], "type") < 0 && (int) full.getPatch().hostSlots.size() == Patch::numHostSlots,
+                   "with every slot taken the least recently touched knob gives its slot up; menus take none");
+        }
+    }
+
     {
         std::unique_ptr<ModuleEditor> editor (dynamic_cast<ModuleEditor*> (proc.createEditor()));
         check (editor != nullptr, "editor opens");
@@ -210,7 +333,10 @@ int main (int argc, char** argv)
 
         int undos = 0;
         while (editor->undo()) ++undos;
-        check (proc.getPatch().toJson() == start, "undo all the way returns the opening patch (" + std::to_string (undos) + " steps)");
+        // (The host slot the knob drag took stays: automation is the host's, not an undo step.)
+        auto withoutSlots = [] (Patch p) { p.hostSlots.clear(); return p.toJson(); };
+        check (withoutSlots (proc.getPatch()) == start && proc.slotOf (filter, "cutoff") >= 0,
+               "undo all the way returns the opening patch (" + std::to_string (undos) + " steps), the knob keeps its host slot");
         int redos = 0;
         while (editor->redo()) ++redos;
         check (redos == undos + 1 && proc.getPatch().find (fx) != nullptr, "redo brings every step back");

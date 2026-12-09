@@ -130,10 +130,22 @@ struct MutateSettings
     std::vector<std::string> locks;
 };
 
+// A host automation slot (the plugin's "Knob N" parameters): the box knob it
+// moves. Assigned when the user first moves a knob, kept with the patch.
+struct HostSlot
+{
+    int slot = 0;             // 0-based
+    int box = 0;
+    std::string knob;
+};
+
 struct Patch
 {
     static constexpr int formatVersion = 2; // 2: Wavetable DETUNE in cents (was 0..1 = 0..50 ct)
     static constexpr int numMacros = 16;
+    // Host parameters "Knob 1".."Knob N" (with the macros and the VST3
+    // wrapper's Bypass: 64 in all, the most Live lists without Configure).
+    static constexpr int numHostSlots = 47;
     std::string name;
     std::vector<ModuleState> modules;
     std::vector<Cable> cables;
@@ -142,12 +154,13 @@ struct Patch
     std::vector<Scene> scenes;
     SceneControl sceneControl;
     MutateSettings mutate;
+    std::vector<HostSlot> hostSlots; // the knobs the host's slot parameters move
     int nextId = 1;
 
     int add (const std::string& kind, float x = 0, float y = 0); // returns the new id (catalog default run mode)
     ModuleState* find (int id);
     const ModuleState* find (int id) const;
-    void remove (int id);    // and its cables (and leaves its group)
+    void remove (int id);    // and its cables (and leaves its group, frees its host slots)
     bool connect (int fromId, const std::string& fromPort, int toId, const std::string& toPort,
                   float depth = 1.0f, Reduce reduce = Reduce::Newest);
     void disconnect (int fromId, const std::string& fromPort, int toId, const std::string& toPort);

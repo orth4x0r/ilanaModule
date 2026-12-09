@@ -779,6 +779,73 @@ void Engine::setParam (int moduleId, const std::string& paramId, float value)
     s.warm();
 }
 
+void Engine::bindSlot (int slot, int moduleId, const std::string& paramId, const ParamDef* def)
+{
+    if (slot < 0 || slot >= maxSlots) return;
+    auto& b = slots[(size_t) slot];
+    std::int64_t where = -1;
+    if (moduleId > 0 && def != nullptr)
+    {
+        const std::lock_guard<std::mutex> lock (buildLock);
+        std::string id = paramId;
+        if (auto blk = blockOfMember.find (moduleId); blk != blockOfMember.end()) // a split part: its block's knob
+        {
+            id = std::to_string (moduleId) + "." + paramId;
+            moduleId = blk->second;
+        }
+        if (const auto it = liveById.find (moduleId); it != liveById.end())
+            if (const int p = it->second->kind->paramIndex (id); p >= 0)
+                where = ((std::int64_t) moduleId << 32) | (std::int64_t) p;
+    }
+    b.where.store (-1, std::memory_order_release); // (never the old knob with the new def)
+    b.def.store (where >= 0 ? def : nullptr, std::memory_order_release);
+    b.where.store (where, std::memory_order_release);
+}
+
+void Engine::setSlotValue (int slot, float normalised)
+{
+    if (slot < 0 || slot >= maxSlots) return;
+    slots[(size_t) slot].value.store (normalised, std::memory_order_relaxed);
+    slots[(size_t) slot].dirty.store (true, std::memory_order_release);
+}
+
+void Engine::applySlots()
+{
+    for (auto& b : slots)
+    {
+        if (! b.dirty.load (std::memory_order_acquire) || ! b.dirty.exchange (false, std::memory_order_acq_rel)) continue;
+        const auto where = b.where.load (std::memory_order_acquire);
+        const auto* def = b.def.load (std::memory_order_acquire);
+        if (where < 0 || def == nullptr) continue;
+        const int id = (int) (where >> 32), p = (int) (where & 0xffffffff);
+        for (auto& box : active->boxes) // (the plan holds the box: no lookup tables, no locks)
+        {
+            if (box.shared == nullptr || box.shared->moduleId != id) continue;
+            if (p < (int) box.shared->kind->params.size())
+            {
+                const auto& kd = box.shared->kind->params[(size_t) p];
+                box.shared->target[p].store (std::clamp (def->denormalise (b.value.load (std::memory_order_relaxed)), kd.min, kd.max), std::memory_order_relaxed);
+            }
+            break;
+        }
+    }
+}
+
+float Engine::paramTarget (int moduleId, const std::string& paramId) const
+{
+    const std::lock_guard<std::mutex> lock (buildLock);
+    std::string id = paramId;
+    if (auto b = blockOfMember.find (moduleId); b != blockOfMember.end())
+    {
+        id = std::to_string (moduleId) + "." + paramId;
+        moduleId = b->second;
+    }
+    const auto it = liveById.find (moduleId);
+    if (it == liveById.end()) return 0.0f;
+    const int p = it->second->kind->paramIndex (id);
+    return p < 0 ? 0.0f : it->second->target[p].load (std::memory_order_relaxed);
+}
+
 void Engine::collectGarbage()
 {
     delete retired.exchange (nullptr);
@@ -866,6 +933,7 @@ void Engine::process (float* const* out, int numSamples, const MidiEvent* events
     // While the host plays, its clock; stopped, the engine's own runs on.
     if (hostPlaying) beat = hostBeat;
     if (active == nullptr) return;
+    applySlots();
 
     int pos = 0, e = 0;
     while (pos < numSamples)
