@@ -13,6 +13,8 @@
 #include "MutatePanel.h"
 #include "CableToolsPanel.h"
 #include "CodePanel.h"
+#include "PresetBrowser.h"
+#include "PresetLibrary.h"
 #include <thread>
 #include <atomic>
 #include "McpServer.h"
@@ -80,6 +82,12 @@ int main (int argc, char** argv)
     juce::ScopedJuceInitialiser_GUI gui;
     const juce::File folder = argc > 1 ? juce::File::getCurrentWorkingDirectory().getChildFile (argv[1]) : juce::File();
     if (folder != juce::File()) folder.createDirectory();
+    // Presets: a fresh MY PATCHES folder, and the repo's ilanaSynth presets
+    // as the ilanaSynth folder (never the Documents ones).
+    const auto patchDir = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("ilm-uitest-patches", {});
+    patchDir.createDirectory();
+    const auto repoPresets = juce::File (__FILE__).getParentDirectory().getChildFile ("../../content/user-presets");
+    PresetLibrary::setFolderOverrides (patchDir, repoPresets);
 
     ModuleProcessor proc;
     proc.setPlayConfigDetails (0, 2, 48000.0, 512);
@@ -1272,9 +1280,201 @@ int main (int argc, char** argv)
             }
         }
 
+        // PRESETS: the factory list carried in the plugin, MY PATCHES, the
+        // ilanaSynth folder, the bar and the browser.
+        {
+            editor->showPerform (false);
+            // (ilanaExportFactory saved 779; module/presets/factory.zip holds them all.)
+            constexpr size_t factoryCount = 779;
+            const auto& factory = PresetLibrary::factory();
+            check (factory.size() == factoryCount, "PRESETS: the factory index has every exported preset (" + std::to_string (factory.size()) + ")");
+            int bad = 0;
+            std::string firstBad;
+            for (const auto& e : factory)
+            {
+                Patch p;
+                std::string error;
+                if (! PresetLibrary::loadFactory (e.index, p, error) || p.name != e.name.toStdString() || p.modules.empty() || e.category.isEmpty())
+                {
+                    if (bad++ == 0) firstBad = e.name.toStdString() + ": " + error;
+                }
+            }
+            check (bad == 0, "PRESETS: every factory patch parses (" + std::to_string (bad) + " bad" + (bad > 0 ? ", first " + firstBad : std::string()) + ")");
+            check (PresetLibrary::factoryCategories().size() >= 10, "PRESETS: the factory patches come in categories (" + std::to_string (PresetLibrary::factoryCategories().size()) + ")");
+
+            auto findFactory = [&] (const juce::String& name)
+            {
+                for (const auto& e : factory)
+                    if (e.name == name) return e;
+                return PresetEntry();
+            };
+            for (const auto* name : { "Rip Bass", "FM Monster", "Upright Balanced" })
+            {
+                const auto entry = findFactory (name);
+                const auto before = proc.getPatch().toJson();
+                juce::StringArray report;
+                const bool ok = ! entry.isNone() && editor->loadPreset (entry, report);
+                auto& bar = editor->getPresetBar();
+                check (ok && proc.getPatch().name == name && bar.getName() == name && bar.getWhere().startsWith ("FACTORY") && ! bar.isEdited(),
+                       std::string ("PRESETS: loading ") + name + " names the patch and the bar (" + bar.getWhere().toStdString() + ")");
+                const float level = renderRms (proc, 1.0, { 60 });
+                check (level > 0.001f && std::isfinite (level), std::string ("PRESETS: ") + name + " plays a note (rms " + std::to_string (level) + ")");
+                editor->undo();
+                check (proc.getPatch().toJson() == before, std::string ("PRESETS: loading ") + name + " is one undo step");
+                editor->redo();
+            }
+            {
+                const auto& m = proc.getPatch().modules.front();
+                const auto* kind = findKind (m.kind);
+                std::string knob;
+                for (auto& d : kind->params) if (d.kind == ParamKind::Continuous) { knob = d.id; break; }
+                editor->knobMoved (m.id, knob, 0.37f);
+                editor->knobGestureEnded();
+                check (editor->getPresetBar().isEdited() && proc.patchEdited, "PRESETS: an edit marks the bar EDITED");
+            }
+
+            // < >: the factory list in the browser's order, wrapping.
+            {
+                const auto list = PresetLibrary::listOf (PresetEntry::Source::factory);
+                juce::StringArray report;
+                editor->loadPreset (list[5], report);
+                editor->stepPreset (1);
+                const bool forward = editor->currentPreset().sameAs (list[6]);
+                editor->stepPreset (-1);
+                editor->stepPreset (-1);
+                const bool back = editor->currentPreset().sameAs (list[4]);
+                editor->loadPreset (list.back(), report);
+                editor->stepPreset (1);
+                const bool wraps = editor->currentPreset().sameAs (list.front());
+                check (forward && back && wraps && proc.getPatch().name == list.front().name.toStdString(), "PRESETS: < > walk the list (and wrap)");
+            }
+
+            // SAVE AS / SAVE / the state / < > in MY PATCHES.
+            {
+                juce::String message;
+                const auto r1 = editor->savePatchAs ("Test: Patch*", false, message);
+                const auto file = patchDir.getChildFile ("Test Patch.ilmpatch");
+                Patch back;
+                std::string error;
+                proc.storeMacros();
+                const bool loads = PresetLibrary::loadUser (file, back, error);
+                check (r1 == ModuleEditor::SaveAs::saved && file.existsAsFile() && loads && back.toJson() == proc.getPatch().toJson()
+                           && editor->getPresetBar().getName() == "Test Patch" && editor->getPresetBar().getWhere().startsWith ("MY PATCH") && ! proc.patchEdited,
+                       "PRESETS: SAVE AS writes a patch file in MY PATCHES that loads back the same (" + message.toStdString() + ")");
+                const auto r2 = editor->savePatchAs ("Test Patch", false, message);
+                const auto r3 = editor->savePatchAs ("Test Patch", true, message);
+                check (r2 == ModuleEditor::SaveAs::exists && r3 == ModuleEditor::SaveAs::saved, "PRESETS: SAVE AS asks before replacing a patch of that name");
+                check (editor->savePatchAs ("  ", false, message) == ModuleEditor::SaveAs::failed, "PRESETS: SAVE AS needs a name");
+
+                const auto& m = proc.getPatch().modules.front();
+                std::string knob;
+                for (auto& d : findKind (m.kind)->params) if (d.kind == ParamKind::Continuous) { knob = d.id; break; }
+                editor->knobMoved (m.id, knob, 0.61f);
+                editor->knobGestureEnded();
+                const bool saved = editor->savePatch (message);
+                Patch again;
+                PresetLibrary::loadUser (file, again, error);
+                const auto* sm = again.find (m.id);
+                check (saved && ! proc.patchEdited && sm != nullptr && std::abs (sm->params.at (knob) - 0.61f) < 1.0e-4f, "PRESETS: SAVE writes over the patch");
+
+                editor->savePatchAs ("Test Patch 2", false, message);
+                juce::MemoryBlock state;
+                proc.getStateInformation (state);
+                ModuleProcessor other;
+                other.setStateInformation (state.getData(), (int) state.getSize());
+                std::unique_ptr<ModuleEditor> otherEditor (dynamic_cast<ModuleEditor*> (other.createEditor()));
+                check (other.getPatch().name == "Test Patch 2" && otherEditor->getPresetBar().getName() == "Test Patch 2"
+                           && otherEditor->getPresetBar().getWhere().startsWith ("MY PATCH"),
+                       "PRESETS: the patch's name survives the host's state, and the bar finds it");
+                other.editorBeingDeleted (otherEditor.get());
+                otherEditor.reset();
+
+                juce::StringArray report;
+                editor->loadPreset (PresetLibrary::userPatches().front(), report);
+                editor->stepPreset (1);
+                check (PresetLibrary::userPatches().size() == 2 && proc.getPatch().name == "Test Patch 2", "PRESETS: < > walk MY PATCHES");
+            }
+
+            // ilanaSynth presets, through the import.
+            {
+                const auto synth = PresetLibrary::ilanaSynthPresets();
+                PresetEntry retro;
+                for (const auto& e : synth) if (e.name == "Retro Bass") retro = e;
+                juce::StringArray report;
+                const bool ok = ! retro.isNone() && editor->loadPreset (retro, report);
+                check (synth.size() >= 20 && ok && proc.getPatch().name == "Retro Bass" && editor->getPresetBar().getWhere().startsWith ("ILANASYNTH"),
+                       "PRESETS: an ilanaSynth preset loads through the import (" + std::to_string (synth.size()) + " in the folder)");
+                check (renderRms (proc, 0.8, { 48 }) > 0.001f, "PRESETS: the imported ilanaSynth preset plays");
+            }
+
+            // The browser.
+            {
+                PresetBrowser browser (*editor);
+                const auto& sections = browser.getSections();
+                check (sections.size() >= 13 && sections[0].text == "ALL" && sections[1].text == "MY PATCHES"
+                           && sections[2].text == "ILANASYNTH PRESETS" && sections[3].text == "FACTORY" && sections[4].category.isNotEmpty(),
+                       "PRESETS: the browser lists ALL, FACTORY by category, MY PATCHES and ILANASYNTH PRESETS");
+                int headers = 0, entries = 0;
+                for (auto& r : browser.getRows()) (r.header ? headers : entries)++;
+                check (entries == (int) (factoryCount + 2 + PresetLibrary::ilanaSynthPresets().size()) && headers >= 15, "PRESETS: ALL shows every patch under its heading");
+                const int selectedBefore = browser.getSelectedRow();
+                check (selectedBefore >= 0 && browser.getRows()[(size_t) selectedBefore].entry.name == "Retro Bass", "PRESETS: the browser opens on the current patch");
+                browser.getSearch().setText ("rip bass", false);
+                browser.setFilter ("rip bass"); // (the field's own change message comes later, from the message loop)
+                const int found = browser.getSelectedRow();
+                check (found >= 0 && browser.getRows()[(size_t) found].entry.name == "Rip Bass", "PRESETS: search finds a patch and selects it");
+                browser.getSearch().setText ("", false);
+                browser.setFilter ({});
+                for (int i = 0; i < (int) sections.size(); ++i)
+                    if (sections[(size_t) i].text == "Keys") browser.setSection (i);
+                browser.selectRow (browser.findRow ("Upright Balanced"));
+                const auto key = juce::KeyPress (juce::KeyPress::downKey);
+                browser.handleKey (key); // (the search field passes up / down to the list)
+                const int down = browser.getSelectedRow();
+                const bool loaded = down >= 0 && browser.loadSelected (false);
+                check (loaded && proc.getPatch().name == browser.getRows()[(size_t) down].entry.name.toStdString() && browser.getRows()[(size_t) down].entry.category == "Keys",
+                       "PRESETS: the browser's down key and load (" + proc.getPatch().name + ")");
+
+                // DELETE: only MY PATCHES, to the trash, asked once.
+                for (int i = 0; i < (int) sections.size(); ++i)
+                    if (sections[(size_t) i].source == PresetEntry::Source::user) browser.setSection (i);
+                browser.selectRow (browser.findRow ("Test Patch"));
+                browser.deleteSelected();
+                const bool stillThere = patchDir.getChildFile ("Test Patch.ilmpatch").existsAsFile();
+                browser.deleteSelected();
+                check (stillThere && ! patchDir.getChildFile ("Test Patch.ilmpatch").exists() && PresetLibrary::userPatches().size() == 1,
+                       "PRESETS: DELETE asks, then moves the patch to the trash (" + browser.getStatus().toStdString() + ")");
+                juce::String message;
+                check (! editor->deletePatch (findFactory ("Rip Bass"), message), "PRESETS: factory patches can't be deleted");
+
+                // Pictures: the bar, and the browser open under it (the window at its first size).
+                editor->setSize (1060, 720);
+                juce::StringArray report;
+                editor->loadPreset (findFactory ("Upright Balanced"), report);
+                editor->knobMoved (proc.getPatch().modules.front().id, "level", 0.5f);
+                editor->knobGestureEnded();
+                snapshot (editor->getPresetBar(), folder, "30-preset-bar");
+                snapshot (*editor, folder, "30b-preset-bar-window");
+                PresetBrowser shown (*editor);
+                for (int i = 0; i < (int) shown.getSections().size(); ++i)
+                    if (shown.getSections()[(size_t) i].text == "Keys") shown.setSection (i);
+                shown.selectRow (shown.findRow ("Upright Balanced"));
+                editor->addChildComponent (shown);
+                const auto bar = editor->getPresetBar().getBounds();
+                shown.setTopLeftPosition (juce::jlimit (8, editor->getWidth() - shown.getWidth() - 8, bar.getCentreX() - shown.getWidth() / 2), bar.getBottom() + 10);
+                shown.setVisible (true);
+                snapshot (shown, folder, "31-preset-browser");
+                snapshot (*editor, folder, "31b-preset-browser-window");
+                shown.startSaveAs();
+                snapshot (shown, folder, "32-preset-save-as");
+                editor->removeChildComponent (&shown);
+            }
+        }
+
         proc.editorBeingDeleted (editor.get());
     }
 
+    patchDir.deleteRecursively();
     std::printf ("\n%d checks, %d failed\n%s\n", checks, failures, failures == 0 ? "ALL MODULE UI TESTS PASSED" : "MODULE UI TESTS FAILED");
     return failures == 0 ? 0 : 1;
 }

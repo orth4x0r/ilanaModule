@@ -409,11 +409,22 @@ void ModuleProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
 
 juce::AudioProcessorEditor* ModuleProcessor::createEditor() { return new ModuleEditor (*this); }
 
+void ModuleProcessor::storeMacros()
+{
+    for (int m = 0; m < Patch::numMacros; ++m)
+        patch.macros[(size_t) m] = macroParams[(size_t) m]->get();
+}
+
+void ModuleProcessor::recallMacros()
+{
+    for (int m = 0; m < Patch::numMacros; ++m)
+        macroParams[(size_t) m]->setValueNotifyingHost (patch.macros[(size_t) m]);
+}
+
 void ModuleProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     if (keepRawState) { destData.replaceAll (rawState.data(), rawState.size()); return; }
-    for (int m = 0; m < Patch::numMacros; ++m)
-        patch.macros[(size_t) m] = macroParams[(size_t) m]->get();
+    storeMacros();
     const auto json = patch.toJson();
     destData.replaceAll (json.data(), json.size());
 }
@@ -432,8 +443,10 @@ void ModuleProcessor::setStateInformation (const void* data, int sizeInBytes)
         juce::Logger::writeToLog ("ilanaModule: the saved state did not load (" + juce::String (error) + "); keeping it as it is");
         return;
     }
-    for (int m = 0; m < Patch::numMacros; ++m)
-        macroParams[(size_t) m]->setValueNotifyingHost (loaded.macros[(size_t) m]);
+    recallMacros();
+    loadedPreset = {};
+    loadedPresetKnown = false;
+    patchEdited = false;
     if (onPatchReplaced) onPatchReplaced();
 }
 } // namespace ilm

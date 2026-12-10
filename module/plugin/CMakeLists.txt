@@ -17,7 +17,17 @@ set(ILANA_MODULE_UI_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/PerformView.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/MutatePanel.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/CableToolsPanel.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/PresetLibrary.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/PresetBar.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/PresetBrowser.cpp"
 )
+
+# The factory patches: ilanaSynth's factory presets, converted (module/presets/factory.zip,
+# made by ilmPackFactory: the steps are at the top of module/tools/PackFactoryPresets.cpp).
+juce_add_binary_data(ilanaModulePresets
+    HEADER_NAME ModulePresetData.h
+    NAMESPACE ModulePresetData
+    SOURCES "${PROJECT_SOURCE_DIR}/module/presets/factory.zip")
 
 # ilanaSynth's FX pictures include its processor header, which names the plugin.
 set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/FxPicture.cpp" PROPERTIES COMPILE_DEFINITIONS "JucePlugin_Name=\"ilanaModule\"")
@@ -51,7 +61,7 @@ target_sources(ilanaModule PRIVATE ${ILANA_MODULE_UI_SOURCES} ${ILANA_MODULE_ENG
 target_include_directories(ilanaModule PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/module/engine" "${PROJECT_BINARY_DIR}/module/engine" "${PROJECT_SOURCE_DIR}/src")
 target_compile_definitions(ilanaModule PUBLIC JUCE_DISPLAY_SPLASH_SCREEN=0 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
 target_link_libraries(ilanaModule
-    PRIVATE ilanaFonts ilanaWavetables juce::juce_dsp juce::juce_audio_formats juce::juce_audio_utils juce::juce_gui_extra
+    PRIVATE ilanaFonts ilanaWavetables ilanaModulePresets juce::juce_dsp juce::juce_audio_formats juce::juce_audio_utils juce::juce_gui_extra
     PUBLIC juce::juce_recommended_config_flags)
 include("${PROJECT_SOURCE_DIR}/cmake/IlmFaust.cmake")
 if (ILM_FAUST_FOUND) # the compiler (module/engine/compiler)
@@ -66,5 +76,5 @@ juce_add_console_app(ilanaModuleUiTest PRODUCT_NAME "ilanaModuleUiTest")
 target_sources(ilanaModuleUiTest PRIVATE UiTest.cpp ${ILANA_MODULE_UI_SOURCES})
 target_include_directories(ilanaModuleUiTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(ilanaModuleUiTest PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1 JucePlugin_Name="ilanaModule")
-target_link_libraries(ilanaModuleUiTest PRIVATE ilanaModuleEngine ilanaFonts juce::juce_gui_extra juce::juce_audio_processors)
+target_link_libraries(ilanaModuleUiTest PRIVATE ilanaModuleEngine ilanaFonts ilanaModulePresets juce::juce_gui_extra juce::juce_audio_processors)
 ilana_big_stack (ilanaModuleUiTest)
