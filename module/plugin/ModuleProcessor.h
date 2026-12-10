@@ -6,6 +6,7 @@
 #include <cstdint>
 
 #include "Engine.h"
+#include "PresetLibrary.h"
 #include "McpServer.h"
 #include "ParameterEchoGuard.h"
 
@@ -115,6 +116,19 @@ public:
     // The 16 macro knobs (host parameters "Macro 1" ... "Macro 16").
     juce::AudioParameterFloat* getMacro (int index) const { return macroParams[(size_t) index]; }
     static constexpr int numOutBuses = 8; // main + OUT 2-8
+
+    // The preset bar (the editor's header). The patch's name lives in the
+    // patch (and so in the host's state); which list it came from and whether
+    // it was edited since live here, so they outlast the editor. A loaded
+    // session knows only the name: the editor finds its entry when it needs it.
+    PresetEntry loadedPreset;
+    bool loadedPresetKnown = true; // false after a state load, until the editor looks it up
+    bool patchEdited = false;
+    // The name alone (a SAVE AS): no rebuild.
+    void setPatchName (const std::string& name) { patch.name = name; }
+    // The macro knobs into the patch (before it is saved), and the patch's into the knobs (a preset loaded).
+    void storeMacros();
+    void recallMacros();
 
 private:
     static BusesProperties busLayout();

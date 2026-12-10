@@ -6,6 +6,7 @@
 #include "Canvas.h"
 #include "PerformView.h"
 #include "ModuleProcessor.h"
+#include "PresetBar.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -46,12 +47,39 @@ public:
     bool redo();
     Canvas& getCanvas() { return *canvas; }
 
+    // ---- Presets (the header's bar and its browser, PresetLibrary).
+    // The entry the patch was loaded from or saved to (none: a new or
+    // unsaved patch); a loaded session finds its entry by name here.
+    const PresetEntry& currentPreset();
+    // Loads an entry as the patch: one undo step; its macros too. An
+    // ilanaSynth preset goes through the import, whose report comes back.
+    bool loadPreset (const PresetEntry& entry, juce::StringArray& report);
+    // loadPreset, then the import report in the window (as IMPORT shows it).
+    bool loadPresetAndReport (const PresetEntry& entry);
+    // < >: the previous / next entry in the current patch's list (wraps;
+    // a patch from no list starts the factory list).
+    bool stepPreset (int delta);
+    // SAVE: over the current user patch (false when it isn't one).
+    bool savePatch (juce::String& message);
+    // SAVE AS: a new user patch called typed. An existing one is replaced
+    // only with replace (else exists and nothing is written).
+    enum class SaveAs { saved, exists, failed };
+    SaveAs savePatchAs (const juce::String& typed, bool replace, juce::String& message);
+    // A user patch to the trash (never another list's).
+    bool deletePatch (const PresetEntry& entry, juce::String& message);
+    // The browser, a call-out under the bar (saveAs: with the name field open).
+    void showPresets (bool saveAs = false);
+    PresetBar& getPresetBar() { return presetBar; }
+    ModuleProcessor& getModuleProcessor() { return processor; }
+    void refreshPresetBar();
+    // IMPORT FILE (the browser's): a file chooser for a .ilanapreset anywhere.
+    void importClicked();
+
 private:
     void pushUndo (const juce::String& what);
     void refreshViews();
     bool stepHistory (std::vector<std::string>& from, std::vector<std::string>& to);
-    void importClicked();
-    void showReport (const juce::String& name, const juce::StringArray& report, bool ok);
+    void markEdited();
 
     ModuleProcessor& processor;
     // (First member, so last to go: the look every child and open menu draws with.)
@@ -60,10 +88,12 @@ private:
     std::unique_ptr<juce::TooltipWindow> tooltipWindow;
     std::unique_ptr<Canvas> canvas;
     std::unique_ptr<PerformView> perform;
+    PresetBar presetBar;
     juce::TextButton performTab { "PERFORM" }, patchTab { "PATCH" };
-    juce::TextButton undoButton { "UNDO" }, redoButton { "REDO" }, fitButton { "FIT" }, importButton { "IMPORT" }, mcpButton { "MCP" }, scenesButton { "SCENES" }, mutateButton { "MUTATE" };
+    juce::TextButton undoButton { "UNDO" }, redoButton { "REDO" }, fitButton { "FIT" }, mcpButton { "MCP" }, scenesButton { "SCENES" }, mutateButton { "MUTATE" };
     void mcpClicked();
 public:
+    void showReport (const juce::String& name, const juce::StringArray& report, bool ok);
     // SCENES: the panel (a call-out under the button); tests open it directly.
     void showScenes();
     void showMutate();
