@@ -18,6 +18,7 @@
 #include <thread>
 #include <atomic>
 #include "McpServer.h"
+#include "ClaudeChat.h"
 #include "compiler/Split.h"
 #include "compiler/Jit.h"
 #include "Module.h"
@@ -1180,6 +1181,68 @@ int main (int argc, char** argv)
             canvas.fitAll();
             juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
             snapshot (*editor, folder, "21-mcp-built");
+        }
+
+        // The CLAUDE side tab (ilana 2026-12-10): closed by default; a message
+        // goes to Claude Code (here a fake one) with ilanaModule's MCP only.
+        {
+            check (! editor->isChatOpen() && editor->getChatTab().isVisible(), "CLAUDE: the side tab starts closed");
+            snapshot (*editor, folder, "30a-claude-tab-closed");
+            const auto lines = ClaudeCode::parseLine (R"({"type":"system","subtype":"init","session_id":"s-1"})");
+            const auto said = ClaudeCode::parseLine (R"({"type":"assistant","message":{"content":[{"type":"text","text":"Armo un pad."},{"type":"tool_use","name":"mcp__ilanamodule__add_box","input":{"kind":"filter"}}]}})");
+            const auto bad = ClaudeCode::parseLine (R"({"type":"result","subtype":"success","is_error":true,"result":"Not logged in"})");
+            check (lines.size() == 1 && lines[0].kind == ChatEvent::sessionId && lines[0].text == "s-1"
+                       && said.size() == 2 && said[0].text == "Armo un pad." && said[1].kind == ChatEvent::toolCall && said[1].text == "add_box  filter"
+                       && bad.size() == 1 && bad[0].kind == ChatEvent::failed && ClaudeCode::parseLine ("not json").empty(),
+                   "CLAUDE: Claude Code's stream-json lines read as text, tool calls, session and errors");
+           #if ! JUCE_WINDOWS
+            const auto fake = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ilm-fake-claude.sh");
+            const auto argsFile = fake.getSiblingFile ("ilm-fake-claude-args.txt");
+            argsFile.deleteFile();
+            fake.replaceWithText ("#!/bin/sh\nprintf '%s\\n' \"$@\" >> '" + argsFile.getFullPathName() + "'\n"
+                                  "echo '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"fake-7\"}'\n"
+                                  "echo 'some warning'\n"
+                                  "echo '{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"mcp__ilanamodule__get_patch\",\"input\":{}},{\"type\":\"text\",\"text\":\"Listo: pad oscuro \\u00e1\"}]}}'\n"
+                                  "echo '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"session_id\":\"fake-7\"}'\n");
+            fake.setExecutePermission (true);
+            editor->showChat (true);
+            auto& chat = editor->getChat();
+            chat.getClaude().commandOverride = { "/bin/sh", fake.getFullPathName() }; // (through sh: no exec race on a file just written)
+            chat.recheckInstall();
+            check (editor->isChatOpen() && ! editor->getChatTab().isVisible() && editor->getCanvas().getRight() == chat.getX() && chat.getWidth() == ModuleEditor::chatWidth,
+                   "CLAUDE: the tab opens a panel beside the canvas");
+            chat.sendMessage ("hace un pad oscuro");
+            for (int i = 0; i < 100 && (chat.getClaude().isBusy() || chat.numLines() < 3); ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+            juce::StringArray shown;
+            for (int i = 0; i < chat.numLines(); ++i) shown.add (chat.lineText (i));
+            const auto args = chat.getClaude().lastArguments;
+            check (shown.size() == 3 && shown[0] == "hace un pad oscuro" && shown[1] == "get_patch" && shown[2] == juce::String (juce::CharPointer_UTF8 ("Listo: pad oscuro \xc3\xa1"))
+                       && chat.getClaude().getSession() == "fake-7" && proc.getMcp().isRunning(),
+                   "CLAUDE: a message runs Claude Code and its reply shows (" + shown.joinIntoString (" | ").toStdString() + ")");
+            check (args[2] == "-p" && args[3] == "hace un pad oscuro" && args.contains ("--strict-mcp-config") && args.contains ("dontAsk")
+                       && args[args.indexOf ("--allowedTools") + 1] == "mcp__ilanamodule" && ! args.contains ("--resume")
+                       && args[args.indexOf ("--mcp-config") + 1].endsWith ("mcp.json")
+                       && ClaudeCode::workFolder().getChildFile ("mcp.json").loadFileAsString().contains ("127.0.0.1:" + juce::String (proc.getMcp().getPort())),
+                   "CLAUDE: Claude Code gets ilanaModule's MCP only, its tools pre-allowed and nothing else");
+            chat.sendMessage ("mas brillante");
+            for (int i = 0; i < 100 && (chat.getClaude().isBusy() || chat.numLines() < 6); ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+            const auto again = chat.getClaude().lastArguments;
+            check (again[again.indexOf ("--resume") + 1] == "fake-7" && chat.numLines() == 6, "CLAUDE: the next message continues the same conversation");
+            snapshot (*editor, folder, "30-claude-chat");
+
+            // Not installed: the tab says how to install it.
+            chat.getClaude().commandOverride = {};
+            const bool installedHere = ! ClaudeCode::findCommand().isEmpty();
+            chat.recheckInstall();
+            check (chat.showsSetup() != installedHere, "CLAUDE: without Claude Code the tab shows the install steps");
+            if (! installedHere) snapshot (*editor, folder, "30b-claude-setup");
+            editor->showChat (false);
+            check (! editor->isChatOpen() && editor->getChatTab().isVisible() && editor->getCanvas().getRight() == editor->getWidth(), "CLAUDE: closing gives the canvas its width back");
+            proc.getMcp().stop();
+            fake.deleteFile();
+            argsFile.deleteFile();
+           #endif
         }
 
         // Every box has a picture and sections (ilana 2026-12-07): all kinds

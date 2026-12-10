@@ -4,6 +4,7 @@
 #pragma once
 
 #include "Canvas.h"
+#include "ClaudeChat.h"
 #include "PerformView.h"
 #include "ModuleProcessor.h"
 #include "PresetBar.h"
@@ -103,8 +104,17 @@ public:
     void showPerform (bool perform);
     bool isPerforming() const;
     PerformView& getPerform() { return *perform; }
+    // The CLAUDE side tab (closed by default): a chat that edits this patch.
+    void showChat (bool open);
+    bool isChatOpen() const { return chat != nullptr && chat->isVisible(); }
+    ChatPanel& getChat();
+    ChatTab& getChatTab() { return chatTab; }
+    static constexpr int chatWidth = 360;
 private:
     void updateMcpButton();
+    int ensureMcp();
+    std::unique_ptr<ChatPanel> chat;
+    ChatTab chatTab;
     std::unique_ptr<juce::FileChooser> chooser;
     std::vector<std::string> undoStack, redoStack;
     juce::String lastWhat;
