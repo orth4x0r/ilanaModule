@@ -1528,6 +1528,55 @@ void testArpRelease()
     }
 }
 
+// Spray: overlapping keys whose extra notes land on the same pitches (and on
+// each other's keys) must all end when the keys go up. NoteSpray sends one
+// note-off for a pitch it started twice; each started voice must still end.
+void testSprayRelease()
+{
+    for (const int strum : { 0, 1 })
+    {
+        Engine e;
+        e.prepare (sr, block);
+        Patch p;
+        const int sp = p.add ("spray"), mo = p.add ("midi_out");
+        p.connect (sp, "notes", mo, "notes");
+        p.set (sp, "voices", 32.0f);
+        p.set (sp, "count", 8.0f);     // 8 extra notes per key
+        p.set (sp, "range", 2.0f);     // within 2 semitones: they pile onto few pitches
+        p.set (sp, "spread", 40.0f);
+        p.set (sp, "strum", (float) strum);
+        check (build (e, p), "spray patch builds");
+        std::vector<float> L (block), R (block);
+        float* chans[2] = { L.data(), R.data() };
+        MidiEvent midi[256];
+        int ons = 0, offs = 0;
+        int held[128] {};
+        const int keys[] { 60, 61, 62, 63, 64 };
+        const int total = (int) (1.5 * sr) / block;
+        for (int b = 0; b < total; ++b)
+        {
+            MidiEvent in[8];
+            int n = 0;
+            // Keys go down a few blocks apart (overlapping), then up in another order.
+            for (int k = 0; k < 5; ++k)
+            {
+                if (b == k * 3) in[n++] = on (keys[k]);
+                if (b == 60 + ((k * 2) % 5) * 4) in[n++] = off (keys[k]);
+            }
+            int count = 0;
+            e.process (chans, block, in, n, 2, midi, &count, 256);
+            for (int k = 0; k < count; ++k)
+            {
+                if (midi[k].type == MidiEvent::NoteOn) { ++ons; ++held[midi[k].note & 127]; }
+                if (midi[k].type == MidiEvent::NoteOff) { ++offs; held[midi[k].note & 127] = std::max (0, held[midi[k].note & 127] - 1); }
+            }
+        }
+        const int stuck = (int) std::count_if (std::begin (held), std::end (held), [] (int h) { return h > 0; });
+        check (ons > 10 && stuck == 0, std::string ("spray") + (strum ? " + strum" : "") + ": overlapping keys leave nothing stuck ("
+                                           + std::to_string (ons) + " on, " + std::to_string (offs) + " off, " + std::to_string (stuck) + " stuck)");
+    }
+}
+
 // The Euclid sequencer's pattern and the Notes In key split.
 void testEuclidAndSplit()
 {
@@ -2789,6 +2838,7 @@ int main (int argc, char** argv)
     testToolbox();
     testEuclidAndSplit();
     testArpRelease();
+    testSprayRelease();
     testWestAndBody();
     testCapture();
     testThrow();

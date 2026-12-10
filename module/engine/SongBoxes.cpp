@@ -224,7 +224,7 @@ public:
     enum { pVoices, pChannel, pLow, pHigh, pMode, pGlide, pGlideLegato, pBend,
            pSpray, pCount, pRange, pDirection, pSpread, pChance, pVelocity, pStrum, pStrumTime, pScale, pRoot, pSnap };
 
-    void prepare (double rate) override { sampleRate = rate; in.ensureSize (2048); out.ensureSize (2048); spray.reset(); }
+    void prepare (double rate) override { sampleRate = rate; in.ensureSize (2048); out.ensureSize (2048); spray.reset(); started.fill (0); }
     void reset() override {}
     void process (const ProcessArgs& a) override
     {
@@ -281,15 +281,30 @@ public:
         for (const auto m : out)
         {
             const auto msg = m.getMessage();
-            if (count >= max) break;
-            if (msg.isNoteOn()) events[count++] = { msg.getNoteNumber(), (float) msg.getVelocity() / 127.0f };
-            else if (msg.isNoteOff()) events[count++] = { msg.getNoteNumber(), 0.0f };
+            if (msg.isAllNotesOff() || msg.isAllSoundOff()) { started.fill (0); continue; }
+            // NoteSpray can start one pitch more than once (two keys' extra notes
+            // landing on it, or a key's own pitch) and sends ONE note-off when the
+            // last of them ends, while the engine frees one voice per note-off:
+            // release every voice this pitch started, or the others hang.
+            if (msg.isNoteOn())
+            {
+                if (count >= max) continue; // full: skip the start, never a note-off
+                events[count++] = { msg.getNoteNumber(), (float) msg.getVelocity() / 127.0f };
+                ++started[(size_t) (msg.getNoteNumber() & 127)];
+            }
+            else if (msg.isNoteOff())
+            {
+                auto& n = started[(size_t) (msg.getNoteNumber() & 127)];
+                for (int k = 0; k < std::max (1, n) && count < max; ++k) events[count++] = { msg.getNoteNumber(), 0.0f };
+                n = 0;
+            }
         }
         return count;
     }
 private:
     struct Key { int note = 0; float velocity = 0.0f; };
     std::array<Key, 256> keys {};
+    std::array<int, 128> started {}; // voices started per pitch since its last note-off
     int numKeys = 0;
     double sampleRate = 48000.0;
     juce::MidiBuffer in, out;
