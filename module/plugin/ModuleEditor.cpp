@@ -44,6 +44,8 @@ ModuleEditor::ModuleEditor (ModuleProcessor& p) : juce::AudioProcessorEditor (p)
     scenesButton.setTooltip ("Scenes: store the patch's knobs and cable depths, morph them with a macro or play them on a timeline in bars");
     scenesButton.onClick = [this] { showScenes(); };
     mcpButton.onClick = [this] { mcpClicked(); };
+    chatTab.onClick = [this] { showChat (true); };
+    addAndMakeVisible (chatTab);
     updateMcpButton();
     processor.applyFromOutside = [this] (const Patch& next, const std::string& what, std::string& error)
     {
@@ -120,6 +122,7 @@ ModuleEditor::~ModuleEditor()
     // Children first (their attachments and menus use the look), then the look.
     juce::PopupMenu::dismissAllActiveMenus();
     tooltipWindow.reset();
+    chat.reset();
     perform.reset();
     canvas.reset();
     setLookAndFeel (nullptr);
@@ -161,8 +164,13 @@ void ModuleEditor::resized()
     mutateButton.setBounds (head.removeFromRight (84));
     head.removeFromRight (6);
     mcpButton.setBounds (head.removeFromRight (mcpButton.getToggleState() ? 120 : 64));
-    canvas->setBounds (getLocalBounds().withTrimmedTop (headerHeight));
-    perform->setBounds (canvas->getBounds());
+    auto content = getLocalBounds().withTrimmedTop (headerHeight);
+    if (isChatOpen()) chat->setBounds (content.removeFromRight (chatWidth));
+    canvas->setBounds (content);
+    perform->setBounds (content);
+    chatTab.setVisible (! isChatOpen());
+    chatTab.setBounds (content.getRight() - 26, content.getY() + 16, 26, 96);
+    chatTab.toFront (false);
     auto tabs = getLocalBounds().withHeight (headerHeight).reduced (0, 8).withTrimmedLeft (160).withWidth (190);
     performTab.setBounds (tabs.removeFromLeft (100));
     tabs.removeFromLeft (4);
@@ -174,6 +182,35 @@ void ModuleEditor::showScenes()
     auto panel = std::make_unique<ScenesPanel> (*this);
     panel->onEdited = [this] { refreshCanvasSoon(); };
     juce::CallOutBox::launchAsynchronously (std::move (panel), scenesButton.getBounds(), this); // (inside the window: its look)
+}
+
+ChatPanel& ModuleEditor::getChat()
+{
+    if (chat == nullptr)
+    {
+        chat = std::make_unique<ChatPanel> ([this] { return ensureMcp(); });
+        chat->onClose = [this] { showChat (false); };
+        addChildComponent (*chat);
+    }
+    return *chat;
+}
+
+void ModuleEditor::showChat (bool open)
+{
+    auto& panel = getChat();
+    panel.setVisible (open);
+    if (open) panel.recheckInstall(); // (installed since the last look?)
+    resized();
+    if (open && panel.getInput().isShowing()) panel.getInput().grabKeyboardFocus();
+}
+
+// The chat needs the MCP server: it turns it on (as the MCP button does).
+int ModuleEditor::ensureMcp()
+{
+    auto& mcp = processor.getMcp();
+    if (! mcp.isRunning()) mcp.start();
+    updateMcpButton();
+    return mcp.isRunning() ? mcp.getPort() : 0;
 }
 
 void ModuleEditor::updateMcpButton()
