@@ -9,6 +9,8 @@ out/
 
 # Release artifacts (distribute via GitHub Releases instead)
 *.zip
+# (but ilanaModule's factory patches, built into the plugin)
+!module/presets/factory.zip
 *.exe
 portable/
 release/

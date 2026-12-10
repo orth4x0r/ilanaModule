@@ -1,6 +1,7 @@
 #include "ModuleEditor.h"
 #include "ScenesPanel.h"
 #include "MutatePanel.h"
+#include "PresetBrowser.h"
 
 #include "ImportIlana.h"
 #include "gui/IlanaLookAndFeel.h"
@@ -38,7 +39,11 @@ ModuleEditor::ModuleEditor (ModuleProcessor& p) : juce::AudioProcessorEditor (p)
     }
     performTab.onClick = [this] { showPerform (true); };
     patchTab.onClick = [this] { showPerform (false); };
-    for (auto* b : { &undoButton, &redoButton, &fitButton, &importButton, &mcpButton, &scenesButton, &mutateButton }) addAndMakeVisible (*b);
+    for (auto* b : { &undoButton, &redoButton, &fitButton, &mcpButton, &scenesButton, &mutateButton }) addAndMakeVisible (*b);
+    addAndMakeVisible (presetBar);
+    presetBar.onPrev = [this] { stepPreset (-1); };
+    presetBar.onNext = [this] { stepPreset (1); };
+    presetBar.onOpen = [this] { showPresets(); };
     mutateButton.setTooltip ("Mutate: eight nearby versions of the patch (knobs and mod depths, never cables), and DRIFT");
     mutateButton.onClick = [this] { showMutate(); };
     scenesButton.setTooltip ("Scenes: store the patch's knobs and cable depths, morph them with a macro or play them on a timeline in bars");
@@ -55,10 +60,9 @@ ModuleEditor::ModuleEditor (ModuleProcessor& p) : juce::AudioProcessorEditor (p)
         lastWhat = what;
         gestureOpen = false;
         refreshViews();
+        markEdited();
         return true;
     };
-    importButton.setTooltip ("Import an ilanaSynth preset as boxes (or drop a .ilanapreset on the window)");
-    importButton.onClick = [this] { importClicked(); };
     undoButton.onClick = [this] { undo(); };
     redoButton.onClick = [this] { redo(); };
     fitButton.onClick = [this] { canvas->fitAll(); };
@@ -72,6 +76,7 @@ ModuleEditor::ModuleEditor (ModuleProcessor& p) : juce::AudioProcessorEditor (p)
         undoStack.clear();
         redoStack.clear();
         refreshViews();
+        refreshPresetBar();
         showPerform (PerformView::hasSomething (processor.getPatch())); // a new patch opens on its play page
     };
     setResizable (true, true);
@@ -80,6 +85,7 @@ ModuleEditor::ModuleEditor (ModuleProcessor& p) : juce::AudioProcessorEditor (p)
     setWantsKeyboardFocus (true);
     canvas->fitAll (true);
     showPerform (PerformView::hasSomething (processor.getPatch()));
+    refreshPresetBar();
 }
 
 void ModuleEditor::showMutate()
@@ -104,7 +110,7 @@ void ModuleEditor::showPerform (bool on)
     canvas->setVisible (! on);
     performTab.setToggleState (on, juce::dontSendNotification);
     patchTab.setToggleState (! on, juce::dontSendNotification);
-    for (auto* b : { &fitButton, &importButton }) b->setVisible (! on);
+    fitButton.setVisible (! on);
     resized();
     repaint();
 }
@@ -155,7 +161,6 @@ void ModuleEditor::resized()
     head.removeFromRight (6);
     undoButton.setBounds (head.removeFromRight (64));
     head.removeFromRight (16);
-    if (! performing) { importButton.setBounds (head.removeFromRight (78)); head.removeFromRight (6); }
     scenesButton.setBounds (head.removeFromRight (84));
     head.removeFromRight (6);
     mutateButton.setBounds (head.removeFromRight (84));
@@ -163,10 +168,15 @@ void ModuleEditor::resized()
     mcpButton.setBounds (head.removeFromRight (mcpButton.getToggleState() ? 120 : 64));
     canvas->setBounds (getLocalBounds().withTrimmedTop (headerHeight));
     perform->setBounds (canvas->getBounds());
-    auto tabs = getLocalBounds().withHeight (headerHeight).reduced (0, 8).withTrimmedLeft (160).withWidth (190);
-    performTab.setBounds (tabs.removeFromLeft (100));
+    auto tabs = getLocalBounds().withHeight (headerHeight).reduced (0, 8).withTrimmedLeft (146).withWidth (172);
+    performTab.setBounds (tabs.removeFromLeft (92));
     tabs.removeFromLeft (4);
-    patchTab.setBounds (tabs.removeFromLeft (80));
+    patchTab.setBounds (tabs.removeFromLeft (76));
+    // The preset bar: the room between the tabs and the buttons, 16 px from
+    // each, centred there (at most 420 wide); a window too narrow hides it.
+    const auto room = juce::Rectangle<int>::leftTopRightBottom (patchTab.getRight() + 16, 4, mcpButton.getX() - 16, headerHeight - 4);
+    presetBar.setVisible (room.getWidth() >= 140);
+    presetBar.setBounds (room.withSizeKeepingCentre (juce::jmin (room.getWidth(), 420), room.getHeight()));
 }
 
 void ModuleEditor::showScenes()
@@ -214,7 +224,8 @@ bool ModuleEditor::applyEdit (const Patch& next, const juce::String& what)
     const auto before = processor.getPatch().toJson();
     std::string error;
     Patch copy = next;
-    if (! processor.applyPatch (copy, &error, what == "import preset")) // (a new patch: its own host slots, none)
+    const bool newPatch = what == "import preset" || what == "load preset";
+    if (! processor.applyPatch (copy, &error, newPatch)) // (a new patch: its own host slots, none)
     {
         DBG ("ilanaModule: edit refused: " << error);
         return false;
@@ -227,6 +238,7 @@ bool ModuleEditor::applyEdit (const Patch& next, const juce::String& what)
     }
     lastWhat = what;
     gestureOpen = coalesces (what);
+    if (! newPatch) markEdited();
     if (perform != nullptr && perform->isVisible())
     {
         // (Later: the edit may come from one of the page's own buttons.)
@@ -242,6 +254,7 @@ void ModuleEditor::knobMoved (int moduleId, const std::string& paramId, float va
     processor.setKnob (moduleId, paramId, value);
     processor.touchKnob (moduleId, paramId, value); // the host records it (a slot: "K3 Filter Cutoff")
     canvas->getWorld().repaint();
+    markEdited();
 }
 
 void ModuleEditor::knobGestureEnded()
@@ -273,6 +286,14 @@ bool ModuleEditor::stepHistory (std::vector<std::string>& from, std::vector<std:
         to.push_back (now);
         gestureOpen = false;
         refreshViews();
+        // (Back past a load or a save: the entry is the one the name finds.)
+        if (processor.loadedPreset.isNone() || juce::String (processor.getPatch().name) != processor.loadedPreset.name)
+        {
+            processor.loadedPreset = {};
+            processor.loadedPresetKnown = false;
+        }
+        processor.patchEdited = true;
+        refreshPresetBar();
         return true;
     }
     return false;
@@ -286,23 +307,219 @@ bool ModuleEditor::keyPressed (const juce::KeyPress& key)
     const bool cmd = key.getModifiers().isCommandDown();
     if (cmd && key.getKeyCode() == 'Z') return key.getModifiers().isShiftDown() ? redo() : undo();
     if (cmd && key.getKeyCode() == 'Y') return redo();
+    if (cmd && key.getKeyCode() == 'S')
+    {
+        // Save: over the user patch it is, else SAVE AS in the browser.
+        juce::String message;
+        if (currentPreset().source == PresetEntry::Source::user && savePatch (message)) return true;
+        showPresets (true);
+        return true;
+    }
     return false;
 }
 // ------------------------------------------------------------ preset import
 bool ModuleEditor::importPreset (const juce::File& file, juce::StringArray& report)
 {
-    const auto result = importIlanaPreset (file);
-    report.clear();
-    if (! result.ok)
+    PresetEntry entry;
+    entry.source = PresetEntry::Source::ilanaSynth;
+    entry.file = file;
+    entry.name = file.getFileNameWithoutExtension();
+    // (In the ilanaSynth folder it's that list's entry: < > walk from it.)
+    const auto folder = PresetLibrary::ilanaSynthFolder();
+    if (file.isAChildOf (folder) && file.getParentDirectory() != folder)
+        entry.category = file.getParentDirectory().getRelativePathFrom (folder).replaceCharacter ('\\', '/');
+    return loadPreset (entry, report);
+}
+
+// ------------------------------------------------------------ presets
+const PresetEntry& ModuleEditor::currentPreset()
+{
+    if (! processor.loadedPresetKnown)
     {
-        report.add (result.error);
+        const auto name = juce::String (processor.getPatch().name);
+        processor.loadedPreset = name == "Init" ? PresetEntry() : PresetLibrary::findByName (name);
+        processor.loadedPresetKnown = true;
+    }
+    return processor.loadedPreset;
+}
+
+void ModuleEditor::markEdited()
+{
+    if (processor.patchEdited) return;
+    processor.patchEdited = true;
+    refreshPresetBar();
+}
+
+void ModuleEditor::refreshPresetBar()
+{
+    const auto& e = currentPreset();
+    const auto name = juce::String (processor.getPatch().name);
+    const auto dot = juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 "));
+    juce::String where;
+    if (e.isNone()) where = name.isEmpty() || name == "Init" ? "NEW PATCH" : "PATCH";
+    else
+    {
+        where = e.source == PresetEntry::Source::factory ? juce::String ("FACTORY") : e.source == PresetEntry::Source::user ? juce::String ("MY PATCH") : juce::String ("ILANASYNTH");
+        if (e.category.isNotEmpty()) where << dot << e.category;
+    }
+    presetBar.setPreset (name, where, processor.patchEdited);
+}
+
+bool ModuleEditor::loadPreset (const PresetEntry& entry, juce::StringArray& report)
+{
+    report.clear();
+    Patch next;
+    std::string error;
+    bool ok = false;
+    switch (entry.source)
+    {
+        case PresetEntry::Source::factory: ok = PresetLibrary::loadFactory (entry.index, next, error); break;
+        case PresetEntry::Source::user: ok = PresetLibrary::loadUser (entry.file, next, error); break;
+        case PresetEntry::Source::ilanaSynth:
+        {
+            auto result = importIlanaPreset (entry.file);
+            ok = result.ok;
+            error = result.error;
+            for (const auto& n : result.notes) report.add (n);
+            next = std::move (result.patch);
+            break;
+        }
+        case PresetEntry::Source::none: error = "nothing to load"; break;
+    }
+    if (! ok)
+    {
+        report.clear();
+        report.add (error);
         return false;
     }
-    for (const auto& n : result.notes) report.add (n);
-    if (! applyEdit (result.patch, "import preset")) return false;
+    knobGestureEnded();
+    const auto what = entry.source == PresetEntry::Source::ilanaSynth ? "import preset" : "load preset";
+    if (! applyEdit (next, what))
+    {
+        report.add ("the patch didn't load (" + juce::String (entry.name) + ")");
+        return false;
+    }
+    processor.recallMacros(); // (the preset's macro knobs are part of its sound)
+    processor.loadedPreset = entry;
+    processor.loadedPresetKnown = true;
+    processor.patchEdited = false;
     canvas->refresh();
     canvas->fitAll (true);
+    refreshPresetBar();
     return true;
+}
+
+bool ModuleEditor::loadPresetAndReport (const PresetEntry& entry)
+{
+    juce::StringArray report;
+    const bool ok = loadPreset (entry, report);
+    showReport (entry.name, report, ok);
+    return ok;
+}
+
+bool ModuleEditor::stepPreset (int delta)
+{
+    const auto current = currentPreset();
+    const auto list = PresetLibrary::listOf (current.isNone() ? PresetEntry::Source::factory : current.source);
+    if (list.empty()) return false;
+    const int n = (int) list.size();
+    int at = -1;
+    for (int i = 0; i < n && at < 0; ++i)
+        if (list[(size_t) i].sameAs (current)) at = i;
+    const int next = at < 0 ? (delta > 0 ? 0 : n - 1) : ((at + delta) % n + n) % n;
+    return loadPresetAndReport (list[(size_t) next]);
+}
+
+bool ModuleEditor::savePatch (juce::String& message)
+{
+    const auto current = currentPreset();
+    if (current.source != PresetEntry::Source::user)
+    {
+        message = "This patch isn't one of yours yet: SAVE AS gives it a name.";
+        return false;
+    }
+    processor.storeMacros();
+    Patch copy = processor.getPatch();
+    copy.name = current.name.toStdString();
+    std::string error;
+    if (! PresetLibrary::writeUser (copy, current.file, error))
+    {
+        message = "Couldn't save: " + juce::String (error);
+        return false;
+    }
+    processor.setPatchName (copy.name);
+    processor.patchEdited = false;
+    refreshPresetBar();
+    presetBar.showNotice ("SAVED");
+    message = "Saved " + current.name + ".";
+    return true;
+}
+
+ModuleEditor::SaveAs ModuleEditor::savePatchAs (const juce::String& typed, bool replace, juce::String& message)
+{
+    const auto name = PresetLibrary::legalName (typed);
+    if (name.isEmpty())
+    {
+        message = "Type a name first.";
+        return SaveAs::failed;
+    }
+    const auto file = PresetLibrary::userFileFor (name);
+    if (file.exists() && ! replace)
+    {
+        message = juce::String (juce::CharPointer_UTF8 ("\xe2\x80\x9c")) + name + juce::String (juce::CharPointer_UTF8 ("\xe2\x80\x9d")) + " is already in MY PATCHES. SAVE again to replace it.";
+        return SaveAs::exists;
+    }
+    processor.storeMacros();
+    Patch copy = processor.getPatch();
+    copy.name = name.toStdString();
+    std::string error;
+    if (! PresetLibrary::writeUser (copy, file, error))
+    {
+        message = "Couldn't save: " + juce::String (error);
+        return SaveAs::failed;
+    }
+    processor.setPatchName (copy.name);
+    PresetEntry entry;
+    entry.source = PresetEntry::Source::user;
+    entry.file = file;
+    entry.name = name;
+    processor.loadedPreset = entry;
+    processor.loadedPresetKnown = true;
+    processor.patchEdited = false;
+    refreshPresetBar();
+    presetBar.showNotice ("SAVED");
+    message = "Saved " + name + " in MY PATCHES.";
+    return SaveAs::saved;
+}
+
+bool ModuleEditor::deletePatch (const PresetEntry& entry, juce::String& message)
+{
+    if (entry.source != PresetEntry::Source::user || ! entry.file.isAChildOf (PresetLibrary::userFolder()))
+    {
+        message = "Only your own patches can be deleted.";
+        return false;
+    }
+    if (! entry.file.moveToTrash() || entry.file.exists())
+    {
+        message = "Couldn't move " + entry.name + " to the trash.";
+        return false;
+    }
+    if (entry.sameAs (currentPreset()))
+    {
+        // (The patch stays as it is, now saved nowhere.)
+        processor.loadedPreset = {};
+        processor.patchEdited = true;
+        refreshPresetBar();
+    }
+    message = "Moved " + entry.name + " to the trash.";
+    return true;
+}
+
+void ModuleEditor::showPresets (bool saveAs)
+{
+    auto browser = std::make_unique<PresetBrowser> (*this);
+    if (saveAs) browser->startSaveAs();
+    juce::CallOutBox::launchAsynchronously (std::move (browser), presetBar.getBounds(), this); // (inside the window: its look)
 }
 
 void ModuleEditor::importClicked()
