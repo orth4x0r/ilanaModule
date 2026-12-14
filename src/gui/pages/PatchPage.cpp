@@ -280,6 +280,7 @@ void FxMiniWindow::updateDimming ()
 PatchPage::PatchPage (IlanaSynthAudioProcessor& p, FxPage& rackPage)
     : processorRef (p), rack (rackPage), view (shown), hasVoice (! IlanaSynthAudioProcessor::isEffectBuild)
 {
+    setOpaque (true); // paint() covers every pixel (paintPageBackground first); the editor skips its ground under it
     addButton.setTooltip ("Add an effect: it is wired in just before OUT. One the rack has already is a new instance with its own settings.");
     addButton.onClick = [this] { rack.openLibrary (addButton); };
     lfoButton.setTooltip ("Add an LFO box. Cable it to an effect, then right-click a knob in that effect's window to assign it.");

@@ -25,6 +25,7 @@
 // The FX patcher's silence skip: how long an effect type sounds on (FxPatcher.cpp).
 int fxTailSamples (const PatchGraph::CompiledNode& node, double sampleRate);
 
+#include <atomic>
 #include <cmath>
 #include <memory>
 #include <set>
@@ -32,12 +33,36 @@ int fxTailSamples (const PatchGraph::CompiledNode& node, double sampleRate);
 #include <vector>
 
 // The factory wavetables, built once per process (defined in PluginProcessor.cpp).
-struct FactoryTables
+// (2026-12-14) Built in the background from the first instance on, not all
+// before the constructor returns (that took ~0.6 s on four cores): table 0
+// (every stand-in) is built at once, the rest by a background crew; build()
+// makes one now when a thread that may wait needs it first.
+class FactoryTables
 {
-    std::vector<std::unique_ptr<Wavetable>> tables;
+public:
+    static FactoryTables& get();
+
+    int count() const { return total; }
+    // Built, or null (any thread, the audio thread too).
+    const Wavetable* ready (int index) const;
+    // Built now if it isn't (never the audio thread; a table another thread is
+    // building is waited for). Idempotent.
+    const Wavetable* build (int index);
+    // The table if built; else, where waiting is allowed (the message thread,
+    // or offline when `offline`), built now; else table 0 (the audio thread
+    // during the first moments; the crew is building it).
+    const Wavetable* tableOrStandIn (int index, bool offline);
 
     FactoryTables();
-    static const FactoryTables& get();
+    ~FactoryTables();
+
+private:
+    int total = 0;
+    std::vector<std::unique_ptr<Wavetable>> owned;
+    std::unique_ptr<std::atomic<const Wavetable*>[]> tables;
+    std::unique_ptr<std::atomic<int>[]> states; // 0 not started, 1 building, 2 built
+    std::thread crew;
+    std::atomic<bool> cancel { false }, finished { false };
 };
 
 // M8.6: the bounce render thread (the constructor and destructor need it complete).
