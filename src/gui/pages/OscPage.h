@@ -1482,13 +1482,14 @@ private:
     static constexpr juce::uint32 wheelRestMs = 90;
     float current = 0.0f, target = 0.0f, overshoot = 0.0f;
     float scrollStart = 0.0f, scrollDirection = 0.0f; // where this scroll began, and its way (1 down, -1 up, 0 none)
+    float scrollNotch = 0.0f;                         // the last wheel step, in pixels
     bool gliding = false;
 
     int maxScroll() const;
 
     // The resting place nearest y: either end, or a card edge (OscPage::scrollStops), so the view never stops
-    // with a row cut through. Stops farther than snapRange away leave y where it is, and so do those at or behind
-    // the place the scroll began: a notch (29 px on Linux, 35 on Windows) is less than snapRange, so slow
+    // with a row cut through. Stops farther than snapRange away leave y where it is, and so do those behind the
+    // place the scroll began or less than a notch past it (the first card's is 2 px from the top): a notch (29 px on Linux, 35 on Windows) is less than snapRange, so slow
     // scrolling was pulled back to its start each time the wheel rested (GitHub issue #233).
     float nearestStop (float y, float maxY) const;
 

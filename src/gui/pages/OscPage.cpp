@@ -4287,6 +4287,7 @@ void OscPageViewport::mouseWheelMove (const juce::MouseEvent& event, const juce:
     if (! isTimerRunning() || juce::Time::getMillisecondCounter() - lastWheel > wheelRestMs || ! juce::exactlyEqual (direction, scrollDirection))
         scrollStart = juce::jlimit (0.0f, maxY, target);
     scrollDirection = direction;
+    scrollNotch = std::abs (wheel.deltaY) * wheelPixels;
 
     target -= wheel.deltaY * wheelPixels;
     // (Past an end the target goes on at a third of the pace, and never more than overshootMax over.)
@@ -4332,7 +4333,7 @@ float OscPageViewport::nearestStop (float y, float maxY) const
     const auto consider = [&] (float stop)
     {
         stop = juce::jlimit (0.0f, maxY, stop);
-        if (! juce::exactlyEqual (scrollDirection, 0.0f) && (stop - scrollStart) * scrollDirection <= 0.5f)
+        if (! juce::exactlyEqual (scrollDirection, 0.0f) && (stop - scrollStart) * scrollDirection <= scrollNotch + 0.5f)
             return;
         if (std::abs (stop - y) < bestDistance)
         {
