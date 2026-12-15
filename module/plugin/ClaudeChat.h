@@ -49,6 +49,18 @@ public:
     // One stream-json line -> what the box shows (nothing for lines it skips).
     static std::vector<ChatEvent> parseLine (const juce::String& line);
 
+    // Sign-in (ilana 2026-12-15: "this should be fixable from the plugin").
+    // True for Claude Code's "not signed in / login expired" answers.
+    static bool isSignInError (const juce::String& text);
+    // Opens `claude auth login` where she can see it (Windows: its own
+    // console; macOS: Terminal); it opens the browser sign-in itself.
+    bool startSignIn();
+    // `claude auth status` (JSON); runs the program, so call it off the
+    // message thread. Empty when it couldn't run.
+    juce::String readAuthStatus() const;
+    static bool signedIn (const juce::String& statusJson);
+    juce::StringArray program() const { return commandOverride.isEmpty() ? findCommand() : commandOverride; }
+
     // Starts a reply; false (and an error event) when busy or not installed.
     bool send (const juce::String& message, int mcpPort);
     void stop();
@@ -69,7 +81,7 @@ private:
     std::shared_ptr<Sink> sink;
     juce::StringArray pending;
     juce::String session;
-    std::unique_ptr<juce::ChildProcess> process;
+    std::unique_ptr<juce::ChildProcess> process, signInProcess;
     juce::CriticalSection processLock;
 };
 
@@ -97,6 +109,10 @@ public:
     int numLines() const { return (int) lines.size(); }
     juce::String lineText (int i) const { return lines[(size_t) i].text; }
     ClaudeCode& getClaude() { return claude; }
+    // The sign-in strip (shown after a "not signed in" answer).
+    bool showsSignIn() const { return signInButton.isVisible(); }
+    void signIn();
+    void retry();
     juce::TextEditor& getInput() { return input; }
     std::function<void()> onClose;
 
@@ -111,6 +127,8 @@ private:
     void add (Line::Who who, const juce::String& text);
     void received (const ChatEvent& e);
     void updateButtons();
+    void checkSignIn();
+    void setSignInShown (bool shown);
 
     std::function<int()> ensureMcp;
     ClaudeCode claude;
@@ -119,6 +137,11 @@ private:
     juce::Viewport view;
     juce::TextEditor input, setup;
     juce::TextButton sendButton { "SEND" }, newButton { "NEW" }, closeButton { "X" }, copyButton { "COPY" }, checkButton { "CHECK AGAIN" };
+    juce::TextButton signInButton { "SIGN IN" }, retryButton { "TRY AGAIN" };
+    juce::String lastMessage, statusBefore;
+    bool waitingForSignIn = false, statusCheckRunning = false;
+    double signInStarted = 0;
+    std::shared_ptr<bool> alive = std::make_shared<bool> (true);
     int dots = 0;
 };
 } // namespace ilm

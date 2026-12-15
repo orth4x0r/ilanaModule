@@ -1231,6 +1231,44 @@ int main (int argc, char** argv)
             check (again[again.indexOf ("--resume") + 1] == "fake-7" && chat.numLines() == 6, "CLAUDE: the next message continues the same conversation");
             snapshot (*editor, folder, "30-claude-chat");
 
+            // Not signed in (ilana 2026-12-15, her login had expired): SIGN IN runs
+            // `claude auth login`, and once `auth status` says signed in the
+            // message goes again by itself.
+            {
+                const auto signedFlag = fake.getSiblingFile ("ilm-fake-claude-signed");
+                signedFlag.deleteFile();
+                const auto flag = signedFlag.getFullPathName();
+                const auto auth = fake.getSiblingFile ("ilm-fake-claude-auth.sh");
+                auth.replaceWithText ("#!/bin/sh\n"
+                    "if [ \"$1\" = auth ] && [ \"$2\" = status ]; then if [ -f '" + flag + "' ]; then echo '{\"loggedIn\":true,\"loginExpiresAt\":null}'; else echo '{\"loggedIn\":false}'; fi; exit 0; fi\n"
+                    "if [ \"$1\" = auth ] && [ \"$2\" = login ]; then sleep 1; touch '" + flag + "'; exit 0; fi\n"
+                    "if [ -f '" + flag + "' ]; then\n"
+                    "echo '{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"Pad listo\"}]}}'\n"
+                    "echo '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"session_id\":\"fake-8\"}'\n"
+                    "else echo '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"result\":\"Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login`\"}'; fi\n",
+                                      false, false, "\n"); // (plain \n: JUCE writes \r\n by default)
+                chat.getClaude().commandOverride = { "/bin/sh", auth.getFullPathName() };
+                auto pump = [] (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); };
+                const int before = chat.numLines();
+                chat.sendMessage ("pad de nuevo");
+                for (int i = 0; i < 100 && (chat.getClaude().isBusy() || ! chat.showsSignIn()); ++i) pump (50);
+                pump (300);
+                const bool offered = chat.showsSignIn() && chat.lineText (chat.numLines() - 1).contains ("SIGN IN");
+                snapshot (*editor, folder, "30c-claude-sign-in");
+                chat.signIn();
+                for (int i = 0; i < 300 && chat.lineText (chat.numLines() - 1) != "Pad listo"; ++i) pump (50);
+                juce::StringArray after;
+                for (int i = before; i < chat.numLines(); ++i) after.add (chat.lineText (i).replace ("\n", " / "));
+                check (offered && chat.lineText (chat.numLines() - 1) == "Pad listo" && ! chat.showsSignIn() && signedFlag.existsAsFile()
+                           && ClaudeCode::isSignInError ("Not logged in - Please run /login") && ! ClaudeCode::isSignInError ("Claude stopped (error_max_turns)")
+                           && ClaudeCode::signedIn (R"({"loggedIn":true,"loginExpiresAt":null})") && ! ClaudeCode::signedIn (R"({"loggedIn":true,"loginExpiresAt":"2020-01-01T00:00:00Z"})"),
+                       "CLAUDE: a login error offers SIGN IN; after signing in the message goes again by itself (" + after.joinIntoString (" | ").toStdString() + ")");
+                pump (300);
+                chat.getClaude().commandOverride = { "/bin/sh", fake.getFullPathName() };
+                auth.deleteFile();
+                signedFlag.deleteFile();
+            }
+
             // Not installed: the tab says how to install it.
             chat.getClaude().commandOverride = {};
             const bool installedHere = ! ClaudeCode::findCommand().isEmpty();
