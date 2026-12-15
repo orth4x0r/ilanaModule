@@ -39,6 +39,7 @@ ClaudeCode::~ClaudeCode()
     sink->owner = nullptr;
     stop();
     stopThread (8000);
+    if (signInProcess != nullptr && signInProcess->isRunning()) signInProcess->kill();
 }
 
 juce::File ClaudeCode::workFolder() { return juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ilanaModule-chat"); }
@@ -155,11 +156,71 @@ std::vector<ChatEvent> ClaudeCode::parseLine (const juce::String& line)
     return out;
 }
 
+bool ClaudeCode::isSignInError (const juce::String& text)
+{
+    const auto low = text.toLowerCase();
+    for (auto* key : { "auth login", "/login", "not logged in", "not signed in", "log in", "sign in", "failed to authenticate", "authentication", "invalid api key", "oauth" })
+        if (low.contains (key)) return true;
+    return false;
+}
+
+bool ClaudeCode::startSignIn()
+{
+    const auto prog = program();
+    if (prog.isEmpty()) return false;
+   #if JUCE_WINDOWS
+    // Its own console window (ChildProcess hides consoles): the sign-in
+    // shows its link there and opens the browser.
+    juce::StringArray rest (prog);
+    rest.remove (0);
+    rest.add ("auth");
+    rest.add ("login");
+    juce::String params;
+    for (auto& r : rest) params << (r.containsChar (' ') ? r.quoted() : r) << ' ';
+    return juce::File (prog[0]).startAsProcess (params.trim());
+   #elif JUCE_MAC
+    juce::String line;
+    for (auto& r : prog) line << r.replace ("'", "'\\''").quoted ('\'') << ' ';
+    line << "auth login";
+    const auto script = "tell application \"Terminal\"\nactivate\ndo script \"" + line.replace ("\\", "\\\\").replace ("\"", "\\\"") + "\"\nend tell";
+    juce::ChildProcess osa;
+    return osa.start (juce::StringArray { "osascript", "-e", script }) && osa.waitForProcessToFinish (10000);
+   #else
+    juce::StringArray args (prog);
+    args.add ("auth");
+    args.add ("login");
+    signInProcess = std::make_unique<juce::ChildProcess>(); // (no console here: it opens the browser itself)
+    return signInProcess->start (args, 0);
+   #endif
+}
+
+juce::String ClaudeCode::readAuthStatus() const
+{
+    auto args = program();
+    if (args.isEmpty()) return {};
+    for (auto* a : { "auth", "status", "--json" }) args.add (a);
+    juce::ChildProcess status;
+    if (! status.start (args, juce::ChildProcess::wantStdOut)) return {};
+    auto out = status.readAllProcessOutput();
+    status.waitForProcessToFinish (20000);
+    return out.trim();
+}
+
+bool ClaudeCode::signedIn (const juce::String& statusJson)
+{
+    const auto v = juce::JSON::parse (statusJson);
+    if (! (bool) v["loggedIn"]) return false;
+    const auto expires = v["loginExpiresAt"];
+    if (expires.isVoid() || expires.isUndefined() || expires.toString().isEmpty()) return true;
+    const auto when = expires.isString() ? juce::Time::fromISO8601 (expires.toString()) : juce::Time ((juce::int64) expires);
+    return when.toMilliseconds() <= 0 || when > juce::Time::getCurrentTime();
+}
+
 bool ClaudeCode::send (const juce::String& message, int mcpPort)
 {
     if (isThreadRunning()) return false;
-    const auto program = commandOverride.isEmpty() ? findCommand() : commandOverride;
-    if (program.isEmpty())
+    const auto prog = program();
+    if (prog.isEmpty())
     {
         post ({ ChatEvent::failed, "Claude Code isn't installed on this computer." });
         return false;
@@ -168,7 +229,7 @@ bool ClaudeCode::send (const juce::String& message, int mcpPort)
     folder.createDirectory();
     const auto config = folder.getChildFile ("mcp.json");
     config.replaceWithText ("{\"mcpServers\":{\"ilanamodule\":{\"type\":\"http\",\"url\":\"http://127.0.0.1:" + juce::String (mcpPort) + "/mcp\"}}}");
-    pending = arguments (program, message, session, config);
+    pending = arguments (prog, message, session, config);
     lastArguments = pending;
     startThread();
     return true;
@@ -396,12 +457,22 @@ ChatPanel::ChatPanel (std::function<int()> mcp) : ensureMcp (std::move (mcp)), c
     copyButton.onClick = [] { juce::SystemClipboard::copyTextToClipboard (ClaudeCode::installCommand()); };
     checkButton.onClick = [this] { recheckInstall(); };
 
+    signInButton.setColour (juce::TextButton::buttonColourId, accent());
+    signInButton.setColour (juce::TextButton::textColourOffId, Ui::header);
+    signInButton.setTooltip ("Opens Claude's sign-in (a window and your browser); your message goes again once you're in");
+    signInButton.onClick = [this] { signIn(); };
+    retryButton.setTooltip ("Send the last message again");
+    retryButton.onClick = [this] { retry(); };
+    addChildComponent (signInButton);
+    addChildComponent (retryButton);
+
     claude.onEvent = [this] (const ChatEvent& e) { received (e); };
     recheckInstall();
 }
 
 ChatPanel::~ChatPanel()
 {
+    *alive = false;
     claude.onEvent = nullptr;
     view.setViewedComponent (nullptr, false);
 }
@@ -450,6 +521,13 @@ void ChatPanel::resized()
         return;
     }
     auto bottom = area.removeFromBottom (92).reduced (pad, pad);
+    if (signInButton.isVisible())
+    {
+        auto strip = area.removeFromBottom (44).reduced (pad, 6);
+        signInButton.setBounds (strip.removeFromLeft (100));
+        strip.removeFromLeft (gap);
+        retryButton.setBounds (strip.removeFromLeft (110));
+    }
     sendButton.setBounds (bottom.removeFromRight (70).withHeight (32).withY (bottom.getBottom() - 32));
     bottom.removeFromRight (gap);
     input.setBounds (bottom);
@@ -480,6 +558,8 @@ void ChatPanel::sendMessage (const juce::String& message)
     }
     add (Line::you, text);
     input.clear();
+    lastMessage = text;
+    setSignInShown (false);
     if (claude.send (text, port))
     {
         dots = 0;
@@ -499,9 +579,12 @@ void ChatPanel::received (const ChatEvent& e)
         case ChatEvent::failed:
         {
             auto why = e.text;
-            const auto low = why.toLowerCase();
-            if (low.contains ("login") || low.contains ("log in") || low.contains ("sign") || low.contains ("auth") || low.contains ("api key"))
-                why << "\nOpen a terminal, type  claude  and sign in once; then send again.";
+            if (ClaudeCode::isSignInError (why))
+            {
+                why << "\nClick SIGN IN below: Claude's sign-in opens (a window and your browser), and your message goes again once you're in. "
+                       "(By hand: type  claude auth login  in a terminal.)";
+                setSignInShown (true);
+            }
             add (Line::problem, why);
             if (! claude.isBusy() && ClaudeCode::findCommand().isEmpty() && claude.commandOverride.isEmpty()) recheckInstall();
             break;
@@ -517,6 +600,83 @@ void ChatPanel::received (const ChatEvent& e)
     updateButtons();
 }
 
+void ChatPanel::setSignInShown (bool shown)
+{
+    if (! shown) waitingForSignIn = false;
+    signInButton.setVisible (shown);
+    retryButton.setVisible (shown);
+    resized();
+}
+
+void ChatPanel::signIn()
+{
+    if (claude.isBusy()) return;
+    // What `auth status` says now: an expired login can still read "logged in",
+    // so a new sign-in shows as a change.
+    statusBefore = claude.readAuthStatus();
+    if (! claude.startSignIn())
+    {
+        add (Line::problem, "Couldn't open Claude's sign-in. Type  claude auth login  in a terminal, then click TRY AGAIN.");
+        return;
+    }
+    add (Line::toolUse, "Sign-in opened: finish it in the browser. Your message goes again once you're in.");
+    waitingForSignIn = true;
+    signInStarted = juce::Time::getMillisecondCounterHiRes();
+    dots = 0;
+    startTimer (400);
+    updateButtons();
+}
+
+void ChatPanel::retry()
+{
+    if (claude.isBusy() || lastMessage.isEmpty()) return;
+    const int port = ensureMcp != nullptr ? ensureMcp() : 0;
+    if (port == 0) return;
+    setSignInShown (false);
+    add (Line::toolUse, "Sending again...");
+    if (claude.send (lastMessage, port))
+    {
+        dots = 0;
+        startTimer (400);
+    }
+    updateButtons();
+}
+
+// Every few seconds while the sign-in is open: `auth status` on a worker
+// (it starts Claude Code: about a second), back here with the answer.
+void ChatPanel::checkSignIn()
+{
+    if (statusCheckRunning) return;
+    if (juce::Time::getMillisecondCounterHiRes() - signInStarted > 10.0 * 60.0 * 1000.0)
+    {
+        waitingForSignIn = false;
+        add (Line::problem, "Still not signed in after 10 minutes. Finish the sign-in, then click TRY AGAIN.");
+        return;
+    }
+    statusCheckRunning = true;
+    juce::Component::SafePointer<ChatPanel> safe (this);
+    auto program = claude.program();
+    auto token = alive;
+    juce::Thread::launch ([safe, program, token]
+    {
+        ClaudeCode probe;
+        probe.commandOverride = program;
+        const auto status = probe.readAuthStatus();
+        juce::MessageManager::callAsync ([safe, token, status]
+        {
+            if (! *token || safe == nullptr) return;
+            safe->statusCheckRunning = false;
+            if (! safe->waitingForSignIn) return;
+            if (ClaudeCode::signedIn (status) && status != safe->statusBefore)
+            {
+                safe->waitingForSignIn = false;
+                safe->add (Line::toolUse, "Signed in.");
+                safe->retry();
+            }
+        });
+    });
+}
+
 void ChatPanel::updateButtons()
 {
     const bool busy = claude.isBusy();
@@ -527,7 +687,8 @@ void ChatPanel::updateButtons()
 void ChatPanel::timerCallback()
 {
     dots = (dots + 1) % 3;
-    if (! claude.isBusy()) stopTimer();
+    if (waitingForSignIn && dots == 0) checkSignIn(); // (about every 1.2 s)
+    if (! claude.isBusy() && ! waitingForSignIn) stopTimer();
     updateButtons();
     resized();
 }
