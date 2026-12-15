@@ -66,39 +66,7 @@ void IlanaSynthAudioProcessor::HostRunLoopKeepAlive::setIHostApplication (Steinb
 }
 #endif
 
-// Built once per process, on all cores (the 120 tables take a few
-// seconds on one).
-FactoryTables::FactoryTables()
-{
-    const auto names = TableFactory::getFactoryTableNames();
-    const auto count = TableFactory::getNumFactoryTables();
-    tables.resize ((size_t) count);
-    std::atomic<int> next { 0 };
-    const auto work = [&]
-    {
-        for (auto i = next++; i < count; i = next++)
-        {
-            auto table = std::make_unique<Wavetable>();
-            table->setName (names[i]);
-            table->buildFromFrames (TableFactory::generate (i));
-            tables[(size_t) i] = std::move (table);
-        }
-    };
-    std::vector<std::thread> threads;
-    const auto helpers = juce::jlimit (0, 7, (int) std::thread::hardware_concurrency() - 1);
-    for (int t = 0; t < helpers; ++t)
-        threads.emplace_back (work);
-    work();
-    for (auto& thread : threads)
-        thread.join();
-}
-
-const FactoryTables& FactoryTables::get()
-{
-    static FactoryTables instance;
-    return instance;
-}
-
+// FactoryTables (the factory wavetables, built in the background): src/processor/FactoryTables.cpp.
 
 IlanaSynthAudioProcessor::IlanaSynthAudioProcessor()
 #if ILANA_FX
@@ -155,21 +123,31 @@ IlanaSynthAudioProcessor::IlanaSynthAudioProcessor()
     spectralCache = std::make_unique<SpectralCache> (
         [this] (int choice) -> std::shared_ptr<const Wavetable>
         {
-            const auto& factory = FactoryTables::get().tables;
-            const auto factoryCount = (int) factory.size();
+            // (the spectral worker, not the audio thread: it may build a table)
+            auto& factory = FactoryTables::get();
+            const auto factoryCount = factory.count();
+            const auto shared = [] (const Wavetable* table)
+            {
+                // (The factory tables live for the whole session: a non-owning pointer.)
+                return std::shared_ptr<const Wavetable> (std::shared_ptr<const Wavetable> {}, table);
+            };
 
-            // (The factory tables live for the whole session: a non-owning pointer.)
             if (choice < factoryCount)
-                return std::shared_ptr<const Wavetable> (std::shared_ptr<const Wavetable> {}, factory[(size_t) juce::jmax (0, choice)].get());
+                return shared (factory.build (juce::jmax (0, choice)));
 
             if (choice >= factoryCount + numUserSlots)
             {
-                const auto* built = BuiltInTables::build (choice - factoryCount - numUserSlots); // (the spectral worker, not the audio thread)
-                return std::shared_ptr<const Wavetable> (std::shared_ptr<const Wavetable> {}, built != nullptr ? built : factory[0].get());
+                const auto* built = BuiltInTables::build (choice - factoryCount - numUserSlots);
+                return shared (built != nullptr ? built : factory.build (0));
             }
 
-            const juce::SpinLock::ScopedLockType lock (tableLock);
-            return userTables[(size_t) juce::jlimit (0, numUserSlots - 1, choice - factoryCount)];
+            const auto slot = juce::jlimit (0, numUserSlots - 1, choice - factoryCount);
+            {
+                const juce::SpinLock::ScopedLockType lock (tableLock);
+                if (auto user = userTables[(size_t) slot])
+                    return std::shared_ptr<const Wavetable> (std::move (user));
+            }
+            return shared (factory.build (slot % factoryCount)); // (an empty slot is its default)
         },
         TableFactory::getNumFactoryTables() + numUserSlots + BuiltInTables::count());
 
@@ -2857,11 +2835,11 @@ void IlanaSynthAudioProcessor::copyScopeDataSmooth (float* left, float* right, i
 
 const Wavetable* IlanaSynthAudioProcessor::getTableForChoice (int choiceIndex) const
 {
-    const auto& factory = FactoryTables::get().tables;
-    const auto factoryCount = (int) factory.size();
+    auto& factory = FactoryTables::get();
+    const auto factoryCount = factory.count();
 
     if (choiceIndex < factoryCount)
-        return factory[(size_t) juce::jlimit (0, factoryCount - 1, choiceIndex)].get();
+        return factory.tableOrStandIn (juce::jmax (0, choiceIndex), isNonRealtime());
 
     if (choiceIndex >= factoryCount + numUserSlots)
     {
@@ -2875,12 +2853,18 @@ const Wavetable* IlanaSynthAudioProcessor::getTableForChoice (int choiceIndex) c
                 return built;
 
         BuiltInTables::want (index);
-        return factory[(size_t) (index % factoryCount)].get();
+        return factory.tableOrStandIn (index % factoryCount, isNonRealtime());
     }
 
     const auto slot = juce::jlimit (0, numUserSlots - 1, choiceIndex - factoryCount);
-    const juce::SpinLock::ScopedLockType lock (tableLock);
-    return userTables[(size_t) slot].get();
+    {
+        const juce::SpinLock::ScopedLockType lock (tableLock);
+        if (const auto* user = userTables[(size_t) slot].get())
+            return user;
+    }
+    // An empty slot plays its default, a factory table (2026-12-14: no longer
+    // bound at construction, so the factory tables can build in the background).
+    return factory.tableOrStandIn (slot % factoryCount, isNonRealtime());
 }
 
 void IlanaSynthAudioProcessor::flushAsyncUpdates()
@@ -2941,17 +2925,17 @@ bool IlanaSynthAudioProcessor::setUserTable (int slot, const WavetableDoc& doc)
     return true;
 }
 
-// A slot's default is a factory table. It shares the factory copy (the
-// factory tables live for the whole program), so 16 slots cost nothing.
+// A slot's default is a factory table (slot % the factory count). An empty
+// slot stands for it: getTableForChoice and the spectral cache look it up
+// there (2026-12-14; before, each slot held the factory pointer, which needed
+// every factory table built before the constructor returned).
 void IlanaSynthAudioProcessor::resetUserTableToDefault (int slot)
 {
     ++dataEpoch; // what the editor draws changes
     if (slot < 0 || slot >= numUserSlots)
         return;
 
-    const auto& factory = FactoryTables::get().tables;
-    swapUserTable (slot, std::shared_ptr<Wavetable> (std::shared_ptr<Wavetable>(),
-                                                     factory[(size_t) (slot % (int) factory.size())].get()));
+    swapUserTable (slot, {});
 
     const juce::SpinLock::ScopedLockType lock (stateLock);
     userTablePaths[(size_t) slot].clear();

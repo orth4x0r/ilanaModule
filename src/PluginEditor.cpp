@@ -2178,6 +2178,19 @@ void IlanaSynthAudioProcessorEditor::paint (juce::Graphics& g)
     // the snapshot tools set it for the pixel scale they draw at.)
     if (liveEditors().size() > 1)
         adoptUiScale();
+
+    // (The 10x hunt, 2026-12-14) The shown page paints its own ground over
+    // every pixel (an opaque page), so the editor's ground under it is never
+    // seen. JUCE 8 still paints a parent under an opaque child, and with a
+    // moving picture on the page (VECTOR's pad, the arp playhead, FM's
+    // envelope) the editor's gradient over that area cost as much as the
+    // page itself each frame. Same pixels.
+    if (auto* section = dynamic_cast<SectionPage*> (tabs.getCurrentContentComponent()))
+        if (auto* page = section->getCurrentPage();
+            page != nullptr && page->isOpaque() && page->isShowing() && ! page->isTransformed() && page->getAlpha() >= 1.0f
+            && ! section->isTransformed() && section->getAlpha() >= 1.0f)
+            g.excludeClipRegion (getLocalArea (page, page->getLocalBounds()));
+
     IlanaTheme::paintPageBackground (g, getLocalBounds());
 }
 

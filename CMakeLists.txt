@@ -152,6 +152,7 @@ set(ILANA_PROCESSOR_SOURCES
     src/processor/Sequencers.cpp
     src/processor/Presets.cpp
     src/processor/State.cpp
+    src/processor/FactoryTables.cpp
     src/processor/PatchExtras.cpp
     src/processor/ModalParts.cpp
     src/processor/ModalFromSound.cpp

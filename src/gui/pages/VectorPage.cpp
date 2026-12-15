@@ -20,6 +20,7 @@ VectorPage::VectorPage (IlanaSynthAudioProcessor& p)
       drift (p.apvts, "vec_drift", "WANDER", motionColour(), false),
       driftRate (p.apvts, "vec_drift_rate", "WANDER RATE", motionColour(), false)
 {
+    setOpaque (true); // paint() covers every pixel (paintPageBackground first); the editor skips its ground under it
     const char* ids[] { "vec_a", "vec_b", "vec_c", "vec_d", "vec_e", "vec_f" };
     for (int c = 0; c < VectorShape::maxCorners; ++c)
     {

@@ -1375,6 +1375,7 @@ PlayPage::PlayPage (IlanaSynthAudioProcessor& p)
     : processorRef (p), oscView (p), envelopeCard (p, SourceCarouselCard::Kind::envelope), lfoCard (p, SourceCarouselCard::Kind::lfo),
       filterDisplay (p)
 {
+    setOpaque (true); // paint() covers every pixel (paintPageBackground first); the editor skips its ground under it
         IlanaTheme::identityColourListeners (&p).add (this);
         if (auto* page = oscView.getPage())
             page->setEmbedded (true);
