@@ -301,4 +301,50 @@ void runPlayPageTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProce
         else
             expect (false, "PLAY: the editor's settings file is reachable by the tests");
     }
+
+    // Slow scrolling over the oscillator cards, one Linux notch (50/256) at a time with the wheel resting between
+    // them: the cards' resting places never pull the view back the way it came (GitHub issue #233).
+    {
+        for (int osc = 2; osc < 6; ++osc)
+            processor.addOscillator (osc);
+        editor.showPage ("MAIN");
+        settle (500);
+        std::vector<OscPageViewport*> views;
+        findAll<OscPageViewport> (editor, views);
+        OscPageViewport* view = nullptr;
+        for (auto* candidate : views)
+            if (visibleInTree (candidate) && candidate->getPage() != nullptr && candidate->getPage()->getHeight() > candidate->getHeight() + 100)
+                view = candidate;
+        expect (view != nullptr, "PLAY: six oscillators overflow their area");
+        if (view != nullptr)
+            for (const auto up : { false, true })
+            {
+                const auto bottom = view->getPage()->getHeight() - view->getHeight();
+                view->jumpTo (up ? bottom : 0);
+                juce::MouseWheelDetails wheel {};
+                wheel.deltaY = (up ? 50.0f : -50.0f) / 256.0f;
+                auto last = view->getViewPositionY();
+                auto backwards = 0;
+                for (int notch = 0; notch < bottom / 29 + 3; ++notch)
+                {
+                    const juce::Point<float> at { 40.0f, 40.0f };
+                    view->mouseWheelMove (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), at, juce::ModifierKeys {}, 1.0f, 0.0f, 0.0f,
+                                                            0.0f, 0.0f, view, view, juce::Time::getCurrentTime(), at, juce::Time::getCurrentTime(), 1, false),
+                                          wheel);
+                    for (int step = 0; step < 10; ++step)
+                    {
+                        settle (20);
+                        const auto now = view->getViewPositionY();
+                        if (up ? now > last : now < last)
+                            ++backwards;
+                        last = now;
+                    }
+                }
+                settle (400);
+                expect (backwards == 0, juce::String ("PLAY: slow scrolling ") + (up ? "up" : "down") + " never moves back (" + juce::String (backwards) + " steps did)");
+                expect (view->getViewPositionY() == (up ? 0 : bottom), juce::String ("PLAY: slow scrolling ") + (up ? "up reaches the top" : "down reaches the end"));
+            }
+        processor.loadFactoryPreset (0);
+        settle (300);
+    }
 }

@@ -4282,6 +4282,12 @@ void OscPageViewport::mouseWheelMove (const juce::MouseEvent& event, const juce:
     if (! isTimerRunning())
         current = target = (float) getViewPositionY();
 
+    const auto direction = wheel.deltaY > 0.0f ? -1.0f : 1.0f;
+    // (A new scroll: the view stands still, the wheel had rested, or it turned back.)
+    if (! isTimerRunning() || juce::Time::getMillisecondCounter() - lastWheel > wheelRestMs || ! juce::exactlyEqual (direction, scrollDirection))
+        scrollStart = juce::jlimit (0.0f, maxY, target);
+    scrollDirection = direction;
+
     target -= wheel.deltaY * wheelPixels;
     // (Past an end the target goes on at a third of the pace, and never more than overshootMax over.)
     if (target < 0.0f)
@@ -4326,6 +4332,8 @@ float OscPageViewport::nearestStop (float y, float maxY) const
     const auto consider = [&] (float stop)
     {
         stop = juce::jlimit (0.0f, maxY, stop);
+        if (! juce::exactlyEqual (scrollDirection, 0.0f) && (stop - scrollStart) * scrollDirection <= 0.5f)
+            return;
         if (std::abs (stop - y) < bestDistance)
         {
             best = stop;
@@ -4350,7 +4358,7 @@ void OscPageViewport::timerCallback ()
 {
     const auto maxY = (float) maxScroll();
     // (Once the wheel rests, a target past an end springs back to it.)
-    if (juce::Time::getMillisecondCounter() - lastWheel > 90)
+    if (juce::Time::getMillisecondCounter() - lastWheel > wheelRestMs)
         target = nearestStop (juce::jlimit (0.0f, maxY, target), maxY);
 
     current = IlanaAnim::approach (current, target, 0.22f, frameTicks()); // (0.22 a 60 Hz tick, at any frame rate)
