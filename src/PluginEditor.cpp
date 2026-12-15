@@ -10,6 +10,7 @@
 
 #include "PluginEditor.h"
 #include "BuildInfo.h"
+#include "SettingsFolder.h"
 
 #include <set>
 
@@ -375,7 +376,7 @@ IlanaSynthAudioProcessorEditor::IlanaSynthAudioProcessorEditor (IlanaSynthAudioP
         juce::PropertiesFile::Options options;
         options.applicationName = "ilanaSynth";
         options.filenameSuffix = "settings";
-        options.folderName = "ilanaSynth";
+        options.folderName = settingsFileOverride() != juce::File() ? juce::String ("ilanaSynth") : SettingsFolder::name();
         settings = settingsFileOverride() != juce::File() ? std::make_unique<juce::PropertiesFile> (settingsFileOverride(), options)
                                                           : std::make_unique<juce::PropertiesFile> (options);
         tableBrowserSettings() = settings.get();

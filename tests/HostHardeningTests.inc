@@ -4,6 +4,8 @@
 // plug-in are released afterwards. Included by TableTest.cpp, after
 // HostIntegrationTests.inc (it uses HostLab).
 
+#include "SettingsFolder.h"
+
 namespace HostHardening
 {
 using Notes = std::vector<std::pair<int, int>>; // (position, note) of the note-ons the synth was given
@@ -28,6 +30,37 @@ void runHostHardeningTests()
 {
     using namespace HostLab;
     using namespace HostHardening;
+
+    // Settings an older Linux build left in the home folder move to the
+    // config folder once, and nothing else there is touched.
+    {
+        const auto home = juce::File::createTempFile ("ilana-settings");
+        const auto older = home.getChildFile ("ilanaSynth/ilanaSynth.settings");
+        const auto current = home.getChildFile (".config/ilanaSynth/ilanaSynth.settings");
+
+        SettingsFolder::adoptOlderFile (older, current);
+        check (! home.exists(), "settings folder: nothing to move makes no folders");
+
+        older.create();
+        older.replaceWithText ("old");
+        SettingsFolder::adoptOlderFile (older, current);
+        check (current.loadFileAsString() == "old" && ! older.getParentDirectory().exists(),
+               "settings folder: an older file moves and its empty folder goes");
+
+        older.create();
+        older.replaceWithText ("stray");
+        SettingsFolder::adoptOlderFile (older, current);
+        check (current.loadFileAsString() == "old" && older.loadFileAsString() == "stray",
+               "settings folder: newer settings are never replaced");
+
+        current.deleteFile();
+        const auto other = older.getSiblingFile ("README.md");
+        other.replaceWithText ("source");
+        SettingsFolder::adoptOlderFile (older, current);
+        check (current.loadFileAsString() == "stray" && ! older.exists() && other.loadFileAsString() == "source",
+               "settings folder: a folder holding other files stays");
+        home.deleteRecursively();
+    }
 
     // A 8192-sample block on a processor prepared for 4096 is two chunks; the
     // arp's second chunk must play what a second normal block of 4096 plays.
