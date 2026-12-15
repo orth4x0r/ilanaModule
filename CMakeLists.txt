@@ -20,6 +20,7 @@ FetchContent_Declare(JUCE
 FetchContent_MakeAvailable(JUCE)
 include(cmake/JuceLayerClip.cmake) # greyed-out controls draw through small layers (animation frame rate)
 include(cmake/JuceChildClip.cmake) # children outside every redrawn area skip their paint (PLAY frame rate)
+include(cmake/JuceMessageLoop.cmake) # Linux: a busy editor no longer keeps the host's window thread to itself
 include(cmake/BuildInfo.cmake) # git hash and date for src/BuildInfo.h and build/build-label.txt
 
 # Step 40 follow-up: the TIME menu's high-quality stretchers, rendered in the
