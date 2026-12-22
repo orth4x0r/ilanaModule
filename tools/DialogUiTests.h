@@ -10,6 +10,12 @@ inline void runDialogUiTests (IlanaSynthAudioProcessor& processor, IlanaSynthAud
     const auto previousDirectory = IlanaSynthAudioProcessor::userPresetDirectoryOverride;
     IlanaSynthAudioProcessor::userPresetDirectoryOverride = tempDir;
     const auto wasOnDesktop = editor.isOnDesktop(), wasVisible = editor.isVisible();
+   #if JUCE_LINUX
+    // (a bare virtual display has no window manager, and the X error for its
+    // missing atom would end the test run; the window works without it)
+    if (auto* setHandler = (void* (*) (int (*) (void*, void*))) dlsym (RTLD_DEFAULT, "XSetErrorHandler"))
+        setHandler ([] (void*, void*) { return 0; });
+   #endif
     if (! wasOnDesktop)
         editor.addToDesktop (0);
     editor.setVisible (true);
