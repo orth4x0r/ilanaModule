@@ -24,6 +24,11 @@
 
 #include "ModalBowedNotes.h"
 
+#ifndef POCKETFFT_NO_MULTITHREADING
+ #define POCKETFFT_NO_MULTITHREADING
+#endif
+#include "../../third_party/pocketfft/pocketfft_hdronly.h"
+
 class ModalBowedLayers
 {
 public:
@@ -261,7 +266,8 @@ private:
     // at any rate), a random phase; the real inverse transform over length.
     static void synthesise (std::vector<float>& out, const float* bandDb, int which, int length, double rate, std::uint64_t key)
     {
-        std::vector<std::complex<double>> spectrum ((size_t) length), result ((size_t) length);
+        // (the positive bins only: bin 0 and the Nyquist bin stay empty)
+        std::vector<std::complex<double>> spectrum ((size_t) length / 2 + 1);
         auto state = key * 6364136223846793005ull + 1442695040888963407ull;
         const auto random = [&state]
         {
@@ -269,7 +275,8 @@ private:
             return (double) (state >> 11) * (1.0 / 9007199254740992.0);
         };
         const auto perHz = std::sqrt (rate / 48000.0);
-        auto band = 0;
+        auto band = 0, amplitudeBand = -1;
+        auto amplitude = 0.0;
         for (int j = 1; 2 * j < length; ++j)
         {
             const auto phase = 2.0 * 3.14159265358979323846 * random();
@@ -280,88 +287,43 @@ private:
                 break;
             if (hz < Notes::residualEdges[band][0] || bandDb[band] <= -150.0f)
                 continue;
-            const auto amplitude = std::sqrt (std::pow (10.0, (double) bandDb[band] / 10.0) * 0.5 / Notes::residualScale[which][band]) * perHz;
+            if (band != amplitudeBand) // (the same value as before, once per band, not per bin)
+            {
+                amplitudeBand = band;
+                amplitude = std::sqrt (std::pow (10.0, (double) bandDb[band] / 10.0) * 0.5 / Notes::residualScale[which][band]) * perHz;
+            }
             spectrum[(size_t) j] = std::polar (amplitude, phase);
         }
-        transform (spectrum.data(), result.data(), length, 1, turnFor (which).data(), 1, length);
+        // (2026-12-14) The inverse transform by pocketfft (third_party, BSD),
+        // in place of the hand-written one (2.3 s of CPU for the 366 loops at
+        // load -> well under a tenth). 2 ^ 14 by the real inverse (a bin and
+        // its mirror sum to twice the real part the old loop kept, so
+        // 1 / length); 11 ^ 4 by the complex one, whose radix-11 pass is
+        // specialised (the real one's isn't). Same loops to double rounding.
         out.resize ((size_t) length);
-        for (int n = 0; n < length; ++n)
-            out[(size_t) n] = (float) (2.0 / (double) length * result[(size_t) n].real());
-    }
-
-    // turn[k] = e^{2 pi i k / length} for loop `which`'s length: made once
-    // per process (it was made again for each of the 366 loops).
-    static const std::vector<std::complex<double>>& turnFor (int which)
-    {
-        const auto make = [] (int length)
+        if (which == 0)
         {
-            std::vector<std::complex<double>> turn ((size_t) length);
-            for (int k = 0; k < length; ++k)
-                turn[(size_t) k] = std::polar (1.0, 2.0 * 3.14159265358979323846 * (double) k / (double) length);
-            return turn;
-        };
-        static const std::vector<std::complex<double>> first = make (Notes::residualLengths[0]);
-        static const std::vector<std::complex<double>> second = make (Notes::residualLengths[1]);
-        return which == 0 ? first : second;
-    }
-
-    // The unnormalised inverse DFT (e^{+i}) of n points read at stride, into
-    // out (contiguous): decimation in time by n's smallest prime factor.
-    // turn[k] = e^{2 pi i k / total}; for n points, w_n^k is turn[k * step].
-    // (CPU pass 2026-11-13: the same products and sums in the same order as
-    // before, so bit for bit the same loops; only the twiddles' indices are
-    // found without a 64-bit modulo per product: q k step < n step = total,
-    // and q s m step wraps to ((q s) mod radix) m step.)
-    static void transform (const std::complex<double>* in, std::complex<double>* out, int n, int stride,
-                           const std::complex<double>* turn, int step, int total)
-    {
-        (void) stride;
-        (void) step;
-        // (CPU pass 2026-11-14) The recursion above, unrolled: the inputs
-        // land in digit-reversed order, then each level combines its blocks
-        // in place, smallest blocks first. Every product and sum is the
-        // recursion's, in its order, so the loops stay bit for bit; it no
-        // longer recurses 30 000 times per loop or reads at a stride.
-        auto radix = 2;
-        while (n % radix != 0)
-            ++radix;
-        auto digits = 0;
-        for (auto size = 1; size < n; size *= radix)
-            ++digits;
-        for (int i = 0; i < n; ++i)
-        {
-            auto reversed = 0;
-            for (int d = 0, x = i; d < digits; ++d, x /= radix)
-                reversed = reversed * radix + x % radix;
-            out[reversed] = in[i];
-        }
-        std::complex<double> part[16];
-        std::complex<double> sum[16];
-        std::complex<double> root[16];
-        for (int m = 1; m < n; m *= radix)
-        {
-            const auto size = m * radix;
-            const auto level = total / size;   // (the recursion's step at this size)
-            for (int j = 0; j < radix; ++j)
-                root[j] = turn[(size_t) (j * m * level)];
-            for (int block = 0; block < n; block += size)
+            static const pocketfft::detail::pocketfft_r<double> plan ((size_t) Notes::residualLengths[0]);
+            std::vector<double> buffer ((size_t) length);
+            // (FFTPACK half-complex order: r0, r1, i1, r2, i2 ... r(n/2))
+            for (int j = 1; 2 * j < length; ++j)
             {
-                auto* at = out + block;
-                for (int k = 0; k < m; ++k)
-                {
-                    for (int q = 0; q < radix; ++q)
-                        part[q] = at[q * m + k] * turn[(size_t) (q * k * level)];
-                    for (int s = 0; s < radix; ++s)
-                    {
-                        auto value = part[0];
-                        for (int q = 1, j = s; q < radix; ++q, j = j + s >= radix ? j + s - radix : j + s)
-                            value += part[q] * root[j];
-                        sum[s] = value;
-                    }
-                    for (int s = 0; s < radix; ++s)
-                        at[s * m + k] = sum[s];
-                }
+                buffer[(size_t) (2 * j - 1)] = spectrum[(size_t) j].real();
+                buffer[(size_t) (2 * j)] = spectrum[(size_t) j].imag();
             }
+            plan.exec (buffer.data(), 1.0 / (double) length, false);
+            for (int n = 0; n < length; ++n)
+                out[(size_t) n] = (float) buffer[(size_t) n];
+        }
+        else
+        {
+            static const pocketfft::detail::pocketfft_c<double> plan ((size_t) Notes::residualLengths[1]);
+            std::vector<pocketfft::detail::cmplx<double>> buffer ((size_t) length, pocketfft::detail::cmplx<double> (0.0, 0.0)); // (cmplx does not zero itself)
+            for (int j = 1; 2 * j < length; ++j)
+                buffer[(size_t) j] = { spectrum[(size_t) j].real(), spectrum[(size_t) j].imag() };
+            plan.exec (buffer.data(), 2.0 / (double) length, false);
+            for (int n = 0; n < length; ++n)
+                out[(size_t) n] = (float) buffer[(size_t) n].r;
         }
     }
 };

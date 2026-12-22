@@ -141,6 +141,7 @@ juce::Rectangle<int> MatrixDockTarget::textColumn () const
 MatrixPage::MatrixPage (IlanaSynthAudioProcessor& p)
     : processorRef (p)
 {
+    setOpaque (true); // paint() covers every pixel (paintPageBackground first); the editor skips its ground under it
     for (int i = 0; i < Mod::maxSlots; ++i)
     {
         auto row = std::make_unique<MatrixRow> (p, i);

@@ -13,6 +13,7 @@ FmPage::FmPage (IlanaSynthAudioProcessor& p)
       hardSync (p.apvts, "hard_sync", "SYNC 2 TO 1"),
       effectRules (p)
 {
+    setOpaque (true); // paint() covers every pixel (paintPageBackground first); the editor skips its ground under it
         addAll (*this, diagram, algorithms, pageTabs, mode, hardSync);
         diagram.onSelectOperator = [this] (int op) { selectOperator (op); };
         addChildComponent (outputView);
@@ -1026,6 +1027,7 @@ InputPage::InputPage (IlanaSynthAudioProcessor& p)
       toBody (p.apvts, "in_body", "TO BODY", routeColour(), false),
       toStrings (p.apvts, "in_strings", "TO STRINGS", routeColour(), false)
 {
+    setOpaque (true); // paint() covers every pixel (paintPageBackground first); the editor skips its ground under it
     addAll (*this, gain, dry, trigger, threshold, note, attack, release, toBody, toStrings);
     const char* names[] { "Live Body", "Live Wah", "Live Grains", "Live Strings" };
     const char* tips[] { "The input rings a metal body (BODY section)",

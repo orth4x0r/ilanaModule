@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(ilanaSynth VERSION 1.0.0 LANGUAGES C CXX)
+project(ilanaSynth VERSION 1.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -19,6 +19,7 @@ FetchContent_Declare(JUCE
 )
 FetchContent_MakeAvailable(JUCE)
 include(cmake/JuceLayerClip.cmake) # greyed-out controls draw through small layers (animation frame rate)
+include(cmake/JuceChildClip.cmake) # children outside every redrawn area skip their paint (PLAY frame rate)
 include(cmake/BuildInfo.cmake) # git hash and date for src/BuildInfo.h and build/build-label.txt
 
 # Step 40 follow-up: the TIME menu's high-quality stretchers, rendered in the
@@ -151,6 +152,7 @@ set(ILANA_PROCESSOR_SOURCES
     src/processor/Sequencers.cpp
     src/processor/Presets.cpp
     src/processor/State.cpp
+    src/processor/FactoryTables.cpp
     src/processor/PatchExtras.cpp
     src/processor/ModalParts.cpp
     src/processor/ModalFromSound.cpp
@@ -508,6 +510,7 @@ ilana_engine_tool(ilanaPolishRepro ilanaEngineFp tools/PolishRepro.cpp)
 ilana_engine_tool(ilanaPresetRender ilanaEngineFp tools/PresetRender.cpp)
 ilana_engine_tool(ilanaVitalImport ilanaEngineFp tools/VitalImportTool.cpp)
 ilana_engine_tool(ilanaMidiRender  ilanaEngineFp tools/MidiRender.cpp)
+ilana_engine_tool(ilanaModalProbe  ilanaEngineTest tools/modal_probe/ModalProbe.cpp)
 ilana_engine_tool(ilanaKnobAudit   ilanaEngineFp tools/KnobAudit.cpp)
 # Concurrency torture (tools/TortureTest.cpp): audio thread against the message
 # thread's edits; build with -DILANA_SANITIZE=thread (or address).
@@ -616,7 +619,7 @@ endforeach()
 # `tools/verify.sh --all` runs after the default build.
 add_custom_target(ilanaTools DEPENDS
     ilanaStress ilanaPolishRepro ilanaKnobAudit ilanaMidiRender ilanaPresetRender ilanaTorture
-    ilanaRefHost ilanaFxCpuBench ilanaVitalImport)
+    ilanaRefHost ilanaFxCpuBench ilanaVitalImport ilanaModalProbe)
 
 # ilanaModule step 0: the proof plugin that compiles a Faust patch while it
 # runs, sends MIDI out and has OUT 2 (module/proof/README.md). Off by default:

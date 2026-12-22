@@ -176,6 +176,8 @@ juce::String toJson (const ModalPart& part, bool rounded)
         root->setProperty ("noise", part.values[ModalEngineParts::noise]);
         if (part.values[ModalEngineParts::dynamics] != 0.0f)   // (K6: only when set, so older files read the same)
             root->setProperty ("dynamics", part.values[ModalEngineParts::dynamics]);
+        if (part.values[ModalEngineParts::brightness] != 0.0f)   // (likewise)
+            root->setProperty ("brightness", part.values[ModalEngineParts::brightness]);
     }
     else
     {
@@ -275,6 +277,8 @@ std::optional<ModalPart> fromJson (const juce::String& text, ModalPart::Kind exp
             // (K6; absent: 0, as every part before it, whatever the type's built-in has.)
             const auto v = root["dynamics"];
             part.values[ModalEngineParts::dynamics] = v.isInt() || v.isDouble() ? clampValue ((double) v, 0.0, 3.0, 0.0) : 0.0f;
+            const auto b = root["brightness"];
+            part.values[ModalEngineParts::brightness] = b.isInt() || b.isDouble() ? clampValue ((double) b, -3.0, 3.0, 0.0) : 0.0f;
         }
         return part;
     }

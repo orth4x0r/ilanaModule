@@ -568,6 +568,7 @@ OscPage::OscPage (IlanaSynthAudioProcessor& p)
       , pedalRes (p.apvts, "pedal_res", "PEDAL RESONANCE"), mechKey (p.apvts, "mech_key", "KEY NOISE")
       , mechDamper (p.apvts, "mech_damper", "DAMPER NOISE"), mechPedal (p.apvts, "mech_pedal", "PEDAL NOISE")
 {
+    setOpaque (true); // paint() covers every pixel (paintPageBackground first); the editor skips its ground under it
         IlanaTheme::identityColourListeners (&p).add (this);
 
         for (int i = 0; i < OscillatorIds::count; ++i)

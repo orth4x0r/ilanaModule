@@ -256,8 +256,70 @@ static int runFxSizes (const juce::File& outDir)
     return 0;
 }
 
+struct PaintWho : juce::ComponentListener
+{
+    void attach (juce::Component& c)
+    {
+        c.addComponentListener (this);
+        for (auto* child : c.getChildren())
+            attach (*child);
+    }
+    void detach (juce::Component& c)
+    {
+        c.removeComponentListener (this);
+        for (auto* child : c.getChildren())
+            detach (*child);
+    }
+    void componentPainted (juce::Component& c, const juce::ComponentPaintDiagnostics& d) override
+    {
+        auto name = juce::String (typeid (c).name());
+       #if ! JUCE_WINDOWS
+        int status = 0;
+        if (auto* plain = abi::__cxa_demangle (typeid (c).name(), nullptr, nullptr, &status))
+        {
+            name = plain;
+            std::free (plain);
+        }
+       #endif
+        auto& entry = stats[name.replace ("(anonymous namespace)::", "")];
+        entry.first++;
+        entry.second += d.paintDuration.get<std::chrono::duration<double, std::milli>>() + d.paintOverChildrenDuration.get<std::chrono::duration<double, std::milli>>();
+        if (perInstance)
+            if (auto* top = c.getTopLevelComponent())
+                ++instances[name + " '" + c.getName() + "' @ " + top->getLocalArea (&c, c.getLocalBounds()).toString()];
+    }
+    void print (double wallMs)
+    {
+        std::vector<std::pair<double, juce::String>> sorted;
+        for (auto& [name, e] : stats)
+            sorted.push_back ({ e.second, name });
+        std::sort (sorted.rbegin(), sorted.rend());
+        for (size_t i = 0; i < std::min<size_t> (12, sorted.size()); ++i)
+            std::cout << "      " << juce::String (sorted[i].first * 1000.0 / wallMs, 1) << " ms/s in " << stats[sorted[i].second].first << " paints: " << sorted[i].second << std::endl;
+        stats.clear();
+        // (ILANA_ANIM_WHO=2: each component painted, by name and place: what a frame's clip reached.)
+        std::vector<std::pair<int, juce::String>> each;
+        for (auto& [name, n] : instances)
+            each.push_back ({ n, name });
+        std::sort (each.rbegin(), each.rend());
+        for (size_t i = 0; i < std::min<size_t> (80, each.size()); ++i)
+            std::cout << "        " << each[i].first << "x " << each[i].second << std::endl;
+        instances.clear();
+    }
+    std::map<juce::String, std::pair<int, double>> stats;
+    std::map<juce::String, int> instances;
+    bool perInstance = false;
+};
+
 int runFps()
 {
+    // ILANA_ANIM_SCALE: the desktop scale (her host's 175 %: 1.75). ILANA_ANIM_WHO=1: paint ms per component
+    // kind while a note plays; =2 also each component painted.
+    if (const auto scale = juce::SystemStats::getEnvironmentVariable ("ILANA_ANIM_SCALE", "").getDoubleValue(); scale >= 1.0)
+        juce::Desktop::getInstance().setGlobalScaleFactor ((float) scale);
+    const auto whoLevel = juce::SystemStats::getEnvironmentVariable ("ILANA_ANIM_WHO", "").getIntValue();
+    static PaintWho who; // (outlives the components it may still be attached to)
+    who.perInstance = whoLevel >= 2;
     IlanaSynthAudioProcessor processor;
     const auto blockSize = juce::jmax (32, juce::SystemStats::getEnvironmentVariable ("ILANA_FPS_BLOCK", "256").getIntValue());
     processor.prepareToPlay (48000.0, blockSize);
@@ -272,6 +334,14 @@ int runFps()
     editor->setSize (1060, 720);
     HostWindow window (*editor);
     settle (800);
+
+    // ILANA_FPS_SOFTWARE=1: no OpenGL (with ILANA_NO_VULKAN=1 plain software, the nearer stand-in for Direct2D).
+    if (juce::SystemStats::getEnvironmentVariable ("ILANA_FPS_SOFTWARE", "").isNotEmpty())
+        if (auto* ilanaEditor = dynamic_cast<IlanaSynthAudioProcessorEditor*> (editor.get()))
+        {
+            ilanaEditor->setGpuRendering (false);
+            settle (300);
+        }
 
     if (auto* peer = window.getPeer())
     {
@@ -347,13 +417,19 @@ int runFps()
         IlanaAnim::paintStats().clear();
         IlanaAnim::paintStatsOn() = true;
         const auto playStart = cpuSeconds();
+        if (whoLevel > 0)
+            who.attach (*editor);
         settle (1500);
+        if (whoLevel > 0)
+            who.detach (*editor);
         std::cout << id << "\n  switch:  " << switchStats << " (" << juce::String (switchCpu, 0) << "% cpu)"
                   << "\n  playing: " << frameStats (probe.times, 1500.0) << " (" << juce::String (100.0 * (cpuSeconds() - playStart) / 1.5, 0) << "% cpu, "
                   << juce::String (vblanks / 1.5, 0) << " vblanks/s)" << std::endl;
         IlanaAnim::paintStatsOn() = false;
         for (const auto& entry : IlanaAnim::paintStats())
             std::cout << "    paints/s " << entry.first << ": " << juce::String ((double) entry.second / 1.5, 0) << std::endl;
+        if (whoLevel > 0)
+            who.print (1500.0);
     }
 
     running = false;
@@ -395,48 +471,6 @@ struct PaintEnd : juce::Component
 };
 
 // Which components paint, how often and for how long (own paint() only).
-struct PaintWho : juce::ComponentListener
-{
-    void attach (juce::Component& c)
-    {
-        c.addComponentListener (this);
-        for (auto* child : c.getChildren())
-            attach (*child);
-    }
-    void detach (juce::Component& c)
-    {
-        c.removeComponentListener (this);
-        for (auto* child : c.getChildren())
-            detach (*child);
-    }
-    void componentPainted (juce::Component& c, const juce::ComponentPaintDiagnostics& d) override
-    {
-        auto name = juce::String (typeid (c).name());
-       #if ! JUCE_WINDOWS
-        int status = 0;
-        if (auto* plain = abi::__cxa_demangle (typeid (c).name(), nullptr, nullptr, &status))
-        {
-            name = plain;
-            std::free (plain);
-        }
-       #endif
-        auto& entry = stats[name.replace ("(anonymous namespace)::", "")];
-        entry.first++;
-        entry.second += d.paintDuration.get<std::chrono::duration<double, std::milli>>() + d.paintOverChildrenDuration.get<std::chrono::duration<double, std::milli>>();
-    }
-    void print (double wallMs)
-    {
-        std::vector<std::pair<double, juce::String>> sorted;
-        for (auto& [name, e] : stats)
-            sorted.push_back ({ e.second, name });
-        std::sort (sorted.rbegin(), sorted.rend());
-        for (size_t i = 0; i < std::min<size_t> (12, sorted.size()); ++i)
-            std::cout << "      " << juce::String (sorted[i].first * 1000.0 / wallMs, 1) << " ms/s in " << stats[sorted[i].second].first << " paints: " << sorted[i].second << std::endl;
-        stats.clear();
-    }
-    std::map<juce::String, std::pair<int, double>> stats;
-};
-
 int runAnimCost()
 {
     const auto scale = (float) juce::jmax (1.0, juce::SystemStats::getEnvironmentVariable ("ILANA_ANIM_SCALE", "1.75").getDoubleValue());

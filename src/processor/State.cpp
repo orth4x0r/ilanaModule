@@ -552,10 +552,28 @@ void IlanaSynthAudioProcessor::ensureBuiltInTables()
     if (! juce::MessageManager::existsAndIsCurrentThread())
         return;
 
-    const auto base = TableFactory::getNumFactoryTables() + numUserSlots;
+    auto& factory = FactoryTables::get();
+    const auto factoryCount = factory.count();
+    const auto base = factoryCount + numUserSlots;
     for (const auto& ids : oscCoreIds)
-        if (const auto choice = (int) getRawParam (ids.table); choice >= base)
+    {
+        const auto choice = (int) getRawParam (ids.table);
+        if (choice >= base)
             BuiltInTables::build (choice - base);
+        else if (choice < factoryCount) // (the factory tables build in the background: this one first)
+            factory.build (juce::jmax (0, choice));
+        else
+        {
+            const auto slot = choice - factoryCount;
+            auto empty = false;
+            {
+                const juce::SpinLock::ScopedLockType lock (tableLock);
+                empty = userTables[(size_t) slot] == nullptr;
+            }
+            if (empty)
+                factory.build (slot % factoryCount); // (an empty slot plays its default; built outside the lock)
+        }
+    }
 }
 
 void IlanaSynthAudioProcessor::applyFullState (const juce::ValueTree& stateIn)

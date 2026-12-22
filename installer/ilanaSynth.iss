@@ -1,5 +1,5 @@
 #define AppName "ilanaSynth"
-#define AppVersion "1.0"
+#define AppVersion "1.1"
 #define AppPublisher "Ilana Audio"
 #define RepoRoot ".."
 
@@ -20,7 +20,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=admin
 UninstallDisplayIcon={app}\ilanaSynth.exe
-VersionInfoVersion=1.0.0.0
+VersionInfoVersion=1.1.0.0
 VersionInfoProductName={#AppName}
 VersionInfoCompany={#AppPublisher}
 VersionInfoDescription=ilanaSynth v{#AppVersion} installer

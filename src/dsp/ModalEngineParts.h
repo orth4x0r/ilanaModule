@@ -45,7 +45,7 @@ struct ModalPart
     enum class Exciter { bow, pluck, hammer, mallet, breath };
     static constexpr int maxModes = 64;
     static constexpr int maxRegisters = 16;
-    static constexpr int exciterValues = 5;
+    static constexpr int exciterValues = 6;
 
     Kind kind = Kind::string;
     std::string name, from;      // its name, and where its numbers came from
@@ -72,7 +72,14 @@ namespace ModalEngineParts
 // its dynamics: a strike's or pluck's level goes as velocity ^ dynamics on
 // top of its own law (0: as before; the fitted ones from the tables' velocity
 // layers, 0..3; no knob, a part file's "dynamics").
-enum ExciterValue { force = 0, contactMs = 1, bounce = 2, noise = 3, dynamics = 4 };
+// A pluck reads three of them its own way (2026-12-09, the kit guitar's
+// attack): noise is the pluck's burst, a short noise the finger and nail make
+// as they leave the string, fed into the bridge so the body knocks with it
+// (0: none, as before); contactMs its decay time (ms); bounce its colour (0
+// dark .. 1 bright). brightness (index 5, any exciter, 0 as before) is how
+// much brighter a pluck gets with velocity, in octaves of its corner from
+// velocity 0.5 to 1 (a part file's "brightness").
+enum ExciterValue { force = 0, contactMs = 1, bounce = 2, noise = 3, dynamics = 4, brightness = 5 };
 
 // The built-in lists, in the parameters' order (built on first use: call
 // them once off the audio thread, as ModalEngine::prepare does).
