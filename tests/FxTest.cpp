@@ -196,6 +196,10 @@ int main()
 
     std::cout << "ilanaSynth FX tests" << std::endl;
 
+    // The editors opened below keep their settings in a file of their own, never the user's.
+    const juce::TemporaryFile settingsScratch (".settings");
+    IlanaSynthAudioProcessorEditor::settingsFileOverride() = settingsScratch.getFile();
+
     {
         IlanaSynthAudioProcessor processor;
         check (processor.getTotalNumInputChannels() == 2 && processor.getTotalNumOutputChannels() == 2,

@@ -279,6 +279,8 @@ void closeSourcePopover (IlanaSynthAudioProcessorEditor& editor)
 #include "OscRoutingUiTests.h"
 #include "OscSlotUiTests.h"
 #include "WorkflowUiTests.h"
+#include "BrowserAuditionUiTests.h"
+#include "DialogUiTests.h"
 #include "FxLfoUiTests.h"
 #include "KnobGeometryUiTests.h"
 #include "FxCarouselUiTests.h"
@@ -377,6 +379,11 @@ const UiGroup uiGroups[] = {
     { "OS", uiGroup_OS },
     { "HR", uiGroup_HR },
     { "WF", uiGroup_WF },
+    { "UX_POLISH", [] (UiCtx& ctx)
+        {
+            runBrowserAuditionUiTests (ctx.processor, *ctx.pages);
+            runDialogUiTests (ctx.processor, *ctx.pages);
+        } },
     { "FL", uiGroup_FL },
     { "FC", uiGroup_FC },
     { "POPUP_STACK", uiGroup_POPUP_STACK },
@@ -491,6 +498,13 @@ int runUiTests (const juce::StringArray& args)
 #include "snapshot/MotionTools.inc"
 int main (int argc, char** argv)
 {
+   #if JUCE_LINUX
+    // JUCE asks for a thread-safe Xlib only in a stand-alone app, a DAW does it
+    // for a plugin, and Xlib does it by itself only since 1.8. Without it an
+    // on-screen test hangs or aborts on Ubuntu 22.04 (GitHub's runner).
+    if (auto* initThreads = (int (*)()) dlsym (RTLD_DEFAULT, "XInitThreads"))
+        initThreads();
+   #endif
     juce::ScopedJuceInitialiser_GUI juceInitialiser;
 
     // Every run works in its own temporary preset folder and settings file:

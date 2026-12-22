@@ -125,11 +125,11 @@ public:
         nameFilter.onRemoved = [this] (const juce::String& removed) { showRemoved (removed); };
         nameField.setInputFilter (&nameFilter, false);
         nameField.onTextChange = [this] { updateNote(); };
-        tagsField.setTextToShowWhenEmpty ("Optional, separated by commas", IlanaTheme::Ui::text3.withAlpha (0.7f));
+        tagsField.setTextToShowWhenEmpty ("Optional, separated by commas", IlanaTheme::Ui::text3);
         tagsField.onTextChange = [this] { repaint(); };
-        authorField.setTextToShowWhenEmpty ("Optional", IlanaTheme::Ui::text3.withAlpha (0.7f));
+        authorField.setTextToShowWhenEmpty ("Optional", IlanaTheme::Ui::text3);
         commentField.setTextToShowWhenEmpty ("Optional: what it is for, how to play it, what the macros do",
-                                             IlanaTheme::Ui::text3.withAlpha (0.7f));
+                                             IlanaTheme::Ui::text3);
         commentField.setMultiLine (true, true);
         commentField.setReturnKeyStartsNewLine (false);
         commentField.setFont (juce::Font (IlanaTheme::font (IlanaTheme::TextSize::body)));
@@ -143,6 +143,7 @@ public:
         addAndMakeVisible (cancelButton);
 
         setWantsKeyboardFocus (true);
+        setFocusContainerType (FocusContainerType::keyboardFocusContainer);
         setVisible (false);
     }
 
@@ -246,11 +247,12 @@ public:
 
     void setTagsFieldOpen (bool open)
     {
-        tagsField.setVisible (open);
+        tagsFieldOpen = open;
+        tagsField.setVisible (open && ! asking);
         resized();
         repaint();
 
-        if (open)
+        if (open && ! asking && isShowing())
             tagsField.grabKeyboardFocus();
     }
 
@@ -393,9 +395,9 @@ public:
             area.removeFromTop (8);
             g.setColour (IlanaTheme::Ui::text2);
             g.setFont (IlanaTheme::font (IlanaTheme::TextSize::body));
-            IlanaTheme::drawFitted (g, "You already have a preset with this name. Overwriting replaces it with the sound playing now; "
-                              "CANCEL goes back to change the name.",
-                              area.removeFromTop (60), juce::Justification::topLeft, 3);
+            IlanaTheme::drawFitted (g, "A preset with this name already exists. OVERWRITE replaces it with the current patch; "
+                              "CANCEL returns to editing.",
+                              area.removeFromTop (overwriteMessageHeight), juce::Justification::topLeft, 2);
             return;
         }
 
@@ -474,6 +476,21 @@ public:
 
     bool keyPressed (const juce::KeyPress& key) override
     {
+        if (key.getKeyCode() == juce::KeyPress::tabKey)
+        {
+            // Traverse only the visible fields and actions in this sheet;
+            // the overwrite question has just its two buttons.
+            if (auto* focused = getCurrentlyFocusedComponent(); focused != nullptr && isParentOf (focused))
+                focused->moveKeyboardFocusToSibling (! key.getModifiers().isShiftDown());
+            else
+            {
+                const auto controls = createKeyboardFocusTraverser()->getAllComponents (this);
+                if (! controls.empty())
+                    (key.getModifiers().isShiftDown() ? controls.back() : controls.front())->grabKeyboardFocus();
+            }
+            return true;
+        }
+
         if (key == juce::KeyPress::escapeKey)
             asking ? finishOverwrite (false) : cancel();
         else if (key == juce::KeyPress::returnKey)
@@ -493,9 +510,11 @@ private:
     // The rows' height (resized), so no band is held for a line that is not
     // showing: title 48, NAME 40, the note 20 while it shows, CATEGORY 36,
     // TAGS 36 and its chips 46 + 10, COMMENT 54, then the buttons (UI review 31, item 10).
-    static constexpr int noteHeight = 20, buttonGap = 16;
+    static constexpr int noteHeight = 20, buttonGap = 16, overwriteMessageHeight = 40;
     int panelHeight() const
     {
+        if (asking)
+            return 18 + 24 + 8 + overwriteMessageHeight + buttonGap + 30 + 18;
         return 18 + 48 + 40 + (note.isNotEmpty() ? noteHeight : 0) + 36 + 36 + (2 * 20 + 6) + 10 + 54 + buttonGap + 30 + 18;
     }
 
@@ -628,16 +647,14 @@ private:
 
     void setAsking (bool shouldAsk)
     {
-        if (shouldAsk && ! asking)
-            tagsWasOpen = tagsField.isVisible();
         asking = shouldAsk;
         for (auto* component : std::initializer_list<juce::Component*> { &nameField, &categoryBox, &authorField, &commentField })
             component->setVisible (! asking);
-        tagsField.setVisible (! asking && tagsWasOpen);
+        tagsField.setVisible (! asking && tagsFieldOpen);
         saveButton.setButtonText (asking ? "OVERWRITE" : "SAVE");
         cancelButton.setButtonText ("CANCEL");
         saveButton.setColour (juce::TextButton::buttonColourId, IlanaTheme::accent());
-        saveButton.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
+        saveButton.setColour (juce::TextButton::textColourOffId, IlanaTheme::Ui::header);
 
         if (asking)
             grabKeyboardFocus();
@@ -646,7 +663,7 @@ private:
         repaint();
     }
 
-    bool tagsWasOpen = false;
+    bool tagsFieldOpen = false;
 
     void setNote (const juce::String& text, bool warning)
     {
