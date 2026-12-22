@@ -106,6 +106,20 @@ void settle (int milliseconds)
     juce::MessageManager::getInstance()->runDispatchLoopUntil (milliseconds);
 }
 
+// For something that will happen, at the machine's own pace (a fixed wait is
+// too short on a busy one): returns as soon as it has, false after 10 s.
+bool settleUntil (const std::function<bool()>& happened)
+{
+    const auto start = juce::Time::getMillisecondCounter();
+    while (! happened())
+    {
+        if (juce::Time::getMillisecondCounter() - start > 10000)
+            return false;
+        settle (10);
+    }
+    return true;
+}
+
 // Snapshot mode plays a held note so the live views (scope, modulation
 // markers) have something to show; this runs the audio before each capture.
 std::function<void()>& beforeSave()
@@ -498,6 +512,13 @@ int runUiTests (const juce::StringArray& args)
 #include "snapshot/MotionTools.inc"
 int main (int argc, char** argv)
 {
+   #if JUCE_LINUX
+    // JUCE asks for a thread-safe Xlib only in a stand-alone app, a DAW does it
+    // for a plugin, and Xlib does it by itself only since 1.8. Without it an
+    // on-screen test hangs or aborts on Ubuntu 22.04 (GitHub's runner).
+    if (auto* initThreads = (int (*)()) dlsym (RTLD_DEFAULT, "XInitThreads"))
+        initThreads();
+   #endif
     juce::ScopedJuceInitialiser_GUI juceInitialiser;
 
     // Every run works in its own temporary preset folder and settings file:

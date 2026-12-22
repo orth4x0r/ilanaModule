@@ -32,7 +32,7 @@ inline void runBrowserAuditionUiTests (IlanaSynthAudioProcessor& processor, Ilan
 
     autoPlay->setToggleState (true, juce::dontSendNotification);
     panel.stepSelection (1);
-    settle (160);
+    settleUntil ([&] { return panel.isAuditioning(); });
     expect (panel.isAuditioning() && panel.isPlayLit(), "AUTO-PLAY previews a selected preset while browsing");
     close->onClick();
     expect (! panel.isOpen() && ! panel.isAuditioning() && ! panel.isPlayLit(), "the docked close button releases its preview note and PLAY indicator");
@@ -64,7 +64,7 @@ inline void runBrowserAuditionUiTests (IlanaSynthAudioProcessor& processor, Ilan
     expect (! panel.isAuditioning(), "RANDOM PRESET also cancels its pending preview when the browser closes");
 
     random->onClick();
-    settle (160);
+    settleUntil ([&] { return panel.isAuditioning(); });
     expect (panel.isAuditioning(), "RANDOM PRESET still previews while the browser remains open");
     panel.setVisible (false);
     expect (! panel.isAuditioning() && ! panel.isPlayLit(), "hiding the browser for a page change releases its preview");
@@ -92,7 +92,7 @@ inline void runBrowserAuditionUiTests (IlanaSynthAudioProcessor& processor, Ilan
     if (answer != nullptr)
     {
         std::exchange (answer, {}) (true);
-        settle (160);
+        settleUntil ([&] { return panel.isAuditioning(); });
         expect (panel.isAuditioning(), "confirming the preset after the preview delay still auditions it");
     }
     panel.stepSelection (1);
