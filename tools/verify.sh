@@ -11,6 +11,9 @@
 #   (tools/compare_pictures.sh BASE_SNAPSHOT is the optional picture compare for
 #   a change that must not move a pixel; it is not part of this gate.)
 #   ILANA_JOBS=2 tools/verify.sh build parallelism (default: every core)
+#   ILANA_OTHER_COMPILER=1 tools/verify.sh
+#                                leave out the renders pinned bit for bit (a compiler other than the
+#                                one they were made with rounds the last bits differently)
 #
 # Needs: cmake, ninja, python3; on a headless Linux box xvfb-run; pluginval
 # is fetched once into build/pluginval (set PLUGINVAL=/path to use another;

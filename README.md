@@ -575,7 +575,7 @@ On macOS the interface draws with CoreGraphics by default; the settings menu's G
 The standalone app is in `build/ilanaSynth_artefacts/Release/Standalone/`. If macOS refuses to open it, run `xattr -dr com.apple.quarantine <path to ilanaSynth.app>`.
 
 ### Linux
-Install the build packages once (Debian/Ubuntu: `sudo apt install build-essential cmake ninja-build libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxext-dev libfreetype-dev libfontconfig1-dev libgl1-mesa-dev`), then:
+Install the build packages once (Debian/Ubuntu: `sudo apt install build-essential cmake ninja-build libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxext-dev libfreetype-dev libfontconfig1-dev libgl1-mesa-dev`; Arch: `sudo pacman -S --needed base-devel cmake ninja git alsa-lib libx11 libxrandr libxinerama libxcursor libxext freetype2 fontconfig libglvnd`), then:
 
 ```bash
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -583,6 +583,8 @@ cmake --build build
 ```
 
 Copy `build/ilanaSynth_artefacts/Release/VST3/ilanaSynth.vst3` to `~/.vst3/` and `build/ilanaSynth_artefacts/Release/CLAP/ilanaSynth.clap` to `~/.clap/` (the same for ilanaSynth FX). `-DILANA_CLAP=OFF` skips CLAP.
+
+The settings are in `~/.config/ilanaSynth/`. With a compiler other than the one the test renders were pinned with (GCC 16, for one), run the gate as `ILANA_OTHER_COMPILER=1 tools/verify.sh`.
 
 ---
 
