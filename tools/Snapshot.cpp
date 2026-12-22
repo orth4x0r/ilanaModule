@@ -498,6 +498,13 @@ int runUiTests (const juce::StringArray& args)
 #include "snapshot/MotionTools.inc"
 int main (int argc, char** argv)
 {
+   #if JUCE_LINUX
+    // JUCE asks for a thread-safe Xlib only in a stand-alone app, a DAW does it
+    // for a plugin, and Xlib does it by itself only since 1.8. Without it an
+    // on-screen test hangs or aborts on Ubuntu 22.04 (GitHub's runner).
+    if (auto* initThreads = (int (*)()) dlsym (RTLD_DEFAULT, "XInitThreads"))
+        initThreads();
+   #endif
     juce::ScopedJuceInitialiser_GUI juceInitialiser;
 
     // Every run works in its own temporary preset folder and settings file:

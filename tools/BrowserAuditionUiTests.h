@@ -1,5 +1,19 @@
 #pragma once
 
+// For something that will happen, at the machine's own pace (a fixed wait is
+// too short on a busy one): returns as soon as it has, false after 10 s.
+inline bool settleUntil (const std::function<bool()>& happened)
+{
+    const auto start = juce::Time::getMillisecondCounter();
+    while (! happened())
+    {
+        if (juce::Time::getMillisecondCounter() - start > 10000)
+            return false;
+        settle (10);
+    }
+    return true;
+}
+
 // Closing or hiding the browser must cancel both the sounding preview and a
 // delayed AUTO-PLAY request, including a quick close/reopen on the same preset.
 inline void runBrowserAuditionUiTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProcessorEditor& editor)
@@ -32,7 +46,7 @@ inline void runBrowserAuditionUiTests (IlanaSynthAudioProcessor& processor, Ilan
 
     autoPlay->setToggleState (true, juce::dontSendNotification);
     panel.stepSelection (1);
-    settle (160);
+    settleUntil ([&] { return panel.isAuditioning(); });
     expect (panel.isAuditioning() && panel.isPlayLit(), "AUTO-PLAY previews a selected preset while browsing");
     close->onClick();
     expect (! panel.isOpen() && ! panel.isAuditioning() && ! panel.isPlayLit(), "the docked close button releases its preview note and PLAY indicator");
@@ -64,7 +78,7 @@ inline void runBrowserAuditionUiTests (IlanaSynthAudioProcessor& processor, Ilan
     expect (! panel.isAuditioning(), "RANDOM PRESET also cancels its pending preview when the browser closes");
 
     random->onClick();
-    settle (160);
+    settleUntil ([&] { return panel.isAuditioning(); });
     expect (panel.isAuditioning(), "RANDOM PRESET still previews while the browser remains open");
     panel.setVisible (false);
     expect (! panel.isAuditioning() && ! panel.isPlayLit(), "hiding the browser for a page change releases its preview");
@@ -92,7 +106,7 @@ inline void runBrowserAuditionUiTests (IlanaSynthAudioProcessor& processor, Ilan
     if (answer != nullptr)
     {
         std::exchange (answer, {}) (true);
-        settle (160);
+        settleUntil ([&] { return panel.isAuditioning(); });
         expect (panel.isAuditioning(), "confirming the preset after the preview delay still auditions it");
     }
     panel.stepSelection (1);
