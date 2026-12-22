@@ -186,8 +186,8 @@ inline void runDialogUiTests (IlanaSynthAudioProcessor& processor, IlanaSynthAud
             settle (50);
             const auto area = editor.getLocalArea (lit, lit->getLocalBounds());
             const auto before = editor.createComponentSnapshot (area, true, 1.0f);
-            settleUntil ([&] { lit->grabKeyboardFocus(); return lit->hasKeyboardFocus (false); });
-            settle (50);
+            // (a focus event still under way from the display can take it back once)
+            settleUntil ([&] { lit->grabKeyboardFocus(); settle (50); return lit->hasKeyboardFocus (false); });
             const auto after = editor.createComponentSnapshot (area, true, 1.0f);
             auto changed = 0;
             for (int y = 0; y < before.getHeight(); ++y)

@@ -95,6 +95,8 @@ inline void runBrowserAuditionUiTests (IlanaSynthAudioProcessor& processor, Ilan
     settle (160);
     expect (! panel.isAuditioning(), "floating close/reopen cancels pending AUTO-PLAY too");
 
+    panel.stepSelection (-10); // RANDOM PRESET may have landed at the end, with nothing to step on to
+    settle (50);
     std::function<void (bool)> answer;
     panel.onLoad = [&] (int index, std::function<void (bool)> done)
     {
