@@ -40,6 +40,7 @@ public:
 private:
     static constexpr int chipHeight = 22;
 
+    int knobColumn() const { return juce::jmin (getWidth() / 3, 160); }
     juce::Rectangle<int> textColumn() const;
 
     IlanaSynthAudioProcessor& processorRef;
@@ -219,6 +220,7 @@ private:
     int numDuplicates = 0, numIdle = 0;
     juce::String repeatText;
     juce::Rectangle<int> dockArea;
+    juce::Rectangle<int> dockInfoCard() const; // the card beside the curve: the live values, the destination, the quick shapes
     std::unique_ptr<RemapEditor> remapEditor;
     bool dockDismissed = false, dockAutomatic = false, headingsShown = false;
     // The soloed row (-1: none) and the routes its solo switched off.

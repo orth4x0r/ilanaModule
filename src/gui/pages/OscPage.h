@@ -1025,7 +1025,7 @@ private:
 
     // K3: a Modal Engine card's rows (the approved mock): its top and second rows, and the EDIT row ADVANCED adds.
     static constexpr int meTopH = 96, meBottomH = 68, meEditH = 174;
-    static constexpr int physTopH = 84, physBottomH = 57, sampleTopH = 96, sampleBottomH = 65, grainH = 111;
+    static constexpr int physTopH = 84, physBottomH = 61, sampleTopH = 96, sampleBottomH = 65, grainH = 111;
     // The Physical card's top row: TONE, PITCH, MIX and UNISON dials on one line, CHORD, FILTER and the unison mode on another
     // (6 px over the panel's foot, as the FILTER row was).
     static constexpr int physDialY = 19, physMenuY = physTopH - menuH - 6;
@@ -1260,6 +1260,14 @@ private:
                     shownTotal = total;
                     repaint();
                 }
+            }
+            // As wide as its words (the frame number at its longest), so the status words after it get the slack.
+            int naturalWidth() const
+            {
+                const auto name = juce::GlyphArrangement::getStringWidthInt (IlanaTheme::font (IlanaLookAndFeel::packedNameText, true).withKerningFactor (0.09f), "FRAME") + 5;
+                const auto last = juce::String (juce::jmax (64, shownTotal));
+                const auto widest = last + " / " + last;
+                return name + juce::GlyphArrangement::getStringWidthInt (IlanaTheme::font (IlanaLookAndFeel::packedMenuText, false, true), widest) + 2;
             }
             juce::String getText() const { return shownTotal > 1 ? "FRAME " + juce::String (shownFrame) + " / " + juce::String (shownTotal) : juce::String(); }
             void paint (juce::Graphics& g) override

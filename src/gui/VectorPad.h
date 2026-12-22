@@ -100,9 +100,6 @@ public:
             g.drawText ("+ add OSC " + juce::String (osc + 1), area, juce::Justification::centred);
             return;
         }
-        g.setColour (IlanaTheme::Ui::line);
-        g.drawHorizontalLine ((int) plot.getCentreY(), plot.getX(), plot.getRight());
-
         if (! vectorCornerCycle (processorRef, osc, cycle))
         {
             g.setColour (IlanaTheme::Ui::text3);
@@ -120,7 +117,9 @@ public:
             return;
         }
 
-        juce::Path path;
+        g.setColour (IlanaTheme::Ui::line);
+        g.drawHorizontalLine ((int) plot.getCentreY(), plot.getX(), plot.getRight());
+        juce::Path path; // (the zero line under a cycle only: it struck the words through)
         for (int i = 0; i < (int) cycle.size(); ++i)
         {
             const auto x = plot.getX() + plot.getWidth() * (float) i / (float) (cycle.size() - 1);

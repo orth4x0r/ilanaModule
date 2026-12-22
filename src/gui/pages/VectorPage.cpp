@@ -53,6 +53,12 @@ VectorPage::VectorPage (IlanaSynthAudioProcessor& p)
     };
     // (One box with its name inside, on the CORNERS box's title line.)
     shape.setPackedMenu (true);
+    // Both at the size of the page's other menus, not a packed card's.
+    for (auto* box : { &shape.getComboBox(), &pathShapes })
+    {
+        box->getProperties().set ("packedMenuSize", IlanaTheme::TextSize::body);
+        box->getProperties().set ("packedNameSize", IlanaTheme::TextSize::tiny);
+    }
 
     // The corners name the oscillators as the pad does ("OSC 1").
     for (auto& corner : cornerMenus)
@@ -216,8 +222,19 @@ void VectorPage::resized ()
     motionBox = inner;
 
     // SHAPE closes the CORNERS box's title line, the PATH shapes POSITION AND MOTION's.
-    shape.setBounds (juce::Rectangle<int> (200, 26).withPosition (cornersBox.getRight() - padding - 200, cornersBox.getY() + 6));
-    pathShapes.setBounds (juce::Rectangle<int> (200, 26).withPosition (motionBox.getRight() - padding - 200, motionBox.getY() + 6));
+    // (Each as wide as its longest shape, centred on the title's line, not a 200 px box round one short word.)
+    const auto titleMenu = [] (juce::Component& control, const juce::ComboBox& box, juce::Rectangle<int> panel)
+    {
+        const auto textFont = juce::Font (IlanaTheme::font (IlanaLookAndFeel::packedMenuSizeOf (box)));
+        auto widest = 0;
+        for (int i = 0; i < box.getNumItems(); ++i)
+            widest = juce::jmax (widest, juce::GlyphArrangement::getStringWidthInt (textFont, box.getItemText (i)));
+        const auto now = juce::GlyphArrangement::getStringWidthInt (textFont, IlanaLookAndFeel::comboValueText (box));
+        const auto width = IlanaLookAndFeel::bareNaturalWidth (box) + juce::jmax (0, widest - now) + Space::s16;
+        control.setBounds (juce::Rectangle<int> (width, 20).withPosition (panel.getRight() - padding - width, panel.getY() + 3));
+    };
+    titleMenu (shape, shape.getComboBox(), cornersBox);
+    titleMenu (pathShapes, pathShapes, motionBox);
 
     // The corners in rows: two for a slider, three for a triangle, two by two for the square, three over two
     // for a pentagon, three by two for a hexagon. Each row spans the box, so no cell stands empty.
@@ -263,10 +280,12 @@ void VectorPage::resized ()
     {
         auto row = corners.removeFromTop (r + 1 == rows.size() ? corners.getHeight() : emptyRow[r] ? addRowHeight + Space::s4 : fullHeight);
         const auto inRow = rows[r];
-        const auto cellWidth = row.getWidth() / inRow;
+        // (The cells reach the box's own margins, 8 px between them: their edges are the title's and the menu's.)
+        const auto cellWidth = (row.getWidth() - Space::s8 * (inRow - 1)) / inRow;
         for (int i = 0; i < inRow; ++i)
         {
-            auto cell = (i + 1 == inRow ? row : row.removeFromLeft (cellWidth)).reduced (3, 2);
+            auto cell = (i + 1 == inRow ? row : row.removeFromLeft (cellWidth)).reduced (0, 2);
+            row.removeFromLeft (Space::s8);
             auto& menu = *cornerMenus[(size_t) (first + i)];
             auto& wave = *cornerWaves[(size_t) (first + i)];
             auto* level = cornerLevels[(size_t) (first + i)].get();
@@ -279,7 +298,15 @@ void VectorPage::resized ()
             }
             if (! controlled)
             {
-                // Empty corner: the menu, and beside it the "+ add OSC n" button, one row.
+                // Empty corner: "+ add OSC n" fills the cell under the menu, as tall as the corner beside it.
+                // (A whole row of them: the menu, and the button beside it, one short row.)
+                if (! emptyRow[r])
+                {
+                    menu.setBounds (cell.removeFromTop (addRowHeight));
+                    wave.setBounds (cell.withTrimmedTop (Space::s4));
+                    wave.setVisible (true);
+                    continue;
+                }
                 auto top = cell.removeFromTop (addRowHeight);
                 menu.setBounds (top.removeFromLeft (top.getWidth() / 2));
                 top.removeFromLeft (Space::s8);
@@ -292,8 +319,10 @@ void VectorPage::resized ()
             // The corner oscillator's LEVEL ring and on switch side by side on one row (the switch level with the
             // ring's middle), the picture the card's full width beneath (the pad already shows the wave; balancing
             // the corners needs their levels).
+            // (The pair centred over the picture.)
             constexpr int ringColumn = 66, ringRow = 64;
             auto ringCell = cell.removeFromTop (ringRow);
+            ringCell = ringCell.withSizeKeepingCentre (juce::jmin (ringCell.getWidth(), 2 * ringColumn), ringRow);
             level->placeAsRing (ringCell.removeFromLeft (ringColumn), 40);
             power->setBounds ({});
             placeSwitchBeside (*power, *level, ringCell.removeFromLeft (ringColumn));

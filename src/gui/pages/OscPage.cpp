@@ -118,7 +118,12 @@ void UnisonSpreadView::paint (juce::Graphics& g)
 {
         const auto area = getLocalBounds().toFloat();
         IlanaTheme::paintWell (g, area, 4.0f);
-        const auto plot = area.reduced (8.0f, 4.0f);
+        // A short well has no room for its name over the bars: the name stands at the left, the field after it.
+        const auto shortWell = area.getHeight() < 36.0f;
+        const auto nameFont = IlanaTheme::font (IlanaTheme::TextSize::packedLabel, true);
+        const auto nameW = (float) juce::GlyphArrangement::getStringWidthInt (juce::Font (nameFont), "SPREAD") + 2.0f;
+        const auto field = shortWell ? area.withTrimmedLeft (nameW + 8.0f) : area;
+        const auto plot = field.reduced (18.0f, 4.0f); // (18: the L and R stand outside the line, not on it)
         const auto mid = plot.getCentreY();
         g.setColour (IlanaTheme::Ui::line);
         g.drawHorizontalLine (juce::roundToInt (mid), plot.getX(), plot.getRight());
@@ -127,10 +132,11 @@ void UnisonSpreadView::paint (juce::Graphics& g)
 
         // (L and R at the ends of the field, small, in the well's own grey.)
         g.setColour (IlanaTheme::Ui::text3.withAlpha (0.8f));
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::packedLabel, true));
-        IlanaTheme::drawFitted (g, "L", area.withWidth (12.0f).withTrimmedLeft (3.0f).toNearestInt(), juce::Justification::centredLeft, 1);
-        IlanaTheme::drawFitted (g, "R", area.withLeft (area.getRight() - 12.0f).withTrimmedRight (3.0f).toNearestInt(), juce::Justification::centredRight, 1);
-        IlanaTheme::drawFitted (g, "SPREAD", area.reduced (6.0f, 3.0f).withHeight (12.0f).toNearestInt(), juce::Justification::centredLeft, 1); // off-grid
+        g.setFont (nameFont);
+        IlanaTheme::drawFitted (g, "L", field.withWidth (16.0f).withTrimmedLeft (6.0f).toNearestInt(), juce::Justification::centredLeft, 1);
+        IlanaTheme::drawFitted (g, "R", field.withLeft (field.getRight() - 16.0f).withTrimmedRight (6.0f).toNearestInt(), juce::Justification::centredRight, 1);
+        const auto nameBox = area.withTrimmedLeft (6.0f).withWidth (nameW);
+        IlanaTheme::drawFitted (g, "SPREAD", (shortWell ? nameBox : nameBox.withTrimmedTop (3.0f).withHeight (12.0f)).toNearestInt(), juce::Justification::centredLeft, 1); // off-grid
 
         const auto count = voices;
         const auto half = plot.getWidth() * 0.5f - 6.0f;
@@ -2142,8 +2148,8 @@ void OscPage::layoutMixBlock (CardGeometry& card, juce::Rectangle<int> c, KnobCo
         const auto filterY = top + cellH + gapH;
         const auto labelW = filterLabelWidth();
         // (FILTER keeps its tracking, as OUT under it: filterLabelWidth. The five segments take 5 px more than the content's width: AUTO, BOTH and NONE stay whole at the small zoom.)
-        card.labels.push_back ({ { c.getX() - 2, filterY, labelW, filterH }, "FILTER" });
-        pieces.routeBar.setBounds ({ c.getX() + labelW - 2, filterY, c.getWidth() - labelW + 5, filterH });
+        card.labels.push_back ({ { c.getX(), filterY, labelW, filterH }, "FILTER" });
+        pieces.routeBar.setBounds ({ c.getX() + labelW, filterY, c.getWidth() - labelW + 3, filterH });
         pieces.outBar.setBounds ({ c.getX(), c.getBottom() - meterH, c.getWidth(), meterH });
     }
 
@@ -2289,7 +2295,7 @@ void OscPage::layoutCardHeader (CardGeometry& card)
             osc.frameBlend.setBounds (juce::Rectangle<int> (juce::jlimit (0, juce::jmin (138, natural), right.getRight() - x - 4), menuH).withPosition (x, centre - menuH / 2));
             x = osc.frameBlend.getRight() + (isBareHeader (osc.frameBlend) ? groupGap : 4);
             // The frame playing now, in the header's free run (the card's picture shows only a slim bar).
-            const auto frameW = juce::jlimit (0, 84, right.getRight() - x - 4);
+            const auto frameW = juce::jlimit (0, juce::jmin (84, pieces.frameTag.naturalWidth()), right.getRight() - x - 4);
             pieces.frameTag.setBounds ({ x, centre - 8, frameW, 16 });
             x += frameW + 4;
         }
@@ -3202,7 +3208,7 @@ void OscPage::updateStatus (int index)
         }
 
         juce::String chip;
-        const auto room = juce::jmax (40, view.getWidth() - 26);
+        const auto room = view.getWidth() - 26;
         for (const auto& candidate : candidates)
             if (candidate.isNotEmpty() && juce::GlyphArrangement::getStringWidthInt (juce::Font (IlanaTheme::font (6.8f, true).withKerningFactor (0.06f)), candidate) <= room)
             {
@@ -3227,7 +3233,11 @@ void OscPage::updateCardPictures ()
         if (kindOf (index) == Kind::wavetable)
         {
             const auto [frame, total] = waveDisplay (index).getFramePlaying();
-            aux[(size_t) index]->frameTag.setFrame (frame, total);
+            auto& tag = aux[(size_t) index]->frameTag;
+            const auto widthBefore = tag.naturalWidth();
+            tag.setFrame (frame, total);
+            if (tag.naturalWidth() != widthBefore) // (a table with more frames: the header's words move over)
+                resized();
         }
         aux[(size_t) index]->octDown.setEnabled (canStepOctave (index, -1));
         aux[(size_t) index]->octUp.setEnabled (canStepOctave (index, 1));
@@ -3860,16 +3870,20 @@ void OscPage::updateEnabled ()
         // At one voice the unison rings carry no meaning: draw their value arcs in the idle grey (still draggable), so
         // raising VOICES is what lights the row (audit 13).
         {
-            const auto oneVoice = juce::roundToInt (readFloat (prefix + "_unison")) <= 1;
-            for (auto* knob : { &osc.detune, &osc.uniBlend, &osc.uniFrame, &osc.uniWarp, &osc.spread })
+            const auto setIdle = [] (KnobControl& knob, bool idle)
             {
-                auto& properties = knob->getSlider().getProperties();
-                if (oneVoice != (bool) properties.getWithDefault ("idleArc", false))
-                {
-                    properties.set ("idleArc", oneVoice);
-                    knob->getSlider().repaint();
-                }
-            }
+                auto& properties = knob.getSlider().getProperties();
+                if (idle == (bool) properties.getWithDefault ("idleArc", false))
+                    return;
+                properties.set ("idleArc", idle);
+                knob.getSlider().repaint();
+            };
+            for (auto* knob : { &osc.detune, &osc.uniBlend, &osc.uniFrame, &osc.uniWarp, &osc.spread })
+                setIdle (*knob, juce::roundToInt (readFloat (prefix + "_unison")) <= 1);
+            // An amount whose stage is Off shows a dash: its arc goes idle too, not lit at a value nothing hears.
+            setIdle (osc.warpAmt, readChoice (prefix + "_warp") == 0);
+            setIdle (osc.spectralAmt, readChoice (prefix + "_spectral") == 0);
+            setIdle (osc.warp2Amt, readChoice (prefix + "_warp2") == 0);
         }
 
         // A switched-off oscillator dims in place, the same size.
@@ -3902,8 +3916,10 @@ void OscPage::updateEnabled ()
         pieces.outBar.setAlpha (alpha);
         pieces.removeButton.setAlpha (alpha);
         pieces.moreButton.setAlpha (alpha);
-        pieces.octDown.setAlpha (alpha);
-        pieces.octUp.setAlpha (alpha);
+        pieces.typeBar.setAlpha (alpha);
+        // (Their words are bright, so they take the menus' deeper dim: at 0.55 OCT and the steps still read as live.)
+        for (auto* step : { &pieces.prevTable, &pieces.nextTable, &pieces.octDown, &pieces.octUp })
+            step->setAlpha (enabled ? 1.0f : IlanaTheme::cardOffAlpha);
         pieces.frameTag.setAlpha (alpha);
     }
 
@@ -3953,13 +3969,13 @@ void OscPage::showBounceMenu (int index)
     for (int note : { 36, 48, 60, 72 })
         notes.addItem (100 + note, juce::MidiMessage::getMidiNoteName (note, true, true, 4), true, bounceRequest.note == note);
     for (double hold : { 0.5, 1.0, 2.0, 4.0, 8.0 })
-        lengths.addItem (300 + (int) (hold * 2.0), juce::String (hold, hold < 1.0 ? 1 : 0) + " s held",
+        lengths.addItem (300 + (int) (hold * 2.0), (hold < 1.0 ? juce::String (hold, 1) : juce::String (juce::roundToInt (hold))) + " s held",
                          true, std::abs (bounceRequest.holdSeconds - hold) < 1.0e-3);
     menu.addSubMenu ("Note (one sample)", notes);
     menu.addSubMenu ("Length", lengths);
     juce::PopupMenu tails, ranges, spacings, layers;
     for (double tail : { 0.0, 0.5, 1.0, 2.0, 4.0 })
-        tails.addItem (700 + (int) (tail * 2.0), tail == 0.0 ? juce::String ("No tail") : juce::String (tail, tail < 1.0 ? 1 : 0) + " s tail",
+        tails.addItem (700 + (int) (tail * 2.0), tail == 0.0 ? juce::String ("No tail") : (tail < 1.0 ? juce::String (tail, 1) : juce::String (juce::roundToInt (tail))) + " s tail",
                        true, std::abs (bounceRequest.tailSeconds - tail) < 1.0e-3);
     menu.addSubMenu ("Tail after release", tails);
     menu.addSectionHeader ("Multisample");

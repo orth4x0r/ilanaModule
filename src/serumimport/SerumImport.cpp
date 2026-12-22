@@ -703,7 +703,7 @@ struct Converter
             const juce::String p = envPrefix[e];
             auto clampNote = [&] (float s, float max, const char* stage)
             {
-                if (s > max) note ("Envelope " + juce::String (e + 1) + " " + stage + " " + juce::String (s, 1) + " s is past " + juce::String (max, 0) + " s: shortened.");
+                if (s > max) note ("Envelope " + juce::String (e + 1) + " " + stage + " " + juce::String (s, 1) + " s is past " + juce::String (juce::roundToInt (max)) + " s: shortened.");
                 return juce::jlimit (0.0f, max, s);
             };
             set (p + "_delay", 0.0f);

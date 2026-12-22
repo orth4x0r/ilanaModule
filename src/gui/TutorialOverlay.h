@@ -159,7 +159,7 @@ public:
     {
         auto area = panelBounds().reduced (28);
         auto bottom = area.removeFromBottom (40);
-        dontShowAgain.setBounds (bottom.removeFromLeft (220).reduced (0, 8));
+        dontShowAgain.setBounds (bottom.removeFromLeft (220).reduced (0, 8).translated (IlanaLookAndFeel::tickBoxInset, 0));
         closeButton.setBounds (bottom.removeFromRight (140).reduced (0, 2));
     }
 
