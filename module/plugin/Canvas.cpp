@@ -43,17 +43,15 @@ struct Canvas::World : public juce::Component,
         setSize (worldSize, worldSize);
         startTimerHz (30);
     }
-    // Signal on cables (F1): a cable whose source is moving shows it. Repaint
-    // only while something is live (or just went quiet).
+    // Signal on cables (F1): a cable whose source is moving shows it. Only
+    // what changed is redrawn: a pulse where it was and is, a cable when its
+    // glow moves a step. (Repainting the world drew every card 30 times a
+    // second, even at rest: an LFO never stops.)
     void timerCallback() override
     {
         if (! isShowing()) return;
         phase += 1.0f / 30.0f;
-        bool anyLive = false;
-        for (auto& c : canvas.host.currentPatch().cables)
-            if (std::abs (liveOf (c)) > 1.0e-3f) { anyLive = true; break; }
-        if (anyLive || wasLive) repaint();
-        wasLive = anyLive;
+        moveSignals();
         {
             const float age = (float) ((juce::Time::getMillisecondCounterHiRes() - canvas.hintSince) / 1000.0);
             if (canvas.currentHint() != canvas.shownHint || (age > 4.9f && age < 5.5f))
@@ -79,6 +77,75 @@ struct Canvas::World : public juce::Component,
     {
         return canvas.host.boxMeter (c.fromId, c.toParam() ? Meter::value : Meter::output);
     }
+    // What each cable shows now, by its place in the patch (emptied by refresh()).
+    struct Signal
+    {
+        float level = 0.0f; // the source, 0..1: the pulse
+        float peak = 0.0f;  // held, falling slowly: the line, which would flicker with an LFO
+        int step = 0;       // the line's brightness as drawn
+        float line() const { const float x = (float) step / (float) glowSteps; return x * x; }
+    };
+    static constexpr int glowSteps = 8;
+    std::vector<Signal> signals;
+    static float readLevel (float live) { return juce::jlimit (0.0f, 1.0f, std::abs (live)); }
+    static int stepFor (float level, int now)
+    {
+        if (level <= 1.0e-3f) return 0;
+        const float x = std::sqrt (level) * (float) glowSteps;
+        return now > 0 && std::abs (x - (float) now) < 0.7f ? now : juce::jlimit (1, glowSteps, juce::roundToInt (x)); // (no flicker between two steps)
+    }
+    Signal signalOf (size_t i, const Cable& c) const
+    {
+        if (i < signals.size()) return signals[i];
+        Signal s;
+        s.level = s.peak = readLevel (liveOf (c));
+        s.step = stepFor (s.level, 0);
+        return s;
+    }
+    juce::Rectangle<int> pulseArea (const juce::Path& path, float length, float at) const
+    {
+        const auto dot = path.getPointAlongPath (std::fmod (juce::jmax (0.0f, at) * pulseSpeed, juce::jmax (1.0f, length)));
+        return juce::Rectangle<float> (12.0f, 12.0f).withCentre (dot).getSmallestIntegerContainer();
+    }
+    void moveSignals()
+    {
+        const auto& cables = canvas.host.currentPatch().cables;
+        if (signals.size() != cables.size()) // the patch changed: start again from what is there
+        {
+            signals.clear();
+            std::vector<Signal> fresh;
+            for (size_t i = 0; i < cables.size(); ++i) fresh.push_back (signalOf (i, cables[i]));
+            signals = std::move (fresh);
+            repaint();
+            return;
+        }
+        for (size_t i = 0; i < cables.size(); ++i)
+        {
+            const auto& c = cables[i];
+            auto& s = signals[i];
+            const float before = s.level;
+            s.level = readLevel (liveOf (c));
+            s.peak = juce::jmax (s.level, s.peak * (s.level > 1.0e-3f ? 0.97f : 0.8f));
+            const int step = stepFor (c.toParam() ? s.peak : s.level, s.step);
+            const bool pulse = c.toParam() && (s.level > 1.0e-3f || before > 1.0e-3f);
+            if (step == s.step && ! pulse) continue;
+            const bool lineMoved = step != s.step;
+            s.step = step;
+            if (canvas.hiddenCable (c) || canvas.findView (c.fromId) == nullptr || canvas.findView (c.toId) == nullptr) continue;
+            const auto path = canvas.cablePath (c);
+            if (lineMoved) repaint (cableArea (path));
+            if (pulse)
+            {
+                const float length = path.getLength();
+                repaint (pulseArea (path, length, phase - 1.0f / 30.0f));
+                repaint (pulseArea (path, length, phase));
+            }
+        }
+    }
+    // All a cable draws: its glow, strands, reroute dots and depth handle.
+    static juce::Rectangle<int> cableArea (const juce::Path& path) { return path.getBounds().expanded (12.0f).getSmallestIntegerContainer(); }
+    static constexpr float pulseSpeed = 140.0f; // px a second
+
     // Hover trace (F3): a hovered card's own cables stay lit, the rest step back.
     float fadeOf (const Cable& c) const
     {
@@ -86,7 +153,6 @@ struct Canvas::World : public juce::Component,
         return h == 0 || c.fromId == h || c.toId == h ? 1.0f : 0.3f;
     }
     float phase = 0.0f;
-    bool wasLive = false;
     int lastOns = 0;
     std::uint64_t lastKeys[2] {};
     // (Modulation cables land on their box's mod ports, so every cable runs
@@ -167,8 +233,10 @@ struct Canvas::World : public juce::Component,
             auto* from = canvas.findView (c.fromId);
             if (from == nullptr || canvas.findView (c.toId) == nullptr) continue;
             const auto path = canvas.cablePath (c);
+            if (! g.clipRegionIntersects (cableArea (path))) continue;
             const auto type = outType (patch, c.fromId, c.fromPort);
-            const float fade = fadeOf (c), live = juce::jlimit (0.0f, 1.0f, std::abs (liveOf (c)));
+            const auto signal = signalOf (i, c);
+            const float fade = fadeOf (c), live = signal.level, glow = signal.line();
             const auto colour = PinStyle::colour (type).withMultipliedAlpha (fade); // (by what it carries, as Blueprint's wires)
             // Per note: a bundle of strands, shown when its box is hovered (at rest
             // one line, so the busiest signal doesn't outweigh the audio).
@@ -181,13 +249,13 @@ struct Canvas::World : public juce::Component,
                 // (quiet until its box is hovered or it carries something: many of them hatch the canvas otherwise)
                 const bool lit = canvas.hoverBox != 0 && fade > 0.99f;
                 juce::PathStrokeType (lit ? 2.0f : 1.3f).createDashedStroke (dashed, path, dashes, 2);
-                g.setColour (colour.withMultipliedAlpha (lit ? 1.0f : 0.45f + 0.55f * live));
+                g.setColour (colour.withMultipliedAlpha (lit ? 1.0f : 0.45f + 0.55f * glow));
                 g.fillPath (dashed);
                 // A pulse riding toward the knob while the modulator moves.
                 if (live > 1.0e-3f)
                 {
                     const float len = path.getLength();
-                    const float at = std::fmod (phase * 140.0f, juce::jmax (1.0f, len));
+                    const float at = std::fmod (phase * pulseSpeed, juce::jmax (1.0f, len));
                     const auto dot = path.getPointAlongPath (at);
                     g.setColour (colour.withMultipliedAlpha (0.35f + 0.65f * live));
                     g.fillEllipse (juce::Rectangle<float> (5.0f + 3.0f * live, 5.0f + 3.0f * live).withCentre (dot));
@@ -216,8 +284,8 @@ struct Canvas::World : public juce::Component,
             else
             {
                 // (the glow brightens with the level running through it)
-                g.setColour (colour.withMultipliedAlpha (0.25f + 0.35f * live));
-                g.strokePath (path, juce::PathStrokeType (6.0f + 3.0f * live, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                g.setColour (colour.withMultipliedAlpha (0.25f + 0.35f * glow));
+                g.strokePath (path, juce::PathStrokeType (6.0f + 3.0f * glow, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
                 g.setColour (colour);
                 g.strokePath (path, juce::PathStrokeType (type == PortType::Notes ? 2.0f : 3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
             }
@@ -300,6 +368,7 @@ void Canvas::showKnobValue (int moduleId, const std::string& paramId, float valu
 
 void Canvas::refresh()
 {
+    world->signals.clear(); // (kept by the cables' places in the patch)
     const auto& patch = host.currentPatch();
     std::map<int, bool> seen;
     for (auto& m : patch.modules)

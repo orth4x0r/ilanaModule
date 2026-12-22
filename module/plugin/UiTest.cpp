@@ -2,6 +2,9 @@
 // the canvas's gestures edit it (add, wire, insert on a cable, PER NOTE /
 // ONCE, undo, redo, delete). With a folder argument it also writes PNG
 // pictures of the window.
+#if defined (__linux__)
+ #include <dlfcn.h>
+#endif
 #include "BoxView.h"
 #include "GroupLibrary.h"
 #include "GroupView.h"
@@ -885,6 +888,42 @@ int main (int argc, char** argv)
                    "the Compressor card reads its live gain reduction");
             check (std::abs (editor->boxMeter (l, Meter::value)) > 0.0f, "the LFO card reads its value now");
             snapshot (*editor, folder, "17-live-meters");
+            // A moving LFO redraws its pulse, not the whole world (it did, 30 times a second).
+            {
+                struct Probe : juce::CachedComponentImage
+                {
+                    Probe (juce::Rectangle<int> w, int& wholes, int& parts) : world (w), whole (wholes), part (parts) {}
+                    void paint (juce::Graphics&) override {}
+                    bool invalidateAll() override { ++whole; return true; }
+                    bool invalidate (const juce::Rectangle<int>& r) override { ++(r.contains (world) ? whole : part); return true; }
+                    void releaseResources() override {}
+                    juce::Rectangle<int> world;
+                    int &whole, &part;
+                };
+               #if JUCE_LINUX
+                // (a bare virtual display has no window manager: the X error for its missing atom would end the run)
+                juce::Desktop::getInstance().getDisplays(); // (JUCE opens the display, and sets its own handler, first)
+                if (auto* x11 = dlopen ("libX11.so.6", RTLD_NOW))
+                    if (auto* setHandler = (void* (*) (int (*) (void*, void*))) dlsym (x11, "XSetErrorHandler"))
+                        setHandler ([] (void*, void*) { return 0; });
+               #endif
+                editor->addToDesktop (0); // (the canvas moves its signals only while it shows)
+                editor->setVisible (true);
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
+                int whole = 0, part = 0;
+                auto& world = canvas.getWorld();
+                world.setCachedComponentImage (new Probe (world.getLocalBounds(), whole, part));
+                whole = part = 0;
+                for (int b = 0; b < 40; ++b)
+                {
+                    juce::MidiBuffer midi;
+                    proc.processBlock (buffer, midi);
+                    if (b % 4 == 0) juce::MessageManager::getInstance()->runDispatchLoopUntil (40);
+                }
+                world.setCachedComponentImage (nullptr);
+                editor->removeFromDesktop();
+                check (part > 0 && whole == 0, "signals on cables redraw only what moved (" + std::to_string (part) + " small, " + std::to_string (whole) + " whole)");
+            }
         }
 
         // Step 2: split the FM box open; its group runs as one compiled block.
