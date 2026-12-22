@@ -94,7 +94,9 @@ void runCodeHealthTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioPro
     folder.createDirectory();
     const auto first = folder.getChildFile ("first.wav");
     const auto second = folder.getChildFile ("second.wav");
-    expect (writeTestWav (first) && writeTestWav (second), "test samples written");
+    // (second.wav is long enough to still be decoding a millisecond after a drop: a
+    // half-second one was already in on a fast Mac, so "keeps LOADING up" checked nothing.)
+    expect (writeTestWav (first) && writeTestWav (second, 20.0), "test samples written");
 
     const auto waitLoaded = [&] (int limitMs)
     {

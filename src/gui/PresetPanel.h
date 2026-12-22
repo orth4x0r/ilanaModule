@@ -45,10 +45,10 @@ public:
         Presets::migrateRenamedPresetSettings (settings);
         setWantsKeyboardFocus (true);
 
-        search.setTextToShowWhenEmpty ("Search names, categories, tags and banks", juce::Colours::white.withAlpha (0.35f));
+        search.setTextToShowWhenEmpty ("Search names, categories, tags and banks", IlanaTheme::Ui::text3);
         search.setColour (juce::TextEditor::backgroundColourId, juce::Colours::transparentBlack);
         search.setColour (juce::TextEditor::outlineColourId, juce::Colours::transparentBlack);
-        search.setColour (juce::TextEditor::focusedOutlineColourId, juce::Colours::transparentBlack);
+        search.setColour (juce::TextEditor::focusedOutlineColourId, IlanaTheme::accent());
         search.setColour (juce::TextEditor::textColourId, IlanaTheme::Ui::text);
         search.setColour (juce::TextEditor::highlightColourId, IlanaTheme::accent().withAlpha (0.35f));
         search.setFont (juce::Font (IlanaTheme::font (IlanaTheme::TextSize::title)));
@@ -132,17 +132,15 @@ public:
         autoPlayButton.setTooltip ("Auto-play\nPlay C3 each time you pick a preset.");
         autoPlayButton.onClick = [this]
         {
+            if (! autoPlayButton.getToggleState())
+                stopAudition();
             if (settings != nullptr)
                 settings->setValue ("presetAutoPlay", autoPlayButton.getToggleState());
         };
         addChildComponent (autoPlayButton);
 
         closeDockButton.setTooltip ("Close the browser");
-        closeDockButton.onClick = [this]
-        {
-            if (onDockedClose != nullptr)
-                onDockedClose();
-        };
+        closeDockButton.onClick = [this] { close(); };
         addChildComponent (closeDockButton);
     }
 
@@ -159,8 +157,8 @@ public:
     // so it reads as on top; a click there closes it.
     void setScrimArea (juce::Rectangle<int> area) { scrimArea = area; }
 
-    // Called with the preset index, and whether the browser should close.
-    std::function<void (int, bool)> onLoad;
+    // The editor completes the request after any confirmation over an edited patch.
+    std::function<void (int, std::function<void (bool loaded)>)> onLoad;
     std::function<void()> onFavouriteChanged;
     // SAVE AS pressed (the editor opens its save panel).
     std::function<void()> onSaveAs;
@@ -301,6 +299,8 @@ public:
     // Docked, closing is the editor's (it gives the page back).
     void close()
     {
+        ++loadGeneration;
+        stopAudition();
         if (docked)
         {
             if (isVisible() && onDockedClose != nullptr)
@@ -308,8 +308,6 @@ public:
 
             return;
         }
-
-        stopAudition();
 
         if (! isVisible())
             return;
@@ -320,6 +318,15 @@ public:
     }
 
     bool isOpen() const { return isVisible() && ! closing; }
+
+    void visibilityChanged() override
+    {
+        if (! isVisible())
+        {
+            ++loadGeneration;
+            stopAudition();
+        }
+    }
 
     // Sort orders (kept in the settings).
     enum SortMode { sortByName = 0, sortByCategory, sortFavouritesFirst, sortRecentFirst };
@@ -508,6 +515,7 @@ public:
 
     void lookAndFeelChanged() override
     {
+        search.setColour (juce::TextEditor::focusedOutlineColourId, IlanaTheme::accent());
         search.setColour (juce::TextEditor::highlightColourId, IlanaTheme::accent().withAlpha (0.35f));
         saveAsButton.setColour (juce::TextButton::buttonColourId, IlanaTheme::accent().withAlpha (0.35f));
         repaint();
@@ -614,11 +622,11 @@ public:
 
     void stopAudition()
     {
+        ++auditionGeneration; // Cancels pending auto-play even before its note has started.
         if (! auditioning)
             return;
 
         auditioning = false;
-        ++auditionGeneration;
         playButton.setToggleState (false, juce::dontSendNotification);
         processorRef.triggerPreviewNote (auditionNote, false);
         repaint (playButton.getBounds());
@@ -990,6 +998,7 @@ private:
     bool auditioning = false;
     juce::uint32 auditionStarted = 0;
     int auditionGeneration = 0;
+    unsigned loadGeneration = 0;
     juce::TextButton playButton { "PLAY C3" };
     juce::TextButton autoPlayButton { "AUTO-PLAY" };
 
@@ -1827,17 +1836,7 @@ private:
         }
 
         loadedBySelection = true;
-        loadRow (lastRowSelected, false);
-
-        if (autoPlayButton.getToggleState())
-        {
-            const auto name = names[filtered[lastRowSelected]];
-            juce::Timer::callAfterDelay (80, [safeThis = juce::Component::SafePointer<PresetPanel> (this), name]
-            {
-                if (safeThis != nullptr && safeThis->processorRef.getCurrentPresetName() == name)
-                    safeThis->startAudition();
-            });
-        }
+        loadRow (lastRowSelected, false, true);
     }
 
     juce::String tagAt (int row, int x) const
@@ -1933,7 +1932,7 @@ private:
         return false;
     }
 
-    void loadRow (int row, bool closeAfter)
+    void loadRow (int row, bool closeAfter, bool preview = false)
     {
         if (! juce::isPositiveAndBelow (row, filtered.size()))
         {
@@ -1958,7 +1957,22 @@ private:
         noteRecent (names[selectedPreset]);
 
         if (onLoad != nullptr)
-            onLoad (selectedPreset, closeAfter);
+        {
+            const auto request = ++loadGeneration;
+            const auto autoPlay = preview && autoPlayButton.getToggleState();
+            onLoad (selectedPreset, [safeThis = juce::Component::SafePointer<PresetPanel> (this),
+                                     name = names[selectedPreset], closeAfter, autoPlay, request, generation = auditionGeneration] (bool loaded)
+            {
+                if (safeThis == nullptr || safeThis->loadGeneration != request)
+                    return;
+                if (! loaded)
+                    safeThis->selectLoadedPreset();
+                else if (closeAfter)
+                    safeThis->close();
+                else if (autoPlay && safeThis->auditionGeneration == generation)
+                    safeThis->scheduleAutoPlay (name);
+            });
+        }
 
         list.repaint();
         repaint (detailsArea);
@@ -1996,17 +2010,20 @@ private:
 
         const juce::ScopedValueSetter<bool> quiet (suppressLoad, true);
         list.selectRow (row);
-        loadRow (row, false);
+        loadRow (row, false, true);
+    }
 
-        if (autoPlayButton.getToggleState())
+    void scheduleAutoPlay (const juce::String& name)
+    {
+        if (! autoPlayButton.getToggleState())
+            return;
+        const auto generation = auditionGeneration;
+        juce::Timer::callAfterDelay (80, [safeThis = juce::Component::SafePointer<PresetPanel> (this), name, generation]
         {
-            const auto name = names[filtered[row]];
-            juce::Timer::callAfterDelay (80, [safeThis = juce::Component::SafePointer<PresetPanel> (this), name]
-            {
-                if (safeThis != nullptr && safeThis->processorRef.getCurrentPresetName() == name)
-                    safeThis->startAudition();
-            });
-        }
+            if (safeThis != nullptr && safeThis->auditionGeneration == generation && safeThis->isOpen()
+                && safeThis->autoPlayButton.getToggleState() && safeThis->processorRef.getCurrentPresetName() == name)
+                safeThis->startAudition();
+        });
     }
 
     // Selects and scrolls to the loaded preset, without reloading it.

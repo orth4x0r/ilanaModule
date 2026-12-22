@@ -214,6 +214,7 @@ public:
             const auto side = juce::jmin (bounds.getWidth(), bounds.getHeight(), (icon == IlanaIcons::Icon::Dice || icon == IlanaIcons::Icon::Gear) ? 15.0f : 14.0f);
             g.fillPath (IlanaIcons::make (icon, bounds.withSizeKeepingCentre (side, side)));
         }
+        paintKeyboardFocus (g, *this, 6.0f, emphasis ? Ui::header : accent());
     }
 
 private:
@@ -251,6 +252,7 @@ public:
         g.setColour (IlanaTheme::Ui::text);
         g.setFont (IlanaTheme::font (IlanaTheme::TextSize::minInteractive, true).withKerningFactor (0.04f));
         g.drawText (getButtonText(), getLocalBounds(), juce::Justification::centred);
+        IlanaTheme::paintKeyboardFocus (g, *this, 4.0f);
     }
 
     // The width its text needs.

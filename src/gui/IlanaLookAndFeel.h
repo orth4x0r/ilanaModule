@@ -1060,6 +1060,17 @@ inline void paintSwitch (juce::Graphics& g, juce::Rectangle<float> area, float a
 // A pill's text: clickable, so at the interactive floor.
 inline juce::FontOptions pillFont() { return font (TextSize::minInteractive, true).withKerningFactor (0.06f); }
 
+// Keep keyboard focus visible inside the control, including tightly packed headers.
+inline void paintKeyboardFocus (juce::Graphics& g, const juce::Component& control, float radius,
+                                juce::Colour colour = accent())
+{
+    if (control.isEnabled() && control.hasKeyboardFocus (true))
+    {
+        g.setColour (colour);
+        g.drawRoundedRectangle (control.getLocalBounds().toFloat().reduced (Space::s2), radius, 1.5f);
+    }
+}
+
 // A choice pill: the one style for every small selector (F1 / F2, 12 / 24
 // dB, OSC 1 / 2 / 3, ARP / EUCLID, WAVE / SPEC ...). The chosen one is tinted
 // in its colour with a bright edge; the others are quiet.
@@ -1828,6 +1839,7 @@ public:
             paintPill (g, bounds, button.getButtonText(), button.findColour (juce::TextButton::buttonOnColourId).withAlpha (1.0f),
                        fade (button, 0, button.getToggleState() ? 1.0f : 0.0f), hover, button.isEnabled(),
                        (float) button.getProperties().getWithDefault ("pillFontSize", 0.0f));
+            paintKeyboardFocus (g, button, bounds.getHeight() * 0.5f);
             return;
         }
 
@@ -1852,6 +1864,7 @@ public:
                 g.setFont (packed ? IlanaTheme::font (7.6f, true).withKerningFactor (0.13f) : IlanaTheme::font (IlanaTheme::TextSize::label, true));
                 IlanaTheme::drawFitted (g, button.getProperties()["groupText"].toString(), button.getLocalBounds().withTrimmedLeft (packed ? 9 : 13),
                                         juce::Justification::centredLeft, 1);
+                paintKeyboardFocus (g, button, 3.0f);
                 return;
             }
 
@@ -1866,8 +1879,12 @@ public:
 
             if (button.hasKeyboardFocus (false))
             {
-                g.setColour (accent().withAlpha (0.6f));
-                g.drawRoundedRectangle (bounds.expanded (2.5f), bounds.getHeight() * 0.5f + 2.5f, 1.0f);
+                // Around the pill (paintSwitch's size), in ink: an accent ring vanished on a lit switch.
+                const auto h = juce::jmin (bounds.getHeight(), 18.0f);
+                const auto ring = juce::Rectangle<float> (h * 32.0f / 18.0f, h).withCentre (bounds.getCentre()).expanded ((float) Space::s2)
+                                      .getIntersection (bounds);
+                g.setColour (Ui::text.withAlpha (0.85f));
+                g.drawRoundedRectangle (ring, ring.getHeight() * 0.5f, 1.0f);
             }
 
             return;
@@ -1892,6 +1909,7 @@ public:
 
         g.setColour (Ui::line.interpolatedWith (Ui::text3, 0.45f * hover).interpolatedWith (onColour.withAlpha (0.75f), on));
         g.drawRoundedRectangle (bounds.reduced (0.5f), radius - 0.5f, 1.0f);
+        paintKeyboardFocus (g, button, radius, backgroundColour.getPerceivedBrightness() > 0.5f ? Ui::header : accent());
     }
 
     void drawButtonText (juce::Graphics& g, juce::TextButton& button, bool highlighted, bool down) override
@@ -1949,10 +1967,10 @@ public:
         const auto lead = comboLead (box);
         const auto prefixW = comboPrefixWidth (box);
         const auto dotW = packedBox && valueDotShown (box) ? 9 : 0;
+        const auto radius = packedBox ? 4.0f : juce::jmin (7.0f, ((float) height - 1.0f) * 0.27f);
         if (! bare)
         {
             const auto bounds = juce::Rectangle<float> ((float) width, (float) height).reduced (0.5f);
-            const auto radius = packedBox ? 4.0f : juce::jmin (7.0f, bounds.getHeight() * 0.27f);
             g.setColour (box.findColour (juce::ComboBox::backgroundColourId).interpolatedWith (Ui::hover, 0.45f * hover));
             g.fillRoundedRectangle (bounds, radius);
             if (hover > 0.01f)
@@ -1977,6 +1995,13 @@ public:
         g.setColour (box.findColour (juce::ComboBox::arrowColourId).interpolatedWith (Ui::text, 0.6f * hover)
                         .withMultipliedAlpha (box.isEnabled() ? 1.0f : 0.5f));
         g.strokePath (chevron, juce::PathStrokeType (1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        if (bare && box.isEnabled() && box.hasKeyboardFocus (true))
+        {
+            g.setColour (accent());
+            g.fillRect (0.0f, (float) height - 1.5f, (float) width, 1.5f);
+        }
+        else
+            paintKeyboardFocus (g, box, radius);
 
         // A packed menu (review 23): the name inside, then the value, both painted here
         // (the box's own label is left empty, the text is the menu's).
