@@ -168,10 +168,10 @@ public:
         if (alternativeButton.isVisible())
         {
             area.removeFromBottom (8);
-            dontAskAgain.setBounds (area.removeFromBottom (24).withWidth (200));
+            dontAskAgain.setBounds (area.removeFromBottom (24).withWidth (200).translated (IlanaLookAndFeel::tickBoxInset, 0));
         }
         else
-            dontAskAgain.setBounds (bottom.withTrimmedRight (8));
+            dontAskAgain.setBounds (bottom.withTrimmedRight (8).withTrimmedLeft (IlanaLookAndFeel::tickBoxInset));
     }
 
     void paint (juce::Graphics& g) override

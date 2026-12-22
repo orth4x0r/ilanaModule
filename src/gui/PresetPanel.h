@@ -711,10 +711,16 @@ private:
 
     static void layoutFooter (juce::Rectangle<int> footer, std::initializer_list<juce::Button*> buttons)
     {
-        const auto width = footer.getWidth() / (int) buttons.size();
-
+        // (The first starts and the last ends on the columns' edges above, 4 px between.)
+        footer = footer.reduced (1, 0); // off-grid
+        const auto count = (int) buttons.size();
+        const auto width = (footer.getWidth() - Space::s4 * (count - 1)) / count;
+        auto left = count;
         for (auto* button : buttons)
-            button->setBounds (footer.removeFromLeft (width).reduced (Space::s2, 0));
+        {
+            button->setBounds (--left == 0 ? footer : footer.removeFromLeft (width));
+            footer.removeFromLeft (Space::s4);
+        }
     }
 
     void layoutDocked()
@@ -951,8 +957,10 @@ private:
                         break;
                     auto line = area.removeFromTop (18); // off-grid
                     g.setColour (IlanaTheme::Ui::text3);
-                    g.drawText (entry.upToFirstOccurrenceOf ("|", false, false), line.removeFromLeft (46), juce::Justification::centredLeft); // off-grid
-                    g.setColour (IlanaTheme::Ui::text2);
+                    // (A line with no name of its own, "None" or "1 route", starts at the left edge like "None named".)
+                    if (! entry.startsWithChar ('|'))
+                        g.drawText (entry.upToFirstOccurrenceOf ("|", false, false), line.removeFromLeft (46), juce::Justification::centredLeft); // off-grid
+                    g.setColour (entry == "|None" ? IlanaTheme::Ui::text3 : IlanaTheme::Ui::text2);
                     IlanaTheme::drawFitted (g, entry.fromFirstOccurrenceOf ("|", false, false), line, juce::Justification::centredLeft, 1);
                 }
             };

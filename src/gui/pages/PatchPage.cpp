@@ -508,11 +508,10 @@ bool PatchPage::inspectorIsIdle () const
 
 void PatchPage::resized ()
 {
-    // The FX RACK page's frame: 8 px above and below, a 12 px gutter at the right.
-    auto area = getLocalBounds().reduced (0, Space::s8).withTrimmedRight (Space::s12);
+    // The other pages' frame: 8 px above and below, a 12 px gutter at either side.
+    auto area = getLocalBounds().reduced (Space::s12, Space::s8);
     auto toolbar = area.removeFromTop (toolbarHeight);
     // Right: + ADD EFFECT, RESET, the zoom and FIT.
-    toolbar.removeFromLeft (10); // off-grid
     fitButton.setBounds (toolbar.removeFromRight (70).reduced (0, Space::s2)); // off-grid
     toolbar.removeFromRight (Space::s6);
     // (The well is the buttons' height, 24 px, its parts 2 px inside it.)
@@ -2049,8 +2048,11 @@ juce::Point<float> PatchPage::addVoice (PatchGraph::Graph& graph, const VoiceRou
             top = juce::jmin (top, node.y);
             bottom = juce::jmax (bottom, node.y + PatchCableView::nodeHeight);
         }
-    const auto voicesX = (float) voicesColumn * columnStep;
-    voiceArea = { -20.0f, top - 40.0f, voicesX - 25.0f + 20.0f, bottom - top + 60.0f };
+    // (VOICES stands 20 px further than a column, so the band closes 20 px after its last boxes, as it starts before
+    // its first, and ALL NOTES starts 20 px before VOICES.)
+    constexpr float voicesGap = 20.0f;
+    const auto voicesX = (float) voicesColumn * columnStep + voicesGap;
+    voiceArea = { -20.0f, top - 40.0f, voicesX - 30.0f + 20.0f, bottom - top + 60.0f };
     return { voicesX, std::round (middle / 10.0f) * 10.0f };
 }
 

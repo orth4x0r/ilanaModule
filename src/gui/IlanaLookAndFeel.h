@@ -1486,6 +1486,7 @@ public:
 
     // Check boxes (the tour's "Don't show this again") in the theme's font
     // and colours; the stock one drew its text in the default typeface.
+    static constexpr int tickBoxInset = -4; // (the box stands 4 px inside its button: its owner shifts it by this, onto the text's left edge)
     void drawToggleButton (juce::Graphics& g, juce::ToggleButton& button, bool highlighted, bool) override
     {
         const auto box = juce::Rectangle<float> (18.0f, 18.0f).withCentre ({ 13.0f, (float) button.getHeight() * 0.5f });
@@ -1497,7 +1498,6 @@ public:
         g.fillRoundedRectangle (box, 4.0f);
         g.setColour (IlanaTheme::Ui::text3.interpolatedWith (IlanaTheme::accent(), ticked).withMultipliedAlpha (button.isEnabled() ? 1.0f : 0.5f));
         g.drawRoundedRectangle (box, 4.0f, 1.4f);
-
         if (button.hasKeyboardFocus (false))
         {
             g.setColour (IlanaTheme::accent().withAlpha (0.5f));

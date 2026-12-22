@@ -75,11 +75,11 @@ void ViewPills::paint (juce::Graphics& g)
         g.setColour (on ? IlanaTheme::Ui::header : IlanaTheme::Ui::text2);
         g.setFont (IlanaTheme::font (IlanaTheme::TextSize::packedBody, true));
         const auto marked = ! on && isMarked != nullptr && isMarked (option);
-        g.drawText (labels[option], marked ? cell.withTrimmedLeft (6.0f) : cell, juce::Justification::centred);
+        g.drawText (labels[option], marked ? cell.withTrimmedLeft (8.0f) : cell, juce::Justification::centred);
         if (marked)
         {
             g.setColour (markColour != nullptr ? markColour (option) : colour);
-            g.fillEllipse (juce::Rectangle<float> (5.0f, 5.0f).withCentre ({ cell.getX() + 7.0f, cell.getCentreY() }));
+            g.fillEllipse (juce::Rectangle<float> (5.0f, 5.0f).withCentre ({ cell.getX() + 6.0f, cell.getCentreY() }));
         }
     }
 }
@@ -1625,12 +1625,14 @@ PlayPage::PlayPage (IlanaSynthAudioProcessor& p)
         effectRules.add (*bodyType, [this] { return readInt ("res_on") != 0; }, "BODY is off: switch it on", cardOff);
         effectRules.add (*bodyKnobs[0], [this] { return readInt ("res_on") != 0; }, "BODY is off: switch it on", cardOff);
         effectRules.add (*bodyCoupling, [this, stringsCoupling] { return readInt ("res_on") != 0 || stringsCoupling(); }, "BODY is off: switch it on", cardOff);
-        // Knobs: AMOUNT DECAY COUPLE / MATERIAL SIZE OFFSET KEY TRK.
+        // Knobs: AMOUNT DECAY COUPLE / MATERIAL SIZE OFFSET KEY TRK. (Off, all seven dim alike; on, one with nothing to act on
+        // takes the lighter dim of an idle control.)
+        const auto bodyAlpha = [cardOff, this] { return readInt ("res_on") == 0 ? cardOff() : IlanaTheme::dimmedAlpha; };
         effectRules.add (*bodyKnobs[2], [this, stringsCoupling, modal]
                          { return stringsCoupling() || (readInt ("body_coupling_mode") != 0 && modal() && readInt ("res_on") != 0); },
-                         "COUPLING is Off, or needs a modal BODY");
+                         "COUPLING is Off, or needs a modal BODY", bodyAlpha);
         for (const size_t i : std::initializer_list<size_t> { 3, 4 })
-            effectRules.add (*bodyKnobs[i], [this, modal] { return readInt ("res_on") != 0 && modal(); }, "BODY is off, or Classic");
+            effectRules.add (*bodyKnobs[i], [this, modal] { return readInt ("res_on") != 0 && modal(); }, "BODY is off, or Classic", bodyAlpha);
         for (const size_t i : std::initializer_list<size_t> { 1, 5, 6 })
             effectRules.add (*bodyKnobs[i], [this] { return readInt ("res_on") != 0; }, "BODY is off: switch it on", cardOff);
         effectRules.add (*balance, [this] { return readInt ("filters_parallel") != 0; }, "the filters are in SERIAL");
@@ -2346,23 +2348,18 @@ void PlayPage::layoutFilterCard ()
         // SLOPE's two buttons span the RESO and DRIVE columns.)
         const auto filterCell = [&] (int slot)
         {
-            // (A pitch wide, centred on the column, so KEY TRACK reads on one line under the same dial.)
-            // (Its caption's ink stays a gap clear of the graph: the cell may sit a few px right of CUTOFF's centre.)
-            const auto x = knobsX + (slot < 3 ? slot : slot - 3) * filterPitch - (slot < 3 ? 0 : (filterPitch - cell) / 2);
-            if (slot < 3)
-                return juce::Rectangle<int> (x, filterRow1, cell, (int) dialSize + 10); // off-grid
-            // (Its right edge stays where it was, clear of SLOPE; only its left edge moves in off the graph.)
-            const auto left = juce::jmax (x, graphRight + Space::s6 + KnobControl::packedPadX);
-            return juce::Rectangle<int> (left, filterRow2, x + filterPitch - left, (int) dialSize + 10); // off-grid
+            // (UI pass 2026-12-22: the same cell as the first row's, so KEY and MORPH stand exactly under CUTOFF and RESO;
+            // KEY TRACK's name shortens to KEY by itself.)
+            return juce::Rectangle<int> (knobsX + (slot % 3) * filterPitch, slot < 3 ? filterRow1 : filterRow2, cell, (int) dialSize + 10); // off-grid
         };
         for (size_t k = 0; k < filters[0].knobs.size(); ++k)
             for (auto& other : filters)
                 other.knobs[k]->setBounds (KnobControl::packedBoundsFor (filterCell (juce::jmin (4, (int) k))));
         for (auto& other : filters)
         {
-            // (SLOPE starts a gap after KEY TRACK's cell and ends at the DRIVE column's right edge.)
-            const auto slopeLeft = juce::jmax (knobsX + filterPitch, filterCell (3).getRight() + 2 * KnobControl::packedPadX + Space::s4);
-            other.slope->setBounds (KnobControl::packedBoundsFor (juce::Rectangle<int> (slopeLeft, filterRow2, knobsX + 2 * filterPitch + cell - slopeLeft, (int) dialSize + 10))); // off-grid
+            // (SLOPE spans the RESO and DRIVE columns, its boxes ending where DRIVE's ring does.)
+            const auto slopeLeft = knobsX + filterPitch;
+            other.slope->setBounds (KnobControl::packedBoundsFor (juce::Rectangle<int> (slopeLeft, filterRow2, knobsX + 2 * filterPitch + cell - KnobControl::packedPadX - slopeLeft, (int) dialSize + 10))); // off-grid
         }
 
         // WEST. Header: GATE, PLACE and STRIKE BY as wide as their words, its switch at the right; body: the fold's

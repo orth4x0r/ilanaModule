@@ -110,7 +110,7 @@ void MatrixDockTarget::paint (juce::Graphics& g)
 void MatrixDockTarget::resized ()
 {
     // The knob: a square on the left, as tall as the area (with its name under the dial).
-    const auto side = juce::jlimit (0, 120, juce::jmin (getHeight(), getWidth() / 3));
+    const auto side = knobColumn();
     if (knob != nullptr)
         knob->placeAsRing (getLocalBounds().removeFromLeft (side), 64);  // value inside the ring, name under it
 
@@ -134,8 +134,9 @@ void MatrixDockTarget::resized ()
 
 juce::Rectangle<int> MatrixDockTarget::textColumn () const
 {
-    const auto side = juce::jlimit (0, 120, juce::jmin (getHeight(), getWidth() / 3));
-    return getLocalBounds().withTrimmedLeft (knob != nullptr ? side + 12 : 0);
+    // (On the readout's second column, and the text block centred on the knob.)
+    const auto column = getLocalBounds().withTrimmedLeft (knob != nullptr ? getWidth() / 3 + Space::s12 : 0);
+    return chips.size() > 3 ? column : column.withSizeKeepingCentre (column.getWidth(), juce::jmin (column.getHeight(), 14 + 20 + 6 + 14 + chipHeight));
 }
 
 MatrixPage::MatrixPage (IlanaSynthAudioProcessor& p)
@@ -288,7 +289,8 @@ void MatrixPage::paint (juce::Graphics& g)
         const auto sorted = sortable && heading.sort == sort;
         const auto hot = heading.sort != Sort::none && heading.area.contains (getMouseXYRelative()) && isMouseOver (true);
         g.setColour (sorted || hot ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
-        g.drawText (heading.text, heading.area, juce::Justification::centredLeft);
+        // ("#" over the numbers, past the row's colour mark; its click area keeps the whole column.)
+        g.drawText (heading.text, heading.area.withTrimmedLeft (heading.sort == Sort::slot ? Space::s12 : 0), juce::Justification::centredLeft);
 
         // A sortable heading carries a faint up-down mark, solid once
         // it sorts (UI review 6, S6-29).
@@ -324,13 +326,16 @@ void MatrixPage::paintDock (juce::Graphics& g)
 
     // The routing the curve belongs to.
     const auto slot = processorRef.readModSlot (remapEditor->getSlotIndex());
-    auto info = dockArea.withTrimmedLeft (remapEditor->getRight() - dockArea.getX() + 16).reduced (0, 8);
+    // (A card like the curve's beside it, both on one top and one foot.)
+    g.setColour (IlanaTheme::Ui::panel);
+    g.fillRoundedRectangle (dockInfoCard().toFloat(), 6.0f);
+    auto info = dockInfoCard().reduced (Space::s12, 0);
     const auto colour = modSourceColour ((int) slot.source);
 
     g.setColour (IlanaTheme::Ui::text2);
     g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
     g.drawText ("ROW " + juce::String (rows[(size_t) remapEditor->getSlotIndex()]->getDisplayNumber()) + juce::String::fromUTF8 (" \xc2\xb7 LIVE"),
-                info.removeFromTop (16), juce::Justification::centredLeft);
+                info.removeFromTop (22), juce::Justification::centredLeft); // (the curve's title line)
 
     // The title strip over the curve names the route; here the numbers that
     // curve is sending right now (V15-13): the input along it, what it
@@ -344,11 +349,11 @@ void MatrixPage::paintDock (juce::Graphics& g)
         const juce::String values[] { liveIn >= 0.0f ? juce::String (liveIn, 2) : juce::String ("--"),
                                       liveIn >= 0.0f ? signedText (out, 2) : juce::String ("--"),
                                       liveIn >= 0.0f ? signedText (out * slot.depth * 100.0f, 0) + "%" : juce::String ("--") };
-        const auto cellWidth = juce::jmin (130, readoutArea.getWidth() / 3);
+        const auto cellWidth = readoutArea.getWidth() / 3;
         auto cells = readoutArea;
         for (int i = 0; i < 3; ++i)
         {
-            auto cell = cells.removeFromLeft (cellWidth);
+            auto cell = cells.removeFromLeft (cellWidth).withTrimmedLeft (i > 0 ? Space::s12 : 0);
             g.setColour (IlanaTheme::Ui::text3);
             g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
             g.drawText (captions[i], cell.removeFromTop (14), juce::Justification::centredLeft);
@@ -358,7 +363,7 @@ void MatrixPage::paintDock (juce::Graphics& g)
             if (i < 2)
             {
                 g.setColour (IlanaTheme::Ui::line);
-                g.fillRect (cell.getRight() - 4, readoutArea.getY() + 4, 1, readoutArea.getHeight() - 8);
+                g.fillRect (cell.getRight(), readoutArea.getY() + 4, 1, readoutArea.getHeight() - 8);
             }
         }
     }
@@ -370,7 +375,7 @@ void MatrixPage::paintDock (juce::Graphics& g)
     {
         g.setColour (IlanaTheme::Ui::text2);
         g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
-        g.drawText ("QUICK SHAPES", juce::Rectangle<int> (info.getX(), shapeTiles.front()->getY() - 16, info.getWidth(), 14),
+        g.drawText ("QUICK SHAPES", juce::Rectangle<int> (info.getX(), shapeTiles.front()->getY() - 20, info.getWidth(), 14),
                     juce::Justification::centredLeft);
     }
 }
@@ -756,9 +761,11 @@ void MatrixPage::paintGhostRows (juce::Graphics& g) const
     g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
     g.setColour (ink.withAlpha (0.5f));
     for (const auto& heading : heads)
-        g.drawText (heading.text, heading.area, juce::Justification::centredLeft);
+        // ("#" over the numbers, past the row's colour mark; its click area keeps the whole column.)
+        g.drawText (heading.text, heading.area.withTrimmedLeft (heading.sort == Sort::slot ? Space::s12 : 0), juce::Justification::centredLeft);
 
     auto y = headerArea.getBottom() + 3;
+    const auto right = (float) viewport.getRight(); // (a real row's right edge, its x button and its DESTINATION before it)
     for (int row = 0; y + stride - 4 <= bottom - 4; ++row, y += stride)
     {
         // (Behind the starters they step back further, so those read clearly.)
@@ -766,15 +773,16 @@ void MatrixPage::paintGhostRows (juce::Graphics& g) const
         const auto fade = juce::jmax (0.14f, 0.7f - 0.05f * (float) row) * (behindStarters ? 0.45f : 1.0f);
         const auto box = [&] (int column, int inset = 0) { return heads[(size_t) column].area.withY (y).withHeight (MatrixRow::rowHeight).reduced (0, inset).toFloat(); };
         g.setColour (IlanaTheme::Ui::raised.withAlpha (0.35f * fade));
-        g.fillRoundedRectangle (juce::Rectangle<float> ((float) headerArea.getX(), (float) y - 3.0f, (float) (heads.back().area.getRight() + 30 - headerArea.getX()),
+        g.fillRoundedRectangle (juce::Rectangle<float> ((float) headerArea.getX(), (float) y - 3.0f, right - (float) headerArea.getX(),
                                                         (float) MatrixRow::rowHeight + 6.0f), 6.0f);
         g.setColour (ink.withAlpha (fade));
-        g.drawText (juce::String (row + 1), box (0).toNearestInt(), juce::Justification::centredLeft);
+        g.drawText (juce::String (row + 1), box (0).toNearestInt().withTrimmedLeft (Space::s12), juce::Justification::centredLeft);
         // ON switch, SOURCE and DESTINATION boxes, VIA tile.
         g.setColour (rim.withAlpha (fade * 1.6f));
         g.drawRoundedRectangle (box (1, 5).withSizeKeepingCentre (30.0f, 16.0f).reduced (0.5f), 8.0f, 1.0f);
         g.drawRoundedRectangle (box (2, 2).reduced (0.5f), 5.0f, 1.0f);
-        g.drawRoundedRectangle (box (8, 2).reduced (0.5f), 5.0f, 1.0f);
+        g.drawRoundedRectangle (box (8, 2).withRight (right - 35.0f).reduced (0.5f), 5.0f, 1.0f);
+        g.drawRoundedRectangle (box (8, 4).withX (right - 27.0f).withWidth (23.0f).reduced (0.5f), 5.0f, 1.0f);
         g.drawRoundedRectangle (box (3, 4).reduced (0.5f), 5.0f, 1.0f);
         g.drawRoundedRectangle (box (7, 4).withSizeKeepingCentre (26.0f, box (7, 4).getHeight()).reduced (0.5f), 5.0f, 1.0f);
         g.drawRoundedRectangle (box (6, 3).reduced (0.5f), 5.0f, 1.0f);
@@ -949,29 +957,37 @@ void MatrixPage::resized ()
 
     // The tiles: one row along the bottom of the dock's info side.
     const auto tilesShown = remapEditor != nullptr;
-    auto tiles = tilesShown ? dockArea.withTrimmedLeft (remapEditor->getRight() - dockArea.getX() + 16).removeFromBottom (48)
-                            : juce::Rectangle<int>();
+    auto tiles = tilesShown ? dockInfoCard().reduced (Space::s12, Space::s8).removeFromBottom (48) : juce::Rectangle<int>();
     // The destination's knob between the live readout and QUICK SHAPES
-    // (the readout is 16 + 46 px under the dock's 8 px inset, paintDock).
+    // (the readout is 22 + 46 px under the card's top, paintDock).
     if (tilesShown)
     {
-        const auto info = dockArea.withTrimmedLeft (remapEditor->getRight() - dockArea.getX() + 16).reduced (0, 8);
-        dockTarget.setBounds (info.withTrimmedTop (16 + 46 + 8).withBottom (tiles.getY() - 22));
+        const auto info = dockInfoCard().reduced (Space::s12, 0);
+        dockTarget.setBounds (info.withTrimmedTop (22 + 46 + Space::s8).withBottom (tiles.getY() - Space::s24));
     }
-    const auto tileWidth = juce::jmin (72, tiles.getWidth() / juce::jmax (1, (int) shapeTiles.size()));
+    // (Edge to edge, 6 px between: the first starts under the title, the last ends on the card's margin.)
+    const auto tileCount = juce::jmax (1, (int) shapeTiles.size());
+    const auto tileStep = (float) (tiles.getWidth() + Space::s6) / (float) tileCount;
+    auto tileIndex = 0;
     for (auto& tile : shapeTiles)
     {
         tile->setVisible (tilesShown);
         if (tilesShown)
         {
             tile->colour = modSourceColour ((int) processorRef.readModSlot (remapEditor->getSlotIndex()).source);
-            tile->setBounds (tiles.removeFromLeft (tileWidth).reduced (3, 0)); // (names keep 6 px between them: V10-22)
+            const auto tileX = tiles.getX() + juce::roundToInt ((float) tileIndex++ * tileStep);
+            tile->setBounds (tiles.withX (tileX).withWidth (tiles.getX() + juce::roundToInt ((float) tileIndex * tileStep) - Space::s6 - tileX)); // (V10-22)
         }
     }
 
     viewport.setBounds (area);
     layoutList();
     layoutStarters();
+}
+
+juce::Rectangle<int> MatrixPage::dockInfoCard () const
+{
+    return remapEditor == nullptr ? juce::Rectangle<int>() : dockArea.withTrimmedLeft (remapEditor->getRight() - dockArea.getX() + Space::s8);
 }
 
 void MatrixPage::visibilityChanged ()
@@ -1338,7 +1354,9 @@ int MatrixPage::freeSlot () const
 
 void MatrixPage::layoutList ()
 {
-    const auto width = juce::jmax (100, viewport.getWidth() - viewport.getScrollBarThickness() - 2);
+    // (The bar's 10 px only while the list scrolls: at rest the rows end where the button over them and the dock under them do.)
+    const auto scrolls = listContentHeight (rowHeight, headingsShown ? numGroups() * groupHeadingHeight : 0) > viewport.getHeight();
+    const auto width = juce::jmax (100, viewport.getWidth() - (scrolls ? viewport.getScrollBarThickness() + 2 : 0));
     auto y = 0;
 
     // A routing removed while its remap editor was open takes the editor with it.
