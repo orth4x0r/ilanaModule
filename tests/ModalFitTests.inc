@@ -1460,6 +1460,73 @@ void runModalFitTests()
         }
         return;
     }
+    // ILANA_K6_DUMP=<dir>: the kit guitar and the Modal Guitar as the synth plays them (the blind vote's
+    // patches), notes 40..88 every 4th at velocities 40, 80, 120, held 2.9 s in 3 s, 48 kHz stereo raw
+    // float32 (left then right; kit-<note>-<vel>.f32, replay-<note>-<vel>.f32), for tools/db_error.py.
+    if (const auto dump = juce::SystemStats::getEnvironmentVariable ("ILANA_K6_DUMP", ""); dump.isNotEmpty())
+    {
+        const auto dir = juce::File::getCurrentWorkingDirectory().getChildFile (dump);
+        dir.createDirectory();
+        std::vector<ModalFitClips::Note> notes;
+        for (int note = 40; note <= 88; note += 4)
+            for (const auto vel : { 40, 80, 120 })
+                notes.push_back ({ note, vel });
+        const auto save = [&] (const juce::String& name, const juce::AudioBuffer<float>& b, int from, int length)
+        {
+            juce::FileOutputStream out (dir.getChildFile (name));
+            out.setPosition (0);
+            out.truncate();
+            for (int c = 0; c < 2; ++c)
+                out.write (b.getReadPointer (c, from), (size_t) length * sizeof (float));
+        };
+        // ILANA_K6_PARTS=<dir>: exciter.json, string.json, body.json (ModalParts' part files) replace the
+        // built-in Pluck (Nylon), Nylon String and Guitar Box (Fitted) for this run (the fit's trials);
+        // the built-ins as they are written there first when the folder has none.
+        if (const auto partsDir = juce::SystemStats::getEnvironmentVariable ("ILANA_K6_PARTS", ""); partsDir.isNotEmpty())
+        {
+            const auto folder = juce::File::getCurrentWorkingDirectory().getChildFile (partsDir);
+            folder.createDirectory();
+            const std::pair<const char*, ModalPart*> parts[] {
+                { "exciter.json", &const_cast<ModalPart&> (ModalEngineParts::exciter (6)) },
+                { "string.json", &const_cast<ModalPart&> (ModalEngineParts::string (7)) },
+                { "body.json", &const_cast<ModalPart&> (ModalEngineParts::body (13)) },
+            };
+            for (const auto& [name, part] : parts)
+            {
+                const auto file = folder.getChildFile (name);
+                juce::String error;
+                if (! file.existsAsFile())
+                    file.replaceWithText (ModalParts::toJson (*part, false));
+                else if (auto loaded = ModalParts::load (file, part->kind, error))
+                {
+                    if (part->kind == ModalPart::Kind::body)
+                        ModalEngineParts::normaliseBody (*loaded);
+                    loaded->name = part->name;
+                    loaded->revision = 0x7fff0000u + (std::uint32_t) juce::Random::getSystemRandom().nextInt (65535);
+                    *part = *loaded;
+                }
+                else
+                    std::cout << "FAIL: " << name << ": " << error << std::endl;
+            }
+        }
+        const auto slot = (int) (3.0 * ModalFitClips::rate);
+        const auto only = juce::SystemStats::getEnvironmentVariable ("ILANA_K6_DUMP_ONLY", "");
+        for (const auto* which : { "kit", "replay" })
+        {
+            if (only.isNotEmpty() && only != which)
+                continue;
+            IlanaSynthAudioProcessor p;
+            if (juce::String (which) == "kit")
+                ModalFitClips::kitPatch (p, 6, 7, 13);
+            else
+                ModalFitClips::replayPatch (p, 12);
+            const auto audio = ModalFitClips::playNotes (p, notes, 2.9, 3.0);
+            for (size_t n = 0; n < notes.size(); ++n)
+                save (juce::String (which) + "-" + juce::String (notes[n].note) + "-" + juce::String (notes[n].velocity) + ".f32",
+                      audio, (int) n * slot, slot);
+        }
+        return;
+    }
     if (const auto clips = juce::SystemStats::getEnvironmentVariable ("ILANA_K6_CLIPS", ""); clips.isNotEmpty())
     {
         ModalFitClips::writeClips (juce::File::getCurrentWorkingDirectory().getChildFile (clips));
@@ -1522,6 +1589,18 @@ void runModalFitTests()
             for (const auto value : part->values)
                 ok = ok && std::isfinite (value) && value >= 0.0f && value <= 20.0f;
         check (ok, "k6: the fitted parts' numbers are finite and in range");
+        // (2026-12-09 refit: the nylon pluck has its burst and plucks brighter harder; the round-trip of
+        // "brightness" through a part file below.)
+        check (exciters[6].values[ModalEngineParts::noise] > 0.0f && exciters[6].values[ModalEngineParts::brightness] > 0.0f
+                   && exciters[1].values[ModalEngineParts::noise] == 0.0f,
+               "k6: Pluck (Nylon) has a burst and velocity brightness; the K1 Pluck has none");
+        {
+            juce::String error;
+            const auto back = ModalParts::fromJson (ModalParts::toJson (exciters[6], false), ModalPart::Kind::exciter, error);
+            check (back.has_value() && std::abs (back->values[ModalEngineParts::brightness] - exciters[6].values[ModalEngineParts::brightness]) < 1.0e-3f
+                       && std::abs (back->values[ModalEngineParts::noise] - exciters[6].values[ModalEngineParts::noise]) < 1.0e-3f,
+                   "k6: a pluck's burst and brightness survive a part file");
+        }
     }
 
     // A register that changes nothing plays as no register, sample for sample (the register path

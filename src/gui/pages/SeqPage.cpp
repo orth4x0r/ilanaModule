@@ -74,6 +74,7 @@ SeqPage::SeqPage (IlanaSynthAudioProcessor& p, Part partIn)
       strumSwitch (p, "spray_strum", 1, "STRUM"),
       clipZoom (clipEditor, "ZOOM")
 {
+    setOpaque (true); // paint() covers every pixel (paintPageBackground first); the editor skips its ground under it
     // (Each GENERATE box in its own colour: STRUM's and SPRAY's rings, UI review 31, item 40.)
     sprayCount = std::make_unique<KnobControl> (p.apvts, "spray_count", "NOTES", SeqColours::spray(), false);
     sprayRange = std::make_unique<KnobControl> (p.apvts, "spray_range", "RANGE", SeqColours::spray(), false);

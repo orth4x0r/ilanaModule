@@ -111,6 +111,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         IlanaAnim::countPaint ("filter");
+        const PaintCache knobsReadOnce (*this);
         // Smoothing and decay steps (tuned at 30 Hz) since the last paint,
         // however long ago that was.
         {
@@ -641,27 +642,79 @@ private:
     // one out; WEST in Filter 2's place takes its share and is drawn apart).
     std::complex<double> parallelSum (double frequency, bool withMod) const
     {
-        const auto balance = (double) readParam ("filter_balance");
+        const auto [balance, replaced] = parallelSettings();
         const auto gain1 = juce::jmin (1.0, 1.0 - balance);
         const auto gain2 = juce::jmin (1.0, 1.0 + balance);
-        const auto second = filter2Replaced() ? std::complex<double>() : response (1, frequency, withMod) * gain2;
+        const auto second = replaced ? std::complex<double>() : response (1, frequency, withMod) * gain2;
         return (response (0, frequency, withMod) * gain1 + second) * 0.7071;
     }
 
+    // What one filter's response reads: its knobs (and their routes, withMod). The curves ask for hundreds of
+    // frequencies a frame; reading the knobs (a parameter lookup each) for every one made the graph PLAY's
+    // costliest paint (2.7 ms a frame on ilana's PC, 2026-12-10), so a paint reads them once (stageCache).
+    struct Stage
+    {
+        double cutoff = 1000.0, reso = 0.0, morph = 0.0;
+        int type = 0;
+        bool slope24 = false;
+    };
+
+    Stage readStage (int filterIndex, bool withMod) const
+    {
+        Stage stage;
+        stage.cutoff = cutoffOf (filterIndex, withMod);
+        stage.reso = resonanceOf (filterIndex, withMod);
+        stage.type = (int) readParam (filterIndex == 0 ? "f1_type" : "f2_type");
+        stage.slope24 = readParam (filterIndex == 0 ? "f1_slope" : "f2_slope") > 0.5f;
+        stage.morph = juce::jlimit (0.0, 1.0, (double) readParam (filterIndex == 0 ? "f1_morph" : "f2_morph")
+                                                  + (withMod ? (double) processorRef.getModDisplay (filterIndex == 0 ? Mod::Destination::Filter1Morph
+                                                                                                                     : Mod::Destination::Filter2Morph)
+                                                             : 0.0));
+        return stage;
+    }
+
+    Stage stageOf (int filterIndex, bool withMod) const
+    {
+        if (! paintCaching)
+            return readStage (filterIndex, withMod);
+        auto& slot = stageCache[(size_t) (filterIndex * 2 + (withMod ? 1 : 0))];
+        if (! slot.has_value())
+            slot = readStage (filterIndex, withMod);
+        return *slot;
+    }
+
+    std::pair<double, bool> parallelSettings() const
+    {
+        if (paintCaching && parallelCache.has_value())
+            return *parallelCache;
+        const std::pair<double, bool> settings { (double) readParam ("filter_balance"), filter2Replaced() };
+        if (paintCaching)
+            parallelCache = settings;
+        return settings;
+    }
+
+    // While a paint runs: the knobs read once (they can't change mid-paint).
+    struct PaintCache
+    {
+        explicit PaintCache (const FilterDisplay& d) : display (d) { display.paintCaching = true; }
+        ~PaintCache()
+        {
+            display.paintCaching = false;
+            for (auto& slot : display.stageCache)
+                slot.reset();
+            display.parallelCache.reset();
+        }
+        const FilterDisplay& display;
+    };
+    mutable bool paintCaching = false;
+    mutable std::array<std::optional<Stage>, 4> stageCache;
+    mutable std::optional<std::pair<double, bool>> parallelCache;
+
     std::complex<double> response (int filterIndex, double frequency, bool withMod) const
     {
-        const auto cutoff = cutoffOf (filterIndex, withMod);
-        const auto reso = resonanceOf (filterIndex, withMod);
-        const auto type = (int) readParam (filterIndex == 0 ? "f1_type" : "f2_type");
-        const auto slope24 = readParam (filterIndex == 0 ? "f1_slope" : "f2_slope") > 0.5f;
-
-        const auto morph = (double) readParam (filterIndex == 0 ? "f1_morph" : "f2_morph")
-                           + (withMod ? (double) processorRef.getModDisplay (filterIndex == 0 ? Mod::Destination::Filter1Morph
-                                                                                              : Mod::Destination::Filter2Morph)
-                                      : 0.0);
-
-        return FilterType::response (type, slope24, reso, std::complex<double> (0.0, frequency / cutoff),
-                                     juce::jlimit (0.0, 1.0, morph), cutoff);
+        const auto stage = stageOf (filterIndex, withMod);
+        return FilterType::response (stage.type, stage.slope24, stage.reso, std::complex<double> (0.0, frequency / stage.cutoff),
+                                     stage.morph, stage.cutoff);
     }
 
     // WEST's gate: the vactrol's 2-pole low-pass (dsp/WestCoast.h) at the
@@ -705,6 +758,7 @@ private:
         const auto parallel = readParam ("filters_parallel") > 0.5f;
 
         juce::Path path;
+        path.preallocateSpace (width * 3 + 3);
 
         for (int x = 0; x < width; ++x)
         {

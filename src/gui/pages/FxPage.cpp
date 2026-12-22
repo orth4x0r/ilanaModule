@@ -143,6 +143,7 @@ FxPage::FxPage (IlanaSynthAudioProcessor& p)
       filterSlopePills (p.apvts, "fx_filter_slope", { "12 dB", "24 dB" }, fxColour (42),
                         "Slope: 12 dB per octave, or 24 dB for a steeper cut.")
 {
+    setOpaque (true); // paint() covers every pixel (paintPageBackground first); the editor skips its ground under it
     addAll (*this, eqLowFreq, eqLowGain, eqMidFreq, eqMidGain, eqMidQ, eqHighFreq, eqHighGain);
     addChildComponent (eqCurve);
     if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (p.apvts.getParameter ("fx_slot1")))

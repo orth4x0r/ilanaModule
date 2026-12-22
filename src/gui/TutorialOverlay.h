@@ -16,7 +16,7 @@ public:
     // tooltip. Update the list and its version together with the changelog;
     // the UI test checks the version against the header's and that every
     // page exists.
-    static constexpr const char* whatsNewVersion = "1.0 RC";
+    static constexpr const char* whatsNewVersion = "1.1";
 
     struct NewFeature
     {
@@ -27,6 +27,11 @@ public:
     {
         static const std::vector<NewFeature> list {
             // (Newest first. UI review 30: the list had stopped at October's work.)
+            { "VITAL + SERUM 2 IMPORT", "MAIN", "The preset menu imports .vital and .SerumPreset files (pick several at once), or drop one on the window." },
+            { "MODAL ENGINE", "MAIN", "The Physical card's advanced switch: build an instrument from exciter, string and body parts, the fitted piano and guitar ones included." },
+            { "MODAL STEEL + UPRIGHT", "MAIN", "A steel-string guitar and an upright piano, fitted to recordings, on the Physical card's exciter picker." },
+            { "STRINGS REFIT", "MAIN", "Modal Bowed refitted to solo strings, now with a viola, a double bass and pizzicato." },
+            { "NATURAL REVERB", "FX", "A room reverb type for acoustic sounds; the five Upright character presets use it." },
             { "MODAL GUITAR + BOWED", "MAIN", "Two new Physical exciters, the last two icons: a measured nylon guitar and a bowed string. "
                                               "SIZE flows violin, viola, cello; SCALE is the neck." },
             { "VECTOR SHAPES", "VECTOR", "The pad takes the shape of the patch: a slider for two oscillators, a triangle for three, up to a hexagon for six." },

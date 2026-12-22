@@ -30,6 +30,10 @@ inline float loopGuard (float x)
     return 4.0f * std::tanh (x * 0.25f);
 }
 
+// A released voice this quiet for this long is over (runStep's end).
+constexpr float silenceLevel = 3.1623e-6f; // -110 dB
+constexpr double silenceSeconds = 0.25, rememberedSilenceSeconds = 4.0; // (4 s: an echo inside the voice can come back)
+
 struct GroupState
 {
     std::array<NoteInfo, maxVoices> voices {};
@@ -40,6 +44,7 @@ struct GroupState
     // Notes In's MODE / GLIDE / pedal (sequencers stay poly, no glide).
     std::array<double, maxVoices> glideHz {};   // each voice's pitch before bend, gliding to its note's (0 = none yet)
     std::array<bool, maxVoices> pedalHeld {};   // key up while the sustain pedal is down
+    std::array<int, maxVoices> silentFor {};    // samples a released voice has been silent
     std::array<bool, maxVoices> releaseLate {}; // key up in the step its note began: the gate drops after that step
     bool pedal = false;
     int held[maxVoices] {};       // mono: the keys down, oldest first
@@ -209,6 +214,9 @@ struct PlanGroup
     bool dying = false;
     std::vector<int> members;      // per-note boxes of this group
     std::vector<int> holders;      // live members whose box says when a voice ends
+    std::vector<int> audioOuts;    // cables where a voice's audio leaves the group (none: nothing says it is silent)
+    std::vector<int> modHolders;   // holders whose modulation leaves the group (an envelope on a ONCE effect)
+    bool remembers = false;        // a voice can come back after a gap (an effect or delay per note)
 };
 
 struct Engine::Plan
@@ -609,6 +617,26 @@ bool Engine::setPatch (const Patch& original, std::string* error)
         else if (pc.fromType == PortType::Audio && pc.toType == PortType::Audio) pc.transfer = Transfer::ReduceSum;
         else pc.transfer = Transfer::ReduceMenu;
     }
+    // What tells that a released voice has gone silent (runStep's end).
+    for (int ci = 0; ci < (int) plan->cables.size(); ++ci)
+    {
+        const auto& pc = plan->cables[(size_t) ci];
+        const auto& from = plan->boxes[(size_t) pc.from];
+        if (! from.perNote) continue;
+        auto& g = plan->groups[(size_t) from.group];
+        if (pc.transfer == Transfer::ReduceSum) g.audioOuts.push_back (ci);
+        else if (pc.transfer == Transfer::ReduceMenu && pc.fromType == PortType::Mod
+                 && std::find (g.holders.begin(), g.holders.end(), pc.from) != g.holders.end())
+            g.modHolders.push_back (pc.from);
+        else if (pc.transfer == Transfer::SameVoice && pc.ends.tools.delayMs > 0.0f) g.remembers = true;
+    }
+    for (auto& g : plan->groups)
+        for (int b : g.members)
+        {
+            const auto& kind = *plan->boxes[(size_t) b].shared->kind;
+            g.remembers = g.remembers || kind.category == "Effects" || kind.id == "delay_line"
+                       || plan->boxes[(size_t) b].shared->ownedKind != nullptr; // (a compiled block can hold a delay)
+        }
 
     // 6a. CABLE TOOLS: each shaped wire's memory, kept from the last plan
     //     when it still fits (so editing a knob doesn't click the wire).
@@ -1733,7 +1761,26 @@ void Engine::runStep (Plan& plan, int n, float* const* out, int offset)
     }
 
     // Voices end when the key is up and every envelope of the group is done
-    // (a group without envelopes ends with the key).
+    // (a group without envelopes ends with the key). A looping sample or a
+    // ringing string never says it is done, so a released voice that has gone
+    // silent ends too (ilanaSynth's rule: under -110 dB; a little longer here,
+    // for a slow tremolo). Not while its envelope still moves a ONCE box.
+    auto voiceSilent = [&plan, n] (const PlanGroup& g, int v)
+    {
+        for (int b : g.modHolders)
+            if (plan.boxes[(size_t) b].shared->modules[(size_t) v]->voiceActive()) return false;
+        for (int ci : g.audioOuts)
+        {
+            const auto& pc = plan.cables[(size_t) ci];
+            for (int ch = 0; ch < 2; ++ch)
+            {
+                const float* x = plan.boxes[(size_t) pc.from].shared->audioOut (v, pc.fromPort, ch);
+                for (int i = 0; i < n; ++i)
+                    if (std::abs (x[i]) > silenceLevel) return false;
+            }
+        }
+        return true;
+    };
     for (auto& g : plan.groups)
     {
         auto& gs = *g.state;
@@ -1741,10 +1788,16 @@ void Engine::runStep (Plan& plan, int n, float* const* out, int offset)
         {
             auto& voice = gs.voices[(size_t) v];
             voice.started = false;
-            if (! gs.active[(size_t) v] || voice.gate) continue;
+            if (! gs.active[(size_t) v] || voice.gate) { gs.silentFor[(size_t) v] = 0; continue; }
             bool still = false;
             for (int b : g.holders)
                 still = still || plan.boxes[(size_t) b].shared->modules[(size_t) v]->voiceActive();
+            if (still && ! g.audioOuts.empty())
+            {
+                auto& silent = gs.silentFor[(size_t) v];
+                silent = voiceSilent (g, v) ? silent + n : 0;
+                still = silent < (int) (sampleRate * (g.remembers ? rememberedSilenceSeconds : silenceSeconds));
+            }
             gs.active[(size_t) v] = still;
         }
     }

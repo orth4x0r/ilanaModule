@@ -386,6 +386,80 @@ void testStealing()
     check (e.stats().activeVoices == 0, "stolen voices end too");
 }
 
+// A looping sample never ends by itself: once its envelope has closed it,
+// the released voice must stop running. An echo inside the voice must still
+// be heard after its gap, and an envelope on a ONCE box must finish its move.
+void testSilentVoicesEnd()
+{
+    auto voicesAfter = [] (const Patch& p, double seconds, Render& r)
+    {
+        Engine e;
+        e.prepare (sr, block);
+        check (build (e, p), "a looping sampler patch builds");
+        r = play (e, seconds, [] (int64_t pos, std::vector<MidiEvent>& ev)
+        {
+            for (int k = 0; k < 6; ++k)
+            {
+                if (pos == block * 10 * k) ev.push_back (on (48 + k * 3));
+                if (pos == block * (10 * k + 8)) ev.push_back (off (48 + k * 3));
+            }
+        });
+        return e.stats().activeVoices;
+    };
+    auto looping = [] (Patch& p, int& env, int& vca, int& out)
+    {
+        const int n = p.add ("notes_in"), s = p.add ("sampler");
+        env = p.add ("env"); vca = p.add ("vca"); out = p.add ("out");
+        p.connect (n, "notes", s, "notes");
+        p.connect (n, "notes", env, "notes");
+        p.connect (s, "out", vca, "in");
+        p.connect (env, "out", vca, "param:gain", 1.0f);
+        p.set (vca, "gain", 0.0f);
+        p.set (env, "release", 0.05f);
+        p.set (s, "sample_loop", 1.0f);
+        for (auto& m : p.modules) if (m.id == s) m.data = "factory:0";
+    };
+    int env, vca, out;
+    Render r;
+    {
+        Patch p;
+        looping (p, env, vca, out);
+        p.connect (vca, "out", out, "in");
+        const int left = voicesAfter (p, 2.5, r);
+        check (left == 0 && r.peak() > 0.02f, "a looping sample's voices end once they are silent (" + std::to_string (left) + " of 6 left)");
+    }
+    {
+        Patch p;
+        looping (p, env, vca, out);
+        const int echo = p.add ("fx_delay");
+        p.find (echo)->perNote = true;
+        p.set (echo, "fx_delay_on", 1.0f);
+        p.set (echo, "fx_delay_time", 1500.0f);
+        p.set (echo, "fx_delay_time_r", 1500.0f);
+        p.set (echo, "fx_delay_mix", 0.5f);
+        p.connect (vca, "out", echo, "in");
+        p.connect (echo, "out", out, "in");
+        const int left = voicesAfter (p, 1.4, r);
+        Render again;
+        voicesAfter (p, 2.4, again);
+        const float heard = again.rms ((size_t) (1.6 * sr), (size_t) (2.1 * sr));
+        check (left > 0 && heard > 1.0e-3f, "an echo inside the voice is still heard after its gap (rms " + std::to_string (heard) + ")");
+    }
+    {
+        Patch p;
+        looping (p, env, vca, out);
+        p.connect (vca, "out", out, "in");
+        const int slow = p.add ("env"), lp = p.add ("filter");
+        p.find (lp)->perNote = false;
+        p.set (slow, "release", 2.0f);
+        for (auto& m : p.modules) if (m.kind == "notes_in") p.connect (m.id, "notes", slow, "notes");
+        p.connect (slow, "out", lp, "param:cutoff", 0.5f);
+        p.connect (lp, "out", out, "in");
+        const int left = voicesAfter (p, 1.6, r);
+        check (left > 0, "a voice whose envelope still moves a ONCE box runs on (" + std::to_string (left) + ")");
+    }
+}
+
 void testPerNoteSwitch()
 {
     // A stateless box with two notes (the level must not move), then a box
@@ -2809,6 +2883,13 @@ int main (int argc, char** argv)
         std::printf ("\n%d checks, %d failed\n", checks, failures);
         return failures == 0 ? 0 : 1;
     }
+    if (const char* only = std::getenv ("ILM_ONLY"); only != nullptr && std::string (only) == "voices")
+    {
+        testStealing();
+        testSilentVoicesEnd();
+        std::printf ("\n%d checks, %d failed\n", checks, failures);
+        return failures == 0 ? 0 : 1;
+    }
     if (const char* only = std::getenv ("ILM_ONLY"); only != nullptr && std::string (only) == "split")
     {
         Tables::setSpectralSynchronous (true);
@@ -2827,6 +2908,7 @@ int main (int argc, char** argv)
     testEdits();
     testFeedback();
     testStealing();
+    testSilentVoicesEnd();
     testPerNoteSwitch();
     testFxBoxes();
     testFxBoxMemory();
