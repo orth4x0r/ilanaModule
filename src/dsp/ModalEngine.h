@@ -185,7 +185,7 @@ public:
             }
             bodyFixed = body.fixedPitch;
             bodyLevelDb = body.levelDb;
-            pickEcoBody();
+            pickEcoBody (bodyHzIn, bodyDbIn, bodyRingIn, bodyModes, ecoIndex, ecoGain);
             bodyDirty = true;
             pairsDirty = true;
         }
@@ -225,6 +225,8 @@ public:
             }
             bodyBFixed = bodyB.fixedPitch;
             bodyBLevelDb = bodyB.levelDb;
+            auto aloneGain = 1.0f;   // (B's never plays alone: buildPairs works out its gain)
+            pickEcoBody (bodyBHzIn, bodyBDbIn, bodyBRingIn, bodyBModes, ecoIndexB, aloneGain);
             pairsDirty = true;
             if (bodyMorphNow > 0.0f)
                 bodyDirty = true;
@@ -256,9 +258,9 @@ public:
             if (eco != ecoOn)
             {
                 bodyDirty = pairsDirty = true;
-                if (! bodySlots)   // (Eco's set of body modes is another: they start still)
-                    std::fill (std::begin (by1), std::end (by1), 0.0f), std::fill (std::begin (by2), std::end (by2), 0.0f),
-                    std::fill (std::begin (bx1), std::end (bx1), 0.0f), std::fill (std::begin (bx2), std::end (bx2), 0.0f);
+                // (Eco's set of body modes is another, MORPH's slots too: they start still)
+                std::fill (std::begin (by1), std::end (by1), 0.0f), std::fill (std::begin (by2), std::end (by2), 0.0f);
+                std::fill (std::begin (bx1), std::end (bx1), 0.0f), std::fill (std::begin (bx2), std::end (bx2), 0.0f);
             }
             ecoOn = eco;
             stringDirty = true;
@@ -1014,11 +1016,9 @@ private:
             updateMorphedBody();
             return;
         }
-        // (Back from the morph's slots: each mode keeps its motion, from slot j.)
-        const auto fromSlots = bodySlots;
-        bodySlots = false;
+        bodySlots = false;   // (Back from the morph's slots: resonator k was slot k, so each mode keeps its motion.)
         const auto size = (double) bodySize;
-        const auto count = ecoOn ? ecoCount : bodyModes;
+        const auto count = ecoOn ? (bodyModes + 1) / 2 : bodyModes;
         auto loudest = -200.0;
         for (int j = 0; j < bodyModes; ++j)
             loudest = juce::jmax (loudest, (double) bodyDbIn[j]);
@@ -1028,24 +1028,15 @@ private:
         // (Each mode keeps its own resonator, j, in or out of range: they used
         // to be packed, so a mode leaving the range mid-note (SIZE or the
         // note moving) handed every later resonator its neighbour's motion
-        // under new coefficients, a click. One out of range rests silent.
-        // From the morph's slots: A's mode j was slot j, so it keeps its motion.)
+        // under new coefficients, a click. One out of range rests silent.)
         auto active = 0;
         for (int k = 0; k < count; ++k)
         {
             // (Slot k plays mode j: all of them in order, or Eco's loudest half in order.)
             const auto j = ecoOn ? ecoIndex[k] : k;
             const auto hz = (bodyFixed ? (double) bodyHzIn[j] : (double) bodyHzIn[j] * frequency) / size;
-            if (fromSlots)
-            {
-                bx1[k] = bx1[j];   // (j >= k: copied upward in order, nothing overwritten before it is read)
-                bx2[k] = bx2[j];
-                by1[k] = by1[j];
-                by2[k] = by2[j];
-            }
-            else if (k >= bodyActive)
+            if (k >= bodyActive)
                 bx1[k] = bx2[k] = by1[k] = by2[k] = 0.0f;
-            activeSource[k] = j;
             if (hz >= sampleRate * 0.45 || hz < 10.0)
             {
                 bodyB0[k] = bodyA1[k] = bodyA2[k] = bodyGain[k] = 0.0f;
@@ -1067,29 +1058,33 @@ private:
     // grid (a mode's dB, and its width over its Hz), kept in Hz order, and the
     // gain that brings that half's power to the whole body's. It used to be the
     // lower half, which dropped every high formant: a Cello body under Eco was
-    // 7.5 dB quieter at C6, a Violin's 2.4. (Worked out when the part changes.)
-    void pickEcoBody()
+    // 7.5 dB quieter at C6, a Violin's 2.4. (Worked out when a part changes;
+    // MORPH's body B has its own.)
+    static void pickEcoBody (const float* hz, const float* db, const float* ring, int count, int* index, float& gain)
     {
         float weight[maxBody];
         int order[maxBody];
         auto total = 0.0;
-        for (int j = 0; j < bodyModes; ++j)
+        for (int j = 0; j < count; ++j)
         {
-            weight[j] = std::pow (10.0f, bodyDbIn[j] / 10.0f) / (bodyRingIn[j] * juce::jmax (10.0f, bodyHzIn[j]));
+            weight[j] = modePower (hz[j], db[j], ring[j]);
             total += weight[j];
             order[j] = j;
         }
-        ecoCount = (bodyModes + 1) / 2;
-        std::partial_sort (order, order + ecoCount, order + bodyModes, [&weight] (int a, int b) { return weight[a] > weight[b] || (weight[a] == weight[b] && a < b); });
-        std::sort (order, order + ecoCount);
+        const auto half = (count + 1) / 2;
+        std::partial_sort (order, order + half, order + count, [&weight] (int a, int b) { return weight[a] > weight[b] || (weight[a] == weight[b] && a < b); });
+        std::sort (order, order + half);
         auto kept = 0.0;
-        for (int k = 0; k < ecoCount; ++k)
+        for (int k = 0; k < half; ++k)
         {
-            ecoIndex[k] = order[k];
+            index[k] = order[k];
             kept += weight[order[k]];
         }
-        ecoGain = kept > 0.0 ? (float) juce::jlimit (1.0, 2.0, std::sqrt (total / kept)) : 1.0f;
+        gain = ecoGainFor (total, kept);
     }
+
+    static float modePower (float hz, float db, float ring) { return std::pow (10.0f, db / 10.0f) / (ring * juce::jmax (10.0f, hz)); }
+    static float ecoGainFor (double total, double played) { return played > 0.0 ? (float) juce::jlimit (1.0, 2.0, std::sqrt (total / played)) : 1.0f; }
 
     // A body's direct path under its modes (K1's: directDb under its loudest mode, by its level).
     static double directGain (const float* db, int count, float levelDb)
@@ -1104,27 +1099,69 @@ private:
 
     // MORPH's pairing (ModalMorph.h): each A mode with the nearest B mode in
     // log pitch, one to one, the closest pair first. The A modes are slots
-    // 0..A-1 in order; the B modes left over follow.
+    // 0..A-1 in order; the B modes left over follow. Under Eco only the pairs
+    // with one of the loudest half of A's or B's modes play, A's first (it
+    // was the lower half of each body: MORPH at 1 left a note up to 7.5 dB
+    // down), and the gains bring each body back to its whole power.
     void buildPairs()
     {
         pairsDirty = false;
-        const auto countA = ecoOn ? (bodyModes + 1) / 2 : bodyModes;
-        const auto countB = ecoOn ? (bodyBModes + 1) / 2 : bodyBModes;
-        for (int j = 0; j < countA; ++j)
+        for (int j = 0; j < bodyModes; ++j)
         {
             lnHzA[j] = std::log (bodyFixed ? (double) bodyHzIn[j] : (double) bodyHzIn[j] * frequency);
             lnRingA[j] = std::log ((double) bodyRingIn[j]);
         }
-        for (int k = 0; k < countB; ++k)
+        for (int k = 0; k < bodyBModes; ++k)
         {
             lnHzB[k] = std::log (bodyBFixed ? (double) bodyBHzIn[k] : (double) bodyBHzIn[k] * frequency);
             lnRingB[k] = std::log ((double) bodyBRingIn[k]);
         }
-        const auto slot = ModalMorph::pairNearest<maxBody> (lnHzA, countA, lnHzB, countB, slotA, slotB);
+        slotCount = ModalMorph::pairNearest<maxBody> (lnHzA, bodyModes, lnHzB, bodyBModes, slotA, slotB);
+        slotGainA = slotGainB = 1.0f;
+        auto countA = bodyModes;
+        if (ecoOn)
+        {
+            bool keptA[maxBody] {}, keptB[maxBody] {};
+            for (int k = 0; k < (bodyModes + 1) / 2; ++k)
+                keptA[ecoIndex[k]] = true;
+            for (int k = 0; k < (bodyBModes + 1) / 2; ++k)
+                keptB[ecoIndexB[k]] = true;
+            int pairA[maxSlots], pairB[maxSlots];
+            std::copy_n (slotA, slotCount, pairA);
+            std::copy_n (slotB, slotCount, pairB);
+            auto totalA = 0.0, totalB = 0.0, playedA = 0.0, playedB = 0.0;
+            auto slot = 0;
+            for (const auto withA : { true, false })
+            {
+                for (int s = 0; s < slotCount; ++s)
+                {
+                    const auto a = pairA[s], b = pairB[s];
+                    const auto isA = a >= 0 && keptA[a], plays = withA ? isA : ! isA && b >= 0 && keptB[b];
+                    const auto powerA = a >= 0 ? (double) modePower (bodyHzIn[a], bodyDbIn[a], bodyRingIn[a]) : 0.0;
+                    const auto powerB = b >= 0 ? (double) modePower (bodyBHzIn[b], bodyBDbIn[b], bodyBRingIn[b]) : 0.0;
+                    if (withA)
+                    {
+                        totalA += powerA;
+                        totalB += powerB;
+                    }
+                    if (! plays)
+                        continue;
+                    playedA += powerA;
+                    playedB += powerB;
+                    slotA[slot] = a;
+                    slotB[slot] = b;
+                    ++slot;
+                }
+                if (withA)
+                    countA = slot;
+            }
+            slotCount = slot;
+            slotGainA = ecoGainFor (totalA, playedA);
+            slotGainB = ecoGainFor (totalB, playedB);
+        }
         // (Slots that were B's and are now another's start still.)
         for (int s = countA; s < maxSlots; ++s)
             bx1[s] = bx2[s] = by1[s] = by2[s] = 0.0f;
-        slotCount = slot;
     }
 
     // The body under MORPH: every slot's mode between A's and B's (log Hz,
@@ -1135,20 +1172,9 @@ private:
     {
         if (! bodySlots)
         {
-            // (Into the slots: K1's resonator a was A's mode activeSource[a], slot activeSource[a] now.)
-            float x1[maxSlots] {}, x2[maxSlots] {}, y1[maxSlots] {}, y2[maxSlots] {};
-            for (int a = 0; a < bodyActive; ++a)
-            {
-                const auto j = activeSource[a];
-                x1[j] = bx1[a];
-                x2[j] = bx2[a];
-                y1[j] = by1[a];
-                y2[j] = by2[a];
-            }
-            std::copy (std::begin (x1), std::end (x1), bx1);
-            std::copy (std::begin (x2), std::end (x2), bx2);
-            std::copy (std::begin (y1), std::end (y1), by1);
-            std::copy (std::begin (y2), std::end (y2), by2);
+            // (Into the slots: resonator k is slot k, so each mode keeps its motion.)
+            for (int s = bodyActive; s < maxSlots; ++s)
+                bx1[s] = bx2[s] = by1[s] = by2[s] = 0.0f;
             bodySlots = true;
             pairsDirty = true;
         }
@@ -1157,9 +1183,10 @@ private:
         const auto m = (double) bodyMorphNow;
         const auto keep = 1.0 - m;
         const auto size = (double) bodySize;
-        const auto levelA = std::pow (10.0, (double) bodyLevelDb / 20.0);
-        const auto levelB = std::pow (10.0, (double) bodyBLevelDb / 20.0);
-        const auto levelBoth = std::pow (10.0, (keep * (double) bodyLevelDb + m * (double) bodyBLevelDb) / 20.0);
+        const auto ecoA = (double) slotGainA, ecoB = (double) slotGainB;
+        const auto levelA = ecoA * std::pow (10.0, (double) bodyLevelDb / 20.0);
+        const auto levelB = ecoB * std::pow (10.0, (double) bodyBLevelDb / 20.0);
+        const auto levelBoth = (keep * ecoA + m * ecoB) * std::pow (10.0, (keep * (double) bodyLevelDb + m * (double) bodyBLevelDb) / 20.0);
         bodyDirect = (float) (keep * directGain (bodyDbIn, bodyModes, bodyLevelDb) + m * directGain (bodyBDbIn, bodyBModes, bodyBLevelDb));
         for (int s = 0; s < slotCount; ++s)
         {
@@ -1285,8 +1312,8 @@ private:
     long long elapsed = 0, releasedAt = -1;
     Stage stage = Stage::full;
     bool silent = true, stringDirty = true, bodyDirty = true, ecoOn = false, buzzOn = false;
-    int ecoIndex[maxBody] {}, ecoCount = 0;
-    float ecoGain = 1.0f;
+    int ecoIndex[maxBody] {}, ecoIndexB[maxBody] {};   // (Eco's modes of bodies A and B)
+    float ecoGain = 1.0f, slotGainA = 1.0f, slotGainB = 1.0f;
     float ringFactor = 1.0f, dampFactor = 1.0f, stretchB = 0.0f, exciteAt = 0.11f, damperAmount = 0.0f;
     float grip = 0.5f, bowSpeed = 0.2f, hardness = 0.5f, buzzAmount = 0.0f, buzzGain = 0.0f;
     float bodySize = 1.0f, stringScale = 1.0f, velocityLevel = 0.5f;
@@ -1319,16 +1346,15 @@ private:
            registerDamp[ModalPart::maxRegisters] {}, registerTilt[ModalPart::maxRegisters] {},
            registerDb[ModalPart::maxRegisters] {};
     float bodyHzIn[maxBody] {}, bodyDbIn[maxBody] {}, bodyRingIn[maxBody] {};
-    // Body B (MORPH) and the pairing: slot s plays A's mode slotA[s] and B's
-    // slotB[s] (-1: none); the A modes come first, in A's order, so slot j
-    // is K1's mode j. bodySlots: the resonators are in that layout (else in
-    // K1's, compacted; activeSource[a] is then the A mode resonator a plays).
+    // Body B (MORPH) and the pairing: slot s plays A's kept mode slotA[s] and
+    // B's slotB[s] (-1: none); the A modes come first, in A's order, so slot
+    // k is resonator k without MORPH. bodySlots: B's slots are in use too.
     const ModalPart* bodyBPart = nullptr;
     int bodyBModes = 0, slotCount = 0;
     bool bodyBFixed = true, pairsDirty = true, bodySlots = false;
     float bodyBLevelDb = 0.0f;
     float bodyBHzIn[maxBody] {}, bodyBDbIn[maxBody] {}, bodyBRingIn[maxBody] {};
-    int slotA[maxSlots] {}, slotB[maxSlots] {}, activeSource[maxBody] {};
+    int slotA[maxSlots] {}, slotB[maxSlots] {};
     double lnHzA[maxBody] {}, lnRingA[maxBody] {}, lnHzB[maxBody] {}, lnRingB[maxBody] {};
 
     alignas (32) float q[maxModes] {}, qp[maxModes] {}, turn[maxModes] {}, fall[maxModes] {};

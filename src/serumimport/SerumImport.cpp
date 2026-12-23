@@ -166,15 +166,13 @@ struct Converter
             set (id, targets[(path + "." + key).toStdString()].fromPlain (num (path, key)));
     }
 
-    std::function<float (const juce::String&, float)> toNormalised;
-
     static constexpr const char* oscPrefix[3] = { "osc1", "osc2", "sub" };
     static juce::String oscName (int o) { return juce::String::charToString ((juce::juce_wchar) ('A' + o)); }
 
     // ---- Oscillators ------------------------------------------------------------
     std::array<int, 3> tableFrames { 1, 1, 1 };
     std::array<bool, 3> oscOn {};
-    struct FmRoute { int target, source; bool ring = false; };
+    struct FmRoute { int target, source; juce::String path, amountKey; bool ring = false; };   // (each warp its own amount)
     std::vector<FmRoute> fmRoutes;
 
     void oscillators()
@@ -357,8 +355,7 @@ struct Converter
                  || mode == "kPD_OSC" || mode == "kPD_OSC2")
         {
             const auto source = other (mode.endsWith ("2"));
-            fmRoutes.push_back ({ o, source });
-            fmAmountKeys[(size_t) o] = { wt, amountKey };
+            fmRoutes.push_back ({ o, source, wt, amountKey });
             if (mode.startsWith ("kPD")) note ("Oscillator " + oscName (o) + "'s phase distortion by another oscillator became FM.");
         }
         else if (mode == "kRM_OSC" || mode == "kRM_OSC2" || mode == "kAM_OSC" || mode == "kAM_OSC2")
@@ -366,8 +363,7 @@ struct Converter
             const auto source = other (mode.endsWith ("2"));
             if ((o == 0 && source == 1) || (o == 1 && source == 0))
             {
-                fmRoutes.push_back ({ o, source, true });
-                fmAmountKeys[(size_t) o] = { wt, amountKey };
+                fmRoutes.push_back ({ o, source, wt, amountKey, true });
                 note ("Ring / amplitude modulation between A and B became RING MOD.");
             }
             else
@@ -388,8 +384,6 @@ struct Converter
         }
     }
 
-    std::array<std::pair<juce::String, juce::String>, 3> fmAmountKeys;
-
     static float fmScale() { return cal ("fmScale", 1.0f); }
 
     void fmLevels()
@@ -401,14 +395,13 @@ struct Converter
                 note ("Oscillator " + oscName (route.target) + "'s FM comes from an oscillator that is off: no FM.");
                 continue;
             }
-            const auto& [wt, key] = fmAmountKeys[(size_t) route.target];
             if (route.ring)
             {
-                map (wt, key, Kind::Explicit, "ring_mod", explicitDest ("Ring Mod"), 1.0f, [] (float r) { return juce::jlimit (0.0f, 1.0f, r); });
+                map (route.path, route.amountKey, Kind::Explicit, "ring_mod", explicitDest ("Ring Mod"), 1.0f, [] (float r) { return juce::jlimit (0.0f, 1.0f, r); });
                 continue;
             }
             const auto [id, dest] = fmCell (route.source, route.target);
-            map (wt, key, Kind::Explicit, id, explicitDest (dest), 1.0f, [] (float r) { return juce::jlimit (0.0f, 1.0f, r * fmScale()); });
+            map (route.path, route.amountKey, Kind::Explicit, id, explicitDest (dest), 1.0f, [] (float r) { return juce::jlimit (0.0f, 1.0f, r * fmScale()); });
         }
     }
 
@@ -944,10 +937,15 @@ struct Converter
                     break;
                 case Kind::Param:
                     destination = Mod::destinationForParamId (target.id);
-                    depth = toNormalised ? toNormalised (target.id, to) - toNormalised (target.id, from) : 0.0f;
+                    depth = out.toNormalised ? out.toNormalised (target.id, to) - out.toNormalised (target.id, from) : 0.0f;
                     break;
             }
-            if (destination <= 0 || std::abs (depth) < 1.0e-6f)
+            if (destination <= 0 || (target.kind == Kind::Param && ! out.toNormalised))
+            {
+                note ("Mod destination " + destType + " " + destKey.fromFirstOccurrenceOf ("kParam", false, false) + " has no match: route left out.");
+                continue;
+            }
+            if (std::abs (depth) < 1.0e-6f)
                 continue;
             const juce::String id = "mod" + juce::String (slot + 1) + "_";
             set (id + "src", (float) source);
@@ -1318,7 +1316,6 @@ bool convert (const SerumFile& file, Conversion& out)
     if (folder == juce::File())
         out.notes.add ("Serum 2's folder (Documents/Xfer/Serum 2 Presets) was not found: wavetables play the Init saw.");
     Converter converter (data, out, folder);
-    converter.toNormalised = [] (const juce::String&, float) { return 0.0f; };
     converter.apply();
     return true;
 }
