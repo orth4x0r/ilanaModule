@@ -4,10 +4,11 @@
 // (built on a worker after each take). Capture again from those: resampling
 // inside the patch.
 //
-// Each slot keeps three takes' worth of memory, allocated off the audio
-// thread (prepareSlot); a take is written into the one that is neither the
-// current nor the previous take, then published with one atomic store, so
-// a box reading the current take is never written under. Tables built from
+// Each slot keeps four takes' worth of memory, allocated off the audio
+// thread (prepareSlot); a take is written into one that is neither the
+// current nor the previous take nor another recorder's (every copy of the
+// plugin shares the slots), then published with one atomic store, so a box
+// reading the current take is never written under. Tables built from
 // takes are kept (the last 16 per slot) and never freed while in use.
 #pragma once
 
@@ -26,8 +27,11 @@ constexpr double maxSeconds = 16.0;
 void prepareSlot (int slot, double rate);
 
 // Audio thread, the recorder: a take's buffer to write (2 channels, at least
-// maxSeconds long), nullptr if the slot isn't prepared. publish() ends it.
+// maxSeconds long), nullptr if the slot isn't prepared or two recorders are
+// in it already. publish() ends it; cancel() gives it back unpublished (any
+// thread).
 SampleData* beginTake (int slot);
+void cancel (SampleData* take);
 void publish (int slot, SampleData* take, int length, double rate);
 // How many samples beginTake's buffer holds.
 int capacity (int slot);

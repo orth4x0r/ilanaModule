@@ -79,7 +79,10 @@ public:
 private:
     void pushUndo (const juce::String& what);
     void refreshViews();
-    bool stepHistory (std::vector<std::string>& from, std::vector<std::string>& to);
+    // A step back: the patch, and whether it crosses a preset load, which also
+    // set the macro knobs (else those are the host's and stay as they are).
+    struct HistoryStep { std::string patch; bool macros = false; };
+    bool stepHistory (std::vector<HistoryStep>& from, std::vector<HistoryStep>& to);
     void markEdited();
 
     ModuleProcessor& processor;
@@ -116,7 +119,7 @@ private:
     std::unique_ptr<ChatPanel> chat;
     ChatTab chatTab;
     std::unique_ptr<juce::FileChooser> chooser;
-    std::vector<std::string> undoStack, redoStack;
+    std::vector<HistoryStep> undoStack, redoStack;
     juce::String lastWhat;
     bool gestureOpen = false;
 };

@@ -146,6 +146,37 @@ public:
 // A mod route's shaping, as an ilanaSynth matrix slot does it (Mod::shape):
 // POLARITY (the source's own range, 0..1, -1..1, 0..-1), CURVE, an optional
 // drawn remap (data "curve:..."), and VIA: a second source scaling it 0..1.
+// A drawn remap's table, shared by the voices (as LfoBox.cpp's shapes): the
+// cache holds weak refs, each module keeps its recent ones alive (the audio
+// thread holds a plain pointer), so a dragged curve's old tables are freed.
+std::atomic<int> liveCurves { 0 }; // (tests)
+struct CurveTable
+{
+    explicit CurveTable (const juce::String& text) : values (LfoCurve::tableSize + 1)
+    {
+        const auto curve = LfoCurve::fromString (text);
+        for (int i = 0; i <= LfoCurve::tableSize; ++i) values[(size_t) i] = curve.valueAt ((double) i / LfoCurve::tableSize);
+        ++liveCurves;
+    }
+    ~CurveTable() { --liveCurves; }
+    JUCE_DECLARE_NON_COPYABLE (CurveTable)
+    std::vector<float> values;
+};
+
+std::shared_ptr<const CurveTable> curveTableFor (const std::string& data)
+{
+    static std::mutex lock;
+    static std::map<std::string, std::weak_ptr<const CurveTable>> cache;
+    const std::lock_guard<std::mutex> guard (lock);
+    if (auto it = cache.find (data); it != cache.end())
+        if (auto live = it->second.lock()) return live;
+    for (auto it = cache.begin(); it != cache.end();) // forget freed curves
+        it = it->second.expired() ? cache.erase (it) : std::next (it);
+    auto table = std::make_shared<const CurveTable> (juce::String (data).substring (6));
+    cache[data] = table;
+    return table;
+}
+
 class ModShaperModule : public Module
 {
 public:
@@ -153,19 +184,10 @@ public:
     void prepare (double) override {}
     void setData (const std::string& data) override
     {
-        const juce::String text (data);
-        if (! text.startsWith ("curve:")) { remap.store (nullptr); return; }
-        static std::mutex lock;
-        static std::map<std::string, std::unique_ptr<std::vector<float>>> cache;
-        const std::lock_guard<std::mutex> g (lock);
-        auto& slot = cache[data];
-        if (slot == nullptr)
-        {
-            slot = std::make_unique<std::vector<float>> (LfoCurve::tableSize + 1);
-            const auto curve = LfoCurve::fromString (text.substring (6));
-            for (int i = 0; i <= LfoCurve::tableSize; ++i) (*slot)[(size_t) i] = curve.valueAt ((double) i / LfoCurve::tableSize);
-        }
-        remap.store (slot.get());
+        if (data.rfind ("curve:", 0) != 0) { remap.store (nullptr); return; }
+        auto table = curveTableFor (data);
+        remap.store (&table->values);
+        recent[recentNext++ % recent.size()] = std::move (table);
     }
     void process (const ProcessArgs& a) override
     {
@@ -202,6 +224,8 @@ public:
     }
 private:
     std::atomic<const std::vector<float>*> remap { nullptr };
+    std::array<std::shared_ptr<const CurveTable>, 64> recent;
+    unsigned recentNext = 0;
 };
 } // namespace
 
@@ -250,4 +274,5 @@ void addVoicePartKinds (std::vector<KindDef>& c)
         c.push_back (k);
     }
 }
+int numModCurveTables() { return liveCurves.load(); }
 } // namespace ilm

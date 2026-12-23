@@ -16,14 +16,28 @@ namespace ilm::Capture
 {
 namespace
 {
+// A take and whether a recorder is writing it.
+struct Take : SampleData
+{
+    std::atomic<bool> claimed { false };
+};
+
+// Which takes are the latest and the one before (-1: none), swapped as one.
+struct Published
+{
+    std::int16_t current = -1, previous = -1;
+    bool holds (int index) const { return index == current || index == previous; }
+};
+
 struct Slot
 {
+    static constexpr int numTakes = 4; // the two published, and two recorders'
     // The takes are never freed (a recorder or a Sampler may still hold one):
     // growing swaps in new ones and keeps the old in `owned`.
-    std::array<std::atomic<SampleData*>, 3> takes {};
-    std::vector<std::unique_ptr<SampleData>> owned; // under the store's lock
+    std::array<std::atomic<Take*>, numTakes> takes {};
+    std::vector<std::unique_ptr<Take>> owned; // under the store's lock
     std::atomic<int> capacity { 0 };
-    std::atomic<int> currentIndex { -1 }, previousIndex { -1 };
+    std::atomic<Published> published { Published {} };
     std::atomic<std::uint32_t> version { 0 };
     std::atomic<const Wavetable*> table { nullptr };
     std::uint32_t tableVersion = 0;        // worker only
@@ -61,7 +75,7 @@ void build (Slot& s)
 {
     const auto v = s.version.load (std::memory_order_acquire);
     if (v == s.tableVersion) return;
-    const int index = s.currentIndex.load (std::memory_order_acquire);
+    const int index = s.published.load (std::memory_order_acquire).current;
     if (index < 0) return;
     const auto& take = *s.takes[(size_t) index].load (std::memory_order_acquire);
     const int length = take.buffer.getNumSamples();
@@ -119,12 +133,14 @@ void prepareSlot (int slot, double rate)
     // takes are kept (another instance may be recording into one); a recorder
     // still on an old take just fails to publish. The takes go in before the
     // capacity, which beginTake reads first.
-    if (s.currentIndex.load() >= 0) return;
+    if (s.published.load().current >= 0) return;
     for (auto& t : s.takes)
     {
-        auto take = std::make_unique<SampleData>();
-        take->buffer.setSize (2, wanted);
-        take->buffer.clear();
+        auto take = std::make_unique<Take>();
+        // (Two recorders at once are rare: the last take's memory is only taken by the system once it is written.)
+        const bool spare = &t == &s.takes.back();
+        take->buffer.setSize (2, wanted, false, spare, false);
+        if (! spare) take->buffer.clear();
         take->name = "Capture " + juce::String (slot + 1);
         t.store (take.get(), std::memory_order_release);
         s.owned.push_back (std::move (take));
@@ -138,31 +154,39 @@ SampleData* beginTake (int slot)
     auto& s = store().slots[(size_t) slot];
     const int cap = s.capacity.load (std::memory_order_acquire);
     if (cap <= 0) return nullptr;
-    const int cur = s.currentIndex.load(), prev = s.previousIndex.load();
-    for (int i = 0; i < 3; ++i)
-        if (i != cur && i != prev)
-        {
-            auto* t = s.takes[(size_t) i].load (std::memory_order_acquire);
-            if (t == nullptr) return nullptr;
-            t->buffer.setSize (2, cap, false, false, true); // (no allocation: within its memory)
-            return t;
-        }
+    for (int i = 0; i < Slot::numTakes; ++i)
+    {
+        if (s.published.load (std::memory_order_acquire).holds (i)) continue;
+        auto* t = s.takes[(size_t) i].load (std::memory_order_acquire);
+        if (t == nullptr || t->claimed.exchange (true)) continue;
+        // (Another recorder may have published it just before the claim.)
+        if (s.published.load().holds (i)) { t->claimed.store (false); continue; }
+        t->buffer.setSize (2, cap, false, false, true); // (no allocation: within its memory)
+        return t;
+    }
     return nullptr;
+}
+
+void cancel (SampleData* take)
+{
+    if (take != nullptr) static_cast<Take*> (take)->claimed.store (false);
 }
 
 int capacity (int slot) { return slot < 0 || slot >= numSlots ? 0 : store().slots[(size_t) slot].capacity.load(); }
 
 void publish (int slot, SampleData* take, int length, double rate)
 {
-    if (slot < 0 || slot >= numSlots || take == nullptr || length <= 0) return;
+    if (take == nullptr) return;
+    if (slot < 0 || slot >= numSlots || length <= 0) { cancel (take); return; }
     auto& s = store().slots[(size_t) slot];
     int index = -1;
-    for (int i = 0; i < 3; ++i) if (s.takes[(size_t) i].load() == take) index = i;
-    if (index < 0) return;
+    for (int i = 0; i < Slot::numTakes; ++i) if (s.takes[(size_t) i].load() == take) index = i;
+    if (index < 0) { cancel (take); return; }
     take->buffer.setSize (2, std::min (length, s.capacity.load()), true, false, true);
     take->sampleRate = rate;
-    s.previousIndex.store (s.currentIndex.load());
-    s.currentIndex.store (index, std::memory_order_release);
+    auto was = s.published.load();
+    while (! s.published.compare_exchange_weak (was, { (std::int16_t) index, was.current })) {}
+    cancel (take); // (published first: nobody claims it in between)
     s.version.fetch_add (1, std::memory_order_acq_rel);
 }
 
@@ -170,7 +194,7 @@ const SampleData* current (int slot)
 {
     if (slot < 0 || slot >= numSlots) return nullptr;
     auto& s = store().slots[(size_t) slot];
-    const int index = s.currentIndex.load (std::memory_order_acquire);
+    const int index = s.published.load (std::memory_order_acquire).current;
     return index < 0 ? nullptr : s.takes[(size_t) index].load (std::memory_order_acquire);
 }
 

@@ -9,7 +9,7 @@ struct Player
     Engine e;
     std::vector<float> L = std::vector<float> (block), R = std::vector<float> (block);
     std::multiset<int> sounding;
-    int ons = 0;
+    int ons = 0, lastChannel = 0;
     explicit Player (const Patch& p) { e.prepare (sr, block); build (e, p); }
     void run (int blocks, const std::vector<MidiEvent>& first = {})
     {
@@ -21,7 +21,7 @@ struct Player
             e.process (chans, block, b == 0 ? first.data() : nullptr, b == 0 ? (int) first.size() : 0, 2, midi, &count, 64);
             for (int k = 0; k < count; ++k)
             {
-                if (midi[k].type == MidiEvent::NoteOn) { ++ons; sounding.insert (midi[k].note); }
+                if (midi[k].type == MidiEvent::NoteOn) { ++ons; lastChannel = midi[k].channel; sounding.insert (midi[k].note); }
                 if (midi[k].type == MidiEvent::NoteOff)
                     if (const auto it = sounding.find (midi[k].note); it != sounding.end()) sounding.erase (it);
             }
@@ -253,6 +253,111 @@ void testVoiceRandomness()
                                                              + ", first " + std::to_string (a[first]) + ")");
 }
 
+// SCENES reach a Notes In box's own knobs (GLIDE, KEY LOW, VOICES...), an Out's
+// bus and a MIDI Out's channel, from the first note on.
+void testSceneNoteKnobs()
+{
+    Patch p;
+    const int n = p.add ("notes_in"), m = p.add ("midi_out");
+    p.connect (n, "notes", m, "notes");
+    p.scenes.push_back (p.captureScene ("whole keyboard"));
+    p.set (n, "low", 72.0f);
+    p.set (n, "mode", 1.0f);
+    p.set (m, "channel", 5.0f);
+    p.scenes.push_back (p.captureScene ("high mono"));
+    p.sceneControl.source = SceneControl::byMacro;
+    p.sceneControl.macro = 3;
+    struct Played { int ons, sounding, lastChannel; };
+    const auto played = [&p] (float macro, const std::vector<MidiEvent>& events)
+    {
+        HuntLab::Player player (p);
+        player.e.setMacro (3, macro);
+        player.run (4, events);
+        return Played { player.ons, (int) player.sounding.size(), player.lastChannel };
+    };
+    check (played (0.0f, { on (48) }).ons == 1 && played (1.0f, { on (48) }).ons == 0, "scenes: KEY LOW follows the scene, from the first note");
+    check (played (0.0f, { on (74), on (77) }).sounding == 2 && played (1.0f, { on (74), on (77) }).sounding == 1, "scenes: MODE follows the scene (two keys: two notes, then one)");
+    const int first = played (0.0f, { on (74) }).lastChannel, second = played (1.0f, { on (74) }).lastChannel;
+    check (first == 1 && second == 5, "scenes: a MIDI Out's CHANNEL follows the scene (" + std::to_string (first) + ", " + std::to_string (second) + ")");
+
+    // A key held while the scene moves away from it still ends.
+    HuntLab::Player held (p);
+    held.run (4, { on (48) });
+    held.e.setMacro (3, 1.0f);
+    held.run (4);
+    held.run (4, { off (48) });
+    check (held.sounding.empty(), "scenes: a key held through a scene change still ends (still on:" + held.list() + ")");
+
+    // OUT's bus.
+    Patch q;
+    const int a = q.add ("notes_in"), o = q.add ("wavetable"), out = q.add ("out");
+    q.connect (a, "notes", o, "notes"); q.connect (o, "out", out, "in");
+    q.scenes.push_back (q.captureScene ("main"));
+    q.set (out, "bus", 1.0f);
+    q.scenes.push_back (q.captureScene ("out 2"));
+    q.set (out, "bus", 0.0f);
+    q.sceneControl = p.sceneControl;
+    Engine e;
+    e.prepare (sr, block);
+    build (e, q);
+    e.setMacro (3, 1.0f);
+    std::vector<std::vector<float>> ch (4, std::vector<float> (block));
+    float* c4[4];
+    for (int k = 0; k < 4; ++k) c4[k] = ch[(size_t) k].data();
+    const MidiEvent key = on (60);
+    double mainE = 0.0, auxE = 0.0;
+    for (int b = 0; b < 10; ++b)
+    {
+        e.process (c4, block, b == 0 ? &key : nullptr, b == 0 ? 1 : 0, 4);
+        for (float x : ch[0]) mainE += x * x;
+        for (float x : ch[2]) auxE += x * x;
+    }
+    check (auxE > 0.01 && mainE < 1.0e-9, "scenes: an Out's BUS follows the scene");
+}
+
+// Two recorders in one Capture slot (two copies of the plugin share the slots)
+// each get their own take, and a recorder that goes away mid-take gives its up.
+void testCaptureTogether()
+{
+    constexpr int slot = 6;
+    Capture::prepareSlot (slot, sr);
+    auto* a = Capture::beginTake (slot);
+    auto* b = Capture::beginTake (slot);
+    check (a != nullptr && b != nullptr && a != b, "capture: two recorders in one slot write two takes");
+    Capture::publish (slot, a, 1000, sr);
+    Capture::publish (slot, b, 2000, sr);
+    check (b == nullptr || Capture::current (slot) == b, "capture: the last one done is the slot's take");
+
+    Patch p;
+    const int n = p.add ("notes_in"), o = p.add ("wavetable"), c = p.add ("capture"), out = p.add ("out");
+    p.connect (n, "notes", o, "notes"); p.connect (o, "out", c, "in"); p.connect (c, "out", out, "in");
+    p.set (c, "slot", (float) slot); p.set (c, "record", 1.0f); p.set (c, "length", 1.0f); // 1 beat
+    for (int k = 0; k < 8; ++k) { HuntLab::Player gone (p); gone.run (4); }
+    const auto before = Capture::version (slot);
+    HuntLab::Player stays (p);
+    stays.run ((int) (sr / block));
+    check (Capture::version (slot) == before + 1, "capture: a slot still records after recorders that never finished");
+}
+
+// Dragging a mod cable's drawn curve makes a table per move: the old ones go.
+void testShaperCurvesFreed()
+{
+    Patch p;
+    const int s = p.add ("mod_shaper");
+    Engine e;
+    e.prepare (sr, block);
+    for (int k = 0; k < 600; ++k)
+    {
+        p.find (s)->data = "curve:0,-1,0;1," + std::to_string (k * 0.001) + ",0";
+        build (e, p);
+        std::vector<float> L (block), R (block);
+        float* chans[2] = { L.data(), R.data() };
+        e.process (chans, block, nullptr, 0);
+    }
+    const int live = numModCurveTables();
+    check (live > 0 && live <= 80, "mod shaper: 600 curves in a row don't all stay in memory (" + std::to_string (live) + ")");
+}
+
 void runBugHuntTests()
 {
     testSceneDefaults();
@@ -260,4 +365,7 @@ void runBugHuntTests()
     testHeldKeyChanges();
     testThrowClicks();
     testVoiceRandomness();
+    testSceneNoteKnobs();
+    testCaptureTogether();
+    testShaperCurvesFreed();
 }

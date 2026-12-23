@@ -680,6 +680,7 @@ int main (int argc, char** argv)
 
             const auto presets = juce::File (__FILE__).getParentDirectory().getChildFile ("../../content/user-presets");
             juce::StringArray report;
+            proc.storeMacros(); // (the step back holds the macro knobs as they stood)
             const auto before = proc.getPatch().toJson();
             const bool retro = editor->importPreset (presets.getChildFile ("Retro Bass.ilanapreset"), report);
             int oscs = 0;
@@ -846,6 +847,27 @@ int main (int argc, char** argv)
             const int before = (int) p.scenes.size();
             editor->undo();
             check ((int) proc.getPatch().sceneControl.steps.size() == 1 && before == 2, "SCENES: a scene edit is one undo step");
+            // A length that isn't in the list (Claude or a file set it) stays when something else of the step is edited.
+            Patch threeBars = proc.getPatch();
+            threeBars.sceneControl.steps[0].bars = 3.0f;
+            editor->applyEdit (threeBars, "scenes");
+            panel.refresh();
+            const std::function<juce::ToggleButton* (juce::Component&)> findGlide = [&findGlide] (juce::Component& in) -> juce::ToggleButton*
+            {
+                for (auto* child : in.getChildren())
+                {
+                    if (auto* b = dynamic_cast<juce::ToggleButton*> (child); b != nullptr && b->getButtonText() == "Glide") return b;
+                    if (auto* found = findGlide (*child)) return found;
+                }
+                return nullptr;
+            };
+            if (auto* glide = findGlide (panel))
+            {
+                glide->setToggleState (true, juce::dontSendNotification);
+                glide->onClick();
+            }
+            const auto step = proc.getPatch().sceneControl.steps[0];
+            check (step.glide && step.bars == 3.0f, "SCENES: turning GLIDE on keeps a 3-bar step (" + std::to_string (step.bars) + " bars)");
             panel.refresh();
             editor->addChildComponent (panel); // (the window's look)
             snapshot (panel, folder, "24-scenes");
@@ -1388,6 +1410,7 @@ int main (int argc, char** argv)
             for (const auto* name : { "Rip Bass", "FM Monster", "Upright Balanced" })
             {
                 const auto entry = findFactory (name);
+                proc.storeMacros(); // (the step back holds the macro knobs as they stood)
                 const auto before = proc.getPatch().toJson();
                 juce::StringArray report;
                 const bool ok = ! entry.isNone() && editor->loadPreset (entry, report);
@@ -1424,6 +1447,30 @@ int main (int argc, char** argv)
                 editor->stepPreset (1);
                 const bool wraps = editor->currentPreset().sameAs (list.front());
                 check (forward && back && wraps && proc.getPatch().name == list.front().name.toStdString(), "PRESETS: < > walk the list (and wrap)");
+            }
+
+            // Undoing a load puts the macro knobs back too (a load sets them), redo sets the preset's;
+            // undoing any other edit leaves them where they are (they are the host's).
+            {
+                const auto list = PresetLibrary::listOf (PresetEntry::Source::factory);
+                juce::StringArray report;
+                editor->loadPreset (list[5], report);
+                const auto macro = [&proc] { return proc.getMacro (5)->get(); };
+                proc.getMacro (5)->setValueNotifyingHost (0.7f);
+                editor->loadPreset (list[6], report);
+                const float loaded = macro();
+                proc.getMacro (5)->setValueNotifyingHost (0.3f);
+                editor->undo();
+                const float undone = macro();
+                editor->redo();
+                const float redone = macro();
+                check (std::abs (loaded) < 1.0e-3f && std::abs (undone - 0.7f) < 1.0e-3f && std::abs (redone - 0.3f) < 1.0e-3f,
+                       "PRESETS: undoing a load brings the macro knobs back, redo too (" + std::to_string (loaded) + ", " + std::to_string (undone) + ", " + std::to_string (redone) + ")");
+                editor->applyEdit (proc.getPatch(), "scenes");
+                proc.getMacro (5)->setValueNotifyingHost (0.9f);
+                editor->undo();
+                check (std::abs (macro() - 0.9f) < 1.0e-3f, "PRESETS: undoing an edit leaves the macro knobs alone");
+                proc.getMacro (5)->setValueNotifyingHost (0.0f);
             }
 
             // SAVE AS / SAVE / the state / < > in MY PATCHES.

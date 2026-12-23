@@ -118,6 +118,8 @@ private:
     void generateNotes (Plan& plan, int n);
     int lastStepLength = 0; // the last step's samples (a note source reads its inputs' last value)
     void advanceGlide (Plan& plan, int n);
+    // A knob's set value, or what the scenes make of it now.
+    float knobValue (const Plan& plan, int boxIndex, int param) const;
     float groupValue (const Plan& plan, int group, const char* id, float fallback) const;
     double bentHz (const Plan& plan, int group, double hz) const;
     void sendMidi (Plan& plan, int offset);

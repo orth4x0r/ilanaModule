@@ -986,6 +986,7 @@ void Engine::process (float* const* out, int numSamples, const MidiEvent* events
     int pos = 0, e = 0;
     while (pos < numSamples)
     {
+        if (active->numScenes >= 2) placeScenes (*active); // (before the step's notes: a scene can hold another KEY LOW or VOICES)
         while (e < numEvents && events[e].sample <= pos) handleEvent (*active, events[e++]);
         const int end = e < numEvents ? std::min (numSamples, events[e].sample) : numSamples;
         const int n = std::min (maxChunk, end - pos);
@@ -1005,11 +1006,23 @@ namespace
 double noteHz (int note) { return 440.0 * std::pow (2.0, (note - 69) / 12.0); }
 } // namespace
 
+float Engine::knobValue (const Plan& plan, int boxIndex, int param) const
+{
+    const auto& box = plan.boxes[(size_t) boxIndex];
+    if (! box.sceneVals.empty())
+        if (const float* v = box.sceneVals.data() + (size_t) param * (size_t) plan.numScenes; std::isfinite (v[0]))
+        {
+            const float a = v[plan.sceneA], b = v[plan.sceneB];
+            return box.shared->kind->params[(size_t) param].kind == ParamKind::Continuous ? a + (b - a) * plan.sceneF : (plan.sceneF < 0.5f ? a : b);
+        }
+    return box.shared->target[param].load (std::memory_order_relaxed);
+}
+
 float Engine::groupValue (const Plan& plan, int group, const char* id, float fallback) const
 {
     const auto& g = plan.groups[(size_t) group];
     const int i = g.shared->kind->paramIndex (id);
-    return i >= 0 ? g.shared->target[i].load (std::memory_order_relaxed) : fallback;
+    return i >= 0 ? knobValue (plan, g.box, i) : fallback;
 }
 
 double Engine::bentHz (const Plan& plan, int group, double hz) const
@@ -1148,10 +1161,11 @@ void Engine::handleEvent (Plan& plan, const MidiEvent& e)
         if (cc == 64)
         {
             const bool down = e.value >= 0.5f;
-            for (auto& g : plan.groups)
+            for (int gi = 0; gi < (int) plan.groups.size(); ++gi)
             {
+                auto& g = plan.groups[(size_t) gi];
                 if (g.shared->kind->id != "notes_in") continue;
-                const int channel = (int) g.shared->target[g.shared->kind->paramIndex ("channel")].load (std::memory_order_relaxed);
+                const int channel = (int) groupValue (plan, gi, "channel", 0.0f);
                 auto& gs = *g.state;
                 const auto bit = channelBit (e.channel);
                 // (A pedal it heard go down goes up here too, whatever CHANNEL says by then.)
@@ -1193,15 +1207,15 @@ void Engine::handleEvent (Plan& plan, const MidiEvent& e)
         const auto& kind = *g.shared->kind;
         const bool arp = kind.takesKeys;
         if (kind.id != "notes_in" && ! arp) continue;
-        const int channel = (int) g.shared->target[kind.paramIndex ("channel")].load (std::memory_order_relaxed);
+        const int channel = (int) groupValue (plan, gi, "channel", 0.0f);
         // (A key it heard go down goes up here too, whatever CHANNEL says by then.)
         const bool isOn = e.type == MidiEvent::NoteOn && e.value > 0.0f;
         auto& heard = g.state->heardOn[(size_t) std::clamp (e.note, 0, 127)];
         const auto bit = channelBit (e.channel);
         if (channel != 0 && channel != e.channel && (isOn || (heard & bit) == 0)) continue;
         // KEY LOW / HIGH: two Notes In boxes with different ranges split the keyboard.
-        const int lo = (int) g.shared->target[kind.paramIndex ("low")].load (std::memory_order_relaxed);
-        const int hi = (int) g.shared->target[kind.paramIndex ("high")].load (std::memory_order_relaxed);
+        const int lo = (int) groupValue (plan, gi, "low", 0.0f);
+        const int hi = (int) groupValue (plan, gi, "high", 127.0f);
         if (isOn && (e.note < lo || e.note > hi)) continue;
         heard = isOn ? heard | bit : heard & ~bit;
         if (arp)
@@ -1246,15 +1260,8 @@ void Engine::generateNotes (Plan& plan, int n)
         if (g.dying || g.shared->kind->id == "notes_in") continue;
         float values[maxParams] {};
         const auto& kind = *g.shared->kind;
-        for (size_t p = 0; p < kind.params.size(); ++p) values[p] = g.shared->target[p].load (std::memory_order_relaxed);
-        // SCENES reach the note boxes too (a scene can hold another pattern: the timeline chains them into a song).
-        if (const auto& sv = plan.boxes[(size_t) g.box].sceneVals; ! sv.empty())
-            for (size_t p = 0; p < kind.params.size(); ++p)
-                if (const float* v = sv.data() + p * (size_t) plan.numScenes; std::isfinite (v[0]))
-                {
-                    const float va = v[plan.sceneA], vb = v[plan.sceneB];
-                    values[p] = kind.params[p].kind == ParamKind::Continuous ? va + (vb - va) * plan.sceneF : (plan.sceneF < 0.5f ? va : vb);
-                }
+        // (SCENES reach the note boxes too: a scene can hold another pattern, the timeline chains them into a song.)
+        for (size_t p = 0; p < kind.params.size(); ++p) values[p] = knobValue (plan, g.box, (int) p);
         NoteGenArgs a;
         a.n = n;
         a.sampleRate = sampleRate;
@@ -1298,8 +1305,9 @@ void Engine::generateNotes (Plan& plan, int n)
 // MIDI OUT boxes: the notes of the voice group cabled in, as MIDI.
 void Engine::sendMidi (Plan& plan, int offset)
 {
-    for (auto& box : plan.boxes)
+    for (int bi = 0; bi < (int) plan.boxes.size(); ++bi)
     {
+        auto& box = plan.boxes[(size_t) bi];
         if (! box.isMidiOut) continue;
         auto& s = *box.shared;
         auto push = [&] (MidiEvent::Type type, int channel, int note, float value)
@@ -1315,7 +1323,7 @@ void Engine::sendMidi (Plan& plan, int offset)
             return true;
         };
         const auto& kind = *s.kind;
-        const int channel = std::clamp ((int) s.target[kind.paramIndex ("channel")].load (std::memory_order_relaxed), 1, 16);
+        const int channel = std::clamp ((int) knobValue (plan, bi, kind.paramIndex ("channel")), 1, 16);
         const bool fed = ! box.dying && box.connected[0] && box.group >= 0;
         const GroupState* gs = fed ? plan.groups[(size_t) box.group].state : nullptr;
         // All NoteOffs first, then the NoteOns: a voice taking a pitch another voice just released
@@ -1425,14 +1433,7 @@ void Engine::runBox (Plan& plan, int bi, int n)
     for (int p = 0; p < numParams; ++p)
     {
         const auto& def = kind.params[(size_t) p];
-        float targetValue = s.target[p].load (std::memory_order_relaxed);
-        if (! box.sceneVals.empty())
-            if (const float* sv = box.sceneVals.data() + (size_t) p * (size_t) plan.numScenes; std::isfinite (sv[0]))
-            {
-                const float va = sv[plan.sceneA], vb = sv[plan.sceneB];
-                targetValue = def.kind == ParamKind::Continuous ? va + (vb - va) * plan.sceneF : (plan.sceneF < 0.5f ? va : vb);
-            }
-        float targetNorm = def.normalise (targetValue);
+        float targetNorm = def.normalise (knobValue (plan, bi, p));
         if (plan.drift && box.driftable[p] && ! box.modded[p] && (size_t) p < s.driftNow.size())
         {
             // A slow wander: glide toward a random place within DRIFT AMOUNT, then pick another.
@@ -1720,7 +1721,6 @@ void Engine::runStep (Plan& plan, int n, float* const* out, int offset)
     stepOffset = offset;
     const float fadeStep = (float) n / (float) fadeSamples;
     const float depthK = 1.0f - std::exp (-(float) n / (float) fadeSamples);
-    if (plan.numScenes >= 2) placeScenes (plan);
     for (auto& pc : plan.cables)
     {
         pc.g0 = pc.state->gain.load (std::memory_order_relaxed);
@@ -1772,8 +1772,9 @@ void Engine::runStep (Plan& plan, int n, float* const* out, int offset)
 
     // The outs: every Out box into its pair (OUT 2-8, or the main out when
     // the host gave no such pair), each fading in or out.
-    for (auto& box : plan.boxes)
+    for (int bi = 0; bi < (int) plan.boxes.size(); ++bi)
     {
+        auto& box = plan.boxes[(size_t) bi];
         if (! box.isOut) continue;
         auto& s = *box.shared;
         const float f0 = s.fade.load (std::memory_order_relaxed);
@@ -1783,7 +1784,7 @@ void Engine::runStep (Plan& plan, int n, float* const* out, int offset)
         const float* l = s.audioOut (0, 0, 0);
         const float* r = s.audioOut (0, 0, 1);
         const int busIndex = s.kind->paramIndex ("bus");
-        const int bus = busIndex >= 0 ? (int) s.target[busIndex].load (std::memory_order_relaxed) : 0;
+        const int bus = busIndex >= 0 ? (int) knobValue (plan, bi, busIndex) : 0;
         const int pair = 2 * bus + 1 < numOutChannels ? 2 * bus : 0;
         for (int i = 0; i < n; ++i)
         {
