@@ -797,10 +797,10 @@ int main (int argc, char** argv)
         // (PLAY with FILTER's WEST view, then back to F1.)
         if (auto* shell = dynamic_cast<IlanaSynthAudioProcessorEditor*> (editor.get()); shell != nullptr && shell->showPlayViews != nullptr)
         {
-            shell->showPlayViews (2, -1, -1);
+            shell->showPlayViews (2, -1);
             settle (400);
             dump ("MAIN-WEST");
-            shell->showPlayViews (0, -1, -1);
+            shell->showPlayViews (0, -1);
             settle (300);
         }
         for (const auto* popup : { "PLAY envelope EDIT", "PLAY LFO EDIT" })
@@ -843,6 +843,7 @@ int main (int argc, char** argv)
 
     // ILANA_SNAPSHOT_PRESET: every page of one factory preset, into
     // preset-<PAGE>.png; then stop (a failing layout test's patch, seen).
+    // (With ILANA_SNAPSHOT_VIEWS, PLAY's tabs instead: savePlayViews.)
     if (const auto only = juce::SystemStats::getEnvironmentVariable ("ILANA_SNAPSHOT_PRESET", ""); only.isNotEmpty())
     {
         const auto program = processor.getFactoryPresetNames().indexOf (only);
@@ -850,6 +851,8 @@ int main (int argc, char** argv)
             return 1;
         processor.loadFactoryPreset (program);
         settle (500);
+        if (savePlayViews (*pages, outDir))
+            return 0;
         for (const auto& page : pages->getPageIds())
         {
             pages->showPage (page);
@@ -1320,10 +1323,10 @@ int main (int argc, char** argv)
                 set ("f2_type", (float) FilterType::VowelMorph);
                 set ("sym_on", 1.0f);
                 set ("sym_manual", 1.0f);
-                shell->showPlayViews (1, 1, 1);
+                shell->showPlayViews (1, PlayPage::keysTab);
                 settle (600);
                 save (*editor, outDir.getChildFile ("play-views.png"));
-                shell->showPlayViews (-1, 0, -1);
+                shell->showPlayViews (-1, PlayPage::stringsTab);
                 click ("Tuning");
                 settle (400);
                 save (*editor, outDir.getChildFile ("play-tuning.png"));
@@ -1400,7 +1403,7 @@ int main (int argc, char** argv)
                 set ("f2_type", 0.0f);
                 set ("sym_on", 0.0f);
                 set ("sym_manual", 0.0f);
-                shell->showPlayViews (0, 0, 0);
+                shell->showPlayViews (0, PlayPage::stringsTab);
                 settle (400);
             }
         }

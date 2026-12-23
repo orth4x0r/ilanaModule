@@ -87,7 +87,7 @@ public:
     // "PATCH", "INPUT"): each lives in one of the top-level tabs. "SCOPE" opens the scope panel.
     void showPage (const juce::String& id);
     // PLAY's card views, for the tests and snapshots: FILTER 1 or 2, STRINGS or KEYS, BODY or BOARD (-1 keeps one).
-    std::function<void (int filter, int strings, int body)> showPlayViews;
+    std::function<void (int filter, int physical)> showPlayViews;
     // The voice settings are OSC > VOICE; the header's VOICES and the settings menu jump there.
     std::function<void()> showVoicePanel;
     // OSC's card for an oscillator, in this editor's coordinates (the UI tests).

@@ -609,6 +609,7 @@ void uiGroup_DROP_SOURCE (UiCtx& ctx)
     if (auto* resOn = processor.apvts.getParameter ("res_on"))
         resOn->setValueNotifyingHost (1.0f);
     pages->showPage ("MAIN");
+    pages->showPlayViews (-1, PlayPage::bodyTab);
     settle (300);
 
     std::vector<KnobControl*> knobs;

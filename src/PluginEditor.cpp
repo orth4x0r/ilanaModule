@@ -554,15 +554,13 @@ IlanaSynthAudioProcessorEditor::IlanaSynthAudioProcessorEditor (IlanaSynthAudioP
 
     // EDIT (or the title) on PLAY's ENVELOPE and LFO: the source's pop-up editor, as a dock chip opens it.
     playPage->onEditSource = [this] (int source, juce::Component& anchor) { toggleSourcePopover (source, anchor); };
-    showPlayBody = [playPage] { playPage->showBody (0); };
-    showPlayViews = [playPage] (int filter, int strings, int body)
+    showPlayBody = [playPage] { playPage->showPhysical (PlayPage::bodyTab); };
+    showPlayViews = [playPage] (int filter, int physical)
     {
         if (filter >= 0)
             playPage->showFilter (filter);
-        if (strings >= 0)
-            playPage->showStrings (strings);
-        if (body >= 0)
-            playPage->showBody (body);
+        if (physical >= 0)
+            playPage->showPhysical (physical);
     };
 
     playPage->onOpenPage = [this] (const juce::String& name) { showPage (name); };
