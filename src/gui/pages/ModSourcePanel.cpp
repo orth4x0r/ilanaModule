@@ -1050,26 +1050,22 @@ void SourceTab::mouseDrag (const juce::MouseEvent&)
         }
 }
 
+// (PLAY's pills since 2026-12-23: the chosen one filled, the others just their names, brighter under the mouse.)
+static juce::Font compactTabFont() { return juce::Font (IlanaTheme::font (14.5f, true)); }
+
+int SourceTab::compactWidth() const { return juce::GlyphArrangement::getStringWidthInt (compactTabFont(), compactLabel) + 16; }
+
 void SourceTab::paintCompact (juce::Graphics& g) const
 {
-    const auto bounds = getLocalBounds().toFloat().reduced (0.5f);
+    const auto bounds = getLocalBounds().toFloat();
     const auto colour = sourceTabColour (source);
-    const auto hot = isMouseOver() || selected;
-    const auto radius = bounds.getHeight() * 0.5f;
-    if (selected)
+    if (selected || isMouseOver())
     {
-        g.setColour (colour);
-        g.fillRoundedRectangle (bounds, radius);
+        g.setColour (selected ? colour : IlanaTheme::Ui::raised);
+        g.fillRoundedRectangle (bounds, 6.0f);
     }
-    else
-    {
-        g.setColour (IlanaTheme::Ui::raised.interpolatedWith (colour, isMouseOver() ? 0.12f : 0.0f));
-        g.fillRoundedRectangle (bounds, radius);
-        g.setColour (colour.withAlpha (0.55f));
-        g.drawRoundedRectangle (bounds.reduced (0.5f), radius, 1.0f);
-    }
-    g.setColour (selected ? IlanaTheme::Ui::header : (hot ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2));
-    g.setFont (IlanaTheme::font (IlanaTheme::TextSize::packedBody, true));
+    g.setColour (selected ? IlanaTheme::Ui::header : isMouseOver() ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
+    g.setFont (compactTabFont());
     IlanaTheme::drawFitted (g, compactLabel, getLocalBounds().reduced (3, 0), juce::Justification::centred, 1); // off-grid
 }
 

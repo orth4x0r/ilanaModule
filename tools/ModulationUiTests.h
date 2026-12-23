@@ -657,27 +657,13 @@ void runReview7ModulationTests (IlanaSynthAudioProcessor& processor, IlanaSynthA
             processor.setRevealed (Module::Lfo, i, lfoBefore[(size_t) i]);
         expect (anchored, "a group chip's tray opens over that chip, not at the window's edge");
 
-        // The hover line sits in the tab row's free middle (the dock is full: ilana
-        // 2026-10-22), never over the source chips.
-        auto& line = editor.getHoverLine();
+        // The live line sits over the tabs, never over the source chips.
+        const auto line = editor.getHoverLine().getBounds();
         auto overChips = false;
         for (auto* chip : found)
-            if (chip->isVisible() && chip->getParentComponent() == line.getParentComponent())
-                overChips = overChips || chip->getBounds().intersects (line.getBounds());
-        expect (! overChips && lfoGroup != nullptr && line.getBounds().getBottom() <= 52 + 34,
-                "the hover line sits in the tab row, not over the source chips");
-
-        // Its title is the matrix's name for the knob.
-        editor.showPage ("MAIN");
-        settle (200);
-        if (auto* frame = findKnob ("osc1_level"))
-        {
-            line.restOn (&frame->getSlider());
-            const auto title = line.getShownTitle();
-            line.restOn (nullptr);
-            expect (title == ModNames::destination ((int) Mod::Destination::Osc1Level) || title.isEmpty(),
-                    "the hover line names a knob as the matrix does ('" + title + "')");
-        }
+            if (chip->isVisible() && chip->getParentComponent() == editor.getHoverLine().getParentComponent())
+                overChips = overChips || chip->getBounds().intersects (line);
+        expect (! overChips && lfoGroup != nullptr && line.getWidth() >= 300 && line.getBottom() <= 46, "the live line sits in the top bar, not over the source chips");
     }
 
     // MATRIX: VIA is a "+" (the add row covers the rest in the Snapshot

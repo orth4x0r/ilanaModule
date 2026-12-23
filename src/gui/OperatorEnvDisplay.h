@@ -378,7 +378,7 @@ public:
         const auto bounds = getLocalBounds().toFloat();
         // The well frames the plot only; the ruler sits under it, as on
         // every envelope graph.
-        IlanaTheme::paintWell (g, getFrameBounds(), 6.0f);
+        IlanaTheme::paintWell (g, *this, getFrameBounds(), 6.0f);
         if (curve.values.empty())
             return;
 

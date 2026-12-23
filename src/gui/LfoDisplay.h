@@ -67,7 +67,7 @@ public:
             g.fillRoundedRectangle (bounds.expanded (4.0f), 8.0f);
         }
 
-        IlanaTheme::paintWell (g, wellArea(), 6.0f);
+        IlanaTheme::paintWell (g, *this, wellArea(), 6.0f);
 
         if (const auto simShape = (int) readParam ("_shape"); LfoSimShapes::isSim (simShape))
         {

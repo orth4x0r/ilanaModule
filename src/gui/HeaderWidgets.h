@@ -19,7 +19,9 @@ enum class Icon
     ChevronRight,
     Star,
     More,
-    Save
+    Save,
+    Scope,
+    Keys
 };
 
 // The mockup's icons (lib.js ICON), as its SVG paths on a 14 px grid (15
@@ -96,6 +98,19 @@ inline juce::Path make (Icon icon, juce::Rectangle<float> r)
         case Icon::Save:
             stroke (svg ("M7 1v8M3.5 6L7 9.5 10.5 6M1.5 12.5h11"), 1.8f);
             break;
+
+        case Icon::Scope:
+            stroke (svg ("M0.8 7h2.4l2 -4.5 3.2 9 2 -4.5h2.8"), 1.6f);
+            break;
+
+        case Icon::Keys:
+        {
+            juce::Path box;
+            box.addRoundedRectangle (1.0f, 2.5f, 12.0f, 9.0f, 1.8f);
+            stroke (box, 1.5f);
+            stroke (svg ("M5 3v4.2M9 3v4.2"), 2.0f);
+            break;
+        }
     }
 
     stroked.addPath (filled);
@@ -122,11 +137,10 @@ public:
         repaint();
     }
 
-    // The one key that should read as the header's main action (SAVE): a
-    // tinted accent fill and edge, white icon and text.
-    void setEmphasis (bool shouldEmphasise)
+    // SAVE: a filled neutral key with just its word (the header holds no accent but the shown tab's, 2026-12-23).
+    void setPlainKey (bool shouldBePlain)
     {
-        emphasis = shouldEmphasise;
+        plainKey = shouldBePlain;
         repaint();
     }
 
@@ -160,13 +174,9 @@ public:
         const auto over = IlanaTheme::fade (*this, 1, isDown ? 0.8f : isHighlighted ? 0.5f : 0.0f, FadeRate::hover);
         const auto hovered = IlanaTheme::fade (*this, 5, isHighlighted && ! isDown ? 1.0f : 0.0f, FadeRate::hover);
 
-        if (emphasis && enabled)
+        if (plainKey)
         {
-            // SAVE, the header's one main action (.btn.pri): the accent solid
-            // with dark text, 8 px corners.
-            // (On the two-colour skin, its gradient left to right.)
-            const auto shade = [&] (juce::Colour c) { return c.brighter (0.12f * hovered).withMultipliedBrightness (isDown ? 0.9f : 1.0f); };
-            g.setGradientFill (juce::ColourGradient (shade (accentAt (0.0f)), bounds.getTopLeft(), shade (accentAt (1.0f)), bounds.getTopRight(), false));
+            g.setColour (Ui::track.interpolatedWith (Ui::hover.brighter (0.15f), over).withMultipliedAlpha (fade));
             g.fillRoundedRectangle (bounds, 8.0f);
         }
         else if (! flat)
@@ -183,48 +193,41 @@ public:
         else if (over > 0.01f)
         {
             g.setColour (juce::Colours::white.withAlpha (0.1f * over));
-            g.fillRect (getLocalBounds());
+            g.fillRoundedRectangle (getLocalBounds().toFloat(), 6.0f);
         }
 
-        auto colour = iconColour.value_or (emphasis ? juce::Colour (0xff1a0b06) : Ui::text2.interpolatedWith (IlanaTheme::accentText(), lit));
+        auto colour = iconColour.value_or (plainKey ? Ui::text : Ui::text2.interpolatedWith (IlanaTheme::accentText(), lit));
 
         if (! enabled)
             colour = colour.withMultipliedAlpha (fade);
-        else if (! emphasis)
+        else
             colour = colour.interpolatedWith (Ui::text, 0.7f * hovered);
 
         g.setColour (colour);
 
         if (text.isNotEmpty())
         {
-            // Icon, 6 px, then the word, centred as one group (.btn: gap 6).
-            const auto font = juce::Font (IlanaTheme::font (15.0f, true).withKerningFactor (0.04f));
-            const auto textWidth = juce::GlyphArrangement::getStringWidth (font, text);
-            const auto group = juce::jmin (bounds.getWidth() - 8.0f, 14.0f + 6.0f + textWidth);
-            const auto x = bounds.getCentreX() - group * 0.5f;
-            g.fillPath (IlanaIcons::make (icon, { x, bounds.getCentreY() - 7.0f, 14.0f, 14.0f }));
-            g.setFont (font);
-            g.drawText (text, juce::Rectangle<float> (x + 20.0f, bounds.getY(), group - 20.0f + 1.0f, bounds.getHeight()),
-                        juce::Justification::centredLeft, false);
+            g.setFont (font (15.3f, true));
+            drawFitted (g, text, getLocalBounds(), juce::Justification::centred, 1);
         }
         else
         {
             // The sheet's 14 px icon (15 for the dice and gear) in a 30 px key;
             // the flat prev / next arrows take 14 in their 28 px segments.
-            const auto side = juce::jmin (bounds.getWidth(), bounds.getHeight(), (icon == IlanaIcons::Icon::Dice || icon == IlanaIcons::Icon::Gear) ? 15.0f : 14.0f);
+            const auto side = juce::jmin (bounds.getWidth(), bounds.getHeight(), (icon == IlanaIcons::Icon::Dice || icon == IlanaIcons::Icon::Gear) ? 15.5f : 14.5f);
             g.fillPath (IlanaIcons::make (icon, bounds.withSizeKeepingCentre (side, side)));
         }
-        paintKeyboardFocus (g, *this, 6.0f, emphasis ? Ui::header : accent());
+        paintKeyboardFocus (g, *this, 6.0f, accent());
     }
 
 private:
     IlanaIcons::Icon icon;
     juce::String text;
-    bool emphasis = false, flat = false;
+    bool plainKey = false, flat = false;
     std::optional<juce::Colour> iconColour;
 };
 
-// SCOPE, KEYBOARD and ? in the tab bar: a small ghost button (clear fill,
+// A small ghost button (clear fill,
 // a thin rim, 6 px corners); lit with the accent while it is switched on.
 class GhostButton : public juce::TextButton
 {
@@ -330,7 +333,7 @@ public:
     {
         if (tuning.isNotEmpty() && ! tuningBounds.isEmpty() && tuningBounds.contains (getMouseXYRelative()))
             return tuningTip;
-        return juce::SettableTooltipClient::getTooltip();
+        return juce::SettableTooltipClient::getTooltip() + (isModified ? "  The dot: edited since it was loaded." : "");
     }
 
     juce::String getNotice() const { return notice; }
@@ -345,10 +348,9 @@ public:
         }
     }
 
-    // The two 28 px segments at the ends hold the prev / next buttons (the
-    // editor lays them over this display); the live scope sits right of the
-    // name, faint.
-    static constexpr int arrowWidth = 28;
+    // The two 28 px segments at the ends hold the prev / next buttons, with
+    // the star before the right one (the editor lays them over this display).
+    static constexpr int arrowWidth = 28, starWidth = 22;
 
 private:
     void timerCallback() override
@@ -362,84 +364,63 @@ private:
 
 public:
 
+    // One line (2026-12-23): the name, a dot in the accent while it has unsaved edits, then its category (or, for a
+    // moment, a notice) and the tuning in the hint colour as far as they fit; the star and the arrows are the editor's.
     void paint (juce::Graphics& g) override
     {
-        const auto bounds = getLocalBounds().toFloat().reduced (0.5f);
-
-        // (The field itself is painted by the editor, under the live wave.)
-        g.setColour (hover ? IlanaTheme::accent().withAlpha (0.6f) : IlanaTheme::Ui::line);
-        g.drawRoundedRectangle (bounds.reduced (0.5f), 10.0f, 1.0f);
+        const auto bounds = getLocalBounds().toFloat();
+        g.setColour (hover ? IlanaTheme::Ui::raised.brighter (0.06f) : IlanaTheme::Ui::raised.interpolatedWith (IlanaTheme::Ui::panel, 0.5f));
+        g.fillRoundedRectangle (bounds, 8.0f);
 
         // A preset load flashes the field with a glow that fades out.
         if (flash > 0.01f)
         {
-            IlanaTheme::paintGlow (g, bounds.reduced (1.0f), 10.0f, IlanaTheme::accent(), 2.0f * flash);
-            g.setColour (IlanaTheme::accent().withAlpha (0.12f * flash));
-            g.fillRoundedRectangle (bounds, 10.0f);
+            g.setColour (IlanaTheme::accent().withAlpha (0.16f * flash));
+            g.fillRoundedRectangle (bounds, 8.0f);
             g.setColour (IlanaTheme::accent().withAlpha (0.7f * flash));
-            g.drawRoundedRectangle (bounds.reduced (0.5f), 10.0f, 1.2f);
+            g.drawRoundedRectangle (bounds.reduced (0.5f), 7.5f, 1.2f);
         }
 
-        // The rules between the arrows and the name.
-        g.setColour (IlanaTheme::Ui::line2);
-        g.fillRect (juce::Rectangle<float> ((float) arrowWidth, 1.0f, 1.0f, bounds.getHeight() - 1.0f));
-        g.fillRect (juce::Rectangle<float> ((float) (getWidth() - arrowWidth - 1), 1.0f, 1.0f, bounds.getHeight() - 1.0f));
-
-        auto text = getLocalBounds().withTrimmedLeft (arrowWidth + 12).withTrimmedRight (arrowWidth + 8).reduced (0, 3);
-
-        // Init's category is its own name: show it as the start-up label does.
-        const auto categoryText = category.isNotEmpty() && ! category.equalsIgnoreCase ("Init") ? category.toUpperCase()
-                                                                                                : name.isEmpty() || name.equalsIgnoreCase ("Init") ? juce::String ("NEW PATCH") // (I14-7: not "PRESET" over Init)
-                                                                                                                                                      : juce::String ("PRESET");
-        // "BASS · EDITED": the category and the edited mark in the accent, one line.
-        auto categoryRow = text.removeFromTop (14);
-        // (The sheet's .nm i: 9 px bold, tracked 0.1 em, always in the accent.)
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true).withKerningFactor (0.1f));
-        g.setColour (IlanaTheme::accent());
-        const auto dot = juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 "));
-        const auto edited = isModified ? dot + "EDITED" : juce::String();
-        tuningBounds = {};
-
-        if (notice.isNotEmpty() || tuning.isEmpty())
-        {
-            g.drawText (notice.isNotEmpty() ? notice : categoryText + edited, categoryRow, juce::Justification::centredLeft);
-        }
-        else
-        {
-            // "BASS · 19-TET · EDITED": the tuning between, in the light text
-            // colour (it is a button), cut to the room the live wave leaves.
-            const auto rowFont = juce::Font (IlanaTheme::font (IlanaTheme::TextSize::tiny, true).withKerningFactor (0.1f));
-            auto row = categoryRow;
-            const auto lead = categoryText + dot;
-            g.drawText (lead, row.removeFromLeft (juce::GlyphArrangement::getStringWidthInt (rowFont, lead) + 1), juce::Justification::centredLeft);
-            const auto editedWidth = edited.isNotEmpty() ? juce::GlyphArrangement::getStringWidthInt (rowFont, edited) + 1 : 0;
-            const auto tuningText = tuning.toUpperCase();
-            const auto tuningWidth = juce::jmin (juce::GlyphArrangement::getStringWidthInt (rowFont, tuningText) + 1,
-                                                 juce::jmax (0, juce::jmin (row.getWidth(), tuningRoom) - editedWidth));
-            tuningBounds = row.removeFromLeft (tuningWidth);
-            g.setColour (tuningHover ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
-            IlanaTheme::drawFitted (g, tuningText, tuningBounds, juce::Justification::centredLeft, 1, IlanaTheme::TextSize::tiny);
-            g.setColour (IlanaTheme::accent());
-            g.setFont (rowFont);
-            g.drawText (edited, row, juce::Justification::centredLeft);
-        }
-
-        g.setColour (IlanaTheme::Ui::text);
-        g.setFont (IlanaTheme::font (nameSize, true));
+        auto row = getLocalBounds().withTrimmedLeft (arrowWidth + IlanaTheme::Space::s2).withTrimmedRight (arrowWidth + starWidth);
+        const auto nameFont = juce::Font (IlanaTheme::font (nameSize, true));
         const auto nameText = decoding() ? decodedName() : (name.isNotEmpty() ? name : juce::String ("Init"));
-        // A favourite keeps 18 px at the right for its star, so the star never
-        // sits on the cut end of a long name.
-        const auto nameArea = isFavourite ? text.withTrimmedRight (18) : text;
-        g.drawText (nameText, nameArea, juce::Justification::centredLeft, true);
+        const auto editedRoom = isModified ? 11 : 0;
+        const auto nameWidth = juce::jmin (row.getWidth() - editedRoom, juce::GlyphArrangement::getStringWidthInt (nameFont, nameText) + 2);
+        g.setColour (IlanaTheme::Ui::text);
+        g.setFont (nameFont);
+        g.drawText (nameText, row.removeFromLeft (nameWidth), juce::Justification::centredLeft, true);
 
-        if (isFavourite)
+        if (isModified)
         {
-            const auto nameWidth = juce::GlyphArrangement::getStringWidth (juce::Font (IlanaTheme::font (nameSize, true)), nameText);
-            const auto starX = juce::jmin ((float) nameArea.getRight() + 9.0f, (float) nameArea.getX() + nameWidth + 12.0f);
-            g.setColour (juce::Colour (0xffffd447));
-            g.fillPath (IlanaIcons::make (IlanaIcons::Icon::Star,
-                                          juce::Rectangle<float> (14.0f, 14.0f).withCentre ({ starX, (float) text.getCentreY() })));
+            const auto dot = row.removeFromLeft (editedRoom).toFloat();
+            g.setColour (IlanaTheme::accent());
+            g.fillEllipse (juce::Rectangle<float> (5.0f, 5.0f).withCentre ({ dot.getCentreX(), dot.getCentreY() + 1.0f }));
         }
+
+        row.removeFromLeft (IlanaTheme::Space::s8);
+        const auto smallFont = juce::Font (IlanaTheme::font (14.0f));
+        g.setFont (smallFont);
+        tuningBounds = {};
+        const auto widthOf = [&smallFont] (const juce::String& text) { return juce::GlyphArrangement::getStringWidthInt (smallFont, text) + 2; };
+
+        // (The tuning first: it changes every note, the category only files the preset.)
+        if (tuning.isNotEmpty() && notice.isEmpty() && row.getWidth() > 24)
+        {
+            tuningBounds = row.removeFromLeft (juce::jmin (row.getWidth(), widthOf (tuning)));
+            g.setColour (tuningHover ? IlanaTheme::Ui::text : IlanaTheme::accentText());
+            IlanaTheme::drawFitted (g, tuning, tuningBounds, juce::Justification::centredLeft, 1, IlanaTheme::TextSize::tiny);
+            row.removeFromLeft (IlanaTheme::Space::s8);
+        }
+
+        const auto file = notice.isNotEmpty() ? notice : category.equalsIgnoreCase ("Init") ? juce::String() : category;
+        const auto lead = file.upToFirstOccurrenceOf ("  ", false, false); // ("KEYS" of "KEYS  ·  DX7 ROM1A" when that is too long)
+        for (const auto& text : { file, lead })
+            if (text.isNotEmpty() && widthOf (text) <= row.getWidth())
+            {
+                g.setColour (notice.isNotEmpty() ? IlanaTheme::accentText() : IlanaTheme::Ui::text3);
+                g.drawText (text, row, juce::Justification::centredLeft, false);
+                break;
+            }
     }
 
     // The name as it shows part way through the decode: settled letters,
@@ -539,9 +520,7 @@ private:
                + "\nClick to browse presets (Ctrl+F). Use the arrows or the mouse wheel to step through them.";
     }
 
-    // The preset name is the header's centrepiece: a size up from the type
-    // scale's "large".
-    static constexpr float nameSize = 20.0f;
+    static constexpr float nameSize = 19.7f;
     juce::String name, category;
     bool isFavourite = false;
     bool isModified = false;
@@ -553,7 +532,6 @@ private:
     juce::String tuning, tuningTip;
     juce::Rectangle<int> tuningBounds; // (where paint put it, for the click and the tip)
     bool tuningHover = false;
-    static constexpr int tuningRoom = 150; // (the category line runs under the live wave past this)
     juce::uint32 lastWheel = 0, lastWheelStep = 0;
 };
 
@@ -587,11 +565,9 @@ public:
 
     void paintButton (juce::Graphics& g, bool isHighlighted, bool isDown) override
     {
-        // The sheet's A / B (.ab): a hairline box of 8 px corners on the
-        // header's ink, the side playing filled with the accent edge to edge
-        // (dark letter), the other a t3 letter.
+        // The side playing on a lit tile, the other a quiet letter.
         const auto bounds = getLocalBounds().toFloat().reduced (0.5f);
-        const auto radius = 8.0f;
+        const auto radius = 6.0f;
         const auto onB = getButtonText() == "B";
         auto left = bounds;
         const auto right = left.removeFromRight (bounds.getWidth() * 0.5f);
@@ -605,6 +581,8 @@ public:
             juce::Path clip;
             clip.addRoundedRectangle (bounds, radius);
             g.reduceClipRegion (clip);
+            g.setColour (IlanaTheme::Ui::raised);
+            g.fillRect (bounds);
 
             if (over > 0.01f)
             {
@@ -612,20 +590,16 @@ public:
                 g.fillRect (onB ? left : right);
             }
 
-            // (The tile takes the two-colour skin's gradient across the whole button, so it shifts as it slides.)
-            g.setGradientFill (IlanaTheme::accentGradient (bounds.getTopLeft(), bounds.getTopRight()));
+            g.setColour (IlanaTheme::Ui::hover);
             g.fillRect (left.withX (left.getX() + side * left.getWidth()));
         }
 
-        g.setColour (IlanaTheme::Ui::line);
-        g.drawRoundedRectangle (bounds.reduced (0.5f), radius - 0.5f, 1.0f);
-
         g.setFont (IlanaTheme::font (15.0f, true));
-        const auto dark = juce::Colour (0xff1a0b06);
+        const auto bright = IlanaTheme::Ui::text;
         const auto idle = IlanaTheme::Ui::text3.interpolatedWith (IlanaTheme::Ui::text, over);
-        g.setColour (idle.interpolatedWith (dark, 1.0f - side));
+        g.setColour (idle.interpolatedWith (bright, 1.0f - side));
         g.drawText ("A", left.toNearestInt(), juce::Justification::centred);
-        g.setColour (idle.interpolatedWith (dark, side));
+        g.setColour (idle.interpolatedWith (bright, side));
         g.drawText ("B", right.toNearestInt(), juce::Justification::centred);
     }
 };

@@ -23,6 +23,8 @@
 #include "EnvLfoPages.h"
 #include "VectorPage.h"
 #include "ModSourcePanel.h"
+#include "OscColumnParts.h"
+#include "OscFullView.h"
 #include "OscPage.h"
 #include "PageHelpers.h"
 
@@ -87,16 +89,25 @@ public:
 
     void setColour (juce::Colour newColour);
 
+    // Just its word (PLAY's Edit), or the word and a chevron (the dock's Stereo).
+    void setPlain (bool shouldBePlain, bool withChevron = false)
+    {
+        plain = shouldBePlain;
+        chevron = withChevron;
+    }
+
     // Filled in the colour (the dock's STEREO tag), not only outlined.
     void setTagStyle (bool tag) { tagStyle = tag; }
 
-    int idealWidth() const { return juce::GlyphArrangement::getStringWidthInt (juce::Font (IlanaTheme::font (IlanaTheme::TextSize::packedBody, true)), getButtonText()) + 25; }
+    int idealWidth() const { return plain ? juce::GlyphArrangement::getStringWidthInt (juce::Font (IlanaTheme::font (plainSize)), getButtonText()) + (chevron ? 18 : 10)
+                                          : juce::GlyphArrangement::getStringWidthInt (juce::Font (IlanaTheme::font (IlanaTheme::TextSize::packedBody, true)), getButtonText()) + 25; }
 
     void paintButton (juce::Graphics& g, bool hovered, bool down) override;
 
 private:
     juce::Colour colour;
-    bool tagStyle = false;
+    bool tagStyle = false, plain = false, chevron = false;
+    static constexpr float plainSize = 14.5f;
 };
 
 // STRINGS' tuning button: a drawn eighth note (the six notes open over the page).
@@ -144,9 +155,6 @@ public:
 
     void showModuleMenu (int source);
 
-    // The middle of the header's empty stretch, between the pills' row at its longest and EDIT.
-    int headerGapCentre() const;
-
     // A click on the dot, left of the pills, opens the pop-up editor too.
     void mouseUp (const juce::MouseEvent& event) override;
     juce::MouseCursor getMouseCursor() override;
@@ -174,20 +182,17 @@ private:
 
     void layoutBody();
 
-    static constexpr int firstPillX = 40;
-    static constexpr int pillWidth (Kind k) { return k == Kind::envelope ? 42 : 20; }
-    static constexpr int cell = 35, envPitch = 45, lfoPitch = 43, gapToKnobs = 5, rowHeight = 16;
-
     void timerCallback() override;
 
-    static constexpr float dialSize = 28.0f;
+    static constexpr float dialSize = 36.0f, chipSize = 14.2f;
 
     IlanaSynthAudioProcessor& processorRef;
     Kind kind;
     std::vector<int> sources;
     std::vector<std::unique_ptr<SourceTab>> tabs;
-    GlyphButton previous { juce::String::fromUTF8 ("\xe2\x80\xb9") }, next { juce::String::fromUTF8 ("\xe2\x80\xba") }, add { "+" };
-    PopButton edit { "EDIT", IlanaTheme::accent() };
+    GlyphButton previous { juce::String::fromUTF8 ("\xe2\x80\xb9") }, next { juce::String::fromUTF8 ("\xe2\x80\xba") };
+    PlusButton add;
+    PopButton edit { "Edit", IlanaTheme::accent() };
     int selected = 0, firstShown = 0;
     juce::Rectangle<int> chipBounds;
     juce::String chipText;
@@ -296,11 +301,9 @@ public:
     void paint (juce::Graphics& g) override;
 };
 
-// NOISE: its spectrum, 20 Hz to 20 kHz across (ten octaves, log), drawn from the same filters the voice runs
-// (NoiseColours.h's generators at 48 kHz) and the COLOUR knob's one-pole low-pass (Voice.cpp's heard-noise colour:
-// a corner from 200 Hz to white, with its partial gain make-up). White is flat, pink falls about 3 dB an octave,
-// brown about 6 (flat under its 40 Hz leak), blue rises 6 and violet 12 (first and second difference), grey is the
-// ear's inverse curve. The shape always shows; LEVEL lifts the whole picture.
+// NOISE: a moment of it as a wave, made of the same filters the voice runs (NoiseColours.h's generators at 48 kHz) and
+// the COLOUR knob's one-pole low-pass (Voice.cpp's heard-noise colour: a corner from 200 Hz to white, with its partial
+// gain make-up). LEVEL lifts the picture.
 class NoiseColourDisplay : public ParamPicture
 {
 public:
@@ -413,15 +416,6 @@ private:
     bool dragging = false;
 };
 
-// The OSC area's thin scroll bar: a track and a thumb that read on the dark page.
-class OscScrollBar : public juce::ScrollBar
-{
-public:
-    using juce::ScrollBar::ScrollBar;
-
-    void paint (juce::Graphics& g) override;
-};
-
 // The dock's VOICES pop-up (ilana's mockup v3, 2026-10-25): the stereo settings that were the OSC tab's STEREO card,
 // SPREAD, PHASE, DRIFT and LOOSE with LOOSE's "Sharp and flat" switch. It floats over the page above the dock;
 // the cross, Escape or a click elsewhere closes it.
@@ -458,25 +452,30 @@ private:
     GlyphButton closeButton { juce::String::fromUTF8 ("\xc3\x97") };
 };
 
-// The fold control of PLAY's module block (SUB, NOISE, FILTER, ENVELOPE, LFO, STRINGS, BODY). Open: a small chevron
-// tab in the middle of the edge between the oscillators and the block, half over each, a few px low (ilana
-// 2026-11-05, mock C2), with no row of its own, so no oscillator card changes size (her 2026-10-21 rule). Folded:
-// one card-like line at the page's foot naming what is inside; a click opens the block again. The block slides.
-class BandsFoldRail : public juce::Button
+// A name in PLAY's STRINGS / KEYS / BODY / BOARD list: opens its settings beside the list.
+class BodyRow : public juce::Button
 {
 public:
-    explicit BandsFoldRail (bool isBar);
-
-    void setFolded (bool shouldBeFolded);
-
-    static constexpr int tabWidth = 30, tabHeight = 14;
-
-    static juce::String foldedText();
-
-    void paintButton (juce::Graphics& g, bool hovered, bool down) override;
+    BodyRow() : juce::Button ({}) { setMouseCursor (juce::MouseCursor::PointingHandCursor); }
+    void setOpen (bool shouldBeOpen) { open = shouldBeOpen; repaint(); }
+    void paintButton (juce::Graphics& g, bool over, bool down) override;
 
 private:
-    bool folded = false;
+    bool open = false;
+};
+
+// The panel such a name opens. A click elsewhere closes it (its own list and the tuning notes aside).
+class PhysicalPanel : public juce::Component
+{
+public:
+    ~PhysicalPanel() override { juce::Desktop::getInstance().removeGlobalMouseListener (this); }
+    std::function<void()> onClose;
+    std::function<bool (juce::Component*)> isOwnPart;
+
+    void paint (juce::Graphics& g) override;
+    void paintOverChildren (juce::Graphics& g) override;
+    void visibilityChanged() override;
+    void mouseDown (const juce::MouseEvent& event) override;
 };
 
 class PlayPage : public juce::Component,
@@ -512,9 +511,6 @@ public:
 
     void paint (juce::Graphics& g) override;
 
-    // A group's name centred over its controls, a thin rule either side.
-    static void paintGroupLabel (juce::Graphics& g, juce::Rectangle<int> area, const juce::String& text, bool lit);
-
     void resized() override;
 
     // The views the tests and the snapshots open.
@@ -522,22 +518,21 @@ public:
 
     enum PhysicalTab { stringsTab, keysTab, bodyTab, boardTab };
     void showPhysical (int tab);
+    void showPhysicalParts (int tab);
+    void openPhysical (int tab); // (a name in the list: opens its panel, or closes it when it is the one open)
+    bool closePhysical();
+    bool isPhysicalOpen() const { return physicalPanel.isVisible(); }
+
+    // One oscillator's every control, over the page (OscFullView).
+    void openFullView (int osc);
+    bool closeFullView();
+    OscFullView* getFullView() const { return fullView.get(); }
 
     bool physicalOn (int tab) const;
 
     bool isTuningShown() const { return tuningPopover.isVisible(); }
     // Esc, from the editor: closes the tuning pop-over if it is open.
     bool closeTuning();
-
-    // The fold's moving parts at the slide's place: the tab on the block's top edge, the folded line, and while
-    // sliding the block's picture.
-    void placeFoldParts();
-
-    // The block as it stands open, pictured once when a slide starts (its live views wait the 0.3 s out).
-    void pictureFoldBlock();
-
-    void setBandsFolded (bool shouldFold, bool notify = false);
-    std::function<void (bool)> onBandsFoldChanged;
 
     // (The anchor for a pop-up opened from elsewhere, as OP PITCH from FM.)
     juce::Component& getEnvelopeCard() { return envelopeCard; }
@@ -546,14 +541,9 @@ private:
     struct FilterCard
     {
         std::unique_ptr<ComboControl> type;
-        std::unique_ptr<PillChoice> slope;
+        std::unique_ptr<WordMenu> slope;
         std::vector<std::unique_ptr<KnobControl>> knobs; // CUTOFF, RESO, DRIVE, KEY TRACK, MORPH
     };
-
-    static constexpr int sideMargin = 7, bottomMargin = 4, hGap = 5, vGap = 5, headerHeight = Space::cardHeaderPacked, cell = 35;
-    static constexpr float filterMainDial = 36.0f; // CUTOFF and RESO
-    static constexpr int minBand = 62, rowHeight = 119, foldedRailHeight = 22, tabDrop = 4;
-    static constexpr float dialSize = 28.0f;
 
     static juce::Colour filterColour (int index) { return IlanaTheme::envIdentityColour (index == 0 ? 1 : 2); }
     static juce::Colour westColour() { return FilterColours::west(); }
@@ -580,101 +570,32 @@ private:
     // The OSC area's own scroll bar (thin, over the cards' side margin), shown only while the cards overflow it.
     void syncOscBar();
 
-    // Where the cards run on past the oscillator area (a Physical card is taller, so a second card can end under
-    // the module block), the edge fades into the page, so a row cut there reads as "scroll for more", not as a
-    // clipped label (UI review 29, B3). Cards keep their size; nothing folds.
-    void paintOverChildren (juce::Graphics& g) override;
-
-    bool oscFadeAbove = false, oscFadeBelow = false;
-
     void scrollBarMoved (juce::ScrollBar*, double newStart) override;
 
     int readInt (const juce::String& id) const;
 
     int switchesSignature() const;
 
-    // The cards' header dots (review 26 flair): a dot fades over 180 ms as
-    // its card is switched, glows once as it comes on, and while notes
-    // sound its halo breathes with the synth's output level.
-    struct HeaderDot
-    {
-        float lit = -1.0f, glow = 0.0f, breath = 0.0f;
-        bool target = false;
-    };
-    std::array<HeaderDot, 5> dots;
-
-    struct DotClock : IlanaAnim::FrameTimer
-    {
-        std::function<void()> tick;
-        void timerCallback() override { tick(); }
-    } dotClock;
-
-    bool dotTarget (size_t index) const;
-
-    juce::Rectangle<int> dotArea (size_t index) const;
-
-    // A card's switch moved (from any thread): its dot fades at once, not on the next page tick.
-    static constexpr const char* dotSwitchIds[] { "sym_on", "west_on", "sb_on", "res_on", "subosc_on", "noise_on" };
+    // A card's switch moved (from any thread): the page's own words dim at once, not on the next tick.
+    static constexpr const char* switchIds[] { "sym_on", "west_on", "sb_on", "res_on", "subosc_on", "noise_on" };
     void parameterChanged (const juce::String&, float) override { triggerAsyncUpdate(); }
-    void handleAsyncUpdate() override { wakeDots(); }
+    void handleAsyncUpdate() override { repaint(); }
 
-    // Starts the dots' clock when a switch moved or notes sound (the 4 Hz page timer asks).
-    void wakeDots();
     bool noiseAudible() const;
     void updateNoiseSilent();
 
-    void tickDots();
-
-    void paintCardWithHeader (juce::Graphics& g, juce::Rectangle<int> card, const juce::String& title, juce::Colour tint, const HeaderDot& dot) const;
-
-    static int titleWidth (const juce::String& title);
-
-    // Knobs in one row at `pitch`, starting at `x` (or centred in `area` when x < 0).
-    static void placeKnobRow (juce::Rectangle<int> area, const std::vector<KnobControl*>& row, int pitch = cell, int extraBelow = 0, int x = -1);
-
-    static std::vector<KnobControl*> pointers (const std::vector<std::unique_ptr<KnobControl>>& knobs);
-
-    // The switch at the right of a header, as the OSC cards': 30 x 17.
+    static constexpr int headerHeight = 31; // (a card's title line)
+    // The switch at the right of a card's title line.
     static juce::Rectangle<int> switchIn (juce::Rectangle<int> card);
 
-    // The top of the controls in a card's header.
-    static int headerRowY (juce::Rectangle<int> card);
-
-    // A packed menu's width for its name and its longest value (the look-and-feel's text sizes and insets).
-    static int packedMenuWidth (const juce::String& prefix, const juce::StringArray& values);
-
-    // Three columns on two rows (ilana, 2026-12-22, over her 2026-10-29 layout: "some sections are too big and others
-    // too small"): SUB over NOISE; FILTER (F1 | F2 | WEST) over STRINGS | KEYS | BODY | BOARD; ENVELOPE over LFO.
-    static constexpr int subColumn = 176, filterColumn = 402, sourceColumn = 458;
-    void layoutBands (juce::Rectangle<int> bands);
-
+    // The layout is in PlayPageLayout.cpp.
+    void styleControls();
     void layoutFilterCard();
-
-    // STRINGS and KEYS (ilana, 2026-10-29: no empty space): the picture at the left, the knobs at the right.
-    // STRINGS (UI review 31, 20): TUNING's AUTO / MANUAL and NOTES in the header, AMOUNT COUNT DECAY one row of bigger
-    // dials in the body's full height. KEYS: STRETCH and RING, then KEY DAMPER PEDAL under one NOISE name.
-    // (Both centred between the picture and the border, UI review 31, 8.)
-    void layoutStringsCard();
-
-    // The right-hand column of STRINGS and BOARD (one width, so the two pictures line up): three dials of
-    // bigDial at bigPitch, centred with 7 px either side for the modulation rings.
-    static constexpr int bigDial = 36, bigPitch = 42, rightColumnWidth = 2 * bigPitch + bigDial + 2 * 7; // off-grid
-
-    void placeBigRow (std::vector<std::unique_ptr<KnobControl>>& knobs, int fromX, int toX, juce::Rectangle<int> body);
-
-    // The x of the first of `count` knob cells at `pitch`, centred between two edges.
-    static int centredColumnsX (int fromX, int toX, int count, int pitch);
-
-    // BODY · BOARD (UI review 31, 20): the view's menus in the header, left of its switch. BODY: TYPE and
-    // COUPLING, its response across the card over the seven knobs in one centred row. BOARD: MODEL, its response
-    // (as wide as the STRINGS picture) beside SIZE TONE MIX in one row.
-    void layoutBodyCard();
-
-    int couplingMenuWidth() const;
-
     void layoutSubNoise();
+    void layoutBodyList();
+    void layoutPhysicalPanel();
 
-    // The strings' six notes, over the FILTER card, right above the STRINGS card.
+    // The strings' six notes, right above the STRINGS panel.
     juce::Rectangle<int> tuningBounds() const;
 
     void showTuning (bool show);
@@ -686,44 +607,32 @@ private:
     // As on the FILTER page: only the classic models have a slope.
     bool filterHasSlope (int filterIndex) const;
 
-    static constexpr int westPitch = 45, stringsPitch = 43, bodyPitch = 54, filterPitch = 50, gapToKnobs = 5;
-
     IlanaSynthAudioProcessor& processorRef;
     EffectRules effectRules { processorRef };
     OscPageViewport oscView;
-    OscScrollBar oscBar { true };
+    OscColumnBar oscBar;
     SourceCarouselCard envelopeCard, lfoCard;
     FilterDisplay filterDisplay;
-    ViewPills filterTabs { { "F1", "F2", "WEST" }, filterColour (0), "F1 and F2: which filter's type and knobs show (the graph draws both). WEST: the WEST COAST folder and gate" };
+    ViewPills filterTabs { { "1", "2", "West" }, filterColour (0), "1 and 2: which filter's type and knobs show (the graph draws both). West: the WEST COAST folder and gate" };
     std::array<FilterCard, 2> filters;
-    std::unique_ptr<PillChoice> routing;
+    std::unique_ptr<WordMenu> routing;
     std::unique_ptr<BalanceSlider> balance;
     juce::TextButton f2Switch;
     ViewPills physicalTabs { { "STRINGS", "KEYS", "BODY", "BOARD" }, stringsColour(),
                              "STRINGS: the sympathetic strings. KEYS: the piano's stretch, pedal and key noises. BODY: the resonant body. BOARD: the soundboard. A dot marks one that is on." };
     std::unique_ptr<ToggleControl> stringsOn;
-    std::unique_ptr<PillChoice> stringsManual;
+    std::unique_ptr<WordMenu> stringsManual;
     NoteButton tuneButton;
     TuningPopover tuningPopover;
     IlanaAnim::PopGrow tuningGrow { tuningPopover }; // (NOTES grows from its button)
     std::vector<std::unique_ptr<KnobControl>> stringsKnobs, keysKnobs, tuningNotes;
-    juce::Rectangle<int> filterBounds, physicalBounds, westBounds, subBounds, noiseBounds, noiseGroup;
-    BandsFoldRail foldTab { false }, foldBar { true };
-    float foldShown = 0.0f; // 0 open, 1 folded: where the slide is
-    int foldOpenTop = 0, foldFoldedTop = 0;
-    struct FoldSlide : IlanaAnim::FrameTimer // (in step with the display's frames)
-    {
-        std::function<void()> tick;
-        void timerCallback() override { tick(); }
-    } foldSlide;
-    struct FoldPicture : juce::Component
-    {
-        FoldPicture() { setOpaque (true); setInterceptsMouseClicks (false, false); }
-        void paint (juce::Graphics& g) override { g.drawImage (image, getLocalBounds().toFloat()); }
-        juce::Image image;
-        int height = 0;
-    } foldPicture;
-    bool bandsFolded = false;
+    juce::Rectangle<int> filterBounds, bodyListBounds, subBounds, noiseBounds;
+    juce::Component bodyList; // (the four rows and their switches)
+    std::array<BodyRow, 4> bodyRows;
+    PhysicalPanel physicalPanel;
+    IlanaAnim::PopGrow physicalGrow { physicalPanel };
+    GlyphButton physicalClose { juce::String::fromUTF8 ("\xc3\x97") };
+    std::unique_ptr<OscFullView> fullView;
     std::unique_ptr<ToggleControl> westOn, bodyOn, boardOn, subOn, noiseOn;
     std::unique_ptr<WestDisplay> westDisplay;
     std::unique_ptr<SubWaveDisplay> subWave;
@@ -732,7 +641,7 @@ private:
     std::unique_ptr<StringsPicture> stringsPicture;
     std::unique_ptr<BodyPicture> bodyPicture;
     std::unique_ptr<ComboControl> westMode, westPosition, westSource, bodyType, bodyCoupling, boardModel, subShape, noiseType;
-    std::unique_ptr<PillChoice> subOctave;
+    std::unique_ptr<WordMenu> subOctave;
     std::vector<std::unique_ptr<KnobControl>> westKnobs, bodyKnobs, boardKnobs;
     std::unique_ptr<KnobControl> subLevel, subColourKnob, noiseLevel, noiseColour;
 };

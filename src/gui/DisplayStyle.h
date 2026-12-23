@@ -24,8 +24,8 @@
 //             gated by IlanaAnim::ChangeGate
 namespace IlanaTrace
 {
-inline constexpr float width = 1.6f;
-inline constexpr float areaAlpha = 0.12f;
+inline constexpr float width = 2.0f;
+inline constexpr float areaTop = 0.26f, areaBottom = 0.05f; // (the fill under a trace fades to its base)
 
 inline juce::PathStrokeType stroke (float lineWidth = width)
 {
@@ -38,6 +38,15 @@ inline void paintTrace (juce::Graphics& g, const juce::Path& path, juce::Colour 
     g.strokePath (path, stroke (lineWidth));
 }
 
+// A shape under a trace in its colour: strongest at its far edge, nearly gone at `baseY`.
+inline void fillFading (juce::Graphics& g, const juce::Path& shape, juce::Colour colour, float baseY)
+{
+    const auto bounds = shape.getBounds();
+    const auto far = baseY - bounds.getY() >= bounds.getBottom() - baseY ? bounds.getY() : bounds.getBottom();
+    g.setGradientFill (juce::ColourGradient (colour.withMultipliedAlpha (areaTop), 0.0f, far, colour.withMultipliedAlpha (areaBottom), 0.0f, baseY, false));
+    g.fillPath (shape);
+}
+
 // The trace closed down to `baseY` between its first and last x, filled softly.
 inline void paintArea (juce::Graphics& g, const juce::Path& path, juce::Colour colour, float baseY, float fromX, float toX)
 {
@@ -45,8 +54,7 @@ inline void paintArea (juce::Graphics& g, const juce::Path& path, juce::Colour c
     filled.lineTo (toX, baseY);
     filled.lineTo (fromX, baseY);
     filled.closeSubPath();
-    g.setColour (colour.withAlpha (areaAlpha));
-    g.fillPath (filled);
+    fillFading (g, filled, colour, baseY);
 }
 } // namespace IlanaTrace
 

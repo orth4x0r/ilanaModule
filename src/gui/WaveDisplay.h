@@ -170,6 +170,11 @@ public:
 
     bool isSlim() const { return slim; }
 
+    // PLAY's oscillator columns (2026-12-23): the picture runs edge to edge, the table's name and ‹ › over its top left,
+    // the frame count at its right, a frame slider along its foot (WaveDisplayColumn.h draws a table so).
+    void setColumn (bool shouldBeColumn);
+    bool isColumn() const { return column; }
+
     // The trace and the view pills in another colour (colour coding).
     void setTraceColour (juce::Colour colour)
     {
@@ -195,10 +200,21 @@ public:
     {
         const auto bounds = wellArea();
 
-        paintChrome (g);
-        IlanaTheme::paintWell (g, bounds, 6.0f);
+        if (column)
+        {
+            g.fillAll (IlanaTheme::Ui::well);
+            if (isTableMode() && ! isPhysicalString() && ! isElectricPiano())
+            {
+                paintColumn (g);
+                return;
+            }
+        }
 
-        const auto borderColour = sampleDragHover ? traceColour : IlanaTheme::Ui::line;
+        paintChrome (g);
+        if (! column)
+            IlanaTheme::paintWell (g, bounds, 6.0f);
+
+        const auto borderColour = sampleDragHover ? traceColour : column ? juce::Colours::transparentBlack : IlanaTheme::Ui::line;
         const auto borderThickness = sampleDragHover ? 2.0f : 1.0f;
 
         if (isLiveInput())
@@ -236,7 +252,7 @@ public:
             if (loadFlash > 0.01f)
             {
                 g.setColour (traceColour.withAlpha (0.25f * loadFlash));
-                g.fillRoundedRectangle (bounds, 6.0f);
+                g.fillRoundedRectangle (bounds, column ? 0.0f : 6.0f);
             }
 
             g.setColour (borderColour);
@@ -340,7 +356,7 @@ public:
     // The change-wavetable icon (roadmap step 20): three stacked cycles, in the
     // picture's top-left corner. Always showing, so changing the table is
     // obvious; it opens the same browser as the table's name does.
-    bool hasPicker() const { return (compact || slim) && isTableMode() && ! subTableMapping; }
+    bool hasPicker() const { return ! column && (compact || slim) && isTableMode() && ! subTableMapping; }
 
     juce::Rectangle<int> pickerArea() const
     {
@@ -384,8 +400,14 @@ public:
         }
     }
 
+    std::function<void()> ownTableBrowser; // (the page's browser, which can also load a file: the oscillator columns)
     void openTableBrowser()
     {
+        if (ownTableBrowser != nullptr)
+        {
+            ownTableBrowser();
+            return;
+        }
         TableBrowser::show (processorRef, tableId, traceColour, *this);
     }
 
@@ -401,6 +423,8 @@ public:
 
     SlimAreas slimAreas() const
     {
+        if (column)
+            return columnAreas();
         auto line = getLocalBounds().removeFromTop (slimHeader).reduced (2, 1);
         SlimAreas areas;
         areas.view = line.removeFromRight (32);
@@ -504,7 +528,7 @@ public:
         }
 
         pressInHeader = (! compact && event.position.y < (float) headerHeight)
-                        || (slim && isTableMode() && event.position.y < (float) slimHeader);
+                        || (slim && isTableMode() && event.position.y < (float) (column ? columnHeader : slimHeader));
 
         if (pressInHeader)
         {
@@ -1518,7 +1542,7 @@ private:
     // in the header's status line steps the sensitivity (Fewer / Medium / More) or the part count.
     bool hasSliceStepper() const
     {
-        if (! hasZoomableSample())
+        if (column || ! hasZoomableSample()) // (a column has no room for it: its menu and All controls do)
             return false;
         const auto* sample = processorRef.getSampleForOsc (oscIndex);
         const auto mode = processorRef.getSampleSlices (oscIndex).mode;
@@ -2350,7 +2374,7 @@ private:
             paintSampleChips (g);
             const auto allChips = sampleChips();
             const auto chipsWidth = getLocalBounds().toFloat().getRight() - (allChips.sliceLabel.isEmpty() ? allChips.zoomOut : allChips.sliceLabel).getX() + 4.0f;
-            drawHeaderText (g, sample->name, (sample->zones.size() > 1 ? juce::String ((int) sample->zones.size())
+            drawHeaderText (g, column ? juce::String() : sample->name, column ? juce::String() : (sample->zones.size() > 1 ? juce::String ((int) sample->zones.size())
                                                                                + juce::String::fromUTF8 (sample->isSliced() ? " slices \xc2\xb7 " : " zones \xc2\xb7 ")
                                                                            : juce::String())
                                                  + (reverse ? juce::String::fromUTF8 ("reversed \xc2\xb7 ") : juce::String()) + juce::String (loop ? "loop" : "1-shot"),
@@ -2514,58 +2538,18 @@ private:
 
     juce::Rectangle<float> frameTrack() const
     {
+        if (column)
+            return getLocalBounds().toFloat().removeFromBottom (9.0f).withHeight (3.0f).reduced ((float) IlanaTheme::Space::s12, 0.0f); // off-grid
         const auto plot = wellArea().reduced (10.0f, compact ? 5.0f : 10.0f);
         return { plot.getX(), plot.getBottom() - 2.0f, plot.getWidth(), 2.0f };
     }
 
-    bool frameTrackShown() const
-    {
-        if (! isTableMode() || subTableMapping)
-            return false;
+    bool frameTrackShown() const;
 
-        const auto* table = processorRef.getWavetable (resolveTableIndex());
-        return table != nullptr && table->getNumFrames() > 1 && ! isStaticTable (table);
-    }
-
-    void drawFrameRoutes (juce::Graphics& g, juce::Rectangle<float> track) const
-    {
-        const auto frame = juce::jlimit (0.0f, 1.0f, readValue (frameId));
-        const auto xAt = [&track] (float proportion) { return track.getX() + track.getWidth() * proportion; };
-
-        for (const auto& route : frameRoutes())
-        {
-            const auto colour = modSourceColour ((int) route.data.source);
-            const auto reach = routeReach (route.data, frame);
-            const auto low = Mod::isBipolarRoute (route.data) ? juce::jlimit (0.0f, 1.0f, frame - std::abs (route.data.depth)) : juce::jmin (frame, reach);
-            const auto high = Mod::isBipolarRoute (route.data) ? reach : juce::jmax (frame, reach);
-            g.setColour (colour.withAlpha (0.4f));
-            g.fillRoundedRectangle ({ xAt (low), track.getCentreY() - 3.0f, juce::jmax (1.0f, xAt (high) - xAt (low)), 6.0f }, 3.0f);
-            const auto handle = juce::Rectangle<float> (8.0f, 8.0f).withCentre ({ xAt (reach), track.getCentreY() });
-            g.setColour (IlanaTheme::Ui::bg);
-            g.fillEllipse (handle.expanded (1.5f));
-            g.setColour (colour);
-            g.fillEllipse (handle);
-        }
-    }
+    void drawFrameRoutes (juce::Graphics& g, juce::Rectangle<float> track) const;
 
     // The slot whose handle is under the pointer, else -1.
-    int routeHandleAt (juce::Point<float> position) const
-    {
-        if (! frameTrackShown())
-            return -1;
-
-        const auto track = frameTrack();
-        const auto frame = juce::jlimit (0.0f, 1.0f, readValue (frameId));
-
-        for (const auto& route : frameRoutes())
-        {
-            const auto x = track.getX() + track.getWidth() * routeReach (route.data, frame);
-            if (std::abs (position.x - x) <= 8.0f && std::abs (position.y - track.getCentreY()) <= 9.0f)
-                return route.slot;
-        }
-
-        return -1;
-    }
+    int routeHandleAt (juce::Point<float> position) const;
 
     void setRouteDepthFromX (float x)
     {
@@ -2838,8 +2822,9 @@ private:
 
     void setFrameFromX (float x)
     {
-        const auto plotWidth = (float) juce::jmax (1, getWidth() - 20);
-        const auto proportion = juce::jlimit (0.0f, 1.0f, (x - 10.0f) / plotWidth);
+        const auto left = column ? frameTrack().getX() : 10.0f;
+        const auto plotWidth = juce::jmax (1.0f, (float) getWidth() - 2.0f * left);
+        const auto proportion = juce::jlimit (0.0f, 1.0f, (x - left) / plotWidth);
 
         if (auto* parameter = processorRef.apvts.getParameter (frameId))
             HandEdit::set (*parameter, parameter->convertTo0to1 (proportion));
@@ -2923,7 +2908,7 @@ private:
         if (! IlanaAnim::showing (*this))
             return;
 
-        if (gliding || loadFlash > 0.01f || waterfallBehind()
+        if (gliding || loadFlash > 0.01f || waterfallBehind() || stackBehind
             || changeGate.check (processorRef.getUiEpoch() ^ IlanaAnim::mouseSignature (*this) ^ warpSignature()))
             repaint();
     }
@@ -3344,7 +3329,7 @@ private:
         const auto emptySample = isSampleMode() && ! isGranularMode() && ! compact && (shown == nullptr || shown->getNumSamples() < 2);
 
         if (! compact && emptySample)
-            return bounds;
+            return column ? bounds.withTrimmedTop ((float) headerHeight) : bounds; // (a column's name line stays)
 
         if (! compact)
         {
@@ -3674,6 +3659,15 @@ private:
     std::array<juce::TextButton, 3> viewButtons;
     juce::TextButton previousTable, nextTable;
     juce::Rectangle<int> tableNameArea;
+    void paintColumn (juce::Graphics& g) const;
+    void drawColumnStack (juce::Graphics& g, const Wavetable* table, juce::Rectangle<float> plot) const;
+    SlimAreas columnAreas() const;
+    bool column = false;
+    static constexpr int columnHeader = 24;
+    mutable juce::Image stackImage;
+    mutable juce::uint64 stackKey = 0;
+    mutable double stackBuiltAt = 0.0;
+    mutable bool stackBehind = false;
     bool compact = false, pressInHeader = false, singleCycle = false, slim = false;
     static constexpr int headerHeight = 20, footerHeight = 14, slimHeader = 17, pickerSize = 15;
     bool pickerHover = false;
@@ -3729,3 +3723,5 @@ private:
         "Drop a wav to switch this oscillator to Sample.";
     std::unique_ptr<juce::FileChooser> fileChooser;
 };
+
+#include "WaveDisplayColumn.h"

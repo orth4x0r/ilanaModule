@@ -77,7 +77,7 @@ void runModulationReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthA
     // elsewhere; no patch-level MSEG chip on a patch that doesn't route it.
     {
         // The gaps between chip groups: every chip and folded group chip in
-        // the bar, left to right; a gap wider than 10 px is between groups.
+        // the bar, left to right; a gap wider than 18 px is between groups.
         const auto groupGaps = [&editor, &barChips]
         {
             std::vector<juce::Rectangle<int>> boxes;
@@ -91,7 +91,7 @@ void runModulationReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthA
             std::sort (boxes.begin(), boxes.end(), [] (const auto& a, const auto& b) { return a.getX() < b.getX(); });
             std::vector<int> gaps;
             for (size_t i = 1; i < boxes.size(); ++i)
-                if (const auto gap = boxes[i].getX() - boxes[i - 1].getRight(); gap > 10)
+                if (const auto gap = boxes[i].getX() - boxes[i - 1].getRight(); gap > 18)
                     gaps.push_back (gap);
             return gaps;
         };
@@ -186,27 +186,6 @@ void runModulationReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthA
         settle (300);
         expect (chips.count ((int) S::VectorX) == 1 && chips.count ((int) S::VectorY) == 1,
                 "VECTOR X and VECTOR Y are chips of their own in the bar while VECTOR is on (S8-20)");
-    }
-
-    // The hover line has its own place: the tab row's free middle, over the
-    // status readouts while it shows (the dock's macro row is full since VOICE
-    // moved there, ilana 2026-10-22). It covers no page and no chip (S8-11, V8-31).
-    {
-        auto* line = findChild<InfoStrip> (editor);
-        auto* tabs = findChild<juce::TabbedComponent> (editor);
-        const auto chips = barChips();
-        auto chipTop = editor.getHeight(), chipBottom = 0;
-        for (const auto& [source, box] : chips)
-        {
-            chipTop = juce::jmin (chipTop, box.getY());
-            chipBottom = juce::jmax (chipBottom, box.getBottom());
-        }
-        const auto lineBox = line != nullptr ? editor.getLocalArea (line, line->getLocalBounds()) : juce::Rectangle<int>();
-        const auto pageBox = tabs != nullptr ? editor.getLocalArea (tabs, tabs->getLocalBounds()) : juce::Rectangle<int>();
-        expect (line != nullptr && tabs != nullptr && lineBox.getHeight() >= 14 && lineBox.getWidth() >= 300
-                    && lineBox.getBottom() <= pageBox.getY() + tabs->getTabBarDepth() && lineBox.getBottom() <= chipTop,
-                "the hover line sits in the tab row, wide, clear of the pages and the chips (" + lineBox.toString() + ", page "
-                    + pageBox.toString() + ", chips at " + juce::String (chipTop) + " to " + juce::String (chipBottom) + ")");
     }
 
     // One formatter: "MODULE › Control", the control as its knob is labelled

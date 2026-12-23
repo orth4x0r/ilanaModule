@@ -75,15 +75,15 @@ inline juce::ColourGradient accentGradient (juce::Point<float> from, juce::Point
 namespace Ui
 {
     // (The approved mockup's ladder, mock.css: ink0..ink5, line, line2, t1..t3.)
-    inline const juce::Colour bg      { 0xff0f1014 }; // page (ink 1)
+    inline const juce::Colour bg      { 0xff101116 }; // page (ink 1)
     inline const juce::Colour header  { 0xff0a0b0e }; // header strip and dock (ink 0)
-    inline const juce::Colour panel   { 0xff15171c }; // cards, header keys (ink 2)
-    inline const juce::Colour raised  { 0xff1c1f26 }; // controls: menus, pills, buttons, knob caps (ink 3)
+    inline const juce::Colour panel   { 0xff191b21 }; // cards (ink 2; a step lighter since they lost their outlines, 2026-12-23)
+    inline const juce::Colour raised  { 0xff22252d }; // controls: menus, pills, buttons, knob caps (ink 3)
     inline const juce::Colour hover   { 0xff313642 }; // lighter than line, so hovers show (ink 5)
     inline const juce::Colour well    { 0xff0a0b0e }; // displays (ink 0)
     inline const juce::Colour line    { 0xff2a2e37 }; // borders
     inline const juce::Colour line2   { 0xff20232a }; // hairlines inside a card (under its header)
-    inline const juce::Colour track   { 0xff262a33 }; // knob and slider tracks, a switch while off (ink 4)
+    inline const juce::Colour track   { 0xff2b303a }; // knob and slider tracks, a switch while off (ink 4)
     inline const juce::Colour text    { 0xffeef0f4 }; // values, titles
     inline const juce::Colour text2   { 0xffaab0bb }; // labels
     inline const juce::Colour text3   { 0xff868d9b }; // hints, disabled (4.9:1 on raised; Impeccable audit)
@@ -743,6 +743,22 @@ inline void paintWell (juce::Graphics& g, juce::Rectangle<float> bounds, float r
     g.drawRoundedRectangle (bounds.reduced (0.5f), juce::jmax (0.0f, radius - 0.5f), 1.0f);
 }
 
+// A display's well as its place wants it ("well" on the component): PLAY's pictures run edge to edge in their cards
+// ("flat": the fill alone) or stand on the card itself ("none"); elsewhere the framed well.
+inline void paintWell (juce::Graphics& g, const juce::Component& display, juce::Rectangle<float> bounds, float radius)
+{
+    const auto style = display.getProperties()["well"].toString();
+    if (style == "none")
+        return;
+    if (style != "flat")
+    {
+        paintWell (g, bounds, radius);
+        return;
+    }
+    g.setColour (Ui::well);
+    g.fillRect (bounds);
+}
+
 // Kept for callers that layered it over a well; the flat theme has no gloss.
 inline void paintGlassOverlay (juce::Graphics&, juce::Rectangle<float>, float) {}
 
@@ -1121,6 +1137,15 @@ public:
     // A packed menu's text size: its own ("packedMenuSize", the OSC strip's lane menus) or the cards' 9 px.
     static float packedMenuSizeOf (const juce::ComboBox& box) { return (float) box.getProperties().getWithDefault ("packedMenuSize", packedMenuText); }
     // The name inside a packed menu: its own ("packedNameSize": the FX rack's lone card) or the cards' 7.5 px.
+    // A packed menu's value font, bold where its row asks ("boldValue": the oscillator columns), and its name's:
+    // plain and untracked in a calm row ("calmName").
+    static juce::Font packedValueFont (const juce::ComboBox& box) { return juce::Font (IlanaTheme::font (packedMenuSizeOf (box), (bool) box.getProperties().getWithDefault ("boldValue", false))); }
+    static bool calmName (const juce::ComboBox& box) { return (bool) box.getProperties().getWithDefault ("calmName", false); }
+    static juce::Font packedNameFont (const juce::ComboBox& box)
+    {
+        return juce::Font (IlanaTheme::font (packedNameSizeOf (box), ! calmName (box)).withKerningFactor (calmName (box) ? 0.0f : 0.09f));
+    }
+    static int prefixGapOf (const juce::ComboBox& box) { return calmName (box) ? 6 : 3; }
     static float packedNameSizeOf (const juce::ComboBox& box) { return (float) box.getProperties().getWithDefault ("packedNameSize", packedNameText); }
 
     // A button's corners: 8 px at 30 px high, 6 px at 24 (the sheet's .btn and .btn.sm).
@@ -1252,7 +1277,7 @@ public:
     {
         // The OSC cards' packed menus (review 23): 11.5 px at the mockup's scale.
         if (box.getProperties().getWithDefault ("packedMenu", false))
-            return juce::Font (IlanaTheme::font (packedMenuSizeOf (box)));
+            return juce::Font (packedValueFont (box));
         // (The sheet's select text is 11.5 px: 15.7 units; boxes under 22 px keep the body size.)
         return juce::Font (IlanaTheme::font (box.getHeight() >= 22 ? selectText : box.getHeight() >= 18 ? IlanaTheme::TextSize::body
                                                                                                           : IlanaTheme::TextSize::minInteractive));
@@ -1367,11 +1392,12 @@ public:
 
     // The tab bar of the shell mockup: bold caps in grey (white while chosen),
     // no pill, a 2 px accent underline under the chosen tab.
-    static juce::FontOptions tabFont() { return IlanaTheme::font (15.0f, true).withKerningFactor (0.08f); } // (the sheet's 11 px tabs)
+    static constexpr int tabGap = 16;
+    static juce::FontOptions tabFont() { return IlanaTheme::font (15.4f, true).withKerningFactor (0.04f); }
 
     int getTabButtonBestWidth (juce::TabBarButton& button, int) override
     {
-        return juce::GlyphArrangement::getStringWidthInt (juce::Font (tabFont()), button.getButtonText()) + 22;
+        return juce::GlyphArrangement::getStringWidthInt (juce::Font (tabFont()), button.getButtonText()) + tabGap;
     }
 
     void drawTabButton (juce::TabBarButton& button, juce::Graphics& g, bool isMouseOver, bool isMouseDown) override
@@ -1423,7 +1449,7 @@ public:
             if (dotOn > 0.01f)
             {
                 const auto textWidth = juce::GlyphArrangement::getStringWidth (juce::Font (tabFont()), button.getButtonText());
-                const auto dot = juce::Rectangle<float> (7.0f, 7.0f).withCentre ({ bounds.getCentreX() + textWidth * 0.5f + 4.5f, bounds.getCentreY() - 9.0f })
+                const auto dot = juce::Rectangle<float> (4.5f, 4.5f).withCentre ({ bounds.getCentreX() + textWidth * 0.5f + 3.5f, bounds.getCentreY() - 6.0f })
                                      .constrainedWithin (bounds.reduced (0.5f));
                 g.setColour ((ab ? juce::Colour (0xff5aa0ff) : IlanaTheme::accent()).withMultipliedAlpha (dotOn));
                 g.fillEllipse (dot);
@@ -1442,8 +1468,7 @@ public:
     // to a new tab (about 160 ms, review 26 flair) instead of jumping.
     void drawTabAreaBehindFrontButton (juce::TabbedButtonBar& bar, juce::Graphics& g, int w, int h) override
     {
-        juce::LookAndFeel_V4::drawTabAreaBehindFrontButton (bar, g, w, h);
-
+        juce::ignoreUnused (w);
         const auto* front = bar.getTabButton (bar.getCurrentTabIndex());
         const auto shown = front != nullptr && front->getWidth() > 20;
         const auto alpha = IlanaTheme::fade (bar, 902, shown ? 1.0f : 0.0f);
@@ -1456,7 +1481,7 @@ public:
         if (shown)
         {
             const auto target = front->getBounds().toFloat();
-            const auto to = juce::Point<float> (target.getCentreX(), target.getWidth() - 20.0f);
+            const auto to = juce::Point<float> (target.getCentreX(), target.getWidth() - (float) tabGap);
             if (to != glide.to)
             {
                 glide.from = glide.to.x < 0.0f ? to : glide.shown;
@@ -1632,62 +1657,10 @@ public:
     }
 
     void drawPackedDial (juce::Graphics& g, int x, int y, int width, int height, float targetPos,
-                         float rotaryStartAngle, float rotaryEndAngle, juce::Slider& slider)
-    {
-        using namespace IlanaTheme;
+                         float rotaryStartAngle, float rotaryEndAngle, juce::Slider& slider);
 
-        const auto hover = animatedHover (&slider, slider.isMouseOver() || slider.isMouseButtonDown(), 12.0f);
-        auto gliding = false;
-        const auto sliderPos = fadeValue (&slider, 90, targetPos, 20.0f, (! slider.isMouseButtonDown() || justReset (slider)) && IlanaAnim::showing (slider), gliding);
-        if (gliding)
-            slider.repaint();
-
-        const auto area = juce::Rectangle<int> (x, y, width, height).toFloat();
-        const auto centre = area.getCentre();
-        const auto lineWidth = 2.4f;
-        const auto arcRadius = juce::jmax (4.0f, juce::jmin (area.getWidth(), area.getHeight()) * 0.5f - lineWidth * 0.5f - 0.3f);
-        const auto enabled = slider.isEnabled();
-        const auto angle = rotaryStartAngle + sliderPos * (rotaryEndAngle - rotaryStartAngle);
-        const auto flare = valueFlare (&slider, targetPos, slider.isMouseOverOrDragging());
-
-        if (slider.hasKeyboardFocus (false))
-        {
-            g.setColour (accent().withAlpha (0.6f));
-            g.drawEllipse (juce::Rectangle<float> (arcRadius * 2.0f + 5.0f, arcRadius * 2.0f + 5.0f).withCentre (centre), 1.2f);
-        }
-
-        const auto stroke = juce::PathStrokeType (lineWidth, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
-        juce::Path backgroundArc;
-        backgroundArc.addCentredArc (centre.x, centre.y, arcRadius, arcRadius, 0.0f, rotaryStartAngle, rotaryEndAngle, true);
-        g.setColour (Ui::track.interpolatedWith (juce::Colours::white, 0.14f * hover));
-        if (slider.getProperties().getWithDefault ("notModulatable", false))
-        {
-            juce::Path dotted;
-            const float dashes[] { 1.0f, lineWidth * 1.15f };
-            juce::PathStrokeType (lineWidth * 0.85f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createDashedStroke (dotted, backgroundArc, dashes, 2);
-            g.fillPath (dotted);
-        }
-        else
-        {
-            g.strokePath (backgroundArc, stroke);
-        }
-
-        auto originPos = 0.0f;
-        if (slider.getMinimum() < 0.0 && slider.getMaximum() > 0.0)
-            originPos = (float) slider.valueToProportionOfLength (0.0);
-        const auto originAngle = rotaryStartAngle + originPos * (rotaryEndAngle - rotaryStartAngle);
-        const auto fill = enabled && ! idleArc (slider) ? slider.findColour (juce::Slider::rotarySliderFillColourId) : idleArcColour (slider);
-
-        if (std::abs (sliderPos - originPos) > 0.001f)
-            strokeValueArc (g, centre, arcRadius, originAngle, angle, rotaryStartAngle, rotaryEndAngle, fill, 0.2f * flare + 0.18f * hover, stroke);
-
-        paintDragGhost (g, slider, centre, arcRadius, lineWidth, angle, rotaryStartAngle, rotaryEndAngle);
-        paintDefaultNotch (g, slider, centre, arcRadius, lineWidth, hover, sliderPos, rotaryStartAngle, rotaryEndAngle);
-        paintRingMarks (g, slider, centre, arcRadius, lineWidth, rotaryStartAngle, rotaryEndAngle);
-
-        if (flare > 0.01f || (hover > 0.01f && hover < 0.99f))
-            slider.repaint();
-    }
+    // A knob drawn as a bar in a row (KnobControl::setBar): the line, its lit part, a white thumb, the value at the right.
+    void drawBarKnob (juce::Graphics& g, float targetPos, juce::Slider& slider);
 
     // A knob a page marks "idleArc" (unison rings at one voice) draws its value arc in the idle grey, as a disabled one does.
     static bool idleArc (const juce::Slider& slider) { return (bool) slider.getProperties().getWithDefault ("idleArc", false); }
@@ -1701,6 +1674,12 @@ public:
                            juce::Slider& slider) override
     {
         using namespace IlanaTheme;
+
+        if ((float) slider.getProperties().getWithDefault ("barKnob", 0.0f) > 0.0f)
+        {
+            drawBarKnob (g, targetPos, slider);
+            return;
+        }
 
         if ((float) slider.getProperties().getWithDefault ("packedDial", 0.0f) > 0.0f)
         {
@@ -1747,19 +1726,7 @@ public:
         juce::Path backgroundArc;
         backgroundArc.addCentredArc (centre.x, centre.y, arcRadius, arcRadius, 0.0f, rotaryStartAngle, rotaryEndAngle, true);
         g.setColour (Ui::track.interpolatedWith (juce::Colours::white, 0.04f * hover));
-        if (slider.getProperties().getWithDefault ("notModulatable", false))
-        {
-            // A knob no source can drive: a dotted track (UI review 7, I7-5).
-            juce::Path dotted;
-            const float dashes[] { 1.0f, lineWidth * 1.15f };
-            juce::PathStrokeType (lineWidth * 0.85f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded)
-                .createDashedStroke (dotted, backgroundArc, dashes, 2);
-            g.fillPath (dotted);
-        }
-        else
-        {
-            g.strokePath (backgroundArc, juce::PathStrokeType (lineWidth, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        }
+        g.strokePath (backgroundArc, juce::PathStrokeType (lineWidth, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
         // Pages dim controls that do nothing right now (a section switched
         // off) by fading their control; those arcs go grey too, so an idle
@@ -1784,7 +1751,7 @@ public:
         // Bipolar parameters (pan, fine, bend...) fill from the centre.
         auto originPos = 0.0f;
 
-        if (slider.getMinimum() < 0.0 && slider.getMaximum() > 0.0)
+        if (slider.getMinimum() < 0.0 && slider.getMaximum() > 0.0 && ! slider.getProperties().contains ("fillFromStart"))
             originPos = (float) slider.valueToProportionOfLength (0.0);
 
         const auto originAngle = rotaryStartAngle + originPos * (rotaryEndAngle - rotaryStartAngle);
@@ -1803,10 +1770,13 @@ public:
         const auto bodyRadius = arcRadius - 4.0f;
         const auto bodyBounds = juce::Rectangle<float> (bodyRadius * 2.0f, bodyRadius * 2.0f).withCentre (centre);
 
-        g.setColour (Ui::raised.interpolatedWith (Ui::hover, 0.5f * hover));
-        g.fillEllipse (bodyBounds);
-        g.setColour (Ui::line.interpolatedWith (Ui::text3, 0.4f * hover));
-        g.drawEllipse (bodyBounds.reduced (0.5f), 1.0f);
+        if (! slider.getProperties().contains ("openDial")) // (the dock's dials: the ring and its hand only)
+        {
+            g.setColour (Ui::raised.interpolatedWith (Ui::hover, 0.5f * hover));
+            g.fillEllipse (bodyBounds);
+            g.setColour (Ui::line.interpolatedWith (Ui::text3, 0.4f * hover));
+            g.drawEllipse (bodyBounds.reduced (0.5f), 1.0f);
+        }
 
         // The pointer, from near the centre to 3 px short of the arc.
         const auto dir = juce::Point<float> (std::cos (angle - juce::MathConstants<float>::halfPi),
@@ -1822,6 +1792,9 @@ public:
         if (flare > 0.01f || (hover > 0.01f && hover < 0.99f))
             slider.repaint(); // keep the flare and hover easing
     }
+
+    // The window's grip: two quiet strokes in the corner.
+    void drawCornerResizer (juce::Graphics& g, int w, int h, bool over, bool dragging) override;
 
     void drawButtonBackground (juce::Graphics& g, juce::Button& button, const juce::Colour& backgroundColour,
                                bool shouldDrawButtonAsHighlighted, bool shouldDrawButtonAsDown) override
@@ -1840,6 +1813,15 @@ public:
                        fade (button, 0, button.getToggleState() ? 1.0f : 0.0f), hover, button.isEnabled(),
                        (float) button.getProperties().getWithDefault ("pillFontSize", 0.0f));
             paintKeyboardFocus (g, button, bounds.getHeight() * 0.5f);
+            return;
+        }
+
+        // Just its glyph, a soft fill under the pointer (a column's "...").
+        if (button.getProperties().contains ("plainButton"))
+        {
+            g.setColour (Ui::raised.withMultipliedAlpha (hover));
+            g.fillRoundedRectangle (bounds, 5.0f);
+            paintKeyboardFocus (g, button, 5.0f);
             return;
         }
 
@@ -1983,7 +1965,7 @@ public:
         auto chevronX = (float) width - 9.0f;
         if (bare)
         {
-            const auto textW = juce::GlyphArrangement::getStringWidthInt (packedBox ? font (packedMenuSizeOf (box)) : getComboBoxFont (box), comboValueText (box));
+            const auto textW = juce::GlyphArrangement::getStringWidthInt (packedBox ? juce::Font (packedValueFont (box)) : getComboBoxFont (box), comboValueText (box));
             const auto inset = packedBox ? 0 : valueInsetOf (box);
             chevronX = juce::jmin ((float) width - 5.0f, (float) (inset + prefixW + dotW + textW) + 8.0f);
         }
@@ -2011,7 +1993,7 @@ public:
             if (prefixW > 0)
             {
                 g.setColour (Ui::text3.interpolatedWith (Ui::text2, hover).withMultipliedAlpha (textOn));
-                g.setFont (font (packedNameSizeOf (box), true).withKerningFactor (0.09f));
+                g.setFont (packedNameFont (box));
                 g.drawText (box.getProperties()["textPrefix"].toString(), juce::Rectangle<int> (lead, 0, prefixW, height), juce::Justification::centredLeft, false);
             }
             const auto value = comboValueText (box);
@@ -2025,7 +2007,7 @@ public:
             }
             // (A bare "Off" reads text2: in text3 beside a text3 name the whole menu looked switched off.)
             g.setColour ((isPlaceholderValue (value) ? (bare ? Ui::text2 : Ui::text3) : Ui::text).withMultipliedAlpha (textOn));
-            g.setFont (font (packedMenuSizeOf (box)));
+            g.setFont (packedValueFont (box));
             IlanaTheme::drawFitted (g, value, juce::Rectangle<int> (textX, 0, juce::jmax (0, width - textX - (bare ? 11 : 15)), height), juce::Justification::centredLeft, 1);
             return;
         }
@@ -2051,8 +2033,8 @@ public:
     static int bareNaturalWidth (const juce::ComboBox& box)
     {
         const auto prefix = box.getProperties()["textPrefix"].toString();
-        const auto prefixW = prefix.isEmpty() ? 0 : juce::GlyphArrangement::getStringWidthInt (IlanaTheme::font (packedNameSizeOf (box), true).withKerningFactor (0.09f), prefix) + 3;
-        return prefixW + juce::GlyphArrangement::getStringWidthInt (IlanaTheme::font (packedMenuSizeOf (box)), comboValueText (box)) + 1 + 15;
+        const auto prefixW = prefix.isEmpty() ? 0 : juce::GlyphArrangement::getStringWidthInt (packedNameFont (box), prefix) + prefixGapOf (box);
+        return prefixW + juce::GlyphArrangement::getStringWidthInt (packedValueFont (box), comboValueText (box)) + 1 + 15;
     }
     // Where a select's words start: on the box edge when bare, 6 px into its well otherwise.
     static int comboLead (const juce::ComboBox& box) { return isBare (box) ? 0 : 6; }
@@ -2076,9 +2058,9 @@ public:
         const auto prefix = box.getProperties()["textPrefix"].toString();
         if (prefix.isNotEmpty() && (bool) box.getProperties().getWithDefault ("packedMenu", false))
         {
-            const auto prefixW = juce::GlyphArrangement::getStringWidthInt (IlanaTheme::font (packedNameSizeOf (box), true).withKerningFactor (0.09f), prefix) + 3;
+            const auto prefixW = juce::GlyphArrangement::getStringWidthInt (packedNameFont (box), prefix) + prefixGapOf (box);
             // (The value comes first: a menu with no room for both drops its name, which the tooltip keeps.)
-            const auto valueW = juce::GlyphArrangement::getStringWidthInt (IlanaTheme::font (packedMenuSizeOf (box)), comboValueText (box)) + 1;
+            const auto valueW = juce::GlyphArrangement::getStringWidthInt (packedValueFont (box), comboValueText (box)) + 1;
             return valueW > box.getWidth() - comboLead (box) - prefixW - (isBare (box) ? 11 : 15) ? 0 : prefixW;
         }
         // (A menu too narrow for its name and a value drops the name: the 75 % zoom's.)
@@ -2708,3 +2690,5 @@ private:
 
     JUCE_DECLARE_NON_COPYABLE (DefaultLookAndFeelScope)
 };
+
+#include "PackedDials.h"

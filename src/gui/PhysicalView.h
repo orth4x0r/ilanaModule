@@ -131,7 +131,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         const auto bounds = getLocalBounds().toFloat();
-        IlanaTheme::paintWell (g, bounds, 8.0f);
+        IlanaTheme::paintWell (g, *this, bounds, 8.0f);
         const auto accent = colour;
         const auto excite = (int) read ("_excite");
         // The modal guitar and the bowed string carry their own body: the instrument is drawn at the strip's
@@ -145,12 +145,17 @@ public:
         const auto bodyArea = area.removeFromBottom (noBandNeeded ? 0.0f : compact ? juce::jlimit (10.0f, 18.0f, area.getHeight() * 0.2f)
                                                                                     : juce::jlimit (26.0f, 48.0f, area.getHeight() * 0.16f));
         area.removeFromBottom (noBandNeeded ? 0.0f : compact ? 4.0f : 8.0f);
+        // (A narrow picture, a column's: the instrument stands under its string, not at its left.)
+        const auto stacked = modal && compact && area.getWidth() < 340.0f;
+        const auto instrumentArea = stacked ? area.removeFromBottom (36.0f).reduced ((float) IlanaTheme::Space::s4, 0.0f) : area; // off-grid
         // The page's picture keeps a footer for the string's ruler (A16-4).
         const auto footer = compact ? juce::Rectangle<float>() : area.removeFromBottom (13.0f);
         const auto stringY = area.getCentreY() + (modal && compact ? 0.0f : area.getHeight() * 0.12f);
         auto left = area.getX() + 12.0f;
         const auto right = area.getRight() - 12.0f;
-        if (modal)
+        if (stacked)
+            paintInstrument (g, instrumentArea, excite == 13, accent, true);
+        else if (modal)
             left = juce::jmin (right - 120.0f, paintInstrument (g, area, excite == 13, accent) + 22.0f);
         const auto strike = excitePosition();
 
@@ -358,7 +363,7 @@ private:
     // beside it the name of the size (the real instruments of ModalMarks.h: violin x1, viola x1.17, ...) with both
     // factors. Fills a fixed zone at the left of `area` whatever the size, so the string beside it never
     // jumps; returns the zone's right edge.
-    float paintInstrument (juce::Graphics& g, juce::Rectangle<float> area, bool bowed, juce::Colour accent) const
+    float paintInstrument (juce::Graphics& g, juce::Rectangle<float> area, bool bowed, juce::Colour accent, bool nameOnly = false) const
     {
         const auto size = juce::jlimit (0.25f, 4.0f, read ("_modal_size"));
         const auto scale = juce::jlimit (0.5f, 2.0f, read ("_modal_scale"));
@@ -432,12 +437,14 @@ private:
         // The name of the size and the two factors, on a fixed column.
         const auto textX = area.getX() + 4.0f + maxBodyL + maxNeckL - maxBodyL * 0.06f + headL + 10.0f;
         const auto nameFont = IlanaTheme::font (IlanaTheme::TextSize::label, true);
-        const auto textWidth = 150.0f;
+        const auto textWidth = nameOnly ? juce::jmax (0.0f, area.getRight() - textX) : 150.0f;
         const auto lineH = juce::jmin (area.getHeight() * 0.5f, nameFont.getHeight() + 2.0f);
         auto text = juce::Rectangle<float> (textX, midY - lineH, textWidth, lineH * 2.0f);
         g.setFont (nameFont);
         g.setColour (IlanaTheme::Ui::text);
-        g.drawText (ModalMarks::name (bowed ? 13 : 12, false, size), text.removeFromTop (lineH).toNearestInt(), juce::Justification::centredLeft);
+        g.drawText (ModalMarks::name (bowed ? 13 : 12, false, size), (nameOnly ? text : text.removeFromTop (lineH)).toNearestInt(), juce::Justification::centredLeft);
+        if (nameOnly) // (the two factors are on the knobs below)
+            return textX + textWidth;
         g.setColour (IlanaTheme::Ui::text2);
         g.drawText (juce::String::fromUTF8 ("BODY \xc3\x97") + factorText (size) + juce::String::fromUTF8 ("  NECK \xc3\x97") + factorText (scale),
                     text.toNearestInt(), juce::Justification::centredLeft);

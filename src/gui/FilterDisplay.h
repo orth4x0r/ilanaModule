@@ -125,7 +125,7 @@ public:
         g.setOpacity (juce::jlimit (0.0f, 1.0f, appear));
         g.addTransform (juce::AffineTransform::translation (0.0f, (1.0f - juce::jlimit (0.0f, 1.0f, appear)) * 10.0f));
 
-        IlanaTheme::paintWell (g, bounds, 6.0f);
+        IlanaTheme::paintWell (g, *this, bounds, 6.0f);
 
         const auto plot = plotBounds();
 
@@ -406,7 +406,7 @@ private:
 
     // A small graph (PLAY's) plots edge to edge, its frequency names faint inside the plot.
     bool isCompact() const { return getHeight() < 150 || getWidth() < 400; }
-    juce::Rectangle<float> plotBounds() const { return getLocalBounds().toFloat().reduced (isCompact() ? 3.0f : 10.0f, isCompact() ? 3.0f : 12.0f); }
+    juce::Rectangle<float> plotBounds() const { return getLocalBounds().toFloat().reduced (isCompact() ? 0.0f : 10.0f, isCompact() ? 3.0f : 12.0f); } // (PLAY's runs to the card's edges)
 
     // A filter's own level at its cutoff: the response's peak within a
     // quarter octave of it (a notch's or a comb's dip at the exact cutoff

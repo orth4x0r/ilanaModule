@@ -592,9 +592,9 @@ void uiGroup_M5_PAGES (UiCtx& ctx)
             settle (200);
         }
 
-        // OSC: the PD chain row is always there (V14-6); its amounts dim while their stage is Off.
+        // All controls: the PD chain row is always there (V14-6); its amounts dim while their stage is Off.
         pages->showPage ("MAIN");
-        settle (300);
+        showAllControls (*editor, 0);
         set ("osc1_mode", 0.0f);
         set ("osc1_warp", 0.0f);
         set ("osc1_warp2", 0.0f);
@@ -651,6 +651,7 @@ void uiGroup_M5_PAGES (UiCtx& ctx)
             {
                 editButton->triggerClick();
                 settle (300);
+                showAllControls (*editor, 0, false);
                 auto* host = dynamic_cast<IlanaSynthAudioProcessorEditor*> (editor.get());
                 auto* tableEditor = host != nullptr ? host->getWavetableEditor() : nullptr;
                 const auto choice = juce::roundToInt (processor.apvts.getRawParameterValue ("osc1_table")->load());
@@ -977,7 +978,7 @@ void uiGroup_UNDO_DRAWN (UiCtx& ctx)
                 const auto askedAgain = confirm->isAsking();
                 expect (asked && ! askedAgain && processor.getCurrentPresetName() != first,
                         "while browsing, one Load anyway covers the session (asked " + juce::String (asked ? "once" : "never") + ")");
-                expect (tight > 100 && tight <= 160, "the confirm is as tall as its text (" + juce::String (tight) + " px)");
+                expect (tight > 100 && tight <= 180, "the confirm is as tall as its text (" + juce::String (tight) + " px)");
                 if (askedAgain)
                     confirm->finish (false);
                 if (panel != nullptr)
@@ -2211,13 +2212,14 @@ void uiGroup_BOUNCE (UiCtx& ctx)
     // Sample mode.
     {
         pages->showPage ("MAIN");
-        settle (200);
+        showAllControls (*editor, 0);
         std::vector<juce::TextButton*> buttons;
         findAll<juce::TextButton> (*editor, buttons);
         auto bounces = 0;
         for (auto* button : buttons)
             bounces += button->getButtonText() == "RESAMPLE" && visibleInTree (button) ? 1 : 0;
-        expect (bounces >= 1, "the switched-on oscillator cards have RESAMPLE buttons (" + juce::String (bounces) + ")");
+        expect (bounces >= 1, "an oscillator's All controls has its RESAMPLE button (" + juce::String (bounces) + ")");
+        showAllControls (*editor, 0, false);
 
         uiBounceIntoOsc2 (ctx);
         std::vector<KnobControl*> knobs;

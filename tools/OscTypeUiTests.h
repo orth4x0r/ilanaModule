@@ -79,7 +79,7 @@ void runOscTypeTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProces
     // card has none of the operator's controls.
     loadNamed ("Neuro Wobble");
     editor.showPage ("MAIN");
-    settle (500);
+    showAllControls (editor, 0);
     {
         auto* mode = comboIn ("osc1_mode", 0);
         auto* tune = comboIn ("osc1_tune", 0);
@@ -130,8 +130,10 @@ void runOscTypeTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProces
     }
 
     // The add row: a Wavetable, or at its right end an FM / DX7 operator.
+    showAllControls (editor, 0, false);
     loadNamed ("Neuro Wobble");
     editor.showPage ("MAIN");
+    processor.performEdit ("Remove OSC 3", [&processor] { processor.removeOscillator (2); }); // (a free column holds the add buttons)
     settle (500);
     if (auto* add = addButton ("+  ADD FM / DX7"); add != nullptr)
     {
@@ -154,8 +156,7 @@ void runOscTypeTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProces
         expect (false, "OSC: the add row offers + ADD FM / DX7");
 
     editor.showPage ("MAIN");
-    settle (400);
-    // (PLAY's three cards leave no free slot: its add row is on the OSC page.)
+    showAllControls (editor, 0);
 
     // The exciter's SLAP is never under the engine switch (BURST's four names reached its place in the title row).
     if (auto* mode = processor.apvts.getParameter ("osc1_mode"))
@@ -181,6 +182,7 @@ void runOscTypeTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProces
             mode->setValueNotifyingHost (modeWas);
             excite->setValueNotifyingHost (exciteWas);
             settle (300);
+            showAllControls (editor, 0, false);
         }
 
     // FM: another type's card offers the switch; an operator's doesn't.

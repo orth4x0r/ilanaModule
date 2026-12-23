@@ -78,7 +78,7 @@ void runPlayPageTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProce
             continue;
         auto card = juce::Rectangle<int> (parts[1].getIntValue(), parts[2].getIntValue(), parts[3].getIntValue(), parts[4].getIntValue());
         card = editor.getLocalArea (page, card);
-        const auto margins = scanInkMargins (image, card, 20);
+        const auto margins = scanInkMargins (image, card, 31);
         report << parts[0] << " " << margins.left << "/" << margins.right << "  ";
         if (margins.left < 0 || margins.right < 0 || std::abs (margins.left - margins.right) > 2)
             uneven << parts[0] << " " << margins.left << "/" << margins.right << ", ";
@@ -182,7 +182,8 @@ void runPlayPageTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProce
         std::vector<juce::Component*> all;
         findAll<juce::Component> (editor, all);
         for (auto* c : all)
-            if (visibleInTree (c))
+            // (The arrows only show when the pills don't all fit; they step the envelopes either way.)
+            if (visibleInTree (c) || c->getName().startsWith ("PLAY envelope card "))
             {
                 if (c->getName() == "PLAY envelope card")
                     card = c;
@@ -214,15 +215,15 @@ void runPlayPageTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProce
         settle (400);
     }
 
-    // ilana 2026-12-22 ("some sections are too big and others too small"): STRINGS, KEYS, BODY and BOARD share one card.
-    // Each tab shows its own knobs and no other's, no control in the two middle cards' headers touches another (F2 in
-    // parallel is the fullest), and the columns line up.
+    // STRINGS, KEYS, BODY and BOARD share the panel their names open: each shows its own knobs and no other's, no control in
+    // PLAY's headers touches another (Filter 2 in parallel is the fullest), and the cards line up (the approved
+    // "Side by side", 2026-12-23).
     {
         auto* shell = dynamic_cast<IlanaSynthAudioProcessorEditor*> (&editor);
         const char* const owner[] { "sym_amount", "stretch", "res_amount", "sb_size" };
         const auto shownKnob = [&] (const char* id)
         {
-            return std::any_of (knobs.begin(), knobs.end(), [&] (auto* knob) { return knob->getParameterId() == id && knob->getParentComponent() == page && visibleInTree (knob); });
+            return std::any_of (knobs.begin(), knobs.end(), [&] (auto* knob) { return knob->getParameterId() == id && knob->getParentComponent()->getName() == "PLAY physical panel" && visibleInTree (knob); });
         };
         auto* parallel = processor.apvts.getParameter ("filters_parallel");
         expect (shell != nullptr && parallel != nullptr, "PLAY: the editor opens PLAY's tabs");
@@ -244,7 +245,7 @@ void runPlayPageTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProce
                                 wrong << owner[other] << " on tab " << view << ", ";
                         std::vector<juce::Component*> parts; // (a hovered dial's route dots lie over the header by design)
                         for (auto* child : page->getChildren())
-                            if (child->isVisible() && dynamic_cast<KnobControl*> (child) == nullptr && dynamic_cast<ModDotStrip*> (child) == nullptr && child->getY() >= 0 && child->getHeight() <= 20)
+                            if (child->isVisible() && dynamic_cast<KnobControl*> (child) == nullptr && dynamic_cast<ModDotStrip*> (child) == nullptr && child->getY() >= 0 && child->getHeight() <= 22)
                                 parts.push_back (child);
                         for (size_t a = 0; a < parts.size(); ++a)
                             for (size_t b = a + 1; b < parts.size(); ++b)
@@ -263,120 +264,61 @@ void runPlayPageTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProce
         for (const auto& entry : juce::StringArray::fromTokens (page->getProperties()["playCards"].toString(), ";", ""))
             if (const auto parts = juce::StringArray::fromTokens (entry, ",", ""); parts.size() == 5)
                 cards[parts[0]] = { parts[1].getIntValue(), parts[2].getIntValue(), parts[3].getIntValue(), parts[4].getIntValue() };
-        for (const auto& [above, below] : { std::pair<const char*, const char*> { "SUB", "NOISE" }, { "FILTER", "PHYSICAL" }, { "ENVELOPE", "LFO" } })
-            expect (cards.count (above) == 1 && cards.count (below) == 1 && cards[above].getX() == cards[below].getX()
-                        && cards[above].getRight() == cards[below].getRight() && cards[above].getHeight() == cards[below].getHeight(),
-                    juce::String ("PLAY: ") + above + " and " + below + " are one column, the same size");
+        const auto sameColumn = [&] (const char* a, const char* b) { return cards[a].getX() == cards[b].getX() && cards[a].getRight() == cards[b].getRight(); };
+        expect (cards.size() == 6 && sameColumn ("SUB", "NOISE") && sameColumn ("SUB", "PHYSICAL") && cards["SUB"].getHeight() == cards["NOISE"].getHeight(),
+                "PLAY: SUB, NOISE and the body's list are one column");
+        expect (cards["FILTER"].getY() == cards["ENVELOPE"].getY() && cards["FILTER"].getY() == cards["LFO"].getY()
+                    && cards["FILTER"].getHeight() == cards["ENVELOPE"].getHeight() && cards["FILTER"].getHeight() == cards["LFO"].getHeight(),
+                "PLAY: FILTER, ENVELOPE and LFO are one row");
+        expect (cards["FILTER"].getX() == page->getWidth() - cards["LFO"].getRight() && cards["LFO"].getRight() == cards["SUB"].getRight(),
+                "PLAY: the cards keep one margin at both sides");
     }
 
-    // ilana 2026-11-04 ("let user fold down the sub noise filter envelope section"): FOLD's rail folds the whole
-    // module block to one line at the foot, the oscillators take the room, and a click on that line brings every
-    // card back where it was.
+    // ilana 2026-12-23 ("2 with a slider in case theres more oscillators"): three oscillators stand side by side with no
+    // slider; a fourth brings it, and dragging it brings the fourth column into view without moving anything else.
     {
-        std::vector<juce::Button*> buttons;
-        findAll<juce::Button> (editor, buttons);
-        juce::Button* tab = nullptr;
-        juce::Button* bar = nullptr;
-        for (auto* button : buttons)
+        std::vector<OscColumnBar*> bars;
+        findAll<OscColumnBar> (editor, bars);
+        std::vector<OscPageViewport*> views;
+        findAll<OscPageViewport> (editor, views);
+        expect (bars.size() == 1 && ! views.empty(), "PLAY: the oscillators' slider is found");
+        if (bars.size() == 1 && ! views.empty())
         {
-            if (button->getName() == "Fold modules")
-                tab = button;
-            if (button->getName() == "Unfold modules")
-                bar = button;
-        }
-        auto* play = tab != nullptr ? tab->getParentComponent() : nullptr;
-        const auto folded = [&play] { return (bool) play->getProperties()["bandsFolded"]; };
-        const auto filterTop = [&play]
-        {
-            for (const auto& entry : juce::StringArray::fromTokens (play->getProperties()["playCards"].toString(), ";", ""))
-                if (const auto parts = juce::StringArray::fromTokens (entry, ",", ""); parts.size() == 5 && parts[0] == "FILTER")
-                    return parts[2].getIntValue();
-            return -1;
-        };
-        expect (play != nullptr && bar != nullptr && visibleInTree (tab) && ! folded(), "PLAY: the module block has its fold tab and is open by default");
-        if (play != nullptr && bar != nullptr)
-        {
-            // (ilana's mock C2: on the block's top edge, half over it, a few px low. Since 2026-12-22 no gap between cards
-            // is in the middle, so it stands over ENVELOPE's empty header stretch, clear of every control, also with all five
-            // envelopes' pills there.)
-            const auto top = filterTop();
-            for (int env = 1; env < 5; ++env)
-                processor.setRevealed (IlanaSynthAudioProcessor::Module::Envelope, env, true);
-            settle (600);
-            juce::String covered;
-            std::vector<juce::Button*> pageButtons;
-            findAll<juce::Button> (*play, pageButtons);
-            std::vector<SourceTab*> pills;
-            findAll<SourceTab> (*play, pills);
-            std::vector<juce::Component*> headerParts (pageButtons.begin(), pageButtons.end());
-            headerParts.insert (headerParts.end(), pills.begin(), pills.end());
-            for (auto* part : headerParts)
-            {
-                const auto r = play->getLocalArea (part->getParentComponent(), part->getBounds());
-                if (part != tab && visibleInTree (part) && r.getY() >= top && r.intersects (tab->getBounds()))
-                    covered << part->getName() << " ";
-            }
-            expect (tab->getY() < top && tab->getBottom() > top + 4 && covered.isEmpty() && pills.size() >= 5,
-                    "PLAY: the fold tab sits on the block's top edge, half over it, and covers no control with five envelopes (tab "
-                        + tab->getBounds().toString() + ", block at " + juce::String (top) + ", over " + covered + ")");
-            for (int env = 1; env < 5; ++env)
-                processor.setRevealed (IlanaSynthAudioProcessor::Module::Envelope, env, false);
+            auto& bar = *bars.front();
+            auto& view = *views.front();
+            for (int osc = 1; osc < 3; ++osc)
+                processor.addOscillator (osc);
+            settle (500);
+            const auto cardsBefore = page->getProperties()["playCards"].toString();
+            const auto third = view.getPage()->getCardBounds (2);
+            expect (! visibleInTree (&bar) && third.getRight() <= view.getWidth(), "PLAY: three oscillators fit side by side with no slider ("
+                                                                                       + third.toString() + " in " + juce::String (view.getWidth()) + ")");
+            processor.addOscillator (3);
+            settle (500);
+            expect (visibleInTree (&bar) && ! bar.getBounds().intersects (view.getBounds()), "PLAY: a fourth oscillator brings the slider under the columns");
+            bar.setCurrentRangeStart (bar.getMaximumRangeLimit());
+            settle (300);
+            const auto fourth = view.getPage()->getCardBounds (3).translated (-view.getViewPositionX(), 0);
+            expect (fourth.getX() >= 0 && fourth.getRight() <= view.getWidth() && page->getProperties()["playCards"].toString() == cardsBefore,
+                    "PLAY: the slider brings the fourth oscillator into view, whole, and nothing else moves (" + fourth.toString() + ")");
+            view.jumpTo (0);
+            processor.loadFactoryPreset (0);
             settle (400);
-            const auto openCards = play->getProperties()["playCards"].toString();
-            tab->triggerClick();
-            settle (60);
-            expect (folded() && visibleInTree (bar) && ! visibleInTree (tab) && bar->getBottom() >= play->getHeight() - 8 && bar->getHeight() >= 18
-                        && filterTop() >= play->getHeight(),
-                    "PLAY: the tab folds the cards under the page's foot and leaves one line at the bottom (line "
-                        + juce::String (bar->getY()) + ".." + juce::String (bar->getBottom()) + " of " + juce::String (play->getHeight())
-                        + ", FILTER at " + juce::String (filterTop()) + ")");
-            expect (bar->getY() > top + 200, "PLAY: folded, the oscillators get the module block's room");
-            bar->triggerClick();
-            settle (60);
-            expect (! folded() && visibleInTree (tab) && ! visibleInTree (bar) && play->getProperties()["playCards"].toString() == openCards,
-                    "PLAY: opening the block again puts every card back where it was");
         }
     }
 
-    // The fold state is remembered: folding writes "playBandsFolded" to the settings file, and an editor opened
-    // later starts folded (and an unfolded one starts open).
+    // "All controls": the oscillator's wide card over the page; Escape closes it.
+    if (auto* play = dynamic_cast<PlayPage*> (page))
     {
-        auto*& shared = tableBrowserSettings();
-        auto* saved = shared;
-        const auto setFolded = [&] (juce::Component& root, bool want)
-        {
-            std::vector<juce::Button*> found;
-            findAll<juce::Button> (root, found);
-            for (auto* button : found)
-                if (button->getName() == (want ? "Fold modules" : "Unfold modules"))
-                {
-                    button->triggerClick();
-                    settle (60);
-                    return;
-                }
-        };
-        if (saved != nullptr)
-        {
-            setFolded (editor, true);
-            expect (saved->getBoolValue ("playBandsFolded", false), "PLAY: folding the module block is saved in the settings file");
-
-            {
-                std::unique_ptr<juce::AudioProcessorEditor> second (processor.createEditor());
-                settle (200);
-                std::vector<juce::Button*> found;
-                findAll<juce::Button> (*second, found);
-                auto startsFolded = false;
-                for (auto* button : found)
-                    if (button->getName() == "Unfold modules" && button->getParentComponent() != nullptr)
-                        startsFolded = (bool) button->getParentComponent()->getProperties()["bandsFolded"];
-                expect (startsFolded, "PLAY: an editor opened after folding starts folded");
-            }
-            shared = saved; // (the second editor's destructor cleared it)
-            setFolded (editor, false);
-            expect (! saved->getBoolValue ("playBandsFolded", true), "PLAY: unfolding is saved too");
-        }
-        else
-            expect (false, "PLAY: the editor's settings file is reachable by the tests");
+        play->openFullView (0);
+        settle (300);
+        auto* full = play->getFullView();
+        expect (full != nullptr && full->getPage().getFullOscillator() == 0 && full->getPage().getBottom() <= play->getHeight(),
+                "PLAY: All controls opens the oscillator's wide card, whole");
+        if (full != nullptr)
+            full->keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
+        settle (300);
+        expect (play->getFullView() == nullptr, "PLAY: Escape closes All controls");
     }
 
     // Slow scrolling over the oscillator cards, one Linux notch (50/256) at a time with the wheel resting between
@@ -390,17 +332,17 @@ void runPlayPageTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProce
         findAll<OscPageViewport> (editor, views);
         OscPageViewport* view = nullptr;
         for (auto* candidate : views)
-            if (visibleInTree (candidate) && candidate->getPage() != nullptr && candidate->getPage()->getHeight() > candidate->getHeight() + 100)
+            if (visibleInTree (candidate) && candidate->getPage() != nullptr && candidate->getPage()->getWidth() > candidate->getWidth() + 100)
                 view = candidate;
         expect (view != nullptr, "PLAY: six oscillators overflow their area");
         if (view != nullptr)
             for (const auto up : { false, true })
             {
-                const auto bottom = view->getPage()->getHeight() - view->getHeight();
+                const auto bottom = view->getPage()->getWidth() - view->getWidth();
                 view->jumpTo (up ? bottom : 0);
                 juce::MouseWheelDetails wheel {};
                 wheel.deltaY = (up ? 50.0f : -50.0f) / 256.0f;
-                auto last = view->getViewPositionY();
+                auto last = view->getViewPositionX();
                 auto backwards = 0;
                 for (int notch = 0; notch < bottom / 29 + 3; ++notch)
                 {
@@ -411,7 +353,7 @@ void runPlayPageTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProce
                     for (int step = 0; step < 10; ++step)
                     {
                         settle (20);
-                        const auto now = view->getViewPositionY();
+                        const auto now = view->getViewPositionX();
                         if (up ? now > last : now < last)
                             ++backwards;
                         last = now;
@@ -419,7 +361,7 @@ void runPlayPageTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProce
                 }
                 settle (400);
                 expect (backwards == 0, juce::String ("PLAY: slow scrolling ") + (up ? "up" : "down") + " never moves back (" + juce::String (backwards) + " steps did)");
-                expect (view->getViewPositionY() == (up ? 0 : bottom), juce::String ("PLAY: slow scrolling ") + (up ? "up reaches the top" : "down reaches the end"));
+                expect (view->getViewPositionX() == (up ? 0 : bottom), juce::String ("PLAY: slow scrolling ") + (up ? "back reaches the first" : "on reaches the last"));
             }
         processor.loadFactoryPreset (0);
         settle (300);

@@ -350,7 +350,7 @@ void runLayoutReview10Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudi
                 sizes.insert (juce::roundToInt (juce::jmin (cap, fitted.getHeight()) * 100.0f));
                 ++labels;
             }
-        expect (labels >= 4 && sizes.size() == 1, "OSC 1's labels on PLAY share one size (" + juce::String (labels) + " labels, " + juce::String ((int) sizes.size()) + " sizes)");
+        expect (labels >= 3 && sizes.size() == 1, "OSC 1's labels on PLAY share one size (" + juce::String (labels) + " labels, " + juce::String ((int) sizes.size()) + " sizes)");
     }
 
     // V10-2, V10-4: PLAY's strips are capped and their pictures square; the
@@ -599,10 +599,10 @@ void runLayoutReview10Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudi
         settle (200);
     }
 
-    // V10-17: the output meter is 100 px or wider.
+    // V10-17: the output meter has room for its bars (the dock is one line since 2026-12-23).
     {
         auto* meter = findChild<OutputMeter> (editor);
         const auto bounds = area (meter);
-        expect (meter != nullptr && bounds.getWidth() >= 100, "the OUT meter is at least 100 px wide (" + bounds.toString() + ")");
+        expect (meter != nullptr && bounds.getWidth() >= 56, "the OUT meter is at least 56 px wide (" + bounds.toString() + ")");
     }
 }

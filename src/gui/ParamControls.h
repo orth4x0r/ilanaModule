@@ -897,6 +897,7 @@ public:
         // (a popup-menu press or a ctrl-click reset is not the start of a drag)
         dragging = isEnabled() && ! event.mods.isPopupMenu() && ! (event.mods.withoutMouseButtons() == juce::ModifierKeys::ctrlModifier);
         lastY = event.position.y;
+        lastX = event.position.x;
         if (auto* owner = getParentComponent()) // (the grab: the value grows, the name turns white)
             owner->repaint();
         proportion = valueToProportionOfLength (getValue());
@@ -934,8 +935,12 @@ public:
             return;
 
         setFine (wantsFine (event.mods));
-        const auto step = (lastY - event.position.y) / fullRangePixels / (wantsFine (event.mods) ? fineDivisor : 1.0f);
+        // (A bar follows the hand along its own length.)
+        const auto bar = (float) getProperties().getWithDefault ("barKnob", 0.0f);
+        const auto step = ((lastY - event.position.y) / fullRangePixels + (bar > 0.0f ? (event.position.x - lastX) / bar : 0.0f))
+                          / (wantsFine (event.mods) ? fineDivisor : 1.0f);
         lastY = event.position.y;
+        lastX = event.position.x;
         // Pushed past an end: once per run into it, the knob says so.
         const auto wanted = proportion + (double) step;
         const auto end = wanted > 1.0 ? 1 : wanted < 0.0 ? -1 : 0;
@@ -1038,7 +1043,7 @@ private:
 
     bool dragging = false, fine = false;
     int lastEnd = 0;
-    float lastY = 0.0f;
+    float lastY = 0.0f, lastX = 0.0f;
     double proportion = 0.0;
 };
 
@@ -1620,6 +1625,28 @@ public:
         packedValueSize = units;
         repaint();
     }
+    // PLAY's calmer names (2026-12-23): not bold, `gap` under the dial, the unit smaller under its number.
+    void setCalmName (int gap)
+    {
+        calmGap = gap;
+        repaint();
+    }
+    // A bar in a row (PLAY's WARP and SPECTRAL amounts): a slider line `length` long, its value at the right end, no
+    // name (the menu beside it says what it is). The routes into it lie on the line. 0: a dial again.
+    void setBar (float length)
+    {
+        if (juce::approximatelyEqual (barLength, length))
+            return;
+        barLength = length;
+        if (length > 0.0f)
+            slider.getProperties().set ("barKnob", length);
+        else
+            slider.getProperties().remove ("barKnob");
+        resized();
+        repaint();
+    }
+    bool isBar() const { return barLength > 0.0f; }
+    static constexpr int barValueWidth = 38, barInset = 5;
     float packedValueUnits() const { return packedValueSize > 0.0f ? packedValueSize : packedD * kPackedValueScale; }
     // Pixels a packed value may run past the dial's width before its unit is dropped ("1.20 kHz").
     void setPackedValueRoom (int pixels)
@@ -1910,6 +1937,11 @@ public:
 
     void paint (juce::Graphics& g) override
     {
+        if (isBar())
+        {
+            paintBarExtras (g);
+            return;
+        }
         const auto mod = processorRef != nullptr && ringConfig.destination != 0
                              ? processorRef->getModDisplay (ringConfig.destination)
                              : 0.0f;
@@ -2001,109 +2033,7 @@ public:
     // The packed knob's value in its dial and name under it (the mockup's 8.5 px
     // and 7.5 px at 1.5x, held to the 10 px floor by font()). A value too wide
     // for the dial loses its unit ("-12 st" reads "-12"); the name says what it is.
-    void paintPackedText (juce::Graphics& g) const
-    {
-        const auto on = isEnabled() ? 1.0f : 0.5f;
-        auto& mutableSlider = const_cast<KnobSlider&> (slider);
-        auto value = mutableSlider.getTextFromValue (mutableSlider.getValue());
-        const auto inner = knobBounds.toFloat().reduced (packedD * 0.1f);
-        // The number in one size for a dial of this size, as big as the ring holds (a unit or a % goes on a
-        // second, smaller line under it: "300" over "ms", "80" over "%"; a value with no unit stays on one
-        // line, four characters at most so it keeps clear of the ring: "x1.0", "+1.5"). The name under the dial
-        // says what it is.
-        auto unit = juce::String();
-        if (value.endsWithChar ('%'))
-        {
-            unit = "%";
-            value = value.dropLastCharacters (1);
-        }
-        else if (value.containsChar (' '))
-        {
-            unit = value.fromLastOccurrenceOf (" ", false, false);
-            value = value.upToLastOccurrenceOf (" ", false, false);
-            // ("20.0" kHz is "20": a whole number needs no decimal; a long unit word, "stages", is the name's job.)
-            if (unit == "kHz" && value.endsWith (".0"))
-                value = value.dropLastCharacters (2);
-            if (unit.length() > 3)
-                unit = {};
-        }
-        // (A zero needs no sign: "+0.0" is "0.0", UI review 31.)
-        if ((value.startsWithChar ('+') || value.startsWithChar ('-')) && value.length() > 1 && value.substring (1).containsOnly ("0."))
-            value = value.substring (1);
-        if (value.length() > 4 && value.containsChar ('.'))
-            value = value.dropLastCharacters (value.length() - 4).trimCharactersAtEnd (".");
-        // ("5.00" is "5.0": two decimals in one digit's dial came within 2 px of the ring, UI review 25.)
-        if (value.length() == 4 && juce::CharacterFunctions::isDigit (value[0]) && value[1] == '.')
-            value = juce::String (value.getDoubleValue(), 1);
-
-        // A small dial (the wave card's AMT knobs, 19 units) has no room for two lines: the number
-        // came to sit on the ring (UI review 30). A % there goes without saying, so the number stands alone.
-        if (packedValueUnits() < 22.0f * kPackedValueScale && unit == "%")
-            unit = {};
-
-        // (While a value is typed over the dial, the box is the value.)
-        if (valueEditor != nullptr)
-            value = unit = {};
-
-        // A ring held or hovered: its depth in the dial, in the source's colour.
-        const auto* hot = hotRouting();
-        auto hotColour = juce::Colours::white;
-        if (hot != nullptr)
-        {
-            value = hotDepthText (*hot);
-            unit = packedValueUnits() < 22.0f * kPackedValueScale ? "" : "%";
-            hotColour = modSourceColour (hot->source);
-        }
-
-        // Grabbed, the number grows a little and the name turns white; released, both settle back (~150 ms).
-        const auto grab = IlanaTheme::fade (const_cast<KnobControl&> (*this), 77, slider.isGrabbed() ? 1.0f : 0.0f, 24.0f);
-        g.setColour ((hot != nullptr ? hotColour : IlanaTheme::Ui::text).withMultipliedAlpha (on));
-        const auto drawn = IlanaTheme::font (packedValueUnits() * (1.0f + 0.07f * grab), true, true);
-        g.setFont (drawn);
-        if (unit.isNotEmpty())
-        {
-            const auto numberH = drawn.getHeight();
-            const auto unitFont = drawn.withHeight (numberH * 0.78f);
-            const auto total = numberH + unitFont.getHeight() - 1.0f;
-            // (A pixel above the middle: the unit's foot keeps 3 px from the ring's end caps.)
-            const auto top = inner.getCentreY() - total * 0.5f - 1.0f;
-            const auto box = inner.toNearestInt().expanded (1, 0);
-            IlanaTheme::drawFitted (g, value, juce::Rectangle<float> (box.getX(), top, box.getWidth(), numberH).toNearestInt(), juce::Justification::centred, 1);
-            g.setFont (unitFont);
-            g.setColour ((hot != nullptr ? hotColour : IlanaTheme::Ui::text2).withMultipliedAlpha (on));
-            IlanaTheme::drawFitted (g, unit, juce::Rectangle<float> (box.getX(), top + numberH - 1.0f, box.getWidth(), unitFont.getHeight()).toNearestInt(), juce::Justification::centred, 1);
-        }
-        else
-            IlanaTheme::drawFitted (g, value, inner.toNearestInt().expanded (1, 0), juce::Justification::centred, 1);
-
-        const auto fine = slider.isFine();
-        const auto atEnd = endName();
-        const auto name = hot != nullptr && label.getText().isNotEmpty()  ? hotSourceName (*hot)
-                          : atEnd.isNotEmpty() && label.getText().isNotEmpty() ? atEnd
-                          : fine && label.getText().isNotEmpty()             ? juce::String ("FINE")
-                                                                              : label.getText();
-        if (name.isNotEmpty() && ! packedNameArea.isEmpty())
-        {
-            g.setColour (hot != nullptr        ? hotColour
-                         : atEnd.isNotEmpty() ? juce::Colours::white
-                         : fine               ? IlanaTheme::accent()
-                                        : IlanaTheme::Ui::text3.interpolatedWith (IlanaTheme::Ui::text, grab).withMultipliedAlpha (on));
-            // (Under the screen floor at a small zoom the same words are wider: no tracking, so neighbours' names keep apart.)
-            const auto nameFont = IlanaTheme::font (packedNameUnits(), true);
-            g.setFont (nameFont.withKerningFactor (nameFont.getHeight() > 6.2f ? 0.0f : 0.08f));
-            const auto lineHeight = (int) std::ceil (nameFont.getHeight()) + 1;
-            if (packedNameWrap && name.containsChar (' ')
-                && (packedNameAlwaysWraps
-                    || juce::GlyphArrangement::getStringWidth (juce::Font (nameFont), name) > (float) (packedNameArea.getWidth() - 2 * packedPadX - 8) - 2.0f))
-            {
-                auto area = packedNameArea;
-                IlanaTheme::drawFitted (g, name.upToFirstOccurrenceOf (" ", false, false), area.removeFromTop (lineHeight), juce::Justification::centredTop, 1);
-                IlanaTheme::drawFitted (g, name.fromFirstOccurrenceOf (" ", false, false), area.removeFromTop (lineHeight), juce::Justification::centredTop, 1);
-            }
-            else
-                IlanaTheme::drawFitted (g, name, packedNameArea, juce::Justification::centredTop, 1);
-        }
-    }
+    void paintPackedText (juce::Graphics& g) const;
 
     void paintRings (juce::Graphics& g, int highlighted)
     {
@@ -2238,6 +2168,9 @@ public:
             g.fillEllipse (juce::Rectangle<float> (7.0f, 7.0f).withCentre ({ centre.x, top }));
         }
 
+        if (isBar())
+            return;
+
         if (packedD > 0.0f)
         {
             paintPackedText (g);
@@ -2310,6 +2243,15 @@ public:
     // Applies computeKnobGeometry's parts (the one place that decides them).
     void resized() override
     {
+        if (isBar())
+        {
+            label.setVisible (false);
+            knobBounds = getLocalBounds();
+            slider.setPaintingIsUnclipped (true);
+            slider.setBounds (knobBounds);
+            layoutDots();
+            return;
+        }
         const auto mode = layoutMode();
         const auto geometry = computeKnobGeometry (layoutSpec (getLocalBounds()));
         lastGeometry = geometry;
@@ -2449,7 +2391,7 @@ private:
         const auto spare = ringRoom() - (dialRadius() + 1.5f);
         return spare < 0.0f ? 0 : juce::jmin (maxRings, 1 + (int) std::floor (spare / 2.5f + 0.001f));
     }
-    int numRings() const { return juce::jmin ((int) modRouting.routings.size(), ringCapacity()); }
+    int numRings() const { return isBar() ? 0 : juce::jmin ((int) modRouting.routings.size(), ringCapacity()); }
 
     // How far from the dial's centre a ring's middle may run: inside the
     // knob's sides with its stroke and outline, and under the name above
@@ -2803,7 +2745,7 @@ private:
 
         // A packed knob's "+N" sat on its own rings (its cell has no room round them, UI review 26): it goes up into
         // the parent, just clear of the outer ring's top right, so it can stand outside the knob's box.
-        const auto wantsVisible = ! compact && (roomBeside ? ! modRouting.routings.empty() : (int) modRouting.routings.size() > shownRings);
+        const auto wantsVisible = ! compact && ! isBar() && (roomBeside ? ! modRouting.routings.empty() : (int) modRouting.routings.size() > shownRings);
         auto* parent = getParentComponent();
         const auto lifted = packedD > 0.0f && ! roomBeside && parent != nullptr;
         auto* host = lifted ? parent : static_cast<juce::Component*> (this);
@@ -3251,7 +3193,9 @@ private:
     bool hover = false;
     bool compact = false, inlineText = false;
     float packedD = 0.0f;
-    int packedValueRoom = 0;
+    int packedValueRoom = 0, calmGap = 0;
+    float barLength = 0.0f;
+    void paintBarExtras (juce::Graphics& g);
     bool packedNameWrap = false, packedNameAlwaysWraps = false;
     float packedNameSize = 0.0f;
     float packedValueSize = 0.0f; // (0: the dial's share)
@@ -4150,6 +4094,7 @@ public:
         repaint();
     }
     // The size of a name to the switch's right (7.3 px in the cards; the OSC strip's Manual tuning and the dock's LEGATO are bigger).
+    void setFlushNameSize (float size) { flushNameSize = size; repaint(); }
     void setRightNameSize (float size)
     {
         rightNameSize = size;
@@ -4228,8 +4173,9 @@ public:
             }
             else if (packedPlace == NamePlace::left || packedPlace == NamePlace::leftFlush)
             {
-                g.setColour (IlanaTheme::Ui::text3.withMultipliedAlpha (on));
-                g.setFont (IlanaTheme::font (IlanaTheme::TextSize::packedLabel, true).withKerningFactor (0.08f));
+                const auto flush = flushNameSize > 0.0f; // (the dock's LEGATO: its row's text size)
+                g.setColour ((flush ? IlanaTheme::Ui::text2 : IlanaTheme::Ui::text3).withMultipliedAlpha (on));
+                g.setFont (flush ? IlanaTheme::font (flushNameSize) : IlanaTheme::font (IlanaTheme::TextSize::packedLabel, true).withKerningFactor (0.08f));
                 IlanaTheme::drawFitted (g, button.getButtonText(), juce::Rectangle<int> { 0, b.getY(), juce::jmax (0, b.getX() - 3), b.getHeight() }, packedPlace == NamePlace::leftFlush ? juce::Justification::centredLeft : juce::Justification::centredRight, 1);
             }
             else
@@ -4313,7 +4259,7 @@ private:
     bool inlineLabel = false, groupStyle = false, bareSwitch = false, smallName = false;
     bool callGlow = false;
     NamePlace packedPlace = NamePlace::none;
-    float rightNameSize = 7.3f, belowNameSize = 0.0f;
+    float rightNameSize = 7.3f, belowNameSize = 0.0f, flushNameSize = 0.0f;
     bool rightNameIsCaption = false;
     juce::Colour groupColour;
     juce::String groupText;
@@ -4871,3 +4817,5 @@ inline void layoutRow (juce::Rectangle<int> area, const std::vector<juce::Compon
         item->setBounds (cell);
     }
 }
+
+#include "KnobBar.h"

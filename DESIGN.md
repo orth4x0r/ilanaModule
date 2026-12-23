@@ -50,7 +50,7 @@ The tokens above are copied from `src/gui/IlanaLookAndFeel.h` (`IlanaTheme::Ui`,
 
 ## Overview
 
-A dark, flat graphite instrument panel with one accent. Operate mode: the tool disappears into the sound. Density like Vital, every control on one grid, big readable text at real scale. Authority, in order: the approved PLAY page (mockup fit8, `src/gui/pages/PlayPage.h`), the review-23 card language (headed sections on one grid), then `docs/UI-CONVENTIONS.md`.
+A dark, flat graphite instrument panel with one accent. Operate mode: the tool disappears into the sound. Density like Vital, every control on one grid, big readable text at real scale. Authority, in order: the approved PLAY page ("Side by side", 2026-12-23, `src/gui/pages/PlayPageLayout.cpp` and `OscPageColumns.cpp`), the review-23 card language (headed sections on one grid), then `docs/UI-CONVENTIONS.md`.
 
 ## Colors
 
@@ -77,7 +77,7 @@ One spacing grid per card: controls in rows and columns with shared edges and ba
 
 ## Elevation & Depth
 
-Flat. Cards are a panel fill with a 1 px line; displays are recessed wells (darker, inner line). A soft glow (`paintGlow`) marks a live or lit state only.
+Flat. Cards are a panel fill (PLAY: no line; the pages not yet carried over keep a 1 px line); displays are recessed wells (darker, inner line). A soft glow (`paintGlow`) marks a live or lit state only.
 
 ## Shapes
 

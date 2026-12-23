@@ -71,7 +71,7 @@ public:
 
         // The well frames the plot only; the time ruler sits under it,
         // outside the frame (UI review 7, V7-23).
-        IlanaTheme::paintWell (g, bounds.withTrimmedBottom (slim || rulerInside ? 0.0f : rulerHeight + 2.0f), 6.0f);
+        IlanaTheme::paintWell (g, *this, bounds.withTrimmedBottom (slim || rulerInside ? 0.0f : rulerHeight + 2.0f), 6.0f);
 
         const auto geo = layoutGeometry();
 
@@ -101,8 +101,7 @@ public:
         filled.lineTo (geo.x0, geo.yBottom);
         filled.closeSubPath();
 
-        g.setColour (curveColour.withAlpha (0.12f));
-        g.fillPath (filled);
+        IlanaTrace::fillFading (g, filled, curveColour, geo.yBottom);
 
         IlanaTrace::paintTrace (g, path, curveColour);
 
@@ -247,7 +246,7 @@ public:
     juce::Rectangle<float> getPlotArea() const
     {
         if (slim)
-            return getLocalBounds().toFloat().reduced (12.0f, 9.0f);
+            return getLocalBounds().toFloat().reduced (10.0f, 9.0f);
         if (rulerInside)
             return getLocalBounds().toFloat().withTrimmedTop (12.0f).withTrimmedBottom (rulerHeight + 3.0f + 5.0f).reduced (12.0f, 0.0f);
         return getLocalBounds().toFloat().withTrimmedTop (14.0f).withTrimmedBottom (rulerHeight + 2.0f + 8.0f).reduced (12.0f, 0.0f);
@@ -319,7 +318,8 @@ private:
 
         // A little headroom so the release end is never pinned to the edge,
         // and a minimum span so tiny envelopes don't zoom in absurdly.
-        return plot.getWidth() / juce::jmax (1.6f, total * 1.15f);
+        // (PLAY's card: the whole envelope, edge to edge.)
+        return plot.getWidth() / (slim ? juce::jmax (0.8f, total) : juce::jmax (1.6f, total * 1.15f));
     }
 
     Geometry layoutGeometry() const
