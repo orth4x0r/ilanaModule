@@ -441,8 +441,9 @@ public:
     void mouseDown (const juce::MouseEvent& event) override;
 
     static juce::Colour colour() { return juce::Colour (0xff3fd0e6); }
-    // (Packed as the other pop-ups, UI review 26: four 48 px cells, PLAY's knob pitch, not spread over 262 px.)
-    static constexpr int cell = 48, width = 4 * cell + 2 * 12 + 6, height = 98, headerHeight = Space::cardHeaderOsc;
+    // (Packed as the other pop-ups, UI review 26: four 48 px cells, PLAY's knob pitch, not spread over 262 px;
+    // 2026-12-23: LOOSE's switch is a fifth cell in the row, not a line of its own under it.)
+    static constexpr int cell = 48, switchCell = 72, width = 4 * cell + switchCell + 2 * 8 + 6, height = 82, headerHeight = Space::cardHeaderOsc;
     static constexpr float dialSize = 28.0f;
 
     void paint (juce::Graphics& g) override;
@@ -550,6 +551,7 @@ private:
     };
 
     static constexpr int sideMargin = 7, bottomMargin = 4, hGap = 5, vGap = 5, headerHeight = Space::cardHeaderPacked, cell = 35;
+    static constexpr float filterMainDial = 36.0f; // CUTOFF and RESO
     static constexpr int minBand = 62, rowHeight = 119, foldedRailHeight = 22, tabDrop = 4;
     static constexpr float dialSize = 28.0f;
 

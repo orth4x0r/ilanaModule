@@ -157,9 +157,66 @@ void runOscTypeTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProces
     settle (400);
     // (PLAY's three cards leave no free slot: its add row is on the OSC page.)
 
+    // The exciter's SLAP is never under the engine switch (BURST's four names reached its place in the title row).
+    if (auto* mode = processor.apvts.getParameter ("osc1_mode"))
+        if (auto* excite = processor.apvts.getParameter ("osc1_excite"))
+        {
+            const auto modeWas = mode->getValue(), exciteWas = excite->getValue();
+            mode->setValueNotifyingHost (mode->convertTo0to1 (1.0f));
+            excite->setValueNotifyingHost (excite->convertTo0to1 (0.0f)); // Burst
+            settle (500);
+            std::vector<ToggleControl*> toggles;
+            findAll<ToggleControl> (editor, toggles);
+            std::vector<PositionSwitch*> engineSwitches;
+            findAll<PositionSwitch> (editor, engineSwitches);
+            auto seen = 0, covered = 0;
+            for (auto* toggle : toggles)
+                if (visibleInTree (toggle) && toggle->getWidth() > 0 && toggle->getButton().getButtonText() == "SLAP")
+                {
+                    ++seen;
+                    for (auto* engines : engineSwitches)
+                        covered += visibleInTree (engines) && editor.getLocalArea (engines, engines->getLocalBounds()).intersects (editor.getLocalArea (toggle, toggle->getLocalBounds())) ? 1 : 0;
+                }
+            expect (seen == 1 && covered == 0, "PLAY: a Burst string's SLAP shows whole, clear of the engine switch (" + juce::String (seen) + " seen, " + juce::String (covered) + " covered)");
+            mode->setValueNotifyingHost (modeWas);
+            excite->setValueNotifyingHost (exciteWas);
+            settle (300);
+        }
+
     // FM: another type's card offers the switch; an operator's doesn't.
     editor.showOperatorEnvelope (0); // (the FM page on OSC 1)
     settle (500);
+    // Its menus stand on the knobs' columns: each is centred over the knobs it covers.
+    {
+        std::vector<ComboControl*> menus;
+        findAll<ComboControl> (editor, menus);
+        std::vector<KnobControl*> knobs;
+        findAll<KnobControl> (editor, knobs);
+        auto checked = 0;
+        juce::String off;
+        for (auto* menu : menus)
+        {
+            const auto name = menu->getLabelText();
+            if (! visibleInTree (menu) || menu->getWidth() == 0 || (name != "TUNING" && name != "SNAP" && name != "ENVELOPE" && name != "FEEDBACK"))
+                continue;
+            const auto box = editor.getLocalArea (menu, menu->getLocalBounds());
+            auto total = 0, covered = 0;
+            for (auto* knob : knobs)
+                if (visibleInTree (knob) && knob->getParentComponent() == menu->getParentComponent())
+                {
+                    const auto dial = editor.getLocalPoint (knob, knob->getDialCentre()).toInt();
+                    if (dial.y > box.getBottom() && dial.y < box.getBottom() + 120 && dial.x > box.getX() && dial.x < box.getRight())
+                    {
+                        total += dial.x;
+                        ++covered;
+                    }
+                }
+            ++checked;
+            if (covered == 0 || std::abs (total / covered - box.getCentreX()) > 2)
+                off << name << " ";
+        }
+        expect (checked == 3 && off.isEmpty(), "FM: the card's menus stand on its knobs' columns (" + juce::String (checked) + " menus, off: " + off + ")");
+    }
     {
         const auto makeShown = [&editor]
         {

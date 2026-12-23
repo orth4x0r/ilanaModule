@@ -66,7 +66,7 @@
  "src/gui/pages/PageHelpers.h": 6,
  "src/gui/pages/PatchLfo.cpp": 13,
  "src/gui/pages/PatchPage.cpp": 86,
- "src/gui/pages/PlayPage.cpp": 54,
+ "src/gui/pages/PlayPage.cpp": 52,
  "src/gui/pages/SeqPage.cpp": 39,
  "src/gui/pages/VectorPage.cpp": 11
 }

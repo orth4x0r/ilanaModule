@@ -117,7 +117,8 @@ private:
     juce::Colour colour;
 };
 
-// A small selector of two or three solid-fill pills (the slope, SUB's octave).
+// A small selector of two or three pills (the slope, SUB's octave, SERIAL / PARALLEL): the chosen one tinted and
+// outlined, not filled, so a second-level choice never shouts over the card's tabs (2026-12-23).
 class PillChoice : public ParamBoundComponent
 {
 public:
@@ -166,14 +167,11 @@ public:
                                              : juce::Rectangle<float> (bounds.getX() + width * (float) option, bounds.getY(), width, bounds.getHeight()).reduced (1.5f, 1.0f));
             const auto on = values[(size_t) option] == current;
             const auto hovered = isMouseOver() && cellBounds.contains (mouse);
-            g.setColour (on ? colour : IlanaTheme::Ui::raised.interpolatedWith (colour, hovered ? 0.12f : 0.0f));
+            g.setColour (IlanaTheme::Ui::raised.interpolatedWith (colour, on ? 0.26f : hovered ? 0.12f : 0.0f));
             g.fillRoundedRectangle (cellBounds, 4.0f);
-            if (! on)
-            {
-                g.setColour (IlanaTheme::Ui::line);
-                g.drawRoundedRectangle (cellBounds.reduced (0.5f), 4.0f, 1.0f);
-            }
-            g.setColour (on ? IlanaTheme::Ui::header : IlanaTheme::Ui::text2);
+            g.setColour (on ? colour.withAlpha (0.65f) : IlanaTheme::Ui::line);
+            g.drawRoundedRectangle (cellBounds.reduced (0.5f), 4.0f, 1.0f);
+            g.setColour (on ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
             g.setFont (IlanaTheme::font (IlanaTheme::TextSize::packedBody, true));
             g.drawText (labels[option], cellBounds, juce::Justification::centred);
         }

@@ -71,6 +71,13 @@ FmPage::FmPage (IlanaSynthAudioProcessor& p)
             for (auto* control : operators[(size_t) source]->all())
                 addChildComponent (control);
 
+            // ("Cross Pair" is wider than the menu over its knob: the box and the menu say CROSS, the tooltip the rest.
+            // Same item ids, so the attachment still matches them.)
+            {
+                auto& box = operators[(size_t) source]->feedbackType.getComboBox();
+                for (int item = 0; item < box.getNumItems(); ++item)
+                    box.changeItemText (box.getItemId (item), box.getItemText (item).replace ("Cross Pair", "Cross"));
+            }
             // FB TYPE only acts with a feedback route (I6-10).
             effectRules.add (operators[(size_t) source]->feedbackType,
                              effectRules.isAbove (FmDiagram::routeId (source, source), 0.0005f));
@@ -134,8 +141,7 @@ FmPage::FmPage (IlanaSynthAudioProcessor& p)
         // operator (the same sound, the operator's controls).
         // (An action, not a jump: a tinted pill.)
         makeOperator.setButtonText ("SWITCH TO FM / DX7");
-        IlanaTheme::makePill (makeOperator, fmColour());
-        makeOperator.setToggleState (true, juce::dontSendNotification);
+        IlanaTheme::makePill (makeOperator, fmColour()); // (an action, so never lit: lit, it read as the chosen tab beside OSC 1)
         makeOperator.setTooltip ("Make this oscillator an FM / DX7 operator: it sounds the same, and gets ratio and fixed tuning and the OP ENV");
         makeOperator.onClick = [this]
         {
@@ -600,72 +606,49 @@ void FmPage::layoutPlainOperator (OperatorControls& controls)
     auto inner = operatorCard.reduced (10, 0);
     inner.removeFromTop (30);
     inner.removeFromBottom (8);
-    // TUNING, SNAP, ENVELOPE and FB TYPE in one row of menus, the knobs in one row under them, the hint at the
-    // foot; the envelope's graph fills the height at the right.
-    // One even column grid for the knobs: a single row of five (a Semitones oscillator: SEMI, FINE, LEVEL, KEY SCALE,
-    // FEEDBACK), or three over three when RATIO / FIXED makes six. The width a row of five does not need goes to the
-    // envelope's graph.
-    const auto sixKnobs = juce::roundToInt (read (OscillatorIds::prefixes[(size_t) selectedOperator] + juce::String ("_tune"))) != OscTuning::Semitones;
-    const auto gridWidth = juce::jmin (sixKnobs ? 340 : 5 * 70, inner.getWidth() * 62 / 100);
-    auto left = inner.removeFromLeft (gridWidth);
+    // One row of knobs at the left, a menu over the knobs it sets, on the same columns (2026-12-23: three menus spread
+    // over five knobs, or four over two rows of three, lined up with none of them): TUNING over the tuning knobs,
+    // ENVELOPE over LEVEL and KEY SCALE, FEEDBACK over its own knob. The envelope's graph takes the rest.
+    const auto tune = juce::roundToInt (read (OscillatorIds::prefixes[(size_t) selectedOperator] + juce::String ("_tune")));
+    std::vector<KnobControl*> row;
+    if (tune == OscTuning::Ratio)
+        row.push_back (&controls.ratio);
+    if (tune == OscTuning::Fixed)
+        row.push_back (&controls.fixedHz);
+    for (auto* knob : { &controls.semi, &controls.fine, &controls.level, &controls.keyLevel, &controls.feedback })
+        row.push_back (knob);
+    const auto columns = (int) row.size();
+    const auto pitch = juce::jmin (72, inner.getWidth() * 62 / 100 / columns);
+    auto left = inner.removeFromLeft (pitch * columns);
     inner.removeFromLeft (10);
     if (ampGraph != nullptr)
         ampGraph->setBounds (inner);
 
-    const auto tune = juce::roundToInt (read (OscillatorIds::prefixes[(size_t) selectedOperator] + juce::String ("_tune")));
-    std::vector<juce::Component*> menus { &controls.tune };
-    if (tune == OscTuning::Ratio)
-        menus.push_back (&controls.snap);
-    menus.push_back (&controls.ampEnv);
-    menus.push_back (&controls.feedbackType);
-
-    std::vector<juce::Component*> knobsInRow;
-    if (tune == OscTuning::Ratio)
-        knobsInRow.push_back (&controls.ratio);
-    if (tune == OscTuning::Fixed)
-        knobsInRow.push_back (&controls.fixedHz);
-    for (auto* knob : { &controls.semi, &controls.fine, &controls.level, &controls.keyLevel, &controls.feedback })
-        knobsInRow.push_back (knob);
-
-    constexpr int menuHeight = 40, gap = 6, ringRowHeight = 112;
-    // (Two rows share the height the card has: with six oscillators the algorithm row takes some, and the second row's
-    // names stood on the card's border.)
-    const auto gridRowHeight = juce::jmin (100, (left.getHeight() - menuHeight - gap) / 2);
-    const auto count = (int) knobsInRow.size();
-    const auto twoRows = count > 5 && left.getHeight() - menuHeight - gap >= 140;
-    const auto columns = twoRows ? 3 : count;
-    const auto rowsHere = twoRows ? (count + 2) / 3 : 1;
-    // The menus and the dials are one block, centred in the left area (height and width), so the room around it is even.
-    const auto knobsHeight = twoRows ? rowsHere * gridRowHeight : ringRowHeight;
-    const auto cellWidth = left.getWidth() / juce::jmax (1, columns);
-    const auto blockWidth = cellWidth * columns;
-    auto block = left.withSizeKeepingCentre (left.getWidth(), juce::jmin (left.getHeight(), menuHeight + gap + knobsHeight));
-    auto menuRow = block.removeFromTop (menuHeight).withSizeKeepingCentre (blockWidth, menuHeight);
-    // (Spare height goes above, between and below alike, not all of it round one tight block.)
-    const auto spare = twoRows ? 0 : juce::jmax (0, left.getHeight() - menuHeight - gap - knobsHeight) / 12;
-    menuRow.translate (0, -spare);
-    block.translate (0, spare);
-    block.removeFromTop (gap);
-    block = block.withSizeKeepingCentre (blockWidth, block.getHeight());
-    const auto cellHeight = twoRows ? gridRowHeight : block.getHeight();
-    auto nameUnits = 0.0f;
-    for (int i = 0; i < count; ++i)
-        if (auto* knob = dynamic_cast<KnobControl*> (knobsInRow[(size_t) i]))
-        {
-            knob->placeAsRing (juce::Rectangle<int> (block.getX() + (i % columns) * cellWidth, block.getY() + (i / columns) * cellHeight,
-                                                     cellWidth, cellHeight).reduced (2, 0), twoRows ? 46 : count <= 5 ? 60 : 44);
-            nameUnits = nameUnits > 0.0f ? nameUnits : knob->packedNameUnits();
-        }
-    // The menus as SEQ GENERATE's (UI polish 2026-11-26): wells on one line over the rings, the same left and right
-    // edges, each name under its well at the rings' name size.
-    const auto menuW = menuRow.getWidth() / juce::jmax (1, (int) menus.size());
-    for (size_t i = 0; i < menus.size(); ++i)
+    // (The spare height goes above, between and below alike.)
+    constexpr int menuHeight = 38, ringRowHeight = 78, dial = 52;
+    const auto space = juce::jlimit (4, 36, (left.getHeight() - menuHeight - ringRowHeight) / 3);
+    auto block = left.withSizeKeepingCentre (left.getWidth(), juce::jmin (left.getHeight(), menuHeight + space + ringRowHeight));
+    const auto menuRow = block.removeFromTop (menuHeight);
+    block.removeFromTop (space);
+    for (int i = 0; i < columns; ++i)
+        row[(size_t) i]->placeAsRing (block.withX (block.getX() + i * pitch).withWidth (pitch).reduced (2, 0), juce::jmin (dial, pitch - 10));
+    // The menus as SEQ GENERATE's (UI polish 2026-11-26): wells on one line, each name under its well at the rings' name size.
+    const auto nameUnits = row.front()->packedNameUnits();
+    const auto placeMenu = [&] (ComboControl& menu, int first, int span)
     {
-        const auto cell = menuRow.withX (menuRow.getX() + (int) i * menuW).withWidth (menuW).reduced (3, 0); // off-grid (SEQ's cells' 3 px a side)
-        if (auto* menu = dynamic_cast<ComboControl*> (menus[i]))
-            menu->setNameBelow (nameUnits, 3);
-        menus[i]->setBounds (cell);
+        menu.setNameBelow (nameUnits, 4, 21); // (21: under 22 px every value takes one size, as SEQ's)
+        menu.setBounds (menuRow.withX (menuRow.getX() + first * pitch).withWidth (span * pitch).reduced (3, 0)); // off-grid (SEQ's cells' 3 px a side)
+    };
+    const auto tuningColumns = columns - 3;
+    if (tune == OscTuning::Ratio)
+    {
+        placeMenu (controls.tune, 0, 1); // (TUNING over RATIO; SNAP needs two for "Harmonic")
+        placeMenu (controls.snap, 1, 2);
     }
+    else
+        placeMenu (controls.tune, 0, tuningColumns);
+    placeMenu (controls.ampEnv, tuningColumns, 2);
+    placeMenu (controls.feedbackType, tuningColumns + 2, 1);
     // Another type's way to the operator's controls: on the title line, left of the oscillator picker.
     if (makeOperator.isVisible())
     {
@@ -917,20 +900,17 @@ void FmPage::layoutRoutes ()
     // (Polish pass 6: FM MODE and EXTRAS stack right under the list, a 10 px gap each; OUTPUT takes what is left.)
     inner.removeFromTop (routes.empty() ? 40 : 10);
 
+    mode.setNameFlush();
     mode.setBounds (inner.removeFromTop (38));
     inner.removeFromTop (10);
 
     extrasTitle = inner.removeFromTop (titleHeight);
     auto extras = inner.removeFromTop (extrasRowHeight);
-    // (Cells as wide as what they hold: SYNC 2 TO 1's name and the noise type's longest word.)
-    constexpr std::array<float, 4> weights { 0.9f, 1.3f, 1.1f, 0.9f };
-    const auto unit = (float) extras.getWidth() / (weights[0] + weights[1] + weights[2] + weights[3]);
+    // (Four even columns.)
     const auto cellAt = [&] (int i)
     {
-        auto x = (float) extras.getX();
-        for (int k = 0; k < i; ++k)
-            x += weights[(size_t) k] * unit;
-        return juce::Rectangle<int> (juce::roundToInt (x), extras.getY(), juce::roundToInt (weights[(size_t) i] * unit), extras.getHeight());
+        const auto x = extras.getX() + i * extras.getWidth() / 4;
+        return extras.withX (x).withRight (extras.getX() + (i + 1) * extras.getWidth() / 4);
     };
     ringMod->setVisible (true);
     hardSync.setVisible (true);
@@ -948,7 +928,7 @@ void FmPage::layoutRoutes ()
     hardSync.setBelowNameSize (ringMod->packedNameUnits());
     hardSync.setBounds (cellAt (1).withTop (middle - 7).withBottom (extras.getBottom()));
     hardSync.setNameDrop (juce::jmax (0, nameTop - (middle - 7 + 15 + 1)));
-    noiseTypeMenu.setBounds (cellAt (2).withSizeKeepingCentre (cellAt (2).getWidth() - 6, 24).withY (middle - 12));
+    noiseTypeMenu.setBounds (cellAt (2).withSizeKeepingCentre (cellAt (2).getWidth(), 21).withY (middle - 10)); // (21: under 22 px a select's value takes the body size, as SEQ's)
     noiseTypeTitle = cellAt (2).withTop (nameTop).withHeight (14);
 
     // The rest: the sound's wave and spectrum, live, so a route's depth shows as sidebands as it turns (no bare

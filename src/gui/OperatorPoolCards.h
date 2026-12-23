@@ -543,6 +543,7 @@ public:
             for (int i = 0; i < numStageControls; ++i)
                 if (auto* knob = dynamic_cast<KnobControl*> (row[(size_t) i].get()))
                     knob->setPackedDial (compact ? compactDial : 0.0f);
+        tabs.setTextSize (compact ? IlanaTheme::TextSize::packedBody : 0.0f);
         updateVisibility();
         resized();
         repaint();
@@ -551,7 +552,7 @@ public:
     static constexpr float compactDial = 28.0f;
     // The FM card's knobs (UI review 31, 17): PLAY's rings, the value inside, one dial size across the card.
     static constexpr int ringDial = 36, ringRowHeight = 62;
-    static constexpr int compactPitch = 46, compactRow = 39, compactGap = 10, compactLine = 20, compactLineGap = 4;
+    static constexpr int compactPitch = 46, compactRow = 45, compactGap = 10, compactLine = 20, compactLineGap = 4;
     static constexpr int compactColumn = 4 * compactPitch, compactHeight = compactLine + compactLineGap + 2 * compactRow;
 
     void selectOperator (int osc)
@@ -1087,12 +1088,13 @@ public:
         for (auto* knob : { &rate, &delay, &pitchDepth, &pitchSens, &ampDepth })
             knob->setPackedDial (compact ? compactDial : 0.0f);
         retrig.setPackedName (compact ? ToggleControl::NamePlace::below : ToggleControl::NamePlace::none);
+        retrig.setBelowNameSize (compact ? rate.packedNameUnits() : 0.0f);
         resized();
         repaint();
     }
 
     static constexpr float compactDial = 28.0f;
-    static constexpr int compactPitch = 61, compactRow = 39, compactGap = 10, compactLine = 16, compactLineGap = 4;
+    static constexpr int compactPitch = 61, compactRow = 45, compactGap = 10, compactLine = 16, compactLineGap = 4;
     static constexpr int compactColumn = 3 * compactPitch, compactHeight = compactLine + compactLineGap + 2 * compactRow;
     // (SHAPE in the pop-up's title row: the editor is just the graph and the two knob rows.)
     static constexpr int compactHeightInTitle = 2 * compactRow;

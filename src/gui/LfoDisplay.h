@@ -362,12 +362,15 @@ public:
         {
             // A menu, not a label: the pill ends in a chevron (V10-20).
             const auto chip = gridChipBounds();
-            IlanaTheme::paintPill (g, chip.withTrimmedRight (6.0f), brush != brushOff ? "PAINT " + juce::String (paintCells())
-                                                                    : gridDivisions > 0 ? "GRID " + juce::String (gridDivisions) : juce::String ("GRID OFF"),
-                                   traceColour, shape == IlanaSynthAudioProcessor::curveShape && gridDivisions > 0,
-                                   chip.contains (getMouseXYRelative().toFloat()) ? 1.0f : 0.0f);
+            const auto label = brush != brushOff ? "PAINT " + juce::String (paintCells())
+                                                 : gridDivisions > 0 ? "GRID " + juce::String (gridDivisions) : juce::String ("GRID OFF");
+            const auto hovered = chip.contains (getMouseXYRelative().toFloat());
+            IlanaTheme::paintPill (g, chip, {}, traceColour, shape == IlanaSynthAudioProcessor::curveShape && gridDivisions > 0, hovered ? 1.0f : 0.0f);
+            g.setColour (hovered ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
+            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::packedBody, true).withKerningFactor (0.06f));
+            g.drawText (label, chip.withTrimmedLeft ((float) Space::s8).withTrimmedRight (15.0f), juce::Justification::centredLeft);
             juce::Path chevron;
-            const auto at = juce::Point<float> (chip.getRight() - 9.0f, chip.getCentreY());
+            const auto at = juce::Point<float> (chip.getRight() - 11.0f, chip.getCentreY());
             chevron.startNewSubPath (at.x - 3.0f, at.y - 1.5f);
             chevron.lineTo (at.x, at.y + 1.5f);
             chevron.lineTo (at.x + 3.0f, at.y - 1.5f);

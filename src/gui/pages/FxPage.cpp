@@ -181,7 +181,7 @@ FxPage::FxPage (IlanaSynthAudioProcessor& p)
 
     slotGroups.push_back ({});
     slotGroups.push_back ({ &ampMode, &ampDrive, &ampBass, &ampMid, &ampTreble, &ampLevel });
-    slotGroups.push_back ({ &driveOn, &driveAmount, &driveMix, &foldAmount, &driveType, &foldType });
+    slotGroups.push_back ({ &driveOn, &driveAmount, &foldAmount, &driveMix, &driveType, &foldType });
     slotGroups.push_back ({ &crushOn, &crushBits, &crushDown, &crushMix });
     slotGroups.push_back ({ &compThreshold, &compRatio, &compAttack, &compRelease, &compMakeup, &compMix });
     slotGroups.push_back ({ &combOn, &combFreq, &combFeedback, &combMix });
@@ -191,7 +191,7 @@ FxPage::FxPage (IlanaSynthAudioProcessor& p)
     slotGroups.push_back ({ &delayOn, &delayTime, &delayTimeR, &delaySync, &delayDiv, &delayFeedback,
                             &delayDamping, &delayPingPong, &delayMix, &delayPitch, &delayWow, &delayDuck,
                             &tapsOn, &tapsPattern, &tapsMix });
-    slotGroups.push_back ({ &stutterOn, &stutterDiv, &stutterMix, &stutterReverse, &stutterPitch });
+    slotGroups.push_back ({ &stutterOn, &stutterDiv, &stutterReverse, &stutterPitch, &stutterMix });
     slotGroups.push_back ({ &smearOn, &smearSize, &smearDensity, &smearMix });
     slotGroups.push_back ({ &freezeOn, &freezeMix });
     slotGroups.push_back ({ &reverbOn, &reverbType, &reverbSize, &reverbDamping, &reverbBass, &reverbPreDelay, &reverbWidth, &reverbKeepDry, &reverbMix });
@@ -363,6 +363,7 @@ FxPage::FxPage (IlanaSynthAudioProcessor& p)
         quiet->setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
         quiet->setColour (juce::TextButton::textColourOffId, IlanaTheme::Ui::text2);
     }
+    loadIrButton.getProperties().set ("packedButton", true); // (the size of the menus beside it)
     loadIrButton.onClick = [this]
     {
         fileChooser = std::make_unique<juce::FileChooser> (
@@ -471,6 +472,7 @@ FxPage::FxPage (IlanaSynthAudioProcessor& p)
     });
     stackContent.addChildComponent (*gateGrid);
     stackContent.addChildComponent (tapGrid);
+    eqCurve.setColour (fxColour (29));
     stackContent.addChildComponent (eqCurve);
     stackContent.addChildComponent (loadIrButton);
     stackContent.addChildComponent (filterPicker);
