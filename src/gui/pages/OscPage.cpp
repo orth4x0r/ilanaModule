@@ -1284,7 +1284,11 @@ void OscPage::timerCallback ()
 
 void OscPage::paint (juce::Graphics& g)
 {
-    IlanaTheme::paintPageBackground (g, getLocalBounds());
+    // (The columns stand on the plain ground: the page's haze is a full-size gradient on every frame, and can't be seen here.)
+    if (isColumns())
+        g.fillAll (IlanaTheme::Ui::bg);
+    else
+        IlanaTheme::paintPageBackground (g, getLocalBounds());
 
     for (const auto& card : cards)
         paintOscCard (g, card);

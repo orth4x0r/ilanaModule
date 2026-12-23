@@ -480,20 +480,17 @@ void OscPage::layoutColumn (CardGeometry& card)
 void OscPage::paintColumn (juce::Graphics& g, const CardGeometry& card) const
 {
     const auto index = card.osc;
-    const auto off = isOff (index);
-    if (off)
-        g.beginTransparencyLayer (0.55f);
-
-    g.setColour (Ui::panel);
+    if (! g.clipRegionIntersects (card.bounds))
+        return;
+    // (Off: each colour part of the way to the ground, instead of a see-through layer on every frame.)
+    const auto shade = [strength = isOff (index) ? 0.55f : 1.0f] (juce::Colour colour) { return Ui::bg.interpolatedWith (colour, strength); };
+    g.setColour (shade (Ui::panel));
     g.fillRoundedRectangle (card.bounds.toFloat(), 11.0f);
-    g.setColour (Ui::well);
+    g.setColour (shade (Ui::well));
     g.fillRect (card.well);
-    g.setColour (oscColour (index));
+    g.setColour (shade (oscColour (index)));
     g.setFont (columnTitleFont());
     drawFitted (g, "OSC " + juce::String (index + 1), juce::Rectangle<int> (card.bounds.getX() + Space::s12, card.bounds.getY() + 5, 60, 24), juce::Justification::centredLeft, 1);
-
-    if (off)
-        g.endTransparencyLayer();
 }
 
 juce::FontOptions OscPage::columnTitleFont() { return font (19.1f, true); }

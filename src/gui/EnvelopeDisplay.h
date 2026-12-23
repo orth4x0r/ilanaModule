@@ -548,6 +548,53 @@ private:
         // dot, so it has no hard front edge.
         const auto headX = trailHead > 0.0f ? pointAt (geo, trailHead, from).x : 1.0e9f;
 
+        // The area under the lit stretch brightens in one fill, its strength running along x: a fill per segment cost
+        // most of the picture's frame and left a seam at every joint.
+        {
+            juce::Path wash;
+            juce::ColourGradient light;
+            light.point1 = { geo.x0, 0.0f };
+            light.point2 = { juce::jmax (geo.x0 + 1.0f, pointAt (geo, 5.999f, from).x), 0.0f };
+            light.addColour (0.0, curveColour.withAlpha (0.0f));
+            const auto span = (double) (light.point2.x - light.point1.x);
+            auto at = previous;
+            auto open = false;
+            for (int i = 0; i < trailBins; ++i)
+            {
+                const auto next = pointAt (geo, juce::jmin (5.999f, (float) (i + 1) * step), from);
+                const auto lit = trail[(size_t) i];
+                if (lit > 0.0f && next.x - at.x > 0.01f)
+                {
+                    if (! open)
+                        wash.startNewSubPath (at.x, bottom);
+                    if (! open)
+                        wash.lineTo (at);
+                    open = true;
+                    wash.lineTo (next);
+                    const auto front = juce::jlimit (0.0f, 1.0f, (headX - next.x) / 24.0f);
+                    light.addColour (juce::jlimit (0.0, 1.0, (double) (next.x - light.point1.x) / span), curveColour.withAlpha (0.16f * lit * front));
+                }
+                else if (open && lit <= 0.0f)
+                {
+                    wash.lineTo (at.x, bottom);
+                    wash.closeSubPath();
+                    open = false;
+                }
+                at = next;
+            }
+            if (open)
+            {
+                wash.lineTo (at.x, bottom);
+                wash.closeSubPath();
+            }
+            light.addColour (1.0, light.getColour (light.getNumColours() - 1));
+            if (! wash.isEmpty())
+            {
+                g.setGradientFill (light);
+                g.fillPath (wash);
+            }
+        }
+
         for (int i = 0; i < trailBins; ++i)
         {
             const auto next = pointAt (geo, juce::jmin (5.999f, (float) (i + 1) * step), from);
@@ -555,14 +602,7 @@ private:
 
             if (lit > 0.0f && (std::abs (next.x - previous.x) > 0.01f || std::abs (next.y - previous.y) > 0.01f))
             {
-                // The area under the line brightens, then the line itself:
-                // a wide soft stroke and a bright core.
-                juce::Path wash;
-                wash.addQuadrilateral (previous.x, previous.y, next.x, next.y, next.x, bottom, previous.x, bottom);
-                const auto front = juce::jlimit (0.0f, 1.0f, (headX - next.x) / 24.0f);
-                g.setGradientFill (juce::ColourGradient (curveColour.withAlpha (0.3f * lit * front), 0.0f, juce::jmin (previous.y, next.y),
-                                                         curveColour.withAlpha (0.02f * lit * front), 0.0f, bottom, false));
-                g.fillPath (wash);
+                // The line itself: a wide soft stroke and a bright core.
                 g.setColour (curveColour.withAlpha (0.22f * lit));
                 g.drawLine (previous.x, previous.y, next.x, next.y, 5.0f);
                 g.setColour (curveColour.interpolatedWith (juce::Colours::white, 0.45f).withAlpha (0.9f * lit));
