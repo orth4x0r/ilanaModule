@@ -10,6 +10,16 @@
 // src/vitalimport/VitalImport.cpp and src/serumimport/SerumImport.cpp; both
 // fill the same Conversion, applied here.
 
+// A parameter's value as its knob's travel, 0..1: what a mod route into it is a share of.
+static std::function<float (const juce::String&, float)> knobTravel (juce::AudioProcessorValueTreeState& state)
+{
+    return [&state] (const juce::String& id, float value)
+    {
+        const auto* parameter = state.getParameter (id);
+        return parameter != nullptr ? parameter->convertTo0to1 (value) : 0.0f;
+    };
+}
+
 void IlanaSynthAudioProcessor::applyConversion (vitalimport::Conversion& conversion, const juce::String& from)
 {
     loadFactoryPreset (0);
@@ -66,6 +76,7 @@ void IlanaSynthAudioProcessor::applyConversion (vitalimport::Conversion& convers
 bool IlanaSynthAudioProcessor::loadVitalPreset (const juce::File& file, juce::StringArray& notes)
 {
     vitalimport::Conversion conversion;
+    conversion.toNormalised = knobTravel (apvts);
     const bool ok = vitalimport::convertFile (file, conversion);
     if (ok)
         applyConversion (conversion, "Vital");
@@ -76,6 +87,7 @@ bool IlanaSynthAudioProcessor::loadVitalPreset (const juce::File& file, juce::St
 bool IlanaSynthAudioProcessor::loadSerumPreset (const juce::File& file, juce::StringArray& notes)
 {
     serumimport::Conversion conversion;
+    conversion.toNormalised = knobTravel (apvts);
     const bool ok = serumimport::convertFile (file, conversion);
     if (ok)
         applyConversion (conversion, "Serum");

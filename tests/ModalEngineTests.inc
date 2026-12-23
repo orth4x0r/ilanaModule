@@ -642,6 +642,32 @@ void runModalEngineTests()
         check (worst < 2.0, "modal engine: Eco keeps each body's level within 2 dB (worst " + juce::String (worst, 2) + " dB, " + where + ")");
     }
 
+    // The same under MORPH, from its first touch to body B alone (Eco kept the
+    // lower half of each body there: a note could be 7.5 dB down).
+    {
+        auto worst = 0.0;
+        juce::String where;
+        const auto count = (int) ModalEngineParts::bodies().size();
+        for (int body = 0; body < count; ++body)
+            for (const auto amount : { 0.02f, 0.5f, 1.0f })
+                for (const auto note : { 48, 72, 84 })
+                {
+                    ModalEngine full, eco;
+                    full.prepare (rate);
+                    eco.prepare (rate);
+                    Knobs light;
+                    light.eco = true;
+                    const Morph m { 0, 0.0f, (body + 1) % count, amount };
+                    const auto a = renderMorph (full, 2, 1, body, m, midiHz (note), 0.8f, 0.6, 0.0);
+                    const auto b = renderMorph (eco, 2, 1, body, m, midiHz (note), 0.8f, 0.6, 0.0, light);
+                    const auto gap = std::abs (db (b.rms) - db (a.rms));
+                    if (gap > worst)
+                        where = juce::String (ModalEngineParts::bodies()[(size_t) body].name) + " MORPH " + juce::String (amount, 2) + " at " + juce::String (note);
+                    worst = std::max (worst, gap);
+                }
+        check (worst < 2.0, "modal engine: Eco keeps the level under MORPH too, within 2 dB (worst " + juce::String (worst, 2) + " dB, " + where + ")");
+    }
+
     // The breath as loud at 96 kHz as at 48 (within 2 dB; it was up to 2.8 dB louder).
     {
         auto worst = 0.0;

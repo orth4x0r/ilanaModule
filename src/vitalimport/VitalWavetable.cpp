@@ -52,7 +52,9 @@ double numOr (const juce::var& v, const char* key, double def)
     if (! has (v, key)) return def;
     auto p = prop (v, key);
     if (p.isVoid() || p.isString() || p.isObject() || p.isArray()) return def;
-    return (double) p;
+    // (A damaged file can hold anything: a number an int holds, or the default.)
+    const auto value = (double) p;
+    return std::isfinite (value) ? std::fmin (1.0e9, std::fmax (value, -1.0e9)) : def;
 }
 bool boolOr (const juce::var& v, const char* key, bool def)
 {
@@ -269,13 +271,14 @@ struct LineGen
         name = strOr (data, "name", "");
         smooth = boolOr (data, "smooth", false);
 
-        int numRead = std::min (kMaxPoints, powerData.size());
+        // (A damaged line can hold fewer points than powers, or claim more than it holds.)
+        int numRead = std::min ({ kMaxPoints, powerData.size(), pointData.size() / 2 });
         for (int i = 0; i < numRead; ++i)
         {
             points[i] = { (float) (double) pointData[2 * i], (float) (double) pointData[2 * i + 1] };
             powers[i] = (float) (double) powerData[i];
         }
-        numPoints = std::min (numPoints, kMaxPoints);
+        numPoints = std::max (1, std::min (numPoints, kMaxPoints));
         render();
     }
 
@@ -574,7 +577,7 @@ void loadWaveKeys (Keyed<WSKey>& c, const juce::var& data, int mode, juce::Strin
         if (bytes.size() < kN * sizeof (float))
             notes.add ("Wave Source keyframe has short wave_data; zero padded");
         size_t n = std::min (bytes.size(), kN * sizeof (float));
-        std::memcpy (k.wf->time, bytes.data(), n);
+        if (n > 0) std::memcpy (k.wf->time, bytes.data(), n);
         k.wf->toFreq();
     });
     c.compute.mode = mode;
@@ -711,7 +714,7 @@ struct FileC : Keyed<FileKey>
     {
         normalizeGain = boolOr (d, "normalize_gain", false);
         normalizeMult = has (d, "normalize_mult") ? boolOr (d, "normalize_mult", true) : true;
-        windowSize = numOr (d, "window_size", kN);
+        windowSize = std::fmin (1.0e6, std::fmax (1.0, numOr (d, "window_size", kN)));
         fadeStyle = (int) numOr (d, "fade_style", WaveBlend);
         phaseStyle = (int) numOr (d, "phase_style", PNone);
         if (has (d, "random_seed")) randomSeed = (int) numOr (d, "random_seed", 0);
@@ -721,8 +724,8 @@ struct FileC : Keyed<FileKey>
 
         loadKeys (d, [] (FileKey& k, const juce::var& jk)
         {
-            k.start = numOr (jk, "start_position", 0.0);
-            k.fade = numOr (jk, "window_fade", 1.0);
+            k.start = std::fmin (1.0e8, std::fmax (numOr (jk, "start_position", 0.0), -1.0e8));
+            k.fade = std::fmin (1.0, std::fmax (numOr (jk, "window_fade", 1.0), 0.0));
         });
 
         int sr = has (d, "audio_sample_rate") ? (int) numOr (d, "audio_sample_rate", kDefaultFileSampleRate)
@@ -792,8 +795,9 @@ struct FileC : Keyed<FileKey>
         double ws = windowSize, start = compute.start, fadeP = compute.fade;
         double windowRatio = ws / kN;
         int middle = kN / 2;
-        int startIndex = (int) (start / windowRatio + ws / 2.0f + middle);
-        startIndex = startIndex % kN;
+        // (A start before the file's own counts back round the frame.)
+        const auto startAt = (long long) (start / windowRatio + ws / 2.0f + middle) % kN;
+        int startIndex = (int) (startAt < 0 ? startAt + kN : startAt);
 
         for (int i = 0; i < kN; ++i)
         {
@@ -1418,6 +1422,7 @@ RenderedTable renderCreator (const juce::var& data, juce::StringArray notes, juc
         float maxValue = 0.0f, minValue = 0.0f;
         for (int i = 0; i < kN; ++i)
         {
+            if (! std::isfinite (combine->time[i])) combine->time[i] = 0.0f; // (a damaged file's numbers)
             maxValue = std::max (combine->time[i], maxValue);
             minValue = std::min (combine->time[i], minValue);
         }
