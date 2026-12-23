@@ -159,4 +159,6 @@ enum : int
     value = 200,        // a box with a modulation output: its value now (the engine keeps it)
 };
 }
+// How many drawn Mod Shaper curves are in memory (tests).
+int numModCurveTables();
 } // namespace ilm

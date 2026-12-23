@@ -56,7 +56,7 @@ ModuleEditor::ModuleEditor (ModuleProcessor& p) : juce::AudioProcessorEditor (p)
     {
         const auto before = processor.getPatch().toJson();
         if (! processor.applyPatch (next, &error)) return false;
-        undoStack.push_back (before);
+        undoStack.push_back ({ before });
         if (undoStack.size() > maxUndo) undoStack.erase (undoStack.begin());
         redoStack.clear();
         lastWhat = what;
@@ -249,7 +249,7 @@ void ModuleEditor::pushUndo (const juce::String& what)
 {
     // A drag of a cable's depth (or a run of Mutate auditions) is one step.
     if (gestureOpen && what == lastWhat && coalesces (what)) return;
-    undoStack.push_back (processor.getPatch().toJson());
+    undoStack.push_back ({ processor.getPatch().toJson() });
     if (undoStack.size() > maxUndo) undoStack.erase (undoStack.begin());
     redoStack.clear();
     lastWhat = what;
@@ -258,10 +258,11 @@ void ModuleEditor::pushUndo (const juce::String& what)
 
 bool ModuleEditor::applyEdit (const Patch& next, const juce::String& what)
 {
+    const bool newPatch = what == "import preset" || what == "load preset";
+    if (newPatch) processor.storeMacros(); // (undoing the load puts them back)
     const auto before = processor.getPatch().toJson();
     std::string error;
     Patch copy = next;
-    const bool newPatch = what == "import preset" || what == "load preset";
     if (! processor.applyPatch (copy, &error, newPatch)) // (a new patch: its own host slots, none)
     {
         DBG ("ilanaModule: edit refused: " << error);
@@ -269,7 +270,7 @@ bool ModuleEditor::applyEdit (const Patch& next, const juce::String& what)
     }
     if (! (gestureOpen && what == lastWhat && coalesces (what)))
     {
-        undoStack.push_back (before);
+        undoStack.push_back ({ before, newPatch });
         if (undoStack.size() > maxUndo) undoStack.erase (undoStack.begin());
         redoStack.clear();
     }
@@ -310,17 +311,20 @@ void ModuleEditor::refreshViews()
 
 // Apply first, then move the entry between the stacks; an entry that
 // doesn't parse is dropped (it would block every older step).
-bool ModuleEditor::stepHistory (std::vector<std::string>& from, std::vector<std::string>& to)
+bool ModuleEditor::stepHistory (std::vector<HistoryStep>& from, std::vector<HistoryStep>& to)
 {
     while (! from.empty())
     {
         Patch p;
         std::string error;
-        if (! Patch::fromJson (from.back(), p, error)) { from.pop_back(); continue; }
+        if (! Patch::fromJson (from.back().patch, p, error)) { from.pop_back(); continue; }
+        const bool macros = from.back().macros;
+        if (macros) processor.storeMacros();
         const auto now = processor.getPatch().toJson();
         if (! processor.applyPatch (p, &error)) { from.pop_back(); continue; } // refused (e.g. a Code box that no longer compiles): skip it, try the next
         from.pop_back();
-        to.push_back (now);
+        if (macros) processor.recallMacros();
+        to.push_back ({ now, macros });
         gestureOpen = false;
         refreshViews();
         // (Back past a load or a save: the entry is the one the name finds.)

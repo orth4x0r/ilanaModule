@@ -346,12 +346,13 @@ class CaptureModule final : public Module
 {
 public:
     enum { pSlot, pRecord, pLength };
+    ~CaptureModule() override { stop(); }
     void prepare (double rate) override
     {
         sampleRate = rate;
         for (int s = 0; s < Capture::numSlots; ++s) Capture::prepareSlot (s, rate);
     }
-    void reset() override { recording = false; wanted = false; }
+    void reset() override { stop(); wanted = false; }
     void process (const ProcessArgs& a) override
     {
         const int slot = std::clamp ((int) a.param (pSlot), 0, Capture::numSlots - 1);
@@ -384,6 +385,7 @@ public:
                 if (pos >= target || (lengthChoice == 0 && ! want))
                 {
                     Capture::publish (takeSlot, take, pos, sampleRate);
+                    take = nullptr;
                     recording = false;
                 }
             }
@@ -393,6 +395,13 @@ public:
     float meter (int index) const override { return index == Meter::value ? (recording ? 1.0f : 0.0f) : 0.0f; }
 
 private:
+    // A take that never finished goes back to its slot.
+    void stop()
+    {
+        if (recording) Capture::cancel (take);
+        take = nullptr;
+        recording = false;
+    }
     double sampleRate = 48000.0;
     SampleData* take = nullptr;
     bool recording = false, wanted = false;

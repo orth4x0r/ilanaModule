@@ -80,12 +80,14 @@ struct SceneRow : juce::Component
 // One timeline step: scene, length in bars, glide, delete.
 struct StepRow : juce::Component
 {
-    StepRow (int numScenes, const SceneStep& st) : stored (st.scene)
+    StepRow (int numScenes, const SceneStep& st) : stored (st.scene), storedBars (st.bars)
     {
         for (int s = 0; s < numScenes; ++s) scene.addItem ("Scene " + juce::String (s + 1), s + 1);
         scene.setSelectedId (st.scene + 1, juce::dontSendNotification);
-        int pick = 3;
+        int pick = -1;
         for (int b = 0; b < 7; ++b) { bars.addItem (juce::String (barChoices[b], barChoices[b] < 1.0f ? 1 : 0) + (barChoices[b] == 1.0f ? " bar" : " bars"), b + 1); if (std::abs (barChoices[b] - st.bars) < 1.0e-3f) pick = b; }
+        // (A length that isn't in the list, from a file or Claude, is shown and kept.)
+        if (pick < 0) { bars.addItem (juce::String (storedBars) + " bars", ownLength); pick = ownLength - 1; }
         bars.setSelectedId (pick + 1, juce::dontSendNotification);
         glide.setToggleState (st.glide, juce::dontSendNotification);
         for (auto* c : std::initializer_list<juce::Component*> { &scene, &bars, &glide, &del }) addAndMakeVisible (*c);
@@ -103,8 +105,10 @@ struct StepRow : juce::Component
         scene.setBounds (r);
     }
     // (a stored scene that's out of range shows nothing and is kept, not rewritten to -1)
-    SceneStep value() const { return { scene.getSelectedId() > 0 ? scene.getSelectedId() - 1 : stored, barChoices[juce::jlimit (0, 6, bars.getSelectedId() - 1)], glide.getToggleState() }; }
+    SceneStep value() const { return { scene.getSelectedId() > 0 ? scene.getSelectedId() - 1 : stored, bars.getSelectedId() == ownLength ? storedBars : barChoices[juce::jlimit (0, 6, bars.getSelectedId() - 1)], glide.getToggleState() }; }
+    static constexpr int ownLength = 8;
     int stored;
+    float storedBars;
     PressCombo scene, bars;
     juce::ToggleButton glide { "Glide" };
     CrossButton del;
