@@ -144,6 +144,9 @@ public:
 
     void showModuleMenu (int source);
 
+    // The middle of the header's empty stretch, between the pills' row at its longest and EDIT.
+    int headerGapCentre() const;
+
     // A click on the dot, left of the pills, opens the pop-up editor too.
     void mouseUp (const juce::MouseEvent& event) override;
     juce::MouseCursor getMouseCursor() override;
@@ -171,6 +174,8 @@ private:
 
     void layoutBody();
 
+    static constexpr int firstPillX = 40;
+    static constexpr int pillWidth (Kind k) { return k == Kind::envelope ? 42 : 20; }
     static constexpr int cell = 35, envPitch = 45, lfoPitch = 43, gapToKnobs = 5, rowHeight = 16;
 
     void timerCallback() override;
@@ -350,7 +355,7 @@ public:
     void paint (juce::Graphics& g) override;
 };
 
-// FILTER's BALANCE while the filters run in parallel: a slider in the header, F1 at the left, F2 at
+// FILTER's BALANCE while the filters run in parallel: a slider under the graph, F1 at the left, F2 at
 // the right, the middle marked. Drag it; a double-click centres it.
 class BalanceSlider : public juce::Component,
                       public juce::SettableTooltipClient
@@ -514,9 +519,10 @@ public:
     // The views the tests and the snapshots open.
     void showFilter (int index);
 
-    void showStrings (int index);
+    enum PhysicalTab { stringsTab, keysTab, bodyTab, boardTab };
+    void showPhysical (int tab);
 
-    void showBody (int index);
+    bool physicalOn (int tab) const;
 
     bool isTuningShown() const { return tuningPopover.isVisible(); }
     // Esc, from the editor: closes the tuning pop-over if it is open.
@@ -558,7 +564,7 @@ private:
     void timerCallback() override;
 
     bool operatorFilterOff = false;
-    int filterSignature = -1, stringsSignature = -1;
+    int filterSignature = -1;
 
     // The shown filter's type, slope and knobs; MORPH only on a type that morphs, BALANCE only in parallel.
     void refreshFilterParts();
@@ -593,7 +599,7 @@ private:
         float lit = -1.0f, glow = 0.0f, breath = 0.0f;
         bool target = false;
     };
-    std::array<HeaderDot, 6> dots;
+    std::array<HeaderDot, 5> dots;
 
     struct DotClock : IlanaAnim::FrameTimer
     {
@@ -629,11 +635,15 @@ private:
     // The switch at the right of a header, as the OSC cards': 30 x 17.
     static juce::Rectangle<int> switchIn (juce::Rectangle<int> card);
 
+    // The top of the controls in a card's header.
+    static int headerRowY (juce::Rectangle<int> card);
+
     // A packed menu's width for its name and its longest value (the look-and-feel's text sizes and insets).
     static int packedMenuWidth (const juce::String& prefix, const juce::StringArray& values);
 
-    // ilana's layout (arranger, 2026-10-29): three columns on two rows. SUB over NOISE; FILTER (F1 | F2 | WEST)
-    // over ENVELOPE and LFO; STRINGS · KEYS over BODY · BOARD. Design widths 124 / 600 / 310 of 1034.
+    // Three columns on two rows (ilana, 2026-12-22, over her 2026-10-29 layout: "some sections are too big and others
+    // too small"): SUB over NOISE; FILTER (F1 | F2 | WEST) over STRINGS | KEYS | BODY | BOARD; ENVELOPE over LFO.
+    static constexpr int subColumn = 176, filterColumn = 402, sourceColumn = 458;
     void layoutBands (juce::Rectangle<int> bands);
 
     void layoutFilterCard();
@@ -653,16 +663,16 @@ private:
     // The x of the first of `count` knob cells at `pitch`, centred between two edges.
     static int centredColumnsX (int fromX, int toX, int count, int pitch);
 
-    // BODY · BOARD (UI review 31, 20): the view's menus in the header, right of the two switches. BODY: TYPE and
+    // BODY · BOARD (UI review 31, 20): the view's menus in the header, left of its switch. BODY: TYPE and
     // COUPLING, its response across the card over the seven knobs in one centred row. BOARD: MODEL, its response
-    // (as wide as the STRINGS picture above) beside SIZE TONE MIX in one row.
+    // (as wide as the STRINGS picture) beside SIZE TONE MIX in one row.
     void layoutBodyCard();
 
     int couplingMenuWidth() const;
 
     void layoutSubNoise();
 
-    // The strings' six notes, over the oscillator cards right above the STRINGS card.
+    // The strings' six notes, over the FILTER card, right above the STRINGS card.
     juce::Rectangle<int> tuningBounds() const;
 
     void showTuning (bool show);
@@ -674,8 +684,7 @@ private:
     // As on the FILTER page: only the classic models have a slope.
     bool filterHasSlope (int filterIndex) const;
 
-    // (UI review 26: FILTER back to mockup v4's width, its graph about 290 px; the knobs at 33 and WEST at 41 give the room.)
-    static constexpr int westPitch = 42, stringsPitch = 43, bodyPitch = 42, filterPitch = 50, gapToKnobs = 5;
+    static constexpr int westPitch = 45, stringsPitch = 43, bodyPitch = 54, filterPitch = 50, gapToKnobs = 5;
 
     IlanaSynthAudioProcessor& processorRef;
     EffectRules effectRules { processorRef };
@@ -688,16 +697,15 @@ private:
     std::unique_ptr<PillChoice> routing;
     std::unique_ptr<BalanceSlider> balance;
     juce::TextButton f2Switch;
-    ViewPills stringsTabs { { "STRINGS", "KEYS" }, stringsColour(), "STRINGS: the sympathetic strings. KEYS: the piano's stretch, pedal and key noises." };
+    ViewPills physicalTabs { { "STRINGS", "KEYS", "BODY", "BOARD" }, stringsColour(),
+                             "STRINGS: the sympathetic strings. KEYS: the piano's stretch, pedal and key noises. BODY: the resonant body. BOARD: the soundboard. A dot marks one that is on." };
     std::unique_ptr<ToggleControl> stringsOn;
     std::unique_ptr<PillChoice> stringsManual;
     NoteButton tuneButton;
     TuningPopover tuningPopover;
     IlanaAnim::PopGrow tuningGrow { tuningPopover }; // (NOTES grows from its button)
     std::vector<std::unique_ptr<KnobControl>> stringsKnobs, keysKnobs, tuningNotes;
-    juce::Rectangle<int> filterBounds, stringsBounds, westBounds, bodyBounds, subBounds, noiseBounds, tuningGroup, noiseGroup;
-    ViewPills bodyTab { { "BODY" }, bodyColour(), "Show BODY's controls (its switch is beside it)" };
-    ViewPills boardTab { { "BOARD" }, bodyColour(), "Show the SOUNDBOARD's controls (its switch is beside it)" };
+    juce::Rectangle<int> filterBounds, physicalBounds, westBounds, subBounds, noiseBounds, noiseGroup;
     BandsFoldRail foldTab { false }, foldBar { true };
     float foldShown = 0.0f; // 0 open, 1 folded: where the slide is
     int foldOpenTop = 0, foldFoldedTop = 0;

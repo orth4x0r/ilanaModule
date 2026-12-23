@@ -51,7 +51,7 @@ A complete sound design machine on one page, and the same engine as an effect pl
 | | |
 |---|---|
 | ![PLAY, other views](docs/img/play-views.png) | ![The compact EDIT pop-up](docs/img/popup.png) |
-| **PLAY, other views**: the band's view pills swap FILTER 1 / 2 (here two in parallel on Vowel Morph), STRINGS / KEYS and BODY / BOARD in place. | **EDIT pop-ups**: any LFO or envelope opens as a compact floating editor holding every setting, here a simulated Pendulum LFO. |
+| **PLAY, other views**: the band's view pills swap FILTER 1 / 2 (here two in parallel on Vowel Morph, BALANCE under the graph) and STRINGS / KEYS / BODY / BOARD in place; a dot marks a view that is switched on. | **EDIT pop-ups**: any LFO or envelope opens as a compact floating editor holding every setting, here a simulated Pendulum LFO. |
 | ![PLAY engines](docs/img/engines.png) | ![FM](docs/img/fm.png) |
 | **One card per oscillator**: a Physical card with the six-type exciter picker and its engine switch, and a Sample card, the same cards at any oscillator count. | **FM**: the operator matrix with thin, sagging cables, DX7 algorithms and the Operator Envelope. |
 | ![MATRIX](docs/img/matrix.png) | ![FX](docs/img/fx.png) |

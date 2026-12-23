@@ -250,10 +250,9 @@ void SourceCarouselCard::paint (juce::Graphics& g)
 void SourceCarouselCard::resized ()
 {
     const auto centre = headerHeight / 2;
-    auto x = 23;
-    previous.setBounds ({ x, centre - 7, 14, 14 });
-    x += 17;
-    const auto tabWidth = kind == Kind::envelope ? 42 : 20;
+    auto x = firstPillX;
+    previous.setBounds ({ x - 17, centre - 7, 14, 14 });
+    const auto tabWidth = pillWidth (kind);
     // As many pills as fit before "+", ">" and EDIT; when there are more, the row shows a window of them
     // that always holds the selected one (the arrows scroll it), so every source can be seen and picked.
     const auto room = getWidth() - 14 - edit.idealWidth() - 17 - 17 - 8 - x;
@@ -287,6 +286,13 @@ void SourceCarouselCard::resized ()
     next.setBounds ({ x + 17, centre - 7, 14, 14 });
     edit.setBounds ({ getWidth() - 7 - edit.idealWidth(), centre - 8, edit.idealWidth(), 16 });
     layoutBody();
+}
+
+int SourceCarouselCard::headerGapCentre () const
+{
+    // (Counted with every envelope added, so nothing moves when one is.)
+    const auto rowEnd = firstPillX + SectionColours::numEnvs * (pillWidth (kind) + 3) + 17 + 14;
+    return (rowEnd + edit.getX()) / 2;
 }
 
 void SourceCarouselCard::mouseDown (const juce::MouseEvent& event)
@@ -1318,7 +1324,7 @@ BandsFoldRail::BandsFoldRail (bool isBar)
 void BandsFoldRail::setFolded (bool shouldBeFolded)
 {
     folded = shouldBeFolded;
-    setTooltip (folded ? "Unfold SUB, NOISE, FILTER, ENVELOPE, LFO, STRINGS and BODY"
+    setTooltip (folded ? "Unfold SUB, NOISE, FILTER, ENVELOPE, LFO, STRINGS, KEYS, BODY and BOARD"
                        : "Fold this section down to see the whole oscillator section");
     repaint();
 }
@@ -1326,7 +1332,7 @@ void BandsFoldRail::setFolded (bool shouldBeFolded)
 juce::String BandsFoldRail::foldedText ()
 {
         const auto dot = "  " + juce::String::charToString ((juce::juce_wchar) 0x00b7) + "  ";
-        return juce::StringArray { "SUB", "NOISE", "FILTER", "ENVELOPE", "LFO", "STRINGS", "BODY" }.joinIntoString (dot);
+        return juce::StringArray { "SUB", "NOISE", "FILTER", "ENVELOPE", "LFO", "STRINGS", "KEYS", "BODY", "BOARD" }.joinIntoString (dot);
     }
 
 void BandsFoldRail::paintButton (juce::Graphics& g, bool hovered, bool down)
@@ -1501,8 +1507,10 @@ PlayPage::PlayPage (IlanaSynthAudioProcessor& p)
 
         // STRINGS · KEYS: the sympathetic strings (their switch, Manual tuning and its six notes, three knobs)
         // or the piano KEYS knobs.
-        stringsTabs.onPick = [this] (int index) { showStrings (index); };
-        addAndMakeVisible (stringsTabs);
+        // (ilana, 2026-12-22: "some sections are too big": the four views share one card; a dot marks each one that is on.)
+        physicalTabs.onPick = [this] (int index) { showPhysical (index); };
+        physicalTabs.isMarked = [this] (int tab) { return tab != keysTab && physicalOn (tab); };
+        addAndMakeVisible (physicalTabs);
         stringsOn = bareSwitch ("sym_on", stringsColour(), "Sympathetic strings: shared drone strings that ring with everything you play");
         stringsManual = std::make_unique<PillChoice> (state, "sym_manual", juce::StringArray { "AUTO", "MANUAL" }, stringsColour(),
                                                       "TUNING\nAUTO tunes the strings to what you play; MANUAL to the six NOTES you pick.");
@@ -1527,7 +1535,7 @@ PlayPage::PlayPage (IlanaSynthAudioProcessor& p)
         tuningPopover.onClose = [this] { showTuning (false); };
         addChildComponent (tuningPopover);
 
-        // WEST COAST: its switch, GATE, PLACE and STRIKE BY menus in the header, the fold's curve and seven knobs.
+        // WEST COAST: its switch, GATE and PLACE menus in the header, the fold's curve over STRIKE BY, and seven knobs.
         westDisplay = std::make_unique<WestDisplay> (p);
         addAndMakeVisible (*westDisplay);
         westOn = bareSwitch ("west_on", westColour(), "WEST COAST on or off: a wavefolder into a low-pass gate");
@@ -1552,11 +1560,7 @@ PlayPage::PlayPage (IlanaSynthAudioProcessor& p)
             westKnobs.push_back (knob (spec.first, spec.second, westColour()));
 
         // BODY · BOARD: the physical body (the FILTER tab's) and the soundboard (the OSC tab's), each with its
-        // own switch in the header, so either, both or none play; the tabs pick whose controls show.
-        bodyTab.onPick = [this] (int) { showBody (0); };
-        boardTab.onPick = [this] (int) { showBody (1); };
-        addAndMakeVisible (bodyTab);
-        addAndMakeVisible (boardTab);
+        // own switch, so either, both or none play; the shown tab's is in the header.
         bodyOn = bareSwitch ("res_on", bodyColour(), "BODY on or off: the oscillator mix excites a resonant body");
         boardOn = bareSwitch ("sb_on", bodyColour(), "SOUNDBOARD on or off: a wooden board under the whole voice");
         // (UI review 31, 20: in the header beside the two switches, where only the values fit: the coupling's
@@ -1644,8 +1648,7 @@ PlayPage::PlayPage (IlanaSynthAudioProcessor& p)
         addAndMakeVisible (lfoCard);
 
         showFilter (0);
-        showStrings (0);
-        showBody (0);
+        showPhysical (stringsTab);
         dotClock.tick = [this] { tickDots(); };
         for (const auto* id : dotSwitchIds)
             processorRef.apvts.addParameterListener (id, this);
@@ -1671,8 +1674,7 @@ void PlayPage::mouseDown (const juce::MouseEvent& event)
     {
         { filterBounds, westShown() ? SectionColours::westKey : SectionColours::envKey (filterTabs.getSelected() == 0 ? 1 : 2),
           westShown() ? "West coast" : filterTabs.getSelected() == 0 ? "Filter 1" : "Filter 2" },
-        { stringsBounds, SectionColours::physicalKey, "Strings and body" },
-        { bodyBounds, SectionColours::physicalKey, "Strings and body" },
+        { physicalBounds, SectionColours::physicalKey, "Strings and body" },
         { westBounds, SectionColours::westKey, "West coast" },
         { subBounds, SectionColours::subKey, "Sub and noise" },
         { noiseBounds, SectionColours::subKey, "Sub and noise" },
@@ -1708,9 +1710,7 @@ void PlayPage::identityColoursChanged ()
         balance->setColour (filterColour (filterTabs.getSelected()));
 
     const auto physical = stringsColour();
-    stringsTabs.setColour (physical);
-    bodyTab.setColour (physical);
-    boardTab.setColour (physical);
+    physicalTabs.setColour (physical);
     for (auto* toggle : { stringsOn.get(), bodyOn.get(), boardOn.get() })
         toggle->setSwitchColour (physical);
     stringsManual->setColour (physical);
@@ -1775,14 +1775,13 @@ void PlayPage::paint (juce::Graphics& g)
 
         // (A switched-off card's dot dims as an off oscillator's does: UI review 26.)
         paintCardWithHeader (g, filterBounds, "FILTER", filterCardColour(), dots[0]);
-        paintCardWithHeader (g, stringsBounds, {}, stringsColour(), dots[1]);
-        paintCardWithHeader (g, bodyBounds, {}, bodyColour(), dots[3]);
-        paintCardWithHeader (g, subBounds, "SUB", subColour(), dots[4]);
-        paintCardWithHeader (g, noiseBounds, "NOISE", subColour(), dots[5]);
+        paintCardWithHeader (g, physicalBounds, {}, stringsColour(), dots[1]);
+        paintCardWithHeader (g, subBounds, "SUB", subColour(), dots[3]);
+        paintCardWithHeader (g, noiseBounds, "NOISE", subColour(), dots[4]);
 
-        // STRINGS' TUNING over AUTO / MANUAL and NOTES; KEYS' NOISE over KEY, DAMPER and PEDAL.
-        const auto strings = stringsTabs.getSelected() == 0;
-        paintGroupLabel (g, strings ? tuningGroup : noiseGroup, strings ? "TUNING" : "NOISE", ! strings || readInt ("sym_on") != 0);
+        // KEYS' NOISE over KEY, DAMPER and PEDAL.
+        if (physicalTabs.getSelected() == keysTab)
+            paintGroupLabel (g, noiseGroup, "NOISE", true);
     }
 
 void PlayPage::paintGroupLabel (juce::Graphics& g, juce::Rectangle<int> area, const juce::String& text, bool lit)
@@ -1844,10 +1843,9 @@ void PlayPage::resized ()
         juce::String cards;
         const auto note = [&cards] (const char* name, juce::Rectangle<int> r) { cards << name << "," << r.getX() << "," << r.getY() << "," << r.getWidth() << "," << r.getHeight() << ";"; };
         note ("FILTER", filterBounds);
-        note ("STRINGS", stringsBounds);
+        note ("PHYSICAL", physicalBounds);
         note ("ENVELOPE", envelopeCard.getBounds());
         note ("LFO", lfoCard.getBounds());
-        note ("BODY", bodyBounds);
         note ("SUB", subBounds);
         note ("NOISE", noiseBounds);
         getProperties().set ("playCards", cards);
@@ -1864,35 +1862,40 @@ void PlayPage::showFilter (int index)
     repaint();
 }
 
-void PlayPage::showStrings (int index)
+void PlayPage::showPhysical (int tab)
 {
-    stringsTabs.setSelected (juce::jlimit (0, 1, index), false);
-    const auto strings = stringsTabs.getSelected() == 0;
-    for (auto* part : std::initializer_list<juce::Component*> { stringsOn.get(), stringsManual.get(), &tuneButton })
-        part->setVisible (strings);
-    for (auto& knob : stringsKnobs)
-        knob->setVisible (strings);
-    for (auto& knob : keysKnobs)
-        knob->setVisible (! strings);
-    if (! strings)
+    tab = juce::jlimit ((int) stringsTab, (int) boardTab, tab);
+    physicalTabs.setSelected (tab, false);
+    const auto show = [] (bool visible, std::initializer_list<juce::Component*> parts, std::initializer_list<const std::vector<std::unique_ptr<KnobControl>>*> knobLists)
+    {
+        for (auto* part : parts)
+            part->setVisible (visible);
+        for (const auto* knobs : knobLists)
+            for (auto& knob : *knobs)
+                knob->setVisible (visible);
+    };
+    show (tab == stringsTab, { stringsOn.get(), stringsManual.get(), &tuneButton }, { &stringsKnobs });
+    show (tab == keysTab, {}, { &keysKnobs });
+    show (tab == bodyTab, { bodyOn.get(), bodyType.get(), bodyCoupling.get(), bodyPicture.get() }, { &bodyKnobs });
+    show (tab == boardTab, { boardOn.get(), boardModel.get(), boardResponse.get() }, { &boardKnobs });
+    stringsPicture->setVisible (tab == stringsTab || tab == keysTab);
+    stringsPicture->setKeys (tab == keysTab);
+    if (tab != stringsTab)
         showTuning (false);
-    stringsPicture->setKeys (! strings);
-    repaint();
+    // (The card's dot takes the new view's state at once: the fade and the glow are for a switch, not for a tab.)
+    dots[1].lit = -1.0f;
+    repaint (physicalBounds);
 }
 
-void PlayPage::showBody (int index)
+bool PlayPage::physicalOn (int tab) const
 {
-    bodyTab.setSelected (index == 0 ? 0 : -1, false);
-    boardTab.setSelected (index == 1 ? 0 : -1, false);
-    bodyType->setVisible (index == 0);
-    bodyCoupling->setVisible (index == 0);
-    for (auto& knob : bodyKnobs)
-        knob->setVisible (index == 0);
-    boardModel->setVisible (index == 1);
-    boardResponse->setVisible (index == 1);
-    bodyPicture->setVisible (index == 0);
-    for (auto& knob : boardKnobs)
-        knob->setVisible (index == 1);
+    switch (tab)
+    {
+        case stringsTab: return readInt ("sym_on") != 0;
+        case bodyTab: return readInt ("res_on") != 0;
+        case boardTab: return readInt ("sb_on") != 0;
+        default: return true; // (KEYS has no switch)
+    }
 }
 
 bool PlayPage::closeTuning ()
@@ -1908,9 +1911,9 @@ void PlayPage::placeFoldParts ()
     const auto area = getLocalBounds().reduced (sideMargin, 0);
     const auto slide = IlanaAnim::easeInOutCubic (foldShown);
     const auto blockTop = juce::roundToInt ((float) foldOpenTop + (float) (getHeight() + 8 - foldOpenTop) * slide);
-    // (The tab rides the block's top edge, in the middle, a few px low: half over the oscillators, half over the
-    // block, ilana's mock C2 2026-11-05.)
-    foldTab.setBounds (juce::Rectangle<int> (BandsFoldRail::tabWidth, BandsFoldRail::tabHeight).withCentre ({ area.getCentreX(), blockTop + tabDrop }));
+    // (The tab rides the block's top edge a few px low: half over the oscillators, half over the block, ilana's mock C2
+    // 2026-11-05. FILTER's header has no room for it, so it stands over ENVELOPE's empty stretch.)
+    foldTab.setBounds (juce::Rectangle<int> (BandsFoldRail::tabWidth, BandsFoldRail::tabHeight).withCentre ({ envelopeCard.getX() + envelopeCard.headerGapCentre(), blockTop + tabDrop }));
     foldTab.setVisible (foldShown < 1.0f);
     foldTab.setAlpha (1.0f - slide);
     foldBar.setBounds (area.getX(), foldFoldedTop, area.getWidth(), foldedRailHeight);
@@ -1978,6 +1981,7 @@ void PlayPage::timerCallback ()
     {
         lastSwitches = switches;
         filterTabs.repaint();
+        physicalTabs.repaint();
         repaint();
     }
     // A type or the routing changed: the filter card's knobs follow (MORPH, BALANCE, the slope).
@@ -1994,11 +1998,6 @@ void PlayPage::timerCallback ()
     tuneButton.setEnabled (readInt ("sym_manual") != 0);
     if (readInt ("sym_manual") == 0 && tuningPopover.isVisible())
         showTuning (false);
-    if (readInt ("sym_on") != stringsSignature)
-    {
-        stringsSignature = readInt ("sym_on");
-        repaint (tuningGroup);
-    }
 }
 
 void PlayPage::refreshFilterParts ()
@@ -2147,18 +2146,17 @@ bool PlayPage::dotTarget (size_t index) const
     switch (index)
     {
         case 0: return ! westShown() || readInt ("west_on") != 0;
-        case 1: return stringsTabs.getSelected() != 0 || readInt ("sym_on") != 0;
+        case 1: return physicalOn (physicalTabs.getSelected());
         case 2: return readInt ("west_on") != 0;
-        case 3: return readInt (boardTab.getSelected() == 0 ? "sb_on" : "res_on") != 0;
-        case 4: return readInt ("subosc_on") != 0;
-        case 5: return readInt ("noise_on") != 0 && noiseAudible();
+        case 3: return readInt ("subosc_on") != 0;
+        case 4: return readInt ("noise_on") != 0 && noiseAudible();
         default: return true;
     }
 }
 
 juce::Rectangle<int> PlayPage::dotArea (size_t index) const
 {
-    const std::array<juce::Rectangle<int>, 6> cards { filterBounds, stringsBounds, westBounds, bodyBounds, subBounds, noiseBounds };
+    const std::array<juce::Rectangle<int>, 5> cards { filterBounds, physicalBounds, westBounds, subBounds, noiseBounds };
     const auto& card = cards[index];
     return juce::Rectangle<int> (28, 28).withCentre ({ card.getX() + 14, card.getY() + headerHeight / 2 });
 }
@@ -2276,6 +2274,11 @@ juce::Rectangle<int> PlayPage::switchIn (juce::Rectangle<int> card)
     return juce::Rectangle<int> (30, 17).withCentre ({ card.getRight() - Space::s6 - 15, card.getY() + headerHeight / 2 }); // off-grid
 }
 
+int PlayPage::headerRowY (juce::Rectangle<int> card)
+{
+    return card.getY() + headerHeight / 2 - Space::headerControlHeight / 2;
+}
+
 int PlayPage::packedMenuWidth (const juce::String& prefix, const juce::StringArray& values)
 {
     auto valueW = 0;
@@ -2287,10 +2290,10 @@ int PlayPage::packedMenuWidth (const juce::String& prefix, const juce::StringArr
 
 void PlayPage::layoutBands (juce::Rectangle<int> bands)
 {
+    // (Both rows stand on the same three columns.)
     const auto total = bands.getWidth() - 2 * hGap; // off-grid
-    const auto leftW = juce::roundToInt ((float) total * 124.0f / 1034.0f);
-    const auto rightW = juce::roundToInt ((float) total * 310.0f / 1034.0f);
-    const auto middleW = total - leftW - rightW;
+    const auto share = [total] (int weight) { return juce::roundToInt ((float) (total * weight) / (float) (subColumn + filterColumn + sourceColumn)); };
+    const auto leftW = share (subColumn), middleW = share (filterColumn);
     const auto rowH = (bands.getHeight() - vGap) / 2;
     const auto row1 = bands.withHeight (rowH);
     const auto row2 = bands.withTrimmedTop (rowH + vGap).withHeight (rowH);
@@ -2299,14 +2302,13 @@ void PlayPage::layoutBands (juce::Rectangle<int> bands)
     subBounds = row1.withWidth (leftW);
     noiseBounds = row2.withWidth (leftW);
     filterBounds = row1.withX (x1).withWidth (middleW);
-    stringsBounds = row1.withX (x2).withWidth (rightW);
-    bodyBounds = row2.withX (x2).withWidth (rightW);
+    physicalBounds = row2.withX (x1).withWidth (middleW);
     westBounds = {};
-    const auto envW = juce::roundToInt ((float) (middleW - hGap) * 324.0f / 595.0f);
-    envelopeCard.setBounds (row2.withX (x1).withWidth (envW));
-    lfoCard.setBounds (row2.withX (x1 + envW + hGap).withWidth (middleW - envW - hGap));
+    envelopeCard.setBounds (row1.withLeft (x2));
+    lfoCard.setBounds (row2.withLeft (x2));
 
     layoutFilterCard();
+    physicalTabs.setBounds ({ physicalBounds.getX() + 22, headerRowY (physicalBounds), physicalTabs.idealWidth(), Space::headerControlHeight }); // off-grid
     layoutStringsCard();
     layoutBodyCard();
     layoutSubNoise();
@@ -2322,14 +2324,12 @@ void PlayPage::layoutFilterCard ()
         const auto headerX = x;
         auto body = card.withTrimmedTop (headerHeight).reduced (0, 3); // off-grid
 
-        // F1 / F2. Header: TYPE, SERIAL / PARALLEL, BALANCE while parallel, Filter 2's switch.
+        // F1 / F2. Header: TYPE, SERIAL / PARALLEL, Filter 2's switch.
         for (auto& parts : filters)
             parts.type->setBounds ({ x, centre - Space::headerControlHeight / 2, 84, Space::headerControlHeight });
         x += 84 + Space::s4;
         routing->setBounds ({ x, centre - Space::headerControlHeight / 2, 104, Space::headerControlHeight });
-        x += 104 + Space::s6;
         f2Switch.setBounds (switchIn (card));
-        balance->setBounds ({ x, centre - Space::headerControlHeight / 2, juce::jmax (40, f2Switch.getX() - Space::s6 - x), Space::headerControlHeight });
 
         // Body: the graph at the left, the knobs in two rows at the right like the ENVELOPE card's (ilana, 2026-10-29:
         // "arranged in two rows like amp"): CUTOFF RESO DRIVE over KEY TRACK and a fifth slot (SLOPE on a classic
@@ -2341,7 +2341,13 @@ void PlayPage::layoutFilterCard ()
         // so DRIVE's modulation ring no longer ends on the border and the card's ink keeps even margins.)
         const auto knobsX = card.getRight() - Space::s4 - 2 * filterPitch - cell + (cell - (int) dialSize) / 2; // off-grid
         const auto graphRight = knobsX + (cell - (int) dialSize) / 2 - Space::s4;
-        filterDisplay.setBounds (juce::Rectangle<int> (card.getX() + Space::s6, body.getY() + 1, graphRight - card.getX() - Space::s6, body.getHeight() - Space::s2));
+        // (While parallel, BALANCE is a cross-fader as wide as the graph, on a strip under it, as the LFO card's is.)
+        auto graphArea = juce::Rectangle<int> (card.getX() + Space::s6, body.getY() + 1, graphRight - card.getX() - Space::s6, body.getHeight() - Space::s2);
+        const auto strip = graphArea.withTop (graphArea.getBottom() - Space::headerControlHeight);
+        balance->setBounds (strip);
+        if (readInt ("filters_parallel") != 0)
+            graphArea.setBottom (strip.getY() - Space::s4);
+        filterDisplay.setBounds (graphArea);
         // (The rows at the body's top and bottom, as WEST's: ilana liked its spacing, F1 / F2's rows stood too close.)
         const auto filterRow1 = body.getY() + 1, filterRow2 = body.getBottom() - 1 - (int) dialSize - 10; // off-grid
         // (Audit 25: the second row stands on the first row's columns: KEY TRACK under CUTOFF, MORPH under RESO, and
@@ -2362,8 +2368,8 @@ void PlayPage::layoutFilterCard ()
             other.slope->setBounds (KnobControl::packedBoundsFor (juce::Rectangle<int> (slopeLeft, filterRow2, knobsX + 2 * filterPitch + cell - KnobControl::packedPadX - slopeLeft, (int) dialSize + 10))); // off-grid
         }
 
-        // WEST. Header: GATE, PLACE and STRIKE BY as wide as their words, its switch at the right; body: the fold's
-        // curve, then seven knobs.
+        // WEST. Header: GATE and PLACE as wide as their words, its switch at the right; body: the fold's curve over
+        // STRIKE BY, then seven knobs.
         westOn->setBounds (switchIn (card));
         x = headerX;
         // (+4: at 75 % the text floor makes the words a little wider than at the design size.)
@@ -2372,12 +2378,12 @@ void PlayPage::layoutFilterCard ()
         westMode->setBounds ({ x, centre - Space::headerControlHeight / 2, modeW, Space::headerControlHeight });
         x += modeW + Space::s4;
         westPosition->setBounds ({ x, centre - Space::headerControlHeight / 2, placeW, Space::headerControlHeight });
-        x += placeW + Space::s4;
-        westSource->setBounds ({ x, centre - Space::headerControlHeight / 2, juce::jmin (packedMenuWidth ("STRIKE BY", { "Note", "LFO 16 B" }) + Space::s4, westOn->getX() - Space::s6 - x), Space::headerControlHeight });
         // Body: the fold's curve, then the seven knobs in two rows, FOLD SYMMETRY STAGES DECAY over RESO STRIKE OPEN
         // (centred under them), like the ENVELOPE card's grid.
         const auto westX = card.getRight() - 3 * westPitch - cell; // off-grid
-        westDisplay->setBounds ({ card.getX() + Space::s6, body.getY() + 1, westX - gapToKnobs - card.getX() - Space::s6, body.getHeight() - Space::s2 });
+        auto westArea = juce::Rectangle<int> (card.getX() + Space::s6, body.getY() + 1, westX - gapToKnobs - card.getX() - Space::s6, body.getHeight() - Space::s2);
+        westSource->setBounds (westArea.removeFromBottom (Space::headerControlHeight));
+        westDisplay->setBounds (westArea.withTrimmedBottom (Space::s4));
         const auto westRow1 = body.getY() + 1, westRow2 = body.getBottom() - 1 - (int) dialSize - 10; // off-grid
         for (size_t i = 0; i < westKnobs.size(); ++i)
         {
@@ -2388,15 +2394,16 @@ void PlayPage::layoutFilterCard ()
 
 void PlayPage::layoutStringsCard ()
 {
-    const auto card = stringsBounds;
-    const auto centre = card.getY() + headerHeight / 2;
-    stringsTabs.setBounds ({ card.getX() + 22, centre - Space::headerControlHeight / 2, stringsTabs.idealWidth(), Space::headerControlHeight }); // off-grid
+    const auto card = physicalBounds;
+    const auto y = headerRowY (card);
     stringsOn->setBounds (switchIn (card));
-    const auto notesW = 58, manualW = 84;
-    tuneButton.setBounds ({ stringsOn->getX() - Space::s8 - notesW, centre - Space::headerControlHeight / 2, notesW, Space::headerControlHeight });
-    stringsManual->setBounds ({ tuneButton.getX() - Space::s4 - manualW, centre - Space::headerControlHeight / 2, manualW, Space::headerControlHeight });
     // (No room for a TUNING word beside the tabs: the pills' tooltips name it.)
-    tuningGroup = {};
+    // (At 75 % the text floor widens the tabs, so AUTO / MANUAL gives a few pixels.)
+    const auto notesW = 54, manualW = 84;
+    tuneButton.setBounds ({ stringsOn->getX() - Space::s8 - notesW, y, notesW, Space::headerControlHeight });
+    const auto manualRight = tuneButton.getX() - Space::s4;
+    const auto manualLeft = juce::jmax (manualRight - manualW, physicalTabs.getRight() + Space::s4);
+    stringsManual->setBounds ({ manualLeft, y, manualRight - manualLeft, Space::headerControlHeight });
 
     const auto body = card.withTrimmedTop (headerHeight).reduced (0, 3); // off-grid
     const auto pictureRight = card.getRight() - rightColumnWidth;
@@ -2436,26 +2443,21 @@ int PlayPage::centredColumnsX (int fromX, int toX, int count, int pitch)
 
 void PlayPage::layoutBodyCard ()
 {
-    const auto card = bodyBounds;
-    const auto centre = card.getY() + headerHeight / 2;
-    auto x = card.getX() + 22; // off-grid
-    bodyTab.setBounds ({ x, centre - Space::headerControlHeight / 2, bodyTab.idealWidth(), Space::headerControlHeight });
-    x += bodyTab.getWidth() + Space::s4;
-    bodyOn->setBounds ({ x, centre - Space::headerControlHeight / 2, 28, Space::headerControlHeight });
-    x += 28 + Space::s6;
-    boardTab.setBounds ({ x, centre - Space::headerControlHeight / 2, boardTab.idealWidth(), Space::headerControlHeight });
-    x += boardTab.getWidth() + Space::s4;
-    boardOn->setBounds ({ x, centre - Space::headerControlHeight / 2, 28, Space::headerControlHeight });
-    x += 28 + Space::s4;
+    const auto card = physicalBounds;
+    const auto y = headerRowY (card);
+    bodyOn->setBounds (switchIn (card));
+    boardOn->setBounds (switchIn (card));
 
-    const auto right = card.getRight() - Space::s4;
-    const auto couplingW = juce::jmin (couplingMenuWidth(), right - x);
-    bodyCoupling->setBounds ({ right - couplingW, centre - Space::headerControlHeight / 2, couplingW, Space::headerControlHeight });
+    // The menus stand left of the switch and never reach the tabs.
+    const auto right = bodyOn->getX() - Space::s8;
+    const auto left = physicalTabs.getRight() + Space::s6;
     // (+10: at 75 % the text floor makes the words wider than at the design size.)
     const auto typeW = packedMenuWidth ({}, { "Classic", "Bar", "Plate", "Bell", "Shell", "Guitar" }) + 10; // off-grid
-    bodyType->setBounds ({ juce::jmax (x, bodyCoupling->getX() - 3 - typeW), centre - Space::headerControlHeight / 2, juce::jmin (typeW, bodyCoupling->getX() - 3 - x), Space::headerControlHeight }); // off-grid
-    const auto modelW = juce::jmin (packedMenuWidth ("MODEL", { "Classic", "Dense" }) + Space::s4, right - x);
-    boardModel->setBounds ({ right - modelW, centre - Space::headerControlHeight / 2, modelW, Space::headerControlHeight });
+    const auto couplingW = juce::jmin (couplingMenuWidth(), right - left - typeW - Space::s4);
+    bodyCoupling->setBounds ({ right - couplingW, y, couplingW, Space::headerControlHeight });
+    bodyType->setBounds ({ bodyCoupling->getX() - Space::s4 - typeW, y, typeW, Space::headerControlHeight });
+    const auto modelW = juce::jmin (packedMenuWidth ("MODEL", { "Classic", "Dense" }) + Space::s4, right - left);
+    boardModel->setBounds ({ right - modelW, y, modelW, Space::headerControlHeight });
 
     const auto top = card.getY() + headerHeight;
     const auto body = card.withTrimmedTop (headerHeight).reduced (0, 3); // off-grid
@@ -2500,20 +2502,22 @@ void PlayPage::layoutSubNoise ()
             subShape->setBounds ({ inner.getX(), top, inner.getWidth() - 46, Space::headerControlHeight }); // off-grid
             subOctave->setBounds ({ inner.getRight() - 42, top, 42, Space::headerControlHeight }); // off-grid
         }
+        // (The picture takes what the two knobs leave.)
         const auto graphTop = top + Space::headerControlHeight + Space::s4;
-        const auto graph = juce::Rectangle<int> (inner.getX(), graphTop, 44, card.getBottom() - Space::s4 - graphTop);
+        constexpr auto knobsW = 77, knobPitch = 40;
+        const auto graph = juce::Rectangle<int> (inner.getX(), graphTop, inner.getWidth() - knobsW, card.getBottom() - Space::s4 - graphTop);
         (isNoise ? static_cast<juce::Component*> (noiseBand.get()) : subWave.get())->setBounds (graph);
         const auto knobArea = juce::Rectangle<int> (graph.getRight(), graphTop, inner.getRight() - graph.getRight(), graph.getHeight());
         placeKnobRow (knobArea, isNoise ? std::vector<KnobControl*> { noiseLevel.get(), noiseColour.get() }
-                                        : std::vector<KnobControl*> { subLevel.get(), subColourKnob.get() }, cell);
+                                        : std::vector<KnobControl*> { subLevel.get(), subColourKnob.get() }, knobPitch, 0, inner.getRight() + 3 - 2 * knobPitch); // (COLOUR's name ends where the menu does)
     }
 }
 
 juce::Rectangle<int> PlayPage::tuningBounds () const
 {
     const auto width = TuningPopover::widthFor (6), height = TuningPopover::height;
-    const auto left = juce::jlimit (sideMargin, getWidth() - sideMargin - width, stringsBounds.getCentreX() - width / 2);
-    return { left, stringsBounds.getY() - height - 4, width, height };
+    const auto left = juce::jlimit (sideMargin, getWidth() - sideMargin - width, physicalBounds.getCentreX() - width / 2);
+    return { left, physicalBounds.getY() - height - 4, width, height };
 }
 
 void PlayPage::showTuning (bool show)

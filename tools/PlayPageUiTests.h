@@ -214,6 +214,61 @@ void runPlayPageTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProce
         settle (400);
     }
 
+    // ilana 2026-12-22 ("some sections are too big and others too small"): STRINGS, KEYS, BODY and BOARD share one card.
+    // Each tab shows its own knobs and no other's, no control in the two middle cards' headers touches another (F2 in
+    // parallel is the fullest), and the columns line up.
+    {
+        auto* shell = dynamic_cast<IlanaSynthAudioProcessorEditor*> (&editor);
+        const char* const owner[] { "sym_amount", "stretch", "res_amount", "sb_size" };
+        const auto shownKnob = [&] (const char* id)
+        {
+            return std::any_of (knobs.begin(), knobs.end(), [&] (auto* knob) { return knob->getParameterId() == id && knob->getParentComponent() == page && visibleInTree (knob); });
+        };
+        auto* parallel = processor.apvts.getParameter ("filters_parallel");
+        expect (shell != nullptr && parallel != nullptr, "PLAY: the editor opens PLAY's tabs");
+        if (shell != nullptr && parallel != nullptr)
+        {
+            juce::String wrong, touching;
+            const auto wasParallel = parallel->getValue();
+            for (const auto width : { 1060, 795 })
+                for (const auto on : { 0.0f, 1.0f })
+                {
+                    editor.setSize (width, width * 720 / 1060);
+                    parallel->setValueNotifyingHost (on);
+                    for (int view = 0; view < 4; ++view)
+                    {
+                        shell->showPlayViews (juce::jmin (view, 2), view);
+                        settle (350);
+                        for (int other = 0; other < 4; ++other)
+                            if (shownKnob (owner[other]) != (other == view))
+                                wrong << owner[other] << " on tab " << view << ", ";
+                        std::vector<juce::Component*> parts; // (a hovered dial's route dots lie over the header by design)
+                        for (auto* child : page->getChildren())
+                            if (child->isVisible() && dynamic_cast<KnobControl*> (child) == nullptr && dynamic_cast<ModDotStrip*> (child) == nullptr && child->getY() >= 0 && child->getHeight() <= 20)
+                                parts.push_back (child);
+                        for (size_t a = 0; a < parts.size(); ++a)
+                            for (size_t b = a + 1; b < parts.size(); ++b)
+                                if (parts[a]->getBounds().intersects (parts[b]->getBounds()))
+                                    touching << width << " px, tab " << view << ": " << parts[a]->getName() << " " << parts[a]->getBounds().toString() << " / " << parts[b]->getName() << " " << parts[b]->getBounds().toString() << ", ";
+                    }
+                }
+            expect (wrong.isEmpty(), "PLAY: STRINGS, KEYS, BODY and BOARD each show their own knobs only (" + wrong + ")");
+            expect (touching.isEmpty(), "PLAY: no two header controls touch on any tab, serial or parallel (" + touching + ")");
+            parallel->setValueNotifyingHost (wasParallel);
+            shell->showPlayViews (0, 0);
+            editor.setSize (1060, 720);
+            settle (400);
+        }
+        std::map<juce::String, juce::Rectangle<int>> cards;
+        for (const auto& entry : juce::StringArray::fromTokens (page->getProperties()["playCards"].toString(), ";", ""))
+            if (const auto parts = juce::StringArray::fromTokens (entry, ",", ""); parts.size() == 5)
+                cards[parts[0]] = { parts[1].getIntValue(), parts[2].getIntValue(), parts[3].getIntValue(), parts[4].getIntValue() };
+        for (const auto& [above, below] : { std::pair<const char*, const char*> { "SUB", "NOISE" }, { "FILTER", "PHYSICAL" }, { "ENVELOPE", "LFO" } })
+            expect (cards.count (above) == 1 && cards.count (below) == 1 && cards[above].getX() == cards[below].getX()
+                        && cards[above].getRight() == cards[below].getRight() && cards[above].getHeight() == cards[below].getHeight(),
+                    juce::String ("PLAY: ") + above + " and " + below + " are one column, the same size");
+    }
+
     // ilana 2026-11-04 ("let user fold down the sub noise filter envelope section"): FOLD's rail folds the whole
     // module block to one line at the foot, the oscillators take the room, and a click on that line brings every
     // card back where it was.
@@ -241,10 +296,32 @@ void runPlayPageTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProce
         expect (play != nullptr && bar != nullptr && visibleInTree (tab) && ! folded(), "PLAY: the module block has its fold tab and is open by default");
         if (play != nullptr && bar != nullptr)
         {
-            // (ilana's mock C2: in the middle of the block's top edge, half over it, a few px low.)
+            // (ilana's mock C2: on the block's top edge, half over it, a few px low. Since 2026-12-22 no gap between cards
+            // is in the middle, so it stands over ENVELOPE's empty header stretch, clear of every control, also with all five
+            // envelopes' pills there.)
             const auto top = filterTop();
-            expect (std::abs (tab->getBounds().getCentreX() - play->getWidth() / 2) <= 2 && tab->getY() < top && tab->getBottom() > top + 4,
-                    "PLAY: the fold tab sits in the middle of the block's top edge, half over it (tab " + tab->getBounds().toString() + ", block at " + juce::String (top) + ")");
+            for (int env = 1; env < 5; ++env)
+                processor.setRevealed (IlanaSynthAudioProcessor::Module::Envelope, env, true);
+            settle (600);
+            juce::String covered;
+            std::vector<juce::Button*> pageButtons;
+            findAll<juce::Button> (*play, pageButtons);
+            std::vector<SourceTab*> pills;
+            findAll<SourceTab> (*play, pills);
+            std::vector<juce::Component*> headerParts (pageButtons.begin(), pageButtons.end());
+            headerParts.insert (headerParts.end(), pills.begin(), pills.end());
+            for (auto* part : headerParts)
+            {
+                const auto r = play->getLocalArea (part->getParentComponent(), part->getBounds());
+                if (part != tab && visibleInTree (part) && r.getY() >= top && r.intersects (tab->getBounds()))
+                    covered << part->getName() << " ";
+            }
+            expect (tab->getY() < top && tab->getBottom() > top + 4 && covered.isEmpty() && pills.size() >= 5,
+                    "PLAY: the fold tab sits on the block's top edge, half over it, and covers no control with five envelopes (tab "
+                        + tab->getBounds().toString() + ", block at " + juce::String (top) + ", over " + covered + ")");
+            for (int env = 1; env < 5; ++env)
+                processor.setRevealed (IlanaSynthAudioProcessor::Module::Envelope, env, false);
+            settle (400);
             const auto openCards = play->getProperties()["playCards"].toString();
             tab->triggerClick();
             settle (60);
