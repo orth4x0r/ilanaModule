@@ -585,6 +585,7 @@ void runLayoutReview10Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudi
                     return knob;
             return nullptr;
         };
+        editor.showPlayViews (-1, PlayPage::bodyTab);
         const auto bodyOff = bodyKnob ("res_amount") != nullptr && bodyKnob ("res_amount")->getAlpha() < 0.99f;
         setParam ("res_on", 1.0f);
         settle (600);

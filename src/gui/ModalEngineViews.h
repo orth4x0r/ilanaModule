@@ -484,7 +484,7 @@ public:
                 const auto cell = tick == 0 ? juce::Rectangle<float> (x, plot.getBottom() + 1.0f, 60.0f, 12.0f)
                                   : tick == 4 ? juce::Rectangle<float> (x - 60.0f, plot.getBottom() + 1.0f, 60.0f, 12.0f)
                                               : juce::Rectangle<float> (x - 30.0f, plot.getBottom() + 1.0f, 60.0f, 12.0f);
-                g.drawText (juce::String (ms, ms < 10.0 && tick > 0 ? 1 : 0) + (tick == 4 ? " ms" : ""), cell.toNearestInt(),
+                g.drawText ((ms < 10.0 && tick > 0 ? juce::String (ms, 1) : juce::String (juce::roundToInt (ms))) + (tick == 4 ? " ms" : ""), cell.toNearestInt(),
                             tick == 0 ? juce::Justification::centredLeft : tick == 4 ? juce::Justification::centredRight : juce::Justification::centred, false);
             }
             IlanaTheme::drawFitted (g, "force over time" + juce::String (driveA.type == ModalPart::Exciter::pluck ? " (a pluck lets the string go: the finger's push, then nothing)" : ""),

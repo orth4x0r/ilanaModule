@@ -1184,3 +1184,21 @@ int runVulkanLive (const juce::File& outDir)
 }
 #endif
 
+
+// ILANA_SNAPSHOT_VIEWS="0,0;1,2" (with ILANA_SNAPSHOT_PRESET): PLAY once per pair, on that FILTER tab (F1 F2 WEST)
+// and that STRINGS / KEYS / BODY / BOARD tab, into play-<filter>-<physical>.png. False when it isn't set.
+bool savePlayViews (IlanaSynthAudioProcessorEditor& editor, const juce::File& outDir)
+{
+    const auto views = juce::StringArray::fromTokens (juce::SystemStats::getEnvironmentVariable ("ILANA_SNAPSHOT_VIEWS", ""), ";", "");
+    if (views.isEmpty())
+        return false;
+    editor.showPage ("MAIN");
+    for (const auto& view : views)
+    {
+        const auto filter = view.upToFirstOccurrenceOf (",", false, false), physical = view.fromFirstOccurrenceOf (",", false, false);
+        editor.showPlayViews (filter.getIntValue(), physical.getIntValue());
+        settle (500);
+        save (editor, outDir.getChildFile ("play-" + filter + "-" + physical + ".png"));
+    }
+    return true;
+}

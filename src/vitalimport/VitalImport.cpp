@@ -187,11 +187,18 @@ struct Converter
     float raw (const juce::String& name) const
     {
         const auto id = juce::Identifier (name);
-        if (settings.hasProperty (id))
-            return (float) (double) settings[id];
-        if (const auto* info = infoFor (name))
-            return info->def;
-        return 0.0f;
+        const auto* info = infoFor (name);
+        if (! settings.hasProperty (id))
+            return info != nullptr ? info->def : 0.0f;
+        // (A damaged file can hold anything: a choice stays in its list, a knob
+        // within one travel of its range, and what isn't a number is the default.)
+        const auto value = (float) (double) settings[id];
+        if (! std::isfinite (value))
+            return info != nullptr ? info->def : 0.0f;
+        if (info == nullptr)
+            return juce::jlimit (-1.0e6f, 1.0e6f, value);
+        const auto over = info->scale == Scale::Indexed ? 0.0f : info->max - info->min;
+        return juce::jlimit (info->min - over, info->max + over, value);
     }
 
     // What Vital's engine uses (the value scale applied).
@@ -239,8 +246,6 @@ struct Converter
     }
 
     // ---- Parameter conversions -------------------------------------------------
-    std::function<float (const juce::String&, float)> toNormalised;
-
     static constexpr const char* oscPrefix[3] = { "osc1", "osc2", "sub" };
 
     // Vital oscillator 1-3 -> ilanaSynth OSC 1-3.
@@ -264,8 +269,14 @@ struct Converter
 
             // Pitch: transpose in semitones plus tune (-1..1 semitone).
             const auto transpose = raw (v + "transpose") + std::round (raw ("voice_transpose"));
-            const auto semis = std::round (transpose);
-            const auto fine = (transpose - semis) * 100.0f + raw (v + "tune") * 100.0f;
+            auto semis = std::round (transpose);
+            auto fine = (transpose - semis) * 100.0f + (raw (v + "tune") + raw ("voice_tune")) * 100.0f;
+            if (std::abs (fine) > 100.0f) // (past FINE's reach: whole semitones go to SEMI)
+            {
+                const auto whole = std::round (fine / 100.0f);
+                semis += whole;
+                fine -= whole * 100.0f;
+            }
             set (p + "_semi", juce::jlimit (-24.0f, 24.0f, semis));
             if (std::abs (semis) > 24.0f)
                 note ("Oscillator " + juce::String (o + 1) + " transpose " + juce::String ((int) semis) + " st is past +-24: clamped.");
@@ -578,7 +589,7 @@ struct Converter
             const auto seconds = [&] (const char* stage) { return eng (v + stage); }; // quartic
             auto clampNote = [&] (float s, float max, const char* stage)
             {
-                if (s > max) note ("Envelope " + juce::String (e + 1) + " " + stage + " " + juce::String (s, 1) + " s is past " + juce::String (max, 0) + " s: shortened.");
+                if (s > max) note ("Envelope " + juce::String (e + 1) + " " + stage + " " + juce::String (s, 1) + " s is past " + juce::String (juce::roundToInt (max)) + " s: shortened.");
                 return juce::jlimit (0.0f, max, s);
             };
             set (p + "_delay", clampNote (seconds ("delay"), 5.0f, "delay"));
@@ -1019,10 +1030,10 @@ struct Converter
                     break;
                 case Kind::Param:
                     destination = Mod::destinationForParamId (target.id);
-                    depth = toNormalised ? toNormalised (target.id, to) - toNormalised (target.id, from) : 0.0f;
+                    depth = out.toNormalised ? out.toNormalised (target.id, to) - out.toNormalised (target.id, from) : 0.0f;
                     break;
             }
-            if (destination <= 0)
+            if (destination <= 0 || (target.kind == Kind::Param && ! out.toNormalised))
             {
                 note ("Mod destination \"" + d + "\" has no match: route from " + s + " left out.");
                 continue;
@@ -1154,8 +1165,8 @@ struct Converter
             case 2: // delay
             {
                 set ("fx_delay_on", 1.0f);
-                map ("delay_dry_wet", Kind::Param, "fx_delay_mix", 0, 1.0f, [] (float r) { return juce::jlimit (0.0f, 1.0f, r); });
-                map ("delay_feedback", Kind::Param, "fx_delay_feedback", 0, 1.0f, [] (float r) { return juce::jlimit (0.0f, 0.95f, std::abs (r)); });
+                map ("delay_dry_wet", Kind::Explicit, "fx_delay_mix", (int) Mod::Destination::FxDelayMix, 1.0f, [] (float r) { return juce::jlimit (0.0f, 1.0f, r); });
+                map ("delay_feedback", Kind::Explicit, "fx_delay_feedback", (int) Mod::Destination::FxDelayFeedback, Mod::Range::delayFeedback, [] (float r) { return juce::jlimit (0.0f, 0.95f, std::abs (r)); });
                 const auto style = idx ("delay_style");
                 set ("fx_delay_pingpong", style >= 2 ? 1.0f : 0.0f);
                 const auto sync = idx ("delay_sync");
@@ -1210,11 +1221,11 @@ struct Converter
                         set ("fx_crush_bits", 16.0f);
                         set ("fx_crush_down", juce::jlimit (1.0f, 32.0f, std::exp2 ((drive + 30.0f) / 60.0f * 5.0f)));
                     }
-                    map ("distortion_mix", Kind::Param, "fx_crush_mix", 0, 1.0f, [] (float r) { return juce::jlimit (0.0f, 1.0f, r); });
+                    map ("distortion_mix", Kind::Explicit, "fx_crush_mix", (int) Mod::Destination::FxCrushMix, 1.0f, [] (float r) { return juce::jlimit (0.0f, 1.0f, r); });
                     return 3;
                 }
                 set ("fx_drive_on", 1.0f);
-                map ("distortion_drive", Kind::Param, "fx_drive_amount", 0, 1.0f,
+                map ("distortion_drive", Kind::Explicit, "fx_drive_amount", (int) Mod::Destination::FxDriveAmount, 19.0f, // (FxEngine.cpp: 19 per depth 1)
                      [] (float r) { return juce::jlimit (1.0f, 20.0f, juce::Decibels::decibelsToGain (r)); });
                 // Below 0 dB a clipper only turns the wet part down (here the
                 // drive stops at 0 dB): the mix carries that gain instead.
@@ -1282,7 +1293,7 @@ struct Converter
                 // ilanaSynth's Hall plays dry x 2 (1 - mix), wet x 3 mix: KEEP DRY
                 // passes the dry at 1 and the wet is set from Vital's sin.
                 set ("fx_reverb_keep_dry", 1.0f);
-                map ("reverb_dry_wet", Kind::Param, "fx_reverb_mix", 0, 1.0f, [] (float r)
+                map ("reverb_dry_wet", Kind::Explicit, "fx_reverb_mix", (int) Mod::Destination::FxReverbMix, 1.0f, [] (float r)
                      { return juce::jlimit (0.0f, 1.0f, std::sin (juce::jlimit (0.0f, 1.0f, r) * juce::MathConstants<float>::halfPi) * cal ("reverbWet", 0.33f)); });
                 levelTrim += juce::Decibels::gainToDecibels (std::max (0.5f, std::cos (juce::jlimit (0.0f, 1.0f, raw ("reverb_dry_wet")) * juce::MathConstants<float>::halfPi)));
                 // Decay 2^x seconds (1/64 .. 64 s) onto SIZE.

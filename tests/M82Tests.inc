@@ -513,7 +513,7 @@ void runTests()
                                 hash = (hash ^ bits) * 1099511628211ull;
                             }
                 const auto expected = ModalPiano::useAvx() ? 0x6bb5520dae85b0eeull : 0x99d38e3f2a221689ull;
-                check (hash == expected, "the Modal Piano and Guitar from SIZE x1.25 to x2 are bit for bit as pinned (hash "
+                checkPinnedBits (hash == expected, "the Modal Piano and Guitar from SIZE x1.25 to x2 are bit for bit as pinned (hash "
                                              + juce::String::toHexString ((juce::int64) hash) + ")");
             }
            #endif

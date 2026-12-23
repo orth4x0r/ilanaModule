@@ -22,6 +22,7 @@
 #include "dsp/Formula.h"
 #include "SafeXml.h"
 #include "vitalimport/VitalImport.h"
+#include "vitalimport/VitalWavetable.h"
 #include "serumimport/SerumImport.h"
 #include "processor/PatchExtras.h"
 #include "ClipState.h"

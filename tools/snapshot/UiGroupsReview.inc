@@ -556,7 +556,7 @@ void uiGroup_WEST_BODY (UiCtx& ctx)
         processor.loadFactoryPreset (0);
         pages->showPage ("MAIN");
         settle (300);
-        pages->showPlayViews (1, -1, -1); // (PLAY's FILTER card on Filter 2)
+        pages->showPlayViews (1, -1); // (PLAY's FILTER card on Filter 2)
         settle (300);
         std::vector<juce::TextButton*> buttons;
         findAll<juce::TextButton> (*editor, buttons);
@@ -579,7 +579,7 @@ void uiGroup_WEST_BODY (UiCtx& ctx)
         }
         setParam ("f2_cutoff", 20000.0f);
         setParam ("f2_on", 1.0f);
-        pages->showPlayViews (0, -1, -1);
+        pages->showPlayViews (0, -1);
         settle (200);
     }
 }

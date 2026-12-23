@@ -16,7 +16,8 @@
 // and the full run). ILANA_OLDSTATE_WRITE=1 rewrites the expected values
 // (only when a change of the result is intended). The render hashes are
 // checked on Linux only (another compiler's floats differ in the last bits);
-// elsewhere the parameter values are compared to 1e-5.
+// elsewhere, and with ILANA_OTHER_COMPILER=1, the parameter values are
+// compared to 1e-5.
 
 #include "dsp/LfoSim.h"
 
@@ -319,7 +320,7 @@ namespace OldStates
     inline bool sameLines (const juce::StringArray& expected, const juce::StringArray& actual, juce::String& firstDifference)
     {
 #if JUCE_LINUX
-        constexpr auto exact = true;
+        const auto exact = comparesPinnedBits();
 #else
         constexpr auto exact = false;
 #endif
@@ -371,7 +372,10 @@ void runOldStateTests()
         expected.addLines (expectedFile.loadFileAsString());
         expected.removeEmptyStrings();
         juce::String difference;
-        check (expectedFile.existsAsFile() && OldStates::sameLines (expected, actual, difference),
+        // (Compared first: an argument of the check itself may run after the message is put together, and the
+        // difference was never printed.)
+        const auto same = expectedFile.existsAsFile() && OldStates::sameLines (expected, actual, difference);
+        check (same,
                "old states: " + what + " loads as before" + (difference.isNotEmpty() ? " (" + difference + ")" : juce::String()));
     };
 

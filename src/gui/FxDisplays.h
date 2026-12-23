@@ -669,7 +669,8 @@ private:
     static juce::String dbText (float db, bool signedValue = false)
     {
         const auto minus = juce::String::fromUTF8 ("\xe2\x88\x92");
-        const auto value = juce::String (std::abs (db), std::abs (db) < 10.0f ? 1 : 0);
+        // (juce::String (value, 0) prints every decimal, so a whole number goes through roundToInt.)
+        const auto value = std::abs (db) < 10.0f ? juce::String (std::abs (db), 1) : juce::String (juce::roundToInt (std::abs (db)));
         return (db < -0.05f ? minus : (signedValue && db > 0.05f ? juce::String ("+") : juce::String())) + value;
     }
 
@@ -1077,7 +1078,7 @@ private:
         g.strokePath (curveFor (highTime), juce::PathStrokeType (1.0f));
         strokeCurve (g, curveFor (lowTime), plot, plot.getBottom());
 
-        const auto seconds = gated ? juce::String ("gated") : "RT60 " + juce::String (lowTime, lowTime < 10.0f ? 1 : 0) + " s";
+        const auto seconds = gated ? juce::String ("gated") : "RT60 " + (lowTime < 10.0f ? juce::String (lowTime, 1) : juce::String (juce::roundToInt (lowTime))) + " s";
         paintCaption (g, "DECAY", seconds);
 
         // The legend sits in the header line, left of the RT60 reading, where the curves never draw (polish pass 9;

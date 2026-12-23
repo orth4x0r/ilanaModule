@@ -269,7 +269,7 @@ ModalEngineCard::ModalEngineCard (IlanaSynthAudioProcessor& p, int oscIndex, juc
     handleParams[modes] = makeLocal ("modalHandleModes", "Modes", { 1.0f, (float) ModalPart::maxModes, 1.0f }, (float) ModalPart::maxModes,
                                      [] (float v) { return juce::String (juce::roundToInt (v)); });
     exciterParams[0] = makeLocal ("modalExciterForce", "Force", { 0.0f, 4.0f }, 1.0f, [] (float v) { return juce::String (v, 2) + juce::String::fromUTF8 (" \xc3\x97"); });
-    exciterParams[1] = makeLocal ("modalExciterContact", "Contact", { 0.0f, 20.0f, 0.0f, 0.5f }, 1.0f, [] (float v) { return juce::String (v, v < 10.0f ? 1 : 0) + " ms"; });
+    exciterParams[1] = makeLocal ("modalExciterContact", "Contact", { 0.0f, 20.0f, 0.0f, 0.5f }, 1.0f, [] (float v) { return (v < 10.0f ? juce::String (v, 1) : juce::String (juce::roundToInt (v))) + " ms"; });
     exciterParams[2] = makeLocal ("modalExciterBounce", "Bounce", { 0.0f, 1.0f }, 0.0f, percent);
     exciterParams[3] = makeLocal ("modalExciterNoise", "Noise", { 0.0f, 1.0f }, 0.0f, percent);
     static const char* const handleNames[] { "STRETCH", "TILT", "SPREAD", "RING", "PAN", "ODD/EVEN", "MODES" };

@@ -175,6 +175,66 @@ static void runVitalImportTests()
         file.deleteFile();
     }
 
+    // Routes into the effects and the spectral amount arrive, with their depth.
+    {
+        const auto file = juce::File::createTempFile (".vital");
+        file.replaceWithText (juce::JSON::toString (preset ({ { "osc_1_on", 1.0f }, { "osc_1_spectral_morph_type", 7.0f }, { "osc_1_spectral_morph_amount", 0.25f },
+                                                              { "reverb_on", 1.0f }, { "reverb_dry_wet", 0.0f }, { "delay_on", 1.0f }, { "delay_dry_wet", 0.2f },
+                                                              { "delay_feedback", 0.0f }, { "chorus_on", 1.0f }, { "chorus_dry_wet", 0.0f },
+                                                              { "distortion_on", 1.0f }, { "distortion_drive", 0.0f }, { "flanger_on", 1.0f }, { "flanger_dry_wet", 0.0f } },
+                                                            { { "macro_control_1", "osc_1_spectral_morph_amount", 0.5f }, { "macro_control_1", "delay_dry_wet", 0.5f },
+                                                              { "macro_control_1", "delay_feedback", 0.25f }, { "macro_control_1", "chorus_dry_wet", 0.4f },
+                                                              { "macro_control_1", "reverb_dry_wet", 0.5f }, { "macro_control_1", "distortion_drive", 0.25f },
+                                                              { "macro_control_1", "flanger_dry_wet", 0.5f } })));
+        IlanaSynthAudioProcessor processor;
+        juce::StringArray notes;
+        processor.loadVitalPreset (file, notes);
+        file.deleteFile();
+        const auto depthInto = [&processor] (int destination)
+        {
+            for (int n = 1; n <= Mod::maxSlots; ++n)
+            {
+                const auto id = "mod" + juce::String (n) + "_";
+                if (destination > 0 && (int) processor.apvts.getRawParameterValue (id + "dst")->load() == destination
+                    && processor.apvts.getRawParameterValue (id + "src")->load() > 0.0f)
+                    return processor.apvts.getRawParameterValue (id + "amt")->load();
+            }
+            return 0.0f;
+        };
+        const auto spectral = depthInto (Mod::destinationForParamId ("osc1_spectral_amt")), chorus = depthInto (Mod::destinationForParamId ("fx_chorus_mix")),
+                   flanger = depthInto (Mod::destinationForParamId ("fx_flanger_mix")), delay = depthInto ((int) Mod::Destination::FxDelayMix),
+                   feedback = depthInto ((int) Mod::Destination::FxDelayFeedback), reverb = depthInto ((int) Mod::Destination::FxReverbMix),
+                   drive = depthInto ((int) Mod::Destination::FxDriveAmount);
+        check (std::abs (spectral) > 0.05f, "vital: a macro into the spectral amount arrives (" + juce::String (spectral) + ")");
+        check (near (chorus, 0.4f, 0.01f) && flanger > 0.3f, "vital: macros into the chorus and flanger MIX arrive (" + juce::String (chorus) + ", " + juce::String (flanger) + ")");
+        check (near (delay, 0.5f, 0.01f) && near (feedback, 0.5f, 0.05f), "vital: macros into the delay's MIX and FEEDBACK arrive (" + juce::String (delay) + ", " + juce::String (feedback) + ")");
+        check (reverb > 0.1f && drive > 0.05f, "vital: macros into the reverb MIX and the drive arrive (" + juce::String (reverb) + ", " + juce::String (drive) + ")");
+    }
+
+    // VOICE TUNE (all oscillators, in semitones) is in every fine tune.
+    {
+        vitalimport::Conversion conversion;
+        vitalimport::convert (preset ({ { "osc_1_on", 1.0f }, { "osc_1_tune", 0.1f }, { "voice_tune", 0.25f } }), conversion);
+        check (near (valueOf (conversion, "osc1_fine"), 35.0f, 0.01f), "vital: VOICE TUNE is in the oscillator's fine tune (" + juce::String (valueOf (conversion, "osc1_fine")) + ")");
+    }
+
+    // A damaged file: an effect order out of range, a line with fewer points
+    // than powers. It converts without reading past its tables.
+    {
+        for (const float order : { 1.0e9f, -5.0f, 40319.0f, 362879.0f })
+        {
+            vitalimport::Conversion conversion;
+            check (vitalimport::convert (preset ({ { "osc_1_on", 1.0f }, { "effect_chain_order", order } }), conversion),
+                   "vital: an effect order of " + juce::String (order) + " converts");
+        }
+        const auto table = vitalimport::renderWavetable (juce::JSON::parse (
+            R"({"name":"d","version":"1.0.7","groups":[{"components":[{"type":"Line Source","interpolation":1,"interpolation_style":1,"num_points":90,
+                "keyframes":[{"position":0,"line":{"num_points":90,"points":[0.0,0.0,1.0,1.0],"powers":[0,0,0,0,0,0,0,0]}}]}]}]})"));
+        bool finite = true;
+        for (const float x : table.samples) finite = finite && std::isfinite (x);
+        check (table.numFrames >= 1 && finite, "vital: a line with more powers than points still draws");
+    }
+
     // Not a Vital file: refused with a note.
     {
         vitalimport::Conversion conversion;

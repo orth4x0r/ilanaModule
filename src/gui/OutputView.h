@@ -44,6 +44,13 @@ public:
         repaint();
     }
 
+    // Only the well, for a page that puts the view inside a card of its own (FM's ROUTES): no card in a card.
+    void setPlain (bool shouldBePlain)
+    {
+        plain = shouldBePlain;
+        repaint();
+    }
+
     bool isStrip() const { return strip; }
     std::function<void()> onStripClick;
 
@@ -86,8 +93,9 @@ public:
             return;
         }
 
-        IlanaTheme::paintCard (g, bounds, 6.0f, IlanaTheme::accent());
-        IlanaTheme::paintWell (g, bounds.reduced (6.0f), 5.0f);
+        if (! plain)
+            IlanaTheme::paintCard (g, bounds, 6.0f, IlanaTheme::accent());
+        IlanaTheme::paintWell (g, bounds.reduced (plain ? 0.0f : 6.0f), 5.0f);
 
         processorRef.copyScopeDataSmooth (scopeL.data(), scopeR.data(), fftSize);
         auto area = bounds.reduced (12.0f, 10.0f);
@@ -288,6 +296,6 @@ private:
     double lastPaintMs = 0.0;
     int viewMode = 0;
     bool firstPaint = true;
-    bool strip = false;
+    bool strip = false, plain = false;
     bool wasLive = false;
 };
