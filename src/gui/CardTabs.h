@@ -80,6 +80,13 @@ public:
         return juce::isPositiveAndBelow (index, (int) tabOn.size()) && tabOn[(size_t) index] == 1;
     }
 
+    // The pop-ups' small text, as their other buttons (0: the pages' pill size).
+    void setTextSize (float size)
+    {
+        textSize = size;
+        repaint();
+    }
+
     // Width the pills need, so a card can right-align them.
     int getIdealWidth() const
     {
@@ -126,7 +133,7 @@ public:
             if (! hasDots())
             {
                 g.setColour (IlanaTheme::Ui::text2.interpolatedWith (IlanaTheme::Ui::text, juce::jmax (chosen, 0.5f * hover)));
-                g.setFont (IlanaTheme::pillFont());
+                g.setFont (textFont());
                 g.drawText (names[i], pill, juce::Justification::centred);
                 continue;
             }
@@ -134,7 +141,7 @@ public:
             // The name shifts right of its dot: lit while on, a quiet ring
             // while off.
             g.setColour (IlanaTheme::Ui::text2.interpolatedWith (IlanaTheme::Ui::text, juce::jmax (chosen, 0.5f * hover)));
-            g.setFont (IlanaTheme::pillFont());
+            g.setFont (textFont());
             g.drawText (names[i], pill.withTrimmedLeft ((float) dotSpace()), juce::Justification::centred);
 
             if (onToggle != nullptr)
@@ -219,9 +226,11 @@ private:
 
     bool hasDots() const { return ! tabOn.empty(); }
 
+    juce::FontOptions textFont() const { return textSize > 0.0f ? IlanaTheme::font (textSize, true).withKerningFactor (0.06f) : IlanaTheme::pillFont(); }
+
     int textWidth (int index) const
     {
-        return juce::GlyphArrangement::getStringWidthInt (juce::Font (IlanaTheme::pillFont()), names[index])
+        return juce::GlyphArrangement::getStringWidthInt (juce::Font (textFont()), names[index])
              + (hasDots() ? dotSpace() : 0);
     }
 
@@ -270,6 +279,7 @@ private:
     juce::StringArray names;
     std::vector<juce::Colour> colours;
     bool hasOpen = false;
+    float textSize = 0.0f;
     int selected = 0;
     // Where the chosen pill's fill is drawn while it glides (160 ms, eased).
     float glideFrom = 0.0f, glideShown = -1.0f;

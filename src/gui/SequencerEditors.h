@@ -282,7 +282,7 @@ public:
                                 .withPosition (plot.getX() + plot.getWidth() * (float) column / (float) gridDivisions, plot.getY()));
         }
         IlanaTheme::paintPill (g, gridChipBounds(), gridDivisions > 0 ? "GRID " + juce::String (gridDivisions) : juce::String ("GRID OFF"),
-                               colour(), gridDivisions > 0, gridChipBounds().contains (getMouseXYRelative().toFloat()) ? 1.0f : 0.0f);
+                               colour(), gridDivisions > 0, gridChipBounds().contains (getMouseXYRelative().toFloat()) ? 1.0f : 0.0f, true, IlanaTheme::TextSize::packedBody);
 
         juce::Path path;
         const auto points = pointPositions();

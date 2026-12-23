@@ -155,7 +155,7 @@ public:
     void setCompact (bool shouldBeCompact);
 
     static constexpr float compactDial = 28.0f;
-    static constexpr int compactPitch = 41, compactRow = 39, compactGap = 10; // (41: VELOCITY and KEY RATE 12 px apart at 175 %, UI review 26)
+    static constexpr int compactPitch = 41, compactRow = 45, compactGap = 10; // (41: VELOCITY and KEY RATE 12 px apart at 175 %, UI review 26)
     static constexpr int compactKnobsWidth = 4 * compactPitch, compactHeight = 2 * compactRow;
     // The pop-up's graph starts this much above the knobs (ilana's layout, 2026-10-29): its owner gives the section the room.
     static constexpr int compactGraphRise = 6;
@@ -299,7 +299,7 @@ public:
     bool hitTest (int x, int y) override;
 
     static constexpr float compactDial = 28.0f;
-    static constexpr int compactColumn = 4 * 46, compactPitch = 46, compactRow = 39, compactGap = 10, compactLine = 16, compactLineGap = 4;
+    static constexpr int compactColumn = 4 * 46, compactPitch = 46, compactRow = 45, compactGap = 10, compactLine = 16, compactLineGap = 4;
 
     static constexpr int lfoRulerBand = 16; // (LfoDisplay: its ruler and the 2 px before it)
 

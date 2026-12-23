@@ -3524,7 +3524,7 @@ void OscPage::applyCardStyle (int index)
                         &phys.epDistance, &phys.epPosition, &phys.fbGain, &phys.fbDistance, &phys.modalSize, &phys.modalScale, &phys.resAmount,
                         &osc.stringDecay, &osc.stringDamp, &osc.stringSustain })
         knob->setPackedDial (string ? (float) mainDial : 0.0f);
-    phys.slap.setPackedName (string ? ToggleControl::NamePlace::leftFlush : ToggleControl::NamePlace::none);
+    phys.slap.setPackedName (string ? phys.slap.packedNamePlace() : ToggleControl::NamePlace::none); // (a Physical card's: layoutPhysicalPanels)
     if (auto* modal = aux[(size_t) index]->modal.get())
     {
         for (auto* knob : { &modal->excMorph, &modal->bodyMorph })

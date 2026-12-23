@@ -3442,8 +3442,10 @@ public:
     {
         if (nameBelowSize > 0.0f)
         {
+            // (At its own units, not rounded here: a label rounds as it paints, and rounding twice drew it bigger than
+            // the ring names beside it.)
             const auto f = IlanaTheme::font (nameBelowSize, true);
-            label.setFont (f.withKerningFactor (f.getHeight() > 6.2f ? 0.0f : 0.08f));
+            label.setFont (f.withKerningFactor (f.getHeight() > 6.2f ? 0.0f : 0.08f).withHeight (nameBelowSize));
         }
         else
             label.setFont (IlanaTheme::font (IlanaTheme::TextSize::label, true).withKerningFactor (0.07f));
@@ -3459,6 +3461,9 @@ public:
         label.getProperties().set ("ringName", below), combo.getProperties().set ("centredValue", below); // (ringName: the rings' names' floor in the UI test)
         resized();
     }
+
+    // The name on the well's own left edge, in line with a card's titles (FM MODE over EXTRAS).
+    void setNameFlush() { label.setBorderSize ({ 0, 0, 0, 1 }); }
 
     // A bare menu under its name starts its value on the name's letters
     // (the name label's own 4 px border); a menu alone starts on its box edge.
@@ -4135,6 +4140,7 @@ public:
     // The packed panels' switch (review 23): a 28 x 15 switch with its name under it, to its
     // left (small, dim) or to its right (plain text).
     enum class NamePlace { none, below, left, leftFlush, right }; // leftFlush: the name on the box's left edge, the switch on its right
+    NamePlace packedNamePlace() const { return packedPlace; }
     void setPackedName (NamePlace place)
     {
         if (packedPlace == place)

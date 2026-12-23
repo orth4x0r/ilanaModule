@@ -1223,7 +1223,7 @@ void OscScrollBar::paint (juce::Graphics& g)
 }
 
 StereoPopover::StereoPopover (IlanaSynthAudioProcessor& p)
-    : looseBoth (p.apvts, "tune_loose_both", "Sharp and flat")
+    : looseBoth (p.apvts, "tune_loose_both", "SHARP+FLAT")
 {
     for (const auto& [id, label] : { std::pair<const char*, const char*> { "voice_spread", "SPREAD" }, { "unison_random", "PHASE" },
                                      { "drift", "DRIFT" }, { "tune_loose", "LOOSE" } })
@@ -1234,8 +1234,8 @@ StereoPopover::StereoPopover (IlanaSynthAudioProcessor& p)
         addAndMakeVisible (*knob);
         knobs.push_back (std::move (knob));
     }
-    looseBoth.setPackedName (ToggleControl::NamePlace::right);
-    looseBoth.setRightNameSize (8.5f);
+    looseBoth.setPackedName (ToggleControl::NamePlace::below);
+    looseBoth.setBelowNameSize (knobs.back()->packedNameUnits());
     looseBoth.setSwitchColour (colour());
     addAndMakeVisible (looseBoth);
     closeButton.setTooltip ("Close (Escape)");
@@ -1293,15 +1293,19 @@ void StereoPopover::resized ()
     auto area = getLocalBounds().reduced (3); // off-grid
     closeButton.setBounds (juce::Rectangle<int> (16, 16).withCentre ({ area.getRight() - 13, area.getY() + headerHeight / 2 }));
     area.removeFromTop (headerHeight);
-    auto foot = area.removeFromBottom (19).reduced (10, Space::s2); // off-grid
-    auto x = area.getX() + (area.getWidth() - (int) knobs.size() * cell) / 2;
+    auto x = area.getX() + (area.getWidth() - (int) knobs.size() * cell - switchCell) / 2;
+    const auto top = area.getY() + (area.getHeight() - (int) dialSize - 10) / 2;
     for (auto& knob : knobs)
     {
-        knob->setBounds (KnobControl::packedBoundsFor ({ x, area.getY() + 3, cell, (int) dialSize + 10 }));
+        knob->setBounds (KnobControl::packedBoundsFor ({ x, top, cell, (int) dialSize + 10 }));
         x += cell;
     }
-    // (Under LOOSE, the knob it belongs to, its right edge on the knobs'.)
-    looseBoth.setBounds (foot.withLeft (juce::jmax (foot.getX(), x - 100)).withRight (x));
+    // Beside LOOSE, the knob it belongs to: the switch on the rings' middle line, its name on theirs.
+    const auto& loose = *knobs.back();
+    const auto middle = loose.getY() + juce::roundToInt (loose.getDialCentre().y);
+    const auto nameTop = loose.getY() + loose.getPackedNameArea().getY();
+    looseBoth.setBounds (juce::Rectangle<int> (x, middle - 7, switchCell, nameTop + 14 - middle + 7)); // off-grid
+    looseBoth.setNameDrop (juce::jmax (0, nameTop - (middle - 7 + 15 + 1)));
 }
 
 bool StereoPopover::keyPressed (const juce::KeyPress& key)
@@ -1487,6 +1491,8 @@ PlayPage::PlayPage (IlanaSynthAudioProcessor& p)
             {
                 card.knobs.push_back (knob (prefix + spec.first, spec.second, colour));
                 card.knobs.back()->setPackedNameWrap (true);
+                if (card.knobs.size() <= 2)
+                    card.knobs.back()->setPackedDial (filterMainDial); // (CUTOFF and RESO)
                 // A DX7 voice has no filter until CUTOFF comes down: the rest dims (I14-3).
                 if (juce::String (spec.first) != "_cutoff")
                     effectRules.add (*card.knobs.back(), [this] { return ! operatorFilterOff; },
@@ -1706,6 +1712,7 @@ void PlayPage::identityColoursChanged ()
             knob->setIdentityColour (colour);
     }
     filterTabs.setColour (filterCardColour());
+    routing->setColour (filterCardColour());
     if (balance != nullptr && ! westShown())
         balance->setColour (filterColour (filterTabs.getSelected()));
 
@@ -1857,6 +1864,7 @@ void PlayPage::showFilter (int index)
     index = juce::jlimit (0, 2, index);
     filterTabs.setSelected (index, false);
     filterTabs.setColour (filterCardColour());
+    routing->setColour (filterCardColour());
     refreshFilterParts();
     resized();
     repaint();
@@ -2324,48 +2332,35 @@ void PlayPage::layoutFilterCard ()
         const auto headerX = x;
         auto body = card.withTrimmedTop (headerHeight).reduced (0, 3); // off-grid
 
-        // F1 / F2. Header: TYPE, SERIAL / PARALLEL, Filter 2's switch.
+        // F1 / F2. Header: TYPE and Filter 2's switch.
         for (auto& parts : filters)
             parts.type->setBounds ({ x, centre - Space::headerControlHeight / 2, 84, Space::headerControlHeight });
-        x += 84 + Space::s4;
-        routing->setBounds ({ x, centre - Space::headerControlHeight / 2, 104, Space::headerControlHeight });
         f2Switch.setBounds (switchIn (card));
 
-        // Body: the graph at the left, the knobs in two rows at the right like the ENVELOPE card's (ilana, 2026-10-29:
-        // "arranged in two rows like amp"): CUTOFF RESO DRIVE over KEY TRACK and a fifth slot (SLOPE on a classic
-        // type, MORPH on one that morphs), centred under them.
-        // (Cells a knob wide, the last one at the card's edge: its ring's ink then sits 6 px in, as the picture's does.)
-        // (ilana, 2026-10-29: "f1/2 looks cramped vs west": three columns as wide as WEST's four, so the graph keeps one
-        // width on every tab.)
-        // (UI review 31, 8: the columns centred between the graph and the border, the dials' rings 4 px from either,
-        // so DRIVE's modulation ring no longer ends on the border and the card's ink keeps even margins.)
-        const auto knobsX = card.getRight() - Space::s4 - 2 * filterPitch - cell + (cell - (int) dialSize) / 2; // off-grid
-        const auto graphRight = knobsX + (cell - (int) dialSize) / 2 - Space::s4;
-        // (While parallel, BALANCE is a cross-fader as wide as the graph, on a strip under it, as the LFO card's is.)
-        auto graphArea = juce::Rectangle<int> (card.getX() + Space::s6, body.getY() + 1, graphRight - card.getX() - Space::s6, body.getHeight() - Space::s2);
-        const auto strip = graphArea.withTop (graphArea.getBottom() - Space::headerControlHeight);
-        balance->setBounds (strip);
-        if (readInt ("filters_parallel") != 0)
-            graphArea.setBottom (strip.getY() - Space::s4);
+        // Body (ilana, 2026-12-23: "filter section looks so ugly too"): the graph at the left over a strip with SERIAL /
+        // PARALLEL and, while parallel, BALANCE; at the right CUTOFF and RESO, the two you reach for, on bigger dials,
+        // centred over a row of three: DRIVE, KEY and a last slot (SLOPE on a classic type, MORPH on one that morphs).
+        const auto small = (int) dialSize + 10, big = (int) filterMainDial + 10;
+        const auto gridLeft = card.getRight() - sideMargin - 2 * filterPitch - cell, gridCentre = gridLeft + filterPitch + cell / 2;
+        auto graphArea = juce::Rectangle<int> (card.getX() + Space::s6, body.getY() + 1, gridLeft - Space::s2 - card.getX() - Space::s6, body.getHeight() - Space::s2);
+        auto strip = graphArea.removeFromBottom (Space::headerControlHeight);
+        graphArea.removeFromBottom (Space::s4);
         filterDisplay.setBounds (graphArea);
-        // (The rows at the body's top and bottom, as WEST's: ilana liked its spacing, F1 / F2's rows stood too close.)
-        const auto filterRow1 = body.getY() + 1, filterRow2 = body.getBottom() - 1 - (int) dialSize - 10; // off-grid
-        // (Audit 25: the second row stands on the first row's columns: KEY TRACK under CUTOFF, MORPH under RESO, and
-        // SLOPE's two buttons span the RESO and DRIVE columns.)
-        const auto filterCell = [&] (int slot)
+        routing->setBounds (strip.removeFromLeft (110));
+        balance->setBounds (strip.withTrimmedLeft (10)); // off-grid
+
+        const auto row1 = body.getY(), row2 = body.getBottom() - 1 - small;
+        const auto place = [] (juce::Component& control, int left, int top, int width, int height)
         {
-            // (UI pass 2026-12-22: the same cell as the first row's, so KEY and MORPH stand exactly under CUTOFF and RESO;
-            // KEY TRACK's name shortens to KEY by itself.)
-            return juce::Rectangle<int> (knobsX + (slot % 3) * filterPitch, slot < 3 ? filterRow1 : filterRow2, cell, (int) dialSize + 10); // off-grid
+            control.setBounds (KnobControl::packedBoundsFor ({ left, top, width, height }));
         };
-        for (size_t k = 0; k < filters[0].knobs.size(); ++k)
-            for (auto& other : filters)
-                other.knobs[k]->setBounds (KnobControl::packedBoundsFor (filterCell (juce::jmin (4, (int) k))));
-        for (auto& other : filters)
+        for (auto& parts : filters)
         {
-            // (SLOPE spans the RESO and DRIVE columns, its boxes ending where DRIVE's ring does.)
-            const auto slopeLeft = knobsX + filterPitch;
-            other.slope->setBounds (KnobControl::packedBoundsFor (juce::Rectangle<int> (slopeLeft, filterRow2, knobsX + 2 * filterPitch + cell - KnobControl::packedPadX - slopeLeft, (int) dialSize + 10))); // off-grid
+            for (int k = 0; k < 2; ++k)
+                place (*parts.knobs[(size_t) k], gridCentre + (k == 0 ? -big / 2 : big / 2) - big / 2 + (k == 0 ? -5 : 5), row1, big, big);
+            for (int k = 2; k < 5; ++k)
+                place (*parts.knobs[(size_t) k], gridLeft + (k - 2) * filterPitch, row2, cell, small);
+            place (*parts.slope, gridLeft + 2 * filterPitch - 3, row2, cell + 6, small);
         }
 
         // WEST. Header: GATE and PLACE as wide as their words, its switch at the right; body: the fold's curve over

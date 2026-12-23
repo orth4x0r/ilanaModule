@@ -19,6 +19,13 @@ public:
         startPollingHz (60); // redraws when the EQ changes
     }
 
+    // The card's colour (FX gives each effect one).
+    void setColour (juce::Colour newColour)
+    {
+        colour = newColour;
+        repaint();
+    }
+
     void paint (juce::Graphics& g) override
     {
         const auto bounds = getLocalBounds().toFloat();
@@ -73,9 +80,9 @@ public:
         fill.lineTo (plot.getX(), dbToY (0.0f));
         fill.closeSubPath();
 
-        g.setColour (IlanaTheme::accent().withAlpha (0.12f));
+        g.setColour (colour.withAlpha (0.12f));
         g.fillPath (fill);
-        g.setColour (IlanaTheme::accent());
+        g.setColour (colour);
         g.strokePath (curve, juce::PathStrokeType (1.8f));
 
         const char* const labels[] { "LOW", "MID", "HIGH" };
@@ -85,7 +92,7 @@ public:
             const auto handle = handlePosition (settings, band);
             const auto active = band == dragBand || band == hoverBand;
 
-            g.setColour (IlanaTheme::accent().withAlpha (active ? 0.35f : 0.18f));
+            g.setColour (colour.withAlpha (active ? 0.35f : 0.18f));
             g.fillEllipse (juce::Rectangle<float> (18.0f, 18.0f).withCentre (handle));
             g.setColour (juce::Colours::white);
             g.fillEllipse (juce::Rectangle<float> (8.0f, 8.0f).withCentre (handle));
@@ -238,6 +245,7 @@ private:
     }
 
     IlanaSynthAudioProcessor& processorRef;
+    juce::Colour colour = IlanaTheme::accent();
     int dragBand = -1;
     int hoverBand = -1;
     float lastSignature = 0.0f;

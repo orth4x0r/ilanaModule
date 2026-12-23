@@ -170,11 +170,11 @@ public:
             g.drawText ("Hz", juce::Rectangle<float> (plot.getRight() - 26.0f, bounds.getBottom() - 13.0f, 26.0f, 11.0f), juce::Justification::centredRight);
         else if (onlyFilter < 0)
         {
-            // PLAY's graph names the chain in its corner (mockup v4): F1 alone, F1 -> F2 in series, F1 + F2 in parallel.
-            const auto both = ! isPassThrough (processorRef, 1) && ! filter2Replaced();
-            const auto chain = ! both ? juce::String ("F1") : readParam ("filters_parallel") > 0.5f ? juce::String ("F1 + F2")
-                                                                                                    : juce::String::fromUTF8 ("F1 \xe2\x86\x92 F2");
-            g.drawText (chain, juce::Rectangle<float> (plot.getX() + 5.0f, plot.getY() + 2.0f, 60.0f, 11.0f), juce::Justification::centredLeft);
+            // PLAY's graph names the chain in its corner (mockup v4): F1 -> F2 in series, F1 + F2 in parallel.
+            // (F1 alone has no chain to name: its tab is lit right above, 2026-12-23.)
+            if (namesChain())
+                g.drawText (readParam ("filters_parallel") > 0.5f ? juce::String ("F1 + F2") : juce::String::fromUTF8 ("F1 \xe2\x86\x92 F2"),
+                            juce::Rectangle<float> (plot.getX() + 5.0f, plot.getY() + 2.0f, chainNameWidth, 11.0f), juce::Justification::centredLeft);
         }
         g.setColour (juce::Colours::white.withAlpha (0.07f));
 
@@ -747,9 +747,15 @@ private:
         // Named at its knee.
         const auto kneeX = plot.getX() + (float) frequencyToX (juce::jlimit (40.0, 12000.0, cutoff)) * plot.getWidth();
         g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
-        g.drawText ("WEST", juce::Rectangle<float> (kneeX - 44.0f, plot.getY() + (float) dbToY (0.0) * plot.getHeight() - 15.0f, 40.0f, 12.0f),
-                    juce::Justification::centredRight);
+        // (Left of the knee, or right of it where it would stand on the chain's name in the corner.)
+        const auto toRight = kneeX - 44.0f < plot.getX() + (namesChain() ? 5.0f + chainNameWidth : 2.0f);
+        g.drawText ("WEST", juce::Rectangle<float> (toRight ? kneeX + 6.0f : kneeX - 44.0f, plot.getY() + (float) dbToY (0.0) * plot.getHeight() - 15.0f, 40.0f, 12.0f),
+                    toRight ? juce::Justification::centredLeft : juce::Justification::centredRight);
     }
+
+    // Both filters play: PLAY's graph names how they are wired.
+    bool namesChain() const { return onlyFilter < 0 && isCompact() && ! isPassThrough (processorRef, 1) && ! filter2Replaced(); }
+    static constexpr float chainNameWidth = 44.0f;
 
     // The response as set (solid, glowing), or with the modulation (faint).
     void drawCurve (juce::Graphics& g, juce::Rectangle<float> plot, int filterIndex, juce::Colour colour, bool withMod)
