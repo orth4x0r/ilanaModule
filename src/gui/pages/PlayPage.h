@@ -686,7 +686,7 @@ private:
     // As on the FILTER page: only the classic models have a slope.
     bool filterHasSlope (int filterIndex) const;
 
-    static constexpr int westPitch = 45, stringsPitch = 43, bodyPitch = 54, filterPitch = 45, gapToKnobs = 5;
+    static constexpr int westPitch = 45, stringsPitch = 43, bodyPitch = 54, filterPitch = 50, gapToKnobs = 5;
 
     IlanaSynthAudioProcessor& processorRef;
     EffectRules effectRules { processorRef };

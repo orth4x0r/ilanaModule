@@ -2337,31 +2337,32 @@ void PlayPage::layoutFilterCard ()
             parts.type->setBounds ({ x, centre - Space::headerControlHeight / 2, 84, Space::headerControlHeight });
         f2Switch.setBounds (switchIn (card));
 
-        // Body (ilana, 2026-12-23: "filter section looks so ugly too"): the graph at the left over a strip with SERIAL /
-        // PARALLEL and, while parallel, BALANCE; at the right CUTOFF and RESO, the two you reach for, on bigger dials,
-        // centred over a row of three: DRIVE, KEY and a last slot (SLOPE on a classic type, MORPH on one that morphs).
+        // Body (ilana, 2026-12-23: "filter section looks so ugly too", then "mix between b and c"): the graph as wide as
+        // the card; under it one row, CUTOFF and RESO, the two you reach for, on bigger dials, then DRIVE, KEY and a last
+        // slot (SLOPE on a classic type, MORPH on one that morphs), every name on one line; at the row's end SERIAL /
+        // PARALLEL and, while parallel, BALANCE under it.
         const auto small = (int) dialSize + 10, big = (int) filterMainDial + 10;
-        const auto gridLeft = card.getRight() - sideMargin - 2 * filterPitch - cell, gridCentre = gridLeft + filterPitch + cell / 2;
-        auto graphArea = juce::Rectangle<int> (card.getX() + Space::s6, body.getY() + 1, gridLeft - Space::s2 - card.getX() - Space::s6, body.getHeight() - Space::s2);
-        auto strip = graphArea.removeFromBottom (Space::headerControlHeight);
-        graphArea.removeFromBottom (Space::s4);
+        auto graphArea = juce::Rectangle<int> (card.getX() + Space::s6, body.getY() + 1, card.getWidth() - 2 * Space::s6, body.getHeight() - Space::s2);
+        const auto row = graphArea.removeFromBottom (big);
+        graphArea.removeFromBottom (Space::s2);
         filterDisplay.setBounds (graphArea);
-        routing->setBounds (strip.removeFromLeft (110));
-        balance->setBounds (strip.withTrimmedLeft (10)); // off-grid
 
-        const auto row1 = body.getY(), row2 = body.getBottom() - 1 - small;
-        const auto place = [] (juce::Component& control, int left, int top, int width, int height)
+        const auto place = [&row] (juce::Component& control, int left, int width, int height)
         {
-            control.setBounds (KnobControl::packedBoundsFor ({ left, top, width, height }));
+            control.setBounds (KnobControl::packedBoundsFor ({ left, row.getBottom() - height, width, height }));
         };
+        const auto mainPitch = big + Space::s12, smallLeft = row.getX() + 2 * mainPitch + Space::s4;
         for (auto& parts : filters)
         {
             for (int k = 0; k < 2; ++k)
-                place (*parts.knobs[(size_t) k], gridCentre + (k == 0 ? -big / 2 : big / 2) - big / 2 + (k == 0 ? -5 : 5), row1, big, big);
+                place (*parts.knobs[(size_t) k], row.getX() + k * mainPitch, big, big);
             for (int k = 2; k < 5; ++k)
-                place (*parts.knobs[(size_t) k], gridLeft + (k - 2) * filterPitch, row2, cell, small);
-            place (*parts.slope, gridLeft + 2 * filterPitch - 3, row2, cell + 6, small);
+                place (*parts.knobs[(size_t) k], smallLeft + (k - 2) * filterPitch, cell, small);
+            place (*parts.slope, smallLeft + 2 * filterPitch - 3, cell + 6, small);
         }
+        auto wiring = row.withTrimmedLeft (row.getWidth() - 112).withTrimmedTop (row.getHeight() - 2 * Space::headerControlHeight - Space::s2);
+        routing->setBounds (wiring.removeFromTop (Space::headerControlHeight));
+        balance->setBounds (wiring.removeFromBottom (Space::headerControlHeight));
 
         // WEST. Header: GATE and PLACE as wide as their words, its switch at the right; body: the fold's curve over
         // STRIKE BY, then seven knobs.

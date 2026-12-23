@@ -166,9 +166,9 @@ void runLayoutReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudio
         loadNamed ("Init");
     }
 
-    // FILTER (V8-9): Init's two open filters, both at 20 kHz: on FILTER
-    // their markers stack on their own cutoff line, clearly apart; on PLAY's
-    // short graph they stand side by side with a gap. V8-39: a filter that
+    // FILTER (V8-9): Init's two open filters, both at 20 kHz: on
+    // PLAY's wide, short graph (her "mix between b and c", 2026-12-23) their
+    // markers stand side by side with a gap. V8-39: a filter that
     // passes everything dims its card, all but CUTOFF.
     loadNamed ("Init");
     editor.showPage ("MAIN");
@@ -183,8 +183,8 @@ void runLayoutReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudio
         if (display != nullptr)
         {
             const auto m = display->getMarkerCentres();
-            expect (std::abs (m[0].x - m[1].x) < 1.0f && std::abs (m[0].y - m[1].y) >= 18.0f,
-                    "FILTER: Init's markers stack on the 20 kHz line, apart (" + m[0].toString() + " / " + m[1].toString() + ")");
+            expect (std::abs (m[0].y - m[1].y) < 1.0f && std::abs (m[0].x - m[1].x) >= 30.0f,
+                    "FILTER: Init's markers stand side by side on PLAY's short graph, apart (" + m[0].toString() + " / " + m[1].toString() + ")");
         }
         else
             expect (false, "FILTER shows the response graph");
