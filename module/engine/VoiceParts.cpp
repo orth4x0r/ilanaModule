@@ -88,6 +88,7 @@ class NoiseModule : public Module
 {
 public:
     enum { pType, pColour, pLevel };
+    void seedVoice (int voice) override { random.setSeed (0x9015e + voice * 7919); }
     void prepare (double sr) override { sampleRate = sr; generator.prepare (sr); }
     void reset() override { generator.reset(); low = 0.0f; }
     void process (const ProcessArgs& a) override

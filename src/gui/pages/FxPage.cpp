@@ -756,9 +756,11 @@ void FxPage::resized ()
 
     if (empty)
     {
-        auto box = stackArea.reduced (Space::s12, 0);
+        // (The library ends on the page's right gutter, as every card does, and its rows take the height to the foot.)
+        auto box = stackArea.withTrimmedLeft (Space::s12);
         emptyHeading = box.removeFromTop (Space::s24);
-        library->setBounds (box.withHeight (juce::jmin (box.getHeight(), FxLibraryView::preferredHeight() + 170)));
+        box.removeFromTop (Space::s6);
+        library->setBounds (box);
     }
 
     // The rows take their own height (one size whatever the rack holds); a long rack scrolls.
@@ -1950,7 +1952,7 @@ auto FxPage::leftBlockFor (juce::Rectangle<int> card)
 
     LeftBlock result;
     result.number = line1.removeFromLeft (18).withSizeKeepingCentre (18, 18); // off-grid
-    line1.removeFromLeft (Space::s4);
+    line1.removeFromLeft (Space::s8); // (the tag's halo clear of the number)
     result.name = line1;
     result.solo = line2.removeFromLeft (Space::s24);
     line2.removeFromLeft (Space::s6);
@@ -1992,7 +1994,8 @@ void FxPage::placeCard (StackPanel panel, juce::Rectangle<int> bounds)
     panel.handle = bounds.withWidth (leftWidth + 20);
 
     header.type.setTitle (cardTitle (type), isModuleOff (slot) ? IlanaTheme::Ui::text3 : fxColour (type));
-    header.type.setBounds (left.name.withWidth (juce::jmin (left.name.getWidth(), header.type.preferredWidth())));
+    // (It starts early by its tag's halo, which the button's edge cut at the left.)
+    header.type.setBounds (left.name.withWidth (juce::jmin (left.name.getWidth(), header.type.preferredWidth())).withLeft (left.name.getX() - FxTypeButton::haloRoom));
     header.type.setVisible (true);
     header.type.setTooltip ("Slot " + juce::String (slot + 1) + ": " + getSlotName (type)
                             + ". Click to change the effect, move or remove it; drag the number or name to reorder."

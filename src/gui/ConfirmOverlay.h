@@ -40,6 +40,7 @@ public:
         addChildComponent (alternativeButton);
 
         setWantsKeyboardFocus (true);
+        setFocusContainerType (FocusContainerType::keyboardFocusContainer);
         setVisible (false);
     }
 
@@ -86,7 +87,7 @@ public:
         const auto solid = alternativeButton.isVisible() ? &alternativeButton : &confirmButton;
         const auto plain = alternativeButton.isVisible() ? &confirmButton : nullptr;
         solid->setColour (juce::TextButton::buttonColourId, IlanaTheme::accent());
-        solid->setColour (juce::TextButton::textColourOffId, juce::Colours::white);
+        solid->setColour (juce::TextButton::textColourOffId, IlanaTheme::Ui::header);
         if (plain != nullptr)
         {
             plain->setColour (juce::TextButton::buttonColourId, IlanaTheme::Ui::raised);
@@ -167,10 +168,10 @@ public:
         if (alternativeButton.isVisible())
         {
             area.removeFromBottom (8);
-            dontAskAgain.setBounds (area.removeFromBottom (24).withWidth (200));
+            dontAskAgain.setBounds (area.removeFromBottom (24).withWidth (200).translated (IlanaLookAndFeel::tickBoxInset, 0));
         }
         else
-            dontAskAgain.setBounds (bottom.withTrimmedRight (8));
+            dontAskAgain.setBounds (bottom.withTrimmedRight (8).withTrimmedLeft (IlanaLookAndFeel::tickBoxInset));
     }
 
     void paint (juce::Graphics& g) override
@@ -203,6 +204,21 @@ public:
 
     bool keyPressed (const juce::KeyPress& key) override
     {
+        if (key.getKeyCode() == juce::KeyPress::tabKey)
+        {
+            // Keep Tab inside the question, including when the sheet itself
+            // holds focus for its default Return action.
+            if (auto* focused = getCurrentlyFocusedComponent(); focused != nullptr && isParentOf (focused))
+                focused->moveKeyboardFocusToSibling (! key.getModifiers().isShiftDown());
+            else
+            {
+                const auto controls = createKeyboardFocusTraverser()->getAllComponents (this);
+                if (! controls.empty())
+                    (key.getModifiers().isShiftDown() ? controls.back() : controls.front())->grabKeyboardFocus();
+            }
+            return true;
+        }
+
         if (key == juce::KeyPress::escapeKey)
             finish (false);
         else if (key == juce::KeyPress::returnKey)

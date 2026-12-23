@@ -25,6 +25,26 @@ void checkTiming (bool condition, const juce::String& message)
     check (condition, message);
 }
 
+// Renders pinned bit for bit hold for the compiler and C library they were
+// made with; others round the last bits differently (GCC 16 on Arch moves
+// every one of them, with 0 of 818 fingerprints changed, 2026-12-15).
+// ILANA_OTHER_COMPILER=1 leaves those hashes out. The preset fingerprints
+// (tools/compare_fingerprints.py) still compare the sound.
+bool comparesPinnedBits()
+{
+    return juce::SystemStats::getEnvironmentVariable ("ILANA_OTHER_COMPILER", "").isEmpty();
+}
+
+[[maybe_unused]] void checkPinnedBits (bool condition, const juce::String& message)
+{
+    if (! condition && ! comparesPinnedBits())
+    {
+        std::cout << "PINNED BITS (not counted with ILANA_OTHER_COMPILER): " << message.toStdString() << std::endl;
+        return;
+    }
+    check (condition, message);
+}
+
 // Route polarity (2026-10-10): Negative is Unipolar turned over, and the
 // amount reads as the share of the range a route covers.
 void runPolarityTests()

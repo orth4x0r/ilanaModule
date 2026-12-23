@@ -116,6 +116,9 @@ class Module
 {
 public:
     virtual ~Module() = default;
+    // Once, when it is made, before prepare: this copy's voice, so that each
+    // voice's randomness (noise, S&H, start phases) is its own and repeatable.
+    virtual void seedVoice (int /*voice*/) {}
     // Message thread, before the box is used (and again on a new sample rate).
     virtual void prepare (double sampleRate) = 0;
     // Clears state (a voice reused for a stolen note keeps its state: no reset).

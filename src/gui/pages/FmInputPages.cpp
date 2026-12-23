@@ -16,6 +16,7 @@ FmPage::FmPage (IlanaSynthAudioProcessor& p)
     setOpaque (true); // paint() covers every pixel (paintPageBackground first); the editor skips its ground under it
         addAll (*this, diagram, algorithms, pageTabs, mode, hardSync);
         diagram.onSelectOperator = [this] (int op) { selectOperator (op); };
+        outputView.setPlain (true);
         addChildComponent (outputView);
         hardSync.showAsSwitch();
         ringMod = std::make_unique<KnobControl> (p.apvts, "ring_mod", "RING MOD", fmColour(), false);
@@ -465,8 +466,8 @@ juce::String FmPage::noRoutesText () const
 {
     for (const auto target : shown)
         if (fmIn[(size_t) target] && playing[(size_t) target])
-            return "Drag one oscillator onto another in the picture, or press + ADD ROUTE.";
-    return "No FM routes: these oscillators don't take FM in. Switch one to FM / DX7.";
+            return "Or drag one oscillator onto another.";
+    return "First switch an oscillator to FM / DX7.";
 }
 
 float FmPage::cellAmount (int source, int target) const
@@ -605,7 +606,7 @@ void FmPage::layoutPlainOperator (OperatorControls& controls)
     // FEEDBACK), or three over three when RATIO / FIXED makes six. The width a row of five does not need goes to the
     // envelope's graph.
     const auto sixKnobs = juce::roundToInt (read (OscillatorIds::prefixes[(size_t) selectedOperator] + juce::String ("_tune"))) != OscTuning::Semitones;
-    const auto gridWidth = juce::jmin (sixKnobs ? 340 : 5 * 62 + 10, inner.getWidth() * 62 / 100);
+    const auto gridWidth = juce::jmin (sixKnobs ? 340 : 5 * 70, inner.getWidth() * 62 / 100);
     auto left = inner.removeFromLeft (gridWidth);
     inner.removeFromLeft (10);
     if (ampGraph != nullptr)
@@ -626,7 +627,10 @@ void FmPage::layoutPlainOperator (OperatorControls& controls)
     for (auto* knob : { &controls.semi, &controls.fine, &controls.level, &controls.keyLevel, &controls.feedback })
         knobsInRow.push_back (knob);
 
-    constexpr int menuHeight = 40, gap = 6, ringRowHeight = 112, gridRowHeight = 100;
+    constexpr int menuHeight = 40, gap = 6, ringRowHeight = 112;
+    // (Two rows share the height the card has: with six oscillators the algorithm row takes some, and the second row's
+    // names stood on the card's border.)
+    const auto gridRowHeight = juce::jmin (100, (left.getHeight() - menuHeight - gap) / 2);
     const auto count = (int) knobsInRow.size();
     const auto twoRows = count > 5 && left.getHeight() - menuHeight - gap >= 140;
     const auto columns = twoRows ? 3 : count;
@@ -636,7 +640,11 @@ void FmPage::layoutPlainOperator (OperatorControls& controls)
     const auto cellWidth = left.getWidth() / juce::jmax (1, columns);
     const auto blockWidth = cellWidth * columns;
     auto block = left.withSizeKeepingCentre (left.getWidth(), juce::jmin (left.getHeight(), menuHeight + gap + knobsHeight));
-    const auto menuRow = block.removeFromTop (menuHeight).withSizeKeepingCentre (blockWidth, menuHeight);
+    auto menuRow = block.removeFromTop (menuHeight).withSizeKeepingCentre (blockWidth, menuHeight);
+    // (Spare height goes above, between and below alike, not all of it round one tight block.)
+    const auto spare = twoRows ? 0 : juce::jmax (0, left.getHeight() - menuHeight - gap - knobsHeight) / 12;
+    menuRow.translate (0, -spare);
+    block.translate (0, spare);
     block.removeFromTop (gap);
     block = block.withSizeKeepingCentre (blockWidth, block.getHeight());
     const auto cellHeight = twoRows ? gridRowHeight : block.getHeight();
@@ -905,9 +913,9 @@ void FmPage::layoutRoutes ()
         knob.setBounds (KnobControl::packedBoundsFor (row.removeFromRight (cell).withSizeKeepingCentre (cell, routeDial + 10).translated (0, 5)));
     }
     inner.removeFromTop (4);
-    addRouteButton.setBounds (inner.removeFromTop (26).withWidth (juce::jmin (inner.getWidth(), 130)));
+    addRouteButton.setBounds (inner.removeFromTop (26).withWidth (inner.getWidth()));
     // (Polish pass 6: FM MODE and EXTRAS stack right under the list, a 10 px gap each; OUTPUT takes what is left.)
-    inner.removeFromTop (routes.empty() ? 32 : 10);
+    inner.removeFromTop (routes.empty() ? 40 : 10);
 
     mode.setBounds (inner.removeFromTop (38));
     inner.removeFromTop (10);

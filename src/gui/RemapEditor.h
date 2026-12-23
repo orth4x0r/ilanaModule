@@ -233,11 +233,11 @@ public:
             paintReadout (g, tensionHandle (dragTension), "CURVE  " + juce::String (tension >= 0.0f ? "+" : "") + juce::String (tension, 2), plot);
         }
 
-        // Axis ends: the source's range left to right, what it sends bottom to top.
+        // Axis ends, inside the plot's corners (outside they stood on the well's rim): the source's range left to right, what it sends bottom to top.
         g.setColour (IlanaTheme::Ui::text3);
         g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny));
-        g.drawText ("IN", juce::Rectangle<float> (plot.getRight() - 30.0f, plot.getBottom() + 1.0f, 30.0f, 10.0f), juce::Justification::centredRight);
-        g.drawText ("OUT", juce::Rectangle<float> (plot.getX() - 10.0f, plot.getY() - 12.0f, 30.0f, 10.0f), juce::Justification::centredLeft);
+        g.drawText ("IN", juce::Rectangle<float> (plot.getRight() - 33.0f, plot.getBottom() - 12.0f, 30.0f, 10.0f), juce::Justification::centredRight);
+        g.drawText ("OUT", juce::Rectangle<float> (plot.getX() + 3.0f, plot.getY() + 2.0f, 30.0f, 10.0f), juce::Justification::centredLeft);
     }
 
     // The title names the routing by what it joins ("REMAP  ·  LFO 1 →

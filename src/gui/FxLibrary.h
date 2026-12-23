@@ -61,6 +61,9 @@ public:
         repaint();
     }
 
+    // Room at the left for the tag's halo, outside the name's own cell.
+    static constexpr int haloRoom = 4;
+
     // Wide enough for the tag, the name and the chevron.
     int preferredWidth() const { return IlanaTheme::cardTitleWidth (title) + 14; }
 
@@ -69,13 +72,13 @@ public:
         if (isMouseOver())
         {
             g.setColour (juce::Colours::white.withAlpha (0.06f));
-            g.fillRoundedRectangle (getLocalBounds().toFloat().withTrimmedLeft (-4.0f), 5.0f);
+            g.fillRoundedRectangle (getLocalBounds().toFloat(), 5.0f);
         }
 
-        IlanaTheme::paintCardTitle (g, getLocalBounds(), title, colour);
+        IlanaTheme::paintCardTitle (g, getLocalBounds().withTrimmedLeft (haloRoom), title, colour);
 
         // The chevron, 6 px after the name's letters.
-        const auto x = 14.0f + juce::GlyphArrangement::getStringWidth (juce::Font (IlanaTheme::cardTitleFont()), title) + 6.0f;
+        const auto x = (float) haloRoom + 14.0f + juce::GlyphArrangement::getStringWidth (juce::Font (IlanaTheme::cardTitleFont()), title) + 6.0f;
         const auto y = (float) getHeight() * 0.5f;
         juce::Path chevron;
         chevron.startNewSubPath (x, y - 2.0f);
@@ -506,7 +509,19 @@ public:
         // (The tallest step that still fits, up to 60, so an empty rack at 1060 x 720
         // has no bare band under the legend: Impeccable audit and re-score.)
         auto rowStep = buttonHeight + rowGap;
-        while (rowStep < 60 && preferredHeight (rowStep + 1) <= area.getHeight())
+        // (The row under the columns only counts while something stands in it.)
+        auto footerShown = removeButton.isVisible();
+        {
+            size_t i = 0;
+            for (const auto& group : fxLibraryGroups())
+                if (group.column >= 0)
+                    for (const auto& entry : group.entries)
+                        i += entry.twin >= 0 ? 2 : 1;
+            for (; i < buttons.size(); ++i)
+                footerShown = footerShown || buttons[i]->isVisible();
+        }
+        const auto heightAt = [footerShown] (int step) { return preferredHeight (step) - (footerShown ? 0 : footerGap + step - rowGap); };
+        while (rowStep < 60 && heightAt (rowStep + 1) <= area.getHeight())
             ++rowStep;
         const auto entryHeight = rowStep - rowGap;
         const auto columnWidth = (area.getWidth() - columnGap * (columns - 1)) / columns;

@@ -32,7 +32,7 @@ public:
     std::function<bool()> isFull;
 
     // The category picker (a line of small text) above the tiles.
-    static constexpr int pickerHeight = 16, stripHeight = pickerHeight + 4 + 28 + 4;
+    static constexpr int pickerHeight = 16, stripHeight = pickerHeight + 4 + 28 + 8; // (4 px over and under: the tiles' rims were cut)
 
     FxCarousel()
     {

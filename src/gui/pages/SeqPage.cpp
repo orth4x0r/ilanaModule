@@ -251,6 +251,8 @@ SeqPage::SeqPage (IlanaSynthAudioProcessor& p, Part partIn)
     const auto hasScale = effectRules.choiceIsNot ("gen_scale", 0);
     const auto tunesStrings = [this] { return readOn ("sym_on") && ! readOn ("sym_manual"); };
     effectRules.add (genSnap, hasScale, "SNAP TO KEY is off");
+    effectRules.add (genScale, [hasScale, tunesStrings] { return hasScale() || tunesStrings(); }, "SNAP TO KEY is off");
+    effectRules.add (sprayStrum, effectRules.choiceIsNot ("spray_strum", 0), "STRUM is off");
     effectRules.add (genRoot, [hasScale, tunesStrings] { return hasScale() || tunesStrings(); }, "SNAP TO KEY is off");
 
     startTimerHz (8);
@@ -524,6 +526,10 @@ void SeqPage::layoutNotes (juce::Rectangle<int> right)
         rest.removeFromLeft (groupGap);
         const auto filesRow = rest.removeFromLeft (column * 3);
         layoutRow (playsRow, { &clipIndex, &clipMode, &clipBars });
+        // (SLOT's one digit gives MODE the width "Key transpose" needs at the menus' text size.)
+        constexpr int modeExtra = Space::s16;
+        clipIndex.setBounds (clipIndex.getBounds().withTrimmedRight (modeExtra));
+        clipMode.setBounds (clipMode.getBounds().withLeft (clipMode.getX() - modeExtra));
         layoutRow (editRow, { &clipGrid, &clipZoom, nullptr, nullptr });
 
         // The buttons line up with the menus' boxes.
@@ -532,10 +538,19 @@ void SeqPage::layoutNotes (juce::Rectangle<int> right)
         clipQuantise.setBounds (cell.translated (column, 0));
         // (An 8 px gap between the buttons, as the toolbar's others have: S13-8, flush with filesRow.)
         const auto fileGap = Space::s8;
-        const auto fileW = (filesRow.getWidth() - fileGap * 2) / 3;
-        clipImport.setBounds (cell.withX (filesRow.getX()).withWidth (fileW));
-        clipExport.setBounds (clipImport.getBounds().translated (fileW + fileGap, 0));
-        clipPrint.setBounds (clipExport.getBounds().translated (fileW + fileGap, 0));
+        // (Each as wide as its words plus the same room at both sides: PRINT TO CLIP was squeezed in an equal third.)
+        const juce::Font fileFont (IlanaTheme::pillFont());
+        auto words = 0;
+        for (auto* button : std::initializer_list<juce::TextButton*> { &clipImport, &clipExport, &clipPrint })
+            words += juce::GlyphArrangement::getStringWidthInt (fileFont, button->getButtonText());
+        const auto room = (filesRow.getWidth() - fileGap * 2 - words) / 3;
+        auto fileX = filesRow.getX();
+        for (auto* button : std::initializer_list<juce::TextButton*> { &clipImport, &clipExport, &clipPrint })
+        {
+            const auto width = button == &clipPrint ? filesRow.getRight() - fileX : juce::GlyphArrangement::getStringWidthInt (fileFont, button->getButtonText()) + room;
+            button->setBounds (cell.withX (fileX).withWidth (width));
+            fileX += width + fileGap;
+        }
         clipDivider = juce::Rectangle<int> (editRow.getX() - groupGap / 2, playsRow.getY() + 8, 1, playsRow.getHeight() - 8);
         clipDivider2 = juce::Rectangle<int> (filesRow.getX() - groupGap / 2, playsRow.getY() + 8, 1, playsRow.getHeight() - 8);
     }

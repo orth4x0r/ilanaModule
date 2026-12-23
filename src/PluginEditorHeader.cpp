@@ -784,18 +784,9 @@ void IlanaSynthAudioProcessorEditor::createPresetPanel()
         return;
 
     presetPanel = std::make_unique<PresetPanel> (processorRef, settings.get());
-    presetPanel->onLoad = [this] (int index, bool closeAfter)
+    presetPanel->onLoad = [this] (int index, std::function<void (bool)> done)
     {
-        loadPresetIndex (index, [safeThis = juce::Component::SafePointer<IlanaSynthAudioProcessorEditor> (this), closeAfter] (bool loaded)
-        {
-            if (safeThis == nullptr || safeThis->presetPanel == nullptr)
-                return;
-
-            if (! loaded)
-                safeThis->presetPanel->selectLoadedPreset(); // back to the patch still playing
-            else if (closeAfter)
-                safeThis->presetPanel->close();
-        });
+        loadPresetIndex (index, std::move (done));
     };
     presetPanel->onFavouriteChanged = [this] { updateHeaderButtons(); };
     presetPanel->onSaveAs = [this] { savePresetAs(); };

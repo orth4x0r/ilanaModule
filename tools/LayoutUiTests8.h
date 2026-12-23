@@ -191,7 +191,7 @@ void runLayoutReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudio
 
         expect (FilterDisplay::isPassThrough (processor, 1), "Init's Filter 2 (Low Pass at 20 kHz) passes everything");
         // (PLAY's FILTER card shows one filter at a time: F1, F2 or WEST; one view each below.)
-        editor.showPlayViews (1, -1, -1);
+        editor.showPlayViews (1, -1);
         settle (300);
         // P-3: with no MORPH on either card both have four columns, so a knob sits at the same place in both.
         {
@@ -199,11 +199,11 @@ void runLayoutReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudio
             juce::String where;
             for (const char* name : { "reso", "drive", "keytrack" })
             {
-                editor.showPlayViews (0, -1, -1);
+                editor.showPlayViews (0, -1);
                 settle (200);
                 auto* one = knobFor (juce::String ("f1_") + name);
                 const auto oneX = one != nullptr ? editor.getLocalArea (one->getParentComponent(), one->getBounds()).getX() : -1000;
-                editor.showPlayViews (1, -1, -1);
+                editor.showPlayViews (1, -1);
                 settle (200);
                 auto* two = knobFor (juce::String ("f2_") + name);
                 const auto twoX = two != nullptr ? editor.getLocalArea (two->getParentComponent(), two->getBounds()).getX() : 1000;
@@ -223,11 +223,11 @@ void runLayoutReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudio
             setParam ("f1_type", (float) FilterType::VowelMorph);
             settle (400);
             auto* after = knobFor ("f2_keytrack");
-            editor.showPlayViews (0, -1, -1);
+            editor.showPlayViews (0, -1);
             settle (200);
             auto* morph1 = knobFor ("f1_morph");
             const auto morphShown = morph1 != nullptr && morph1->isVisible();
-            editor.showPlayViews (1, -1, -1);
+            editor.showPlayViews (1, -1);
             settle (200);
             after = knobFor ("f2_keytrack");
             expect (morphShown && after != nullptr && std::abs (after->getX() - keyX) <= 1,
@@ -246,13 +246,13 @@ void runLayoutReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudio
         setParam ("f2_reso", 0.0f);
         setParam ("f2_cutoff", 20000.0f);
         setParam ("west_on", 1.0f);
-        editor.showPlayViews (2, -1, -1); // (PLAY's FILTER card on WEST)
+        editor.showPlayViews (2, -1); // (PLAY's FILTER card on WEST)
         settle (400);
         auto* fold = knobFor ("west_fold");
         expect (fold != nullptr && fold->getSlider().findColour (juce::Slider::rotarySliderFillColourId) == FilterColours::west(),
                 "WEST's knobs wear WEST's lime (I8-22)");
         setParam ("west_on", 0.0f);
-        editor.showPlayViews (0, -1, -1);
+        editor.showPlayViews (0, -1);
 
         editor.showPage ("MAIN");
         settle (300);

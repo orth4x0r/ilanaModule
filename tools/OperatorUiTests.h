@@ -171,19 +171,25 @@ void runOperatorReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAud
         // STRINGS and SOUNDBOARD dim in place while off, on an operator voice too
         // (their keys-only tabs are gone, so the old "no such tab" check is now
         // "no tabs at all, and both groups dimmed, not drawn live").
-        editor.showPlayViews (-1, 0, 1); // (PLAY's STRINGS and SOUNDBOARD (BOARD) views)
+        editor.showPlayViews (-1, PlayPage::stringsTab);
         settle (200);
         std::vector<StateTabs*> rows;
         findAll<StateTabs> (editor, rows);
         auto tabs = 0;
         for (auto* row : rows)
             tabs += visibleInTree (row) ? 1 : 0;
-        auto* amount = knobFor ("sym_amount");
-        auto* board = knobFor ("sb_mix");
-        expect (tabs == 0 && knobFor ("noise_level") != nullptr && amount != nullptr && amount->getAlpha() < 0.99f
-                    && board != nullptr && board->getAlpha() < 0.99f,
+        // (Since 2026-12-22 the two are tabs of one card: each is read on its own tab.)
+        const auto dimmed = [&] (int tab, const char* id)
+        {
+            editor.showPlayViews (-1, tab);
+            settle (200);
+            auto* knob = knobFor (id);
+            return knob != nullptr && knob->getAlpha() < 0.99f;
+        };
+        const auto stringsDimmed = dimmed (PlayPage::stringsTab, "sym_amount"), boardDimmed = dimmed (PlayPage::boardTab, "sb_mix");
+        expect (tabs == 0 && knobFor ("noise_level") != nullptr && stringsDimmed && boardDimmed,
                 "OSC: the strip has no tabs, and STRINGS and SOUNDBOARD sit dimmed on an operator voice (I12-6)");
-        editor.showPlayViews (-1, -1, 0);
+        editor.showPlayViews (-1, PlayPage::stringsTab);
         editor.showPage ("MAIN");
         settle (300);
         expect (knobFor ("osc2_eg_out", "OUTPUT") != nullptr && knobFor ("osc2_eg_out", "DEPTH") == nullptr && knobFor ("osc1_eg_out", "OUTPUT") != nullptr,

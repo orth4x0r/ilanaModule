@@ -81,8 +81,9 @@ void OscPage::layoutPhysicalPanels (CardGeometry& card)
         // and the picture takes the rest of the row: UI review 27 found DAMPER alone in a 270 px panel.)
         const auto narrowMore = electric || moreKnobs.size() <= 1;
         const auto moreX = cols.x[0] + 160;
-        const juce::Rectangle<int> morePanel (moreX, lowY, narrowMore ? 62 : cols.x[1] - moreX, physBottomH);
-        const auto stringX = narrowMore ? morePanel.getRight() + panelGap : cols.x[1] + panelGap;
+        const juce::Rectangle<int> morePanel (moreX, lowY, narrowMore ? 62 : cols.w[0] - 160, physBottomH);
+        // (MORE ends with EXCITER above it and STRING starts with PITCH: one line down the card, UI pass 2026-12-22.)
+        const auto stringX = morePanel.getRight() + panelGap;
         const juce::Rectangle<int> stringPanel (stringX, lowY, right - stringX, physBottomH);
 
         card.panels.push_back ({ tonePanel, "TONE", {}, tint });
@@ -121,9 +122,13 @@ void OscPage::layoutPhysicalPanels (CardGeometry& card)
             // it all is bad": the engine switch centred in the title row between EXCITER and SLAP, the six type icons packed
             // 3 px apart and centred under it, the knobs centred below: one centre line. The lit icon names the type.)
             syncExciterSwitch (index);
-            const auto centreX = exciterPanel.getCentreX();
             const auto switchW = pieces.exciterSwitch.size() > 1 ? pieces.exciterSwitch.idealWidth() : 0;
-            pieces.exciterSwitch.setBounds (switchW > 0 ? juce::Rectangle<int> (centreX - switchW / 2, exciterPanel.getY() + 3, switchW, 16)
+            // (Centred, but never over the EXCITER title: the four piano names are nearly as wide as the panel.)
+            const auto titleRight = exciterPanel.getX() + 6 + juce::GlyphArrangement::getStringWidthInt (juce::Font (IlanaTheme::innerTitleFont()), "EXCITER") + IlanaTheme::Space::s4;
+            const auto switchX = juce::jmax (titleRight, exciterPanel.getCentreX() - switchW / 2);
+            // (Pushed right by the title, the switch takes the icons and the knobs with it: still one centre line.)
+            const auto centreX = switchW > 0 ? switchX + switchW / 2 : exciterPanel.getCentreX();
+            pieces.exciterSwitch.setBounds (switchW > 0 ? juce::Rectangle<int> (switchX, exciterPanel.getY() + 3, juce::jmin (switchW, exciterPanel.getRight() - IlanaTheme::Space::s4 - switchX), 16)
                                                         : juce::Rectangle<int>());
             if (slap != nullptr)
                 slap->setBounds ({ exciterPanel.getRight() - 55, exciterPanel.getY() + 5, 48, 12 });
@@ -131,7 +136,7 @@ void OscPage::layoutPhysicalPanels (CardGeometry& card)
             pieces.exciterPills.setBounds ({ centreX - iconsW / 2, exciterPanel.getY() + 21, iconsW, 18 });
             const auto n = (int) exciterKnobs.size();
             const auto cell = n > 0 ? juce::jmin (52, (exciterPanel.getWidth() - 14) / n) : 52;
-            auto x = exciterPanel.getX() + (exciterPanel.getWidth() - n * cell) / 2;
+            auto x = juce::jlimit (exciterPanel.getX() + 7, juce::jmax (exciterPanel.getX() + 7, exciterPanel.getRight() - 7 - n * cell), centreX - n * cell / 2);
             for (auto* knob : exciterKnobs)
             {
                 placeKnob (*knob, x, exciterPanel.getY() + 42, cell, mainDial); // (42: clear of the icon row)
@@ -179,11 +184,11 @@ void OscPage::layoutPhysicalPanels (CardGeometry& card)
         phys.resOn.setBounds (inPanel (resPanel, 53, 17, 95, 12));
         phys.resBoard.setBounds (inPanel (resPanel, 53, 37, 95, menuH));
 
-        // MORE: the string's other knobs from its left edge, in up to 46 px cells.
+        // MORE: the string's other knobs, spread over the panel and centred in it as EXCITER's are above.
         {
             const auto n = (int) moreKnobs.size();
-            const auto cell = n > 0 ? juce::jmin (46, (morePanel.getWidth() - 12) / n) : 46;
-            auto x = morePanel.getX() + 8;
+            const auto cell = n > 0 ? juce::jmin (60, (morePanel.getWidth() - 12) / n) : 46;
+            auto x = morePanel.getX() + (morePanel.getWidth() - n * cell) / 2;
             for (auto* knob : moreKnobs)
             {
                 placeKnob (*knob, x, morePanel.getY() + 16, cell, mainDial);
@@ -193,7 +198,7 @@ void OscPage::layoutPhysicalPanels (CardGeometry& card)
 
         // STRING: the string (or, on a tine or reed, the table's picture) across the rest of the row.
         {
-            const auto picture = inPanel (stringPanel, 8, 18, stringPanel.getWidth() - 16, 35);
+            const auto picture = inPanel (stringPanel, 8, 18, stringPanel.getWidth() - 16, physBottomH - 24);
             pieces.stringView.setBounds (picture);
             waveDisplay (index).setBounds (picture);
             pieces.opEnvGraph.setBounds ({});
