@@ -224,7 +224,7 @@ public:
     enum { pVoices, pChannel, pLow, pHigh, pMode, pGlide, pGlideLegato, pBend,
            pSpray, pCount, pRange, pDirection, pSpread, pChance, pVelocity, pStrum, pStrumTime, pScale, pRoot, pSnap };
 
-    void prepare (double rate) override { sampleRate = rate; in.ensureSize (2048); out.ensureSize (2048); spray.reset(); started.fill (0); }
+    void prepare (double rate) override { sampleRate = rate; in.ensureSize (2048); out.ensureSize (2048); spray.reset(); started.fill (0); numKeys = 0; }
     void reset() override {}
     void process (const ProcessArgs& a) override
     {
@@ -321,7 +321,18 @@ public:
            pProb1, pRange1 = pProb1 + 16, pRatchet1 = pRange1 + 16 };
     static constexpr int probability = 9; // PATTERN Probability: ilanaSynth's probability sequencer
 
-    void prepare (double rate) override { sampleRate = rate; }
+    // (Audio is stopped: no key, sounding note or pattern place outlives it.)
+    void prepare (double rate) override
+    {
+        sampleRate = rate;
+        sustained.fill (false);
+        pedalDown = wasPlaying = false;
+        numHeld = numActive = numPending = 0;
+        counter = gateRemaining = stepIndex = ratchetsLeft = ratchetCounter = 0;
+        direction = 1;
+        stepCount = 0;
+        lastExactStep = 0.0;
+    }
     void reset() override {}
 
     // Per voice: the note's gate, velocity and key and the controllers, as Notes In.

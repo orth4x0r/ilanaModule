@@ -2,6 +2,7 @@
 #include "Mutate.h"
 
 #include <limits>
+#include <optional>
 #include "compiler/Jit.h"
 #include "compiler/Split.h"
 
@@ -34,6 +35,26 @@ inline float loopGuard (float x)
 constexpr float silenceLevel = 3.1623e-6f; // -110 dB
 constexpr double silenceSeconds = 0.25, rememberedSilenceSeconds = 4.0; // (4 s: an echo inside the voice can come back)
 
+// What a scene holds for a box's knob: a box in the scene has every knob it
+// doesn't name at its default (only moved knobs are stored); none for a box
+// the scene doesn't know (added later). A split block (box 0) names its knobs
+// "<member>.<knob>", each its member's in the scenes ("~c" depth knobs: none).
+std::optional<float> sceneKnob (const Scene& scene, int box, const ParamDef& def)
+{
+    std::string knob = def.id;
+    if (box == 0)
+    {
+        const auto dot = def.id.find ('.');
+        if (dot == std::string::npos || dot == 0 || ! std::all_of (def.id.begin(), def.id.begin() + (long) dot, [] (char ch) { return ch >= '0' && ch <= '9'; })) return {};
+        box = std::atoi (def.id.substr (0, dot).c_str());
+        knob = def.id.substr (dot + 1);
+    }
+    const auto b = scene.params.find (box);
+    if (b == scene.params.end()) return {};
+    const auto it = b->second.find (knob);
+    return it != b->second.end() ? std::clamp (it->second, def.min, def.max) : def.def;
+}
+
 struct GroupState
 {
     std::array<NoteInfo, maxVoices> voices {};
@@ -49,6 +70,8 @@ struct GroupState
     bool pedal = false;
     int held[maxVoices] {};       // mono: the keys down, oldest first
     int heldCount = 0;
+    std::array<std::uint32_t, 128> heardOn {};  // per key: the channels (bits) whose note-ons this box took, still down
+    std::uint32_t pedalOn = 0;                  // the channels whose pedal it holds
     uint32_t seed = 0x5eedu;
     float nextRandom() { seed = seed * 1664525u + 1013904223u; return (float) (seed >> 8) / 16777216.0f; }
     // Per step, at the step's start:
@@ -93,16 +116,19 @@ struct Engine::Shared
         for (auto& m : modules) m->warm (values);
     }
     // SCENES: warm the tables a scene's values pick, too (the knobs reach them without a knob edit).
-    void warmScene (const std::map<std::string, float>& scene)
+    // `box` is the box's id in the scenes, 0 for a split block.
+    void warmScene (const Scene& scene, int box)
     {
         float values[maxParams] {};
+        bool any = false;
         for (size_t p = 0; p < kind->params.size(); ++p)
         {
             const auto& def = kind->params[p];
             values[p] = target[p].load (std::memory_order_relaxed);
-            if (const auto it = scene.find (def.id); it != scene.end()) values[p] = std::clamp (it->second, def.min, def.max);
+            if (const auto v = sceneKnob (scene, box, def)) { values[p] = *v; any = true; }
         }
-        for (auto& m : modules) m->warm (values);
+        if (any)
+            for (auto& m : modules) m->warm (values);
     }
 };
 
@@ -120,14 +146,22 @@ enum class Transfer { Single, SameVoice, ReduceSum, ReduceMenu, NotesSame, Notes
 // when the cable runs voice to voice, else one. Built off the audio thread.
 struct CableToolState
 {
+    // Forgets one voice's memory (a new note must not hear the last one's).
+    void clear (int slot)
+    {
+        slew[(size_t) slot * 2] = slew[(size_t) slot * 2 + 1] = 0.0f;
+        filled[(size_t) slot] = 0;
+    }
     int slots = 1, ringLength = 0;
     std::vector<float> slew;    // slots * 2
     std::vector<float> ring;    // slots * 2 * ringLength
     std::vector<int> pos;       // slots
+    std::vector<int> filled;    // slots: samples written since it was cleared (what is older reads as silence)
 };
 
 // The tools on n samples of one channel (in may equal out).
-void runCableTools (const CableTools& t, CableToolState& st, int slot, int ch, const float* in, float* out, int n, double sampleRate)
+// The channels of one step start at one write place; the last one moves it on.
+void runCableTools (const CableTools& t, CableToolState& st, int slot, int ch, bool lastChannel, const float* in, float* out, int n, double sampleRate)
 {
     const float power = t.curve != 0.0f ? std::pow (4.0f, t.curve) : 1.0f;
     const float q = t.quantizeStep();
@@ -137,6 +171,7 @@ void runCableTools (const CableTools& t, CableToolState& st, int slot, int ch, c
     const int d = delay ? std::clamp ((int) std::lround (t.delayMs * 0.001 * sampleRate), 1, st.ringLength - 1) : 0;
     float* ring = delay ? st.ring.data() + (size_t) (slot * 2 + ch) * (size_t) st.ringLength : nullptr;
     int w = delay ? st.pos[(size_t) slot] : 0;
+    const int filled = delay ? st.filled[(size_t) slot] : 0;
     for (int i = 0; i < n; ++i)
     {
         float x = in[i];
@@ -156,13 +191,16 @@ void runCableTools (const CableTools& t, CableToolState& st, int slot, int ch, c
             ring[w] = x;
             int r = w - d;
             if (r < 0) r += st.ringLength;
-            x = ring[r];
+            x = filled + i >= d ? ring[r] : 0.0f;
             if (++w == st.ringLength) w = 0;
         }
         out[i] = std::isfinite (x) ? x : 0.0f;
     }
-    // (Both channels share one write place: the second channel leaves it moved.)
-    if (delay && ch == 0) st.pos[(size_t) slot] = w;
+    if (delay && lastChannel)
+    {
+        st.pos[(size_t) slot] = w;
+        st.filled[(size_t) slot] = std::min (st.ringLength, filled + n);
+    }
 }
 }
 
@@ -266,11 +304,15 @@ void Engine::prepare (double newSampleRate, int maxBlockSize)
     for (Plan* plan : { lastBuilt, active })
         if (plan != nullptr)
             for (auto& pc : plan->cables)
-                if (pc.tools != nullptr && pc.tools->ringLength > 0 && pc.tools->ringLength != ringLength)
+                if (pc.tools != nullptr)
                 {
-                    pc.tools->ringLength = ringLength;
-                    pc.tools->ring.assign ((size_t) pc.tools->slots * 2 * (size_t) ringLength, 0.0f);
-                    std::fill (pc.tools->pos.begin(), pc.tools->pos.end(), 0);
+                    for (int slot = 0; slot < pc.tools->slots; ++slot) pc.tools->clear (slot);
+                    if (pc.tools->ringLength > 0 && pc.tools->ringLength != ringLength)
+                    {
+                        pc.tools->ringLength = ringLength;
+                        pc.tools->ring.assign ((size_t) pc.tools->slots * 2 * (size_t) ringLength, 0.0f);
+                        std::fill (pc.tools->pos.begin(), pc.tools->pos.end(), 0);
+                    }
                 }
 }
 
@@ -286,6 +328,7 @@ std::shared_ptr<Engine::Shared> Engine::makeShared (const ModuleState& m, const 
     for (int i = 0; i < s->instances; ++i)
     {
         auto mod = kind.create();
+        mod->seedVoice (i);
         mod->prepare (sampleRate);
         s->modules.push_back (std::move (mod));
     }
@@ -409,19 +452,7 @@ bool Engine::setPatch (const Patch& original, std::string* error)
         }
         live[m.id] = s;
         if (original.scenes.size() >= 2)
-            for (const auto& scene : original.scenes)
-            {
-                if (const auto sp = scene.params.find (m.id); sp != scene.params.end()) s->warmScene (sp->second);
-                else if (original.find (m.id) == nullptr) // a split block: its members' knobs ("<member>.<knob>")
-                {
-                    std::map<std::string, float> merged;
-                    for (const auto& [member, block] : expansion.blockOfMember)
-                        if (block == m.id)
-                            if (const auto mp = scene.params.find (member); mp != scene.params.end())
-                                for (const auto& [knob, v] : mp->second) merged[std::to_string (member) + "." + knob] = v;
-                    if (! merged.empty()) s->warmScene (merged);
-                }
-            }
+            for (const auto& scene : original.scenes) s->warmScene (scene, original.find (m.id) != nullptr ? m.id : 0);
         PlanBox b;
         b.shared = s;
         b.isOut = kind.id == "out";
@@ -663,6 +694,7 @@ bool Engine::setPatch (const Patch& original, std::string* error)
             st->slew.assign ((size_t) slots * 2, 0.0f);
             st->ring.assign ((size_t) slots * 2 * (size_t) ringLength, 0.0f);
             st->pos.assign ((size_t) slots, 0);
+            st->filled.assign ((size_t) slots, 0);
             pc.tools = std::move (st);
         }
     }
@@ -687,25 +719,13 @@ bool Engine::setPatch (const Patch& original, std::string* error)
             for (size_t p = 0; p < kind.params.size(); ++p)
             {
                 const auto& def = kind.params[p];
-                // A block's knob "<member>.<knob>" belongs to that member's box in the scenes ("~c" depth knobs to none).
-                int owner = m != nullptr ? m->id : 0;
-                std::string knob = def.id;
-                if (m == nullptr)
-                {
-                    const auto dot = def.id.find ('.');
-                    if (dot == std::string::npos || dot == 0 || ! std::all_of (def.id.begin(), def.id.begin() + (long) dot, [] (char ch) { return ch >= '0' && ch <= '9'; })) continue;
-                    owner = std::atoi (def.id.substr (0, dot).c_str());
-                    knob = def.id.substr (dot + 1);
-                }
                 const auto& ownParams = (m != nullptr ? m : bm)->params;
                 const auto own = ownParams.find (def.id);
                 const float now = own != ownParams.end() ? own->second : def.def;
                 bool differs = false;
                 for (int k = 0; k < numScenes; ++k)
                 {
-                    float v = now;
-                    if (auto b = original.scenes[(size_t) k].params.find (owner); b != original.scenes[(size_t) k].params.end())
-                        if (auto it = b->second.find (knob); it != b->second.end()) v = std::clamp (it->second, def.min, def.max);
+                    const float v = sceneKnob (original.scenes[(size_t) k], m != nullptr ? m->id : 0, def).value_or (now);
                     vals[p * (size_t) numScenes + (size_t) k] = v;
                     differs = differs || v != vals[p * (size_t) numScenes];
                 }
@@ -1051,19 +1071,30 @@ void Engine::startNote (Plan& plan, int group, int note, float velocity)
     gs.order[(size_t) pick] = ++gs.counter;
     gs.newest = pick;
     if (fresh && voice.started)
+    {
+        // The voice starts from nothing: its boxes, what they last put out
+        // (a feedback cable reads it) and its own cables' memory.
         for (int b : g.members)
-            plan.boxes[(size_t) b].shared->modules[(size_t) pick]->reset();
+        {
+            auto& box = *plan.boxes[(size_t) b].shared;
+            box.modules[(size_t) pick]->reset();
+            std::fill_n (box.outStore.data() + pick * box.stride, box.stride, 0.0f);
+        }
+        for (auto& pc : plan.cables)
+            if (pc.tools != nullptr && pc.transfer == Transfer::SameVoice && std::find (g.members.begin(), g.members.end(), pc.to) != g.members.end())
+                pc.tools->clear (pick);
+    }
 }
 
 void Engine::releaseNote (Plan& plan, int group, int note)
 {
     auto& gs = *plan.groups[(size_t) group].state;
-    const int mode = (int) groupValue (plan, group, "mode", 0.0f);
-    if (mode != 0)
+    // (The key leaves the list in POLY too: MODE can have turned since it went down.)
+    const int before = gs.heldCount;
+    gs.heldCount = (int) (std::remove (gs.held, gs.held + gs.heldCount, note) - gs.held);
+    if ((int) groupValue (plan, group, "mode", 0.0f) != 0)
     {
         // Mono: back to the newest key still down, if any (no new attack).
-        const int before = gs.heldCount;
-        gs.heldCount = (int) (std::remove (gs.held, gs.held + gs.heldCount, note) - gs.held);
         auto& v = gs.voices[0];
         if (before != gs.heldCount && v.gate && v.note == note && gs.heldCount > 0)
         {
@@ -1089,6 +1120,8 @@ void Engine::releaseNote (Plan& plan, int group, int note)
     else if (v.started) gs.releaseLate[(size_t) pick] = true; // not heard yet: the gate drops after this step
     else v.gate = false;
 }
+
+static std::uint32_t channelBit (int channel) { return 1u << (channel & 31); }
 
 void Engine::handleEvent (Plan& plan, const MidiEvent& e)
 {
@@ -1119,8 +1152,11 @@ void Engine::handleEvent (Plan& plan, const MidiEvent& e)
             {
                 if (g.shared->kind->id != "notes_in") continue;
                 const int channel = (int) g.shared->target[g.shared->kind->paramIndex ("channel")].load (std::memory_order_relaxed);
-                if (channel != 0 && channel != e.channel) continue;
                 auto& gs = *g.state;
+                const auto bit = channelBit (e.channel);
+                // (A pedal it heard go down goes up here too, whatever CHANNEL says by then.)
+                if (channel != 0 && channel != e.channel && (down || (gs.pedalOn & bit) == 0)) continue;
+                gs.pedalOn = down ? gs.pedalOn | bit : gs.pedalOn & ~bit;
                 gs.pedal = down;
                 if (! down)
                     for (int v = 0; v < maxVoices; ++v)
@@ -1146,6 +1182,7 @@ void Engine::handleEvent (Plan& plan, const MidiEvent& e)
         {
             for (auto& v : g.state->voices) v.gate = false;
             g.state->heldCount = 0;
+            g.state->heardOn.fill (0);
             g.state->pedalHeld.fill (false);
             g.state->releaseLate.fill (false);
             if (g.shared->kind->takesKeys && ! g.shared->modules.empty()) g.shared->modules[0]->keyInput (-1, 0.0f);
@@ -1157,11 +1194,16 @@ void Engine::handleEvent (Plan& plan, const MidiEvent& e)
         const bool arp = kind.takesKeys;
         if (kind.id != "notes_in" && ! arp) continue;
         const int channel = (int) g.shared->target[kind.paramIndex ("channel")].load (std::memory_order_relaxed);
-        if (channel != 0 && channel != e.channel) continue;
+        // (A key it heard go down goes up here too, whatever CHANNEL says by then.)
+        const bool isOn = e.type == MidiEvent::NoteOn && e.value > 0.0f;
+        auto& heard = g.state->heardOn[(size_t) std::clamp (e.note, 0, 127)];
+        const auto bit = channelBit (e.channel);
+        if (channel != 0 && channel != e.channel && (isOn || (heard & bit) == 0)) continue;
         // KEY LOW / HIGH: two Notes In boxes with different ranges split the keyboard.
         const int lo = (int) g.shared->target[kind.paramIndex ("low")].load (std::memory_order_relaxed);
         const int hi = (int) g.shared->target[kind.paramIndex ("high")].load (std::memory_order_relaxed);
-        if (e.type == MidiEvent::NoteOn && e.value > 0.0f && (e.note < lo || e.note > hi)) continue;
+        if (isOn && (e.note < lo || e.note > hi)) continue;
+        heard = isOn ? heard | bit : heard & ~bit;
         if (arp)
         {
             if (! g.shared->modules.empty())
@@ -1518,14 +1560,14 @@ void Engine::runBox (Plan& plan, int bi, int n)
                     const int slot = own ? v : 0;
                     if (pc.toolsStereo)
                     {
-                        runCableTools (pc.ends.tools, *pc.tools, slot, 0, sl, tl, n, sampleRate);
-                        runCableTools (pc.ends.tools, *pc.tools, slot, 1, sr, tr, n, sampleRate);
+                        runCableTools (pc.ends.tools, *pc.tools, slot, 0, false, sl, tl, n, sampleRate);
+                        runCableTools (pc.ends.tools, *pc.tools, slot, 1, true, sr, tr, n, sampleRate);
                     }
                     else
                     {
                         // Mono: the mix of both sides (a mod signal is the same on both).
                         if (sl != sr) for (int i = 0; i < n; ++i) tr[i] = 0.5f * (sl[i] + sr[i]);
-                        runCableTools (pc.ends.tools, *pc.tools, slot, 0, sl != sr ? tr : sl, tl, n, sampleRate);
+                        runCableTools (pc.ends.tools, *pc.tools, slot, 0, true, sl != sr ? tr : sl, tl, n, sampleRate);
                         std::copy_n (tl, n, tr);
                     }
                 }

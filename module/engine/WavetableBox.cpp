@@ -60,6 +60,7 @@ public:
            pTune, pRatio, pFixedHz, pScale, pScaleRoot, pKeyLevel, pChord, pPan, pFmMode, pFeedback, pPhaseRand, pPitch, pFbType };
     static constexpr int maxLanes = UnisonBank::maxLanes;
 
+    void seedVoice (int voice) override { random.setSeed (0x7a6e + voice * 7919); }
     void prepare (double sr) override
     {
         sampleRate = sr;

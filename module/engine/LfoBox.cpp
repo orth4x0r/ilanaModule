@@ -86,11 +86,12 @@ public:
     enum { pRate, pShape, pRetrig, pPhase, pSync, pDiv, pSmooth, pPhysA, pPhysB, pKick,
            pP1, pP2, pP3, pP4, pP5, pP6, pAxis, pTrigger, pLoop, pSeed, pStereo, pKey, pStep1 };
 
+    void seedVoice (int voice) override { random.setSeed (0x1e7 + voice * 7919); }
     void prepare (double sr) override { sampleRate = sr; sim.sampleRate = sr; reset(); }
     void reset() override
     {
         phase = 0.0;
-        held = 0.0f;
+        held = random.nextFloat() * 2.0f - 1.0f; // (S&H's first step is a step too, as in ilanaSynth)
         chaos.reset (random);
         sim.restart();
         smoother.reset();

@@ -1997,6 +1997,8 @@ void testCableTools()
            "cable tools: the patch file keeps them (" + p.cables.back().tools.badge() + ")");
 }
 
+#include "BugHuntTests.inc"
+
 // Roadmap step 4: the Modal Engine split into String, Body and Room boxes
 // plays what the box plays. (Within float rounding: the box scales by LEVEL
 // and pan after its body, the split before it, and the body's long-ringing
@@ -2872,6 +2874,12 @@ int main (int argc, char** argv)
         std::printf ("\n%d checks, %d failed\n", checks, failures);
         return failures == 0 ? 0 : 1;
     }
+    if (const char* only = std::getenv ("ILM_ONLY"); only != nullptr && std::string (only) == "hunt")
+    {
+        runBugHuntTests();
+        std::printf ("\n%d checks, %d failed\n", checks, failures);
+        return failures == 0 ? 0 : 1;
+    }
     if (const char* only = std::getenv ("ILM_ONLY"); only != nullptr && std::string (only) == "capture")
     {
         testCapture();
@@ -2899,6 +2907,7 @@ int main (int argc, char** argv)
         return failures == 0 ? 0 : 1;
     }
     testCatalog();
+    runBugHuntTests();
     testJson();
     testBadPatches();
     testDayOne();

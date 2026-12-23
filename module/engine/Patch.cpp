@@ -350,9 +350,9 @@ Scene Patch::captureScene (const std::string& sceneName) const
 
 void Patch::applyScene (const Scene& scene)
 {
+    // (Only moved knobs are stored: one the scene doesn't name goes back to its default.)
     for (auto& [id, knobs] : scene.params)
-        if (auto* m = find (id))
-            for (auto& [knob, v] : knobs) m->params[knob] = v;
+        if (auto* m = find (id)) m->params = knobs;
     for (auto& c : cables)
         if (auto it = scene.depths.find (c.key()); it != scene.depths.end()) c.depth = it->second;
 }

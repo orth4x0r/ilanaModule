@@ -137,9 +137,15 @@ private:
             {
                 // The slice that followed the press, repeated; 2 ms fades at its seams.
                 const int pos = (int) (t % sliceLen);
-                if (t < sliceLen) { l = inL; r = inR; return; } // the first pass is the live audio
+                const float ramp = 0.002f * (float) sampleRate;
+                if (t < sliceLen) // the first pass is the live audio, faded out like the others where it ends
+                {
+                    const float g = std::min (1.0f, (float) (sliceLen - pos) / ramp);
+                    l = inL * g; r = inR * g;
+                    return;
+                }
                 const int edge = std::min (pos, sliceLen - pos);
-                const float g = std::min (1.0f, (float) edge / (0.002f * (float) sampleRate));
+                const float g = std::min (1.0f, (float) edge / ramp);
                 l = ahead (0, pos) * g; r = ahead (1, pos) * g;
                 return;
             }
@@ -153,9 +159,9 @@ private:
             {
                 // Tape stop: the read falls behind the press as it slows.
                 rate = std::max (0.0, 1.0 - (double) t / diveLen);
-                readPos += rate;
                 const float g = (float) std::min (1.0, rate * 8.0);
                 l = at (0, -readPos) * g; r = at (1, -readPos) * g;
+                readPos += rate; // (after the read: the sample ahead isn't recorded yet)
                 return;
             }
             case freeze:

@@ -120,6 +120,7 @@ public:
         values.resize (spec.params.size());
         for (size_t i = 0; i < values.size(); ++i)
             values[i] = spec.params[i].def;
+        if (! values.empty()) algorithm = values[0];
         for (int step = 0; step < 16; ++step)
         {
             tapIds[(size_t) step] = "fx_taps_step" + juce::String (step + 1);
@@ -142,13 +143,13 @@ public:
     {
         sampleRate = sr;
         engine->prepare (sr, maxChunk, maxChunk);
-        warmAlgorithm();
+        warmAlgorithm (algorithm);
     }
     void reset() override { engine->reset(); }
     void warm (const float* p) override
     {
-        std::copy_n (p, values.size(), values.begin());
-        warmAlgorithm();
+        // (Never `values`: the audio thread is reading and writing those.)
+        if (! spec.params.empty()) warmAlgorithm (algorithm = p[0]);
     }
 
     void process (const ProcessArgs& a) override
@@ -255,15 +256,16 @@ private:
     }
 
     // Airwindows algorithms are made ahead of their use, off the audio thread.
-    void warmAlgorithm()
+    void warmAlgorithm (float choice)
     {
         if (const auto category = airwindows::categoryForFxType (spec.type); category >= 0 && ! values.empty())
-            engine->preloadAirwindowsCategory (category, (int) std::round (values[0]));
+            engine->preloadAirwindowsCategory (category, (int) std::round (choice));
     }
 
     const FxKindSpec& spec;
     const KindParams& params;
-    std::vector<float> values;
+    std::vector<float> values;        // audio thread
+    float algorithm = 0.0f;           // message thread: the last one warmed
     std::vector<int> tracked; // per knob: 0 no, 1 Hz, 2 ms (TUNED FX)
     bool trackable = false;
     double trackHz = 0.0;
