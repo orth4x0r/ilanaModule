@@ -158,6 +158,50 @@ static void runSerumImportTests()
         temp.deleteFile();
     }
 
+    // A route into the sub's level arrives; one into a macro is left out with
+    // a note. Two warps by other oscillators keep their own amounts.
+    {
+        Cbor c;
+        const auto route = [&c] (const char* slot, int source, const char* type, int id, const char* key, double amount)
+        {
+            c.text (slot).map (5)
+                .text ("source").array (2).integer (source).integer (0)
+                .text ("destModuleTypeString").text (type)
+                .text ("destModuleID").integer (id)
+                .text ("destModuleParamName").text (key)
+                .text ("plainParams").map (1).text ("kParamAmount").real (amount);
+        };
+        const auto oscillator = [&c] (const char* name)
+        { c.text (name).map (1).text ("plainParams").map (1).text ("kParamEnable").real (1.0); };
+        c.map (7);
+        c.text ("Oscillator0").map (2)
+            .text ("plainParams").text ("default")
+            .text ("WTOsc0").map (1).text ("plainParams").map (4)
+                .text ("kParamWarpMenu").text ("kFM_OSC").text ("kParamWarp").real (0.2)
+                .text ("kParamWarpMenu2").text ("kFM_OSC2").text ("kParamWarp2").real (0.7);
+        oscillator ("Oscillator1");
+        oscillator ("Oscillator2");
+        c.text ("Oscillator4").map (1).text ("plainParams").map (3)
+            .text ("kParamEnable").real (1.0).text ("kParamOctave").real (-1.0).text ("kParamVolume").real (0.0);
+        route ("ModSlot0", 25, "Oscillator", 4, "kParamVolume", 50.0);
+        route ("ModSlot1", 6, "Macro", 1, "kParamValue", 50.0);
+        c.text ("Macro0").map (2).text ("name").text ("Bright").text ("plainParams").text ("default");
+        const auto bytes = file (c.bytes, "{\"presetName\":\"Routes\"}");
+        const auto temp = juce::File::createTempFile (".SerumPreset");
+        temp.replaceWithData (bytes.getData(), bytes.getSize());
+        IlanaSynthAudioProcessor processor;
+        juce::StringArray notes;
+        check (processor.loadSerumPreset (temp, notes), "serum: the routes preset loads");
+        temp.deleteFile();
+        const auto value = [&processor] (const juce::String& id) { return processor.apvts.getRawParameterValue (id)->load(); };
+        check ((int) value ("mod1_dst") == Mod::destinationForParamId ("subosc_level") && value ("mod1_amt") > 0.05f,
+               "serum: a macro into the sub's level arrives (" + juce::String (value ("mod1_amt")) + ")");
+        check (notes.joinIntoString (" ").contains ("Macro"), "serum: a route into a macro is noted (" + notes.joinIntoString (" ") + ")");
+        const auto ratio = value ("fm_3to1") / juce::jmax (1.0e-6f, value ("fm_amount"));
+        check (std::abs (ratio - 3.5f) < 0.05f, "serum: two FM warps on one oscillator keep their own amounts (" + juce::String (value ("fm_amount")) + ", "
+                                                    + juce::String (value ("fm_3to1")) + ")");
+    }
+
     // Every factory preset of an installed Serum 2, when pointed at it.
     if (const auto dir = juce::SystemStats::getEnvironmentVariable ("ILANA_SERUM_DIR", ""); dir.isNotEmpty())
     {

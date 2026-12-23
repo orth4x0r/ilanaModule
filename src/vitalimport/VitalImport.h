@@ -3,6 +3,7 @@
 #include <juce_core/juce_core.h>
 #include <juce_audio_basics/juce_audio_basics.h>
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <vector>
@@ -52,6 +53,11 @@ struct Conversion
     std::vector<juce::String> macroNames; // up to 4
 
     juce::StringArray notes; // what was approximated or left out
+
+    // In, set before converting: a parameter's value to its knob travel, 0..1
+    // (the processor's own ranges). A route into a plain parameter (most
+    // effect knobs) is a share of that travel; without this it is left out.
+    std::function<float (const juce::String& id, float value)> toNormalised;
 };
 
 // Parses and converts. Returns false (with a note) when the file is not a
