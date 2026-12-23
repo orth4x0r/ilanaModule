@@ -157,6 +157,8 @@ enum : int
     vocoder = 16,       // Vocoder: band levels 16..
     freeze = 64,        // Spectral Freeze: band levels 64..
     value = 200,        // a box with a modulation output: its value now (the engine keeps it)
+    left = 210,         // VCA, Out: the level that comes out, peak, decaying
+    right = 211,
 };
 }
 // How many drawn Mod Shaper curves are in memory (tests).

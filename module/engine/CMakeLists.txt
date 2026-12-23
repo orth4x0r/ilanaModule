@@ -18,6 +18,7 @@ endforeach()
 set(ILANA_MODULE_ENGINE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/Catalog.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Patch.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Snap.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Tables.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Modules.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Engine.cpp"

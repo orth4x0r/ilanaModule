@@ -1,8 +1,7 @@
-// ilanaModule's preset bar, in the header, after ilanaSynth's preset display
-// (src/gui/HeaderWidgets.h PresetDisplay): one rounded field with < and >
-// at its ends (the previous / next patch in the list the patch came from)
-// and, between them, where the patch is from over its name, in the accent
-// ("FACTORY · BASS · EDITED"). A click on the name opens the browser.
+// ilanaModule's preset bar, in the top bar: one rounded field with < and > at
+// its ends (the previous / next patch in the list the patch came from) and,
+// between them, the patch's name and in grey what it is ("Bass · edited").
+// A click on the name opens the browser.
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>

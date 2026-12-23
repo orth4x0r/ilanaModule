@@ -10,7 +10,7 @@ namespace ilm
 {
 namespace
 {
-constexpr int headerHeight = 44;
+constexpr int headerHeight = topBarHeight;
 constexpr size_t maxUndo = 200;
 bool coalesces (const juce::String& what) { return what == "depth" || what == "mutate" || what == "move reroute"; }
 }
@@ -27,19 +27,15 @@ ModuleEditor::ModuleEditor (ModuleProcessor& p) : juce::AudioProcessorEditor (p)
     getProperties().set ("ilanaCalloutHost", true);
     tooltipWindow = std::make_unique<juce::TooltipWindow> (this, 900);
     canvas = std::make_unique<Canvas> (*this);
-    canvas->onViewChanged = [this] { repaint (0, 0, getWidth(), headerHeight); };
+    canvas->onViewChanged = [this] { updateZoomButton(); };
     addAndMakeVisible (*canvas);
     perform = std::make_unique<PerformView> (processor, *this);
     addChildComponent (*perform);
     for (auto* t : { &performTab, &patchTab })
-    {
-        t->setClickingTogglesState (false);
-        t->setColour (juce::TextButton::buttonOnColourId, IlanaTheme::accent());
         addAndMakeVisible (*t);
-    }
     performTab.onClick = [this] { showPerform (true); };
     patchTab.onClick = [this] { showPerform (false); };
-    for (auto* b : { &undoButton, &redoButton, &fitButton, &mcpButton, &scenesButton, &mutateButton }) addAndMakeVisible (*b);
+    for (auto* b : { &saveButton, &undoButton, &redoButton, &scenesButton, &mutateButton, &zoomButton, &fitButton, &moreButton }) addAndMakeVisible (*b);
     addAndMakeVisible (presetBar);
     presetBar.onPrev = [this] { stepPreset (-1); };
     presetBar.onNext = [this] { stepPreset (1); };
@@ -48,7 +44,13 @@ ModuleEditor::ModuleEditor (ModuleProcessor& p) : juce::AudioProcessorEditor (p)
     mutateButton.onClick = [this] { showMutate(); };
     scenesButton.setTooltip ("Scenes: store the patch's knobs and cable depths, morph them with a macro or play them on a timeline in bars");
     scenesButton.onClick = [this] { showScenes(); };
-    mcpButton.onClick = [this] { mcpClicked(); };
+    saveButton.setTooltip ("Save this patch: over your own, or under a new name");
+    saveButton.onClick = [this] { saveClicked(); };
+    undoButton.setTooltip ("Undo (Ctrl+Z)");
+    redoButton.setTooltip ("Redo (Ctrl+Shift+Z)");
+    fitButton.setTooltip ("The whole patch in the window (F)");
+    zoomButton.onClick = [this] { zoomMenu(); };
+    moreButton.onClick = [this] { moreMenu(); };
     chatTab.onClick = [this] { showChat (true); };
     addAndMakeVisible (chatTab);
     updateMcpButton();
@@ -61,6 +63,7 @@ ModuleEditor::ModuleEditor (ModuleProcessor& p) : juce::AudioProcessorEditor (p)
         redoStack.clear();
         lastWhat = what;
         gestureOpen = false;
+        updateHistoryButtons();
         refreshViews();
         markEdited();
         return true;
@@ -77,6 +80,7 @@ ModuleEditor::ModuleEditor (ModuleProcessor& p) : juce::AudioProcessorEditor (p)
     {
         undoStack.clear();
         redoStack.clear();
+        canvas->forgetLooks();
         refreshViews();
         refreshPresetBar();
         showPerform (PerformView::hasSomething (processor.getPatch())); // a new patch opens on its play page
@@ -112,7 +116,6 @@ void ModuleEditor::showPerform (bool on)
     canvas->setVisible (! on);
     performTab.setToggleState (on, juce::dontSendNotification);
     patchTab.setToggleState (! on, juce::dontSendNotification);
-    fitButton.setVisible (! on);
     resized();
     repaint();
 }
@@ -137,54 +140,103 @@ ModuleEditor::~ModuleEditor()
 void ModuleEditor::paint (juce::Graphics& g)
 {
     using namespace IlanaTheme;
-    const auto head = getLocalBounds().withHeight (headerHeight);
     g.setColour (Ui::header);
-    g.fillRect (head);
-    g.setColour (Ui::line);
-    g.fillRect (head.withTop (head.getBottom() - 1));
+    g.fillRect (getLocalBounds().withHeight (headerHeight));
+    // The logo: two sounds into one.
+    const auto tile = juce::Rectangle<float> (14.0f, 14.0f, 28.0f, 28.0f);
     g.setColour (accent());
-    g.setFont (font (TextSize::large, true).withKerningFactor (0.04f));
-    g.drawText ("ilanaModule", head.withTrimmedLeft (16).withWidth (150), juce::Justification::centredLeft, false);
-    g.setColour (Ui::text3);
-    g.setFont (font (TextSize::label));
-    // (the canvas shows one hint at a time, for what's happening: see Canvas::currentHint)
-    g.setColour (Ui::text2);
-    g.setFont (font (TextSize::body, false, true));
-    if (! isPerforming())
-    g.drawText (juce::String (juce::roundToInt (canvas->getZoom() * 100.0f)) + " %",
-                head.withTrimmedRight (226).withLeft (head.getRight() - 290), juce::Justification::centredRight, false);
+    g.fillRoundedRectangle (tile, 7.0f);
+    g.setColour (juce::Colours::white);
+    juce::Path p;
+    p.startNewSubPath (20.0f, 21.0f);
+    p.cubicTo (28.0f, 21.0f, 28.0f, 28.0f, 36.0f, 28.0f);
+    p.cubicTo (28.0f, 28.0f, 28.0f, 35.0f, 20.0f, 35.0f);
+    g.strokePath (p, juce::PathStrokeType (2.0f));
+    for (auto at : { juce::Point<float> (20.0f, 21.0f), { 20.0f, 35.0f }, { 36.0f, 28.0f } })
+        g.fillEllipse (juce::Rectangle<float> (5.2f, 5.2f).withCentre (at));
 }
 
 void ModuleEditor::resized()
 {
-    auto head = getLocalBounds().withHeight (headerHeight).reduced (10, 8);
+    auto head = getLocalBounds().withHeight (headerHeight).withTrimmedLeft (50).withTrimmedRight (8);
     const bool performing = perform != nullptr && perform->isVisible();
-    if (! performing) { fitButton.setBounds (head.removeFromRight (56)); head.removeFromRight (6); }
-    redoButton.setBounds (head.removeFromRight (64));
-    head.removeFromRight (6);
-    undoButton.setBounds (head.removeFromRight (64));
-    head.removeFromRight (16);
-    scenesButton.setBounds (head.removeFromRight (84));
-    head.removeFromRight (6);
-    mutateButton.setBounds (head.removeFromRight (84));
-    head.removeFromRight (6);
-    mcpButton.setBounds (head.removeFromRight (mcpButton.getToggleState() ? 120 : 64));
+    auto left = [&head] (juce::Component& c, int w, int h, int gap) { c.setBounds (head.removeFromLeft (w).withSizeKeepingCentre (w, h)); head.removeFromLeft (gap); };
+    auto right = [&head] (juce::Component& c, int w, int gap) { c.setBounds (head.removeFromRight (w).withSizeKeepingCentre (w, 32)); head.removeFromRight (gap); };
+    left (patchTab, patchTab.idealWidth(), 32, 4);
+    left (performTab, performTab.idealWidth(), 32, 10);
+    right (moreButton, moreButton.idealWidth(), 4);
+    const bool zooms = ! performing && getWidth() >= 900; // (a narrow window keeps the preset's room; F and the wheel still work)
+    fitButton.setVisible (zooms);
+    zoomButton.setVisible (zooms);
+    if (zooms)
+    {
+        right (fitButton, fitButton.idealWidth(), 0);
+        right (zoomButton, 62, 6);
+    }
+    right (mutateButton, mutateButton.idealWidth(), 2);
+    right (scenesButton, scenesButton.idealWidth(), 8);
+    // The preset, SAVE and the two arrows stay together in what is left.
+    const int beside = 12 + saveButton.idealWidth() + 10 + 2 * undoButton.idealWidth();
+    left (presetBar, juce::jlimit (120, 420, head.getWidth() - beside), 32, 12);
+    left (saveButton, saveButton.idealWidth(), 32, 10);
+    left (undoButton, undoButton.idealWidth(), 32, 0);
+    left (redoButton, redoButton.idealWidth(), 32, 0);
     auto content = getLocalBounds().withTrimmedTop (headerHeight);
     if (isChatOpen()) chat->setBounds (content.removeFromRight (chatWidth));
     canvas->setBounds (content);
     perform->setBounds (content);
     chatTab.setVisible (! isChatOpen());
-    chatTab.setBounds (content.getRight() - 26, content.getY() + 16, 26, 96);
+    chatTab.setBounds (content.getRight() - 17, content.getY() + 14, 17, 74);
     chatTab.toFront (false);
-    auto tabs = getLocalBounds().withHeight (headerHeight).reduced (0, 8).withTrimmedLeft (146).withWidth (172);
-    performTab.setBounds (tabs.removeFromLeft (92));
-    tabs.removeFromLeft (4);
-    patchTab.setBounds (tabs.removeFromLeft (76));
-    // The preset bar: the room between the tabs and the buttons, 16 px from
-    // each, centred there (at most 420 wide); a window too narrow hides it.
-    const auto room = juce::Rectangle<int>::leftTopRightBottom (patchTab.getRight() + 16, 4, mcpButton.getX() - 16, headerHeight - 4);
-    presetBar.setVisible (room.getWidth() >= 140);
-    presetBar.setBounds (room.withSizeKeepingCentre (juce::jmin (room.getWidth(), 420), room.getHeight()));
+}
+
+void ModuleEditor::saveClicked()
+{
+    // Over the user patch it is, else SAVE AS in the browser.
+    juce::String message;
+    if (currentPreset().source == PresetEntry::Source::user && savePatch (message)) return;
+    showPresets (true);
+}
+
+void ModuleEditor::updateZoomButton()
+{
+    zoomButton.setButtonText (juce::String (juce::roundToInt (canvas->getZoom() * 100.0f)) + "%");
+}
+
+void ModuleEditor::zoomMenu()
+{
+    juce::PopupMenu m;
+    for (int z : { 50, 75, 100, 125, 150, 200 }) m.addItem (z, juce::String (z) + "%", true, juce::roundToInt (canvas->getZoom() * 100.0f) == z);
+    juce::Component::SafePointer<ModuleEditor> safe (this);
+    m.showMenuAsync (IlanaTheme::menuOptions (&zoomButton), [safe] (int r)
+    {
+        if (safe != nullptr && r > 0) safe->canvas->setZoom ((float) r / 100.0f, safe->canvas->getLocalBounds().getCentre().toFloat());
+    });
+}
+
+void ModuleEditor::moreMenu()
+{
+    auto& mcp = processor.getMcp();
+    juce::PopupMenu m;
+    m.addItem (1, "Import an ilanaSynth preset...");
+    m.addSeparator();
+    m.addSectionHeader (mcp.isRunning() ? "MCP IS ON (PORT " + juce::String (mcp.getPort()) + ")" : juce::String ("MCP: CLAUDE BUILDS PATCHES LIVE"));
+    m.addItem (2, "MCP server (this computer only)", true, mcp.isRunning());
+    if (mcp.isRunning()) m.addItem (3, "Copy the command that connects Claude Code");
+    juce::Component::SafePointer<ModuleEditor> safe (this);
+    m.showMenuAsync (IlanaTheme::menuOptions (&moreButton), [safe] (int r)
+    {
+        if (safe == nullptr) return;
+        if (r == 1) safe->importClicked();
+        if (r == 2) safe->mcpClicked();
+        if (r == 3) juce::SystemClipboard::copyTextToClipboard ("claude mcp add --transport http ilanamodule http://127.0.0.1:" + juce::String (safe->processor.getMcp().getPort()) + "/mcp");
+    });
+}
+
+void ModuleEditor::updateHistoryButtons()
+{
+    undoButton.setEnabled (! undoStack.empty());
+    redoButton.setEnabled (! redoStack.empty());
 }
 
 void ModuleEditor::showScenes()
@@ -225,14 +277,9 @@ int ModuleEditor::ensureMcp()
 
 void ModuleEditor::updateMcpButton()
 {
-    auto& mcp = processor.getMcp();
-    const bool on = mcp.isRunning();
-    mcpButton.setToggleState (on, juce::dontSendNotification);
-    mcpButton.setButtonText (on ? "MCP :" + juce::String (mcp.getPort()) : juce::String ("MCP"));
-    const auto url = "http://127.0.0.1:" + juce::String (on ? mcp.getPort() : McpServer::defaultPort) + "/mcp";
-    mcpButton.setTooltip (on ? "Claude can build patches here (this computer only). In a terminal:\nclaude mcp add --transport http ilanamodule " + url + "\n(copied when you turned it on). Click to turn it off."
-                             : "Let Claude build patches live over MCP (this computer only). Off until you click.");
-    resized();
+    const bool on = processor.getMcp().isRunning();
+    moreButton.setLit (on);
+    moreButton.setTooltip (on ? "Import, and the MCP server (on, port " + juce::String (processor.getMcp().getPort()) + ")" : juce::String ("Import, and the MCP server"));
 }
 
 void ModuleEditor::mcpClicked()
@@ -254,6 +301,7 @@ void ModuleEditor::pushUndo (const juce::String& what)
     redoStack.clear();
     lastWhat = what;
     gestureOpen = true;
+    updateHistoryButtons();
 }
 
 bool ModuleEditor::applyEdit (const Patch& next, const juce::String& what)
@@ -276,6 +324,7 @@ bool ModuleEditor::applyEdit (const Patch& next, const juce::String& what)
     }
     lastWhat = what;
     gestureOpen = coalesces (what);
+    updateHistoryButtons();
     if (! newPatch) markEdited();
     if (perform != nullptr && perform->isVisible())
     {
@@ -350,10 +399,7 @@ bool ModuleEditor::keyPressed (const juce::KeyPress& key)
     if (cmd && key.getKeyCode() == 'Y') return redo();
     if (cmd && key.getKeyCode() == 'S')
     {
-        // Save: over the user patch it is, else SAVE AS in the browser.
-        juce::String message;
-        if (currentPreset().source == PresetEntry::Source::user && savePatch (message)) return true;
-        showPresets (true);
+        saveClicked();
         return true;
     }
     return false;
@@ -404,6 +450,7 @@ void ModuleEditor::refreshPresetBar()
         if (e.category.isNotEmpty()) where << dot << e.category;
     }
     presetBar.setPreset (name, where, processor.patchEdited);
+    updateHistoryButtons();
 }
 
 bool ModuleEditor::loadPreset (const PresetEntry& entry, juce::StringArray& report)
@@ -444,6 +491,7 @@ bool ModuleEditor::loadPreset (const PresetEntry& entry, juce::StringArray& repo
     processor.loadedPreset = entry;
     processor.loadedPresetKnown = true;
     processor.patchEdited = false;
+    canvas->forgetLooks();
     canvas->refresh();
     canvas->fitAll (true);
     refreshPresetBar();

@@ -1,4 +1,4 @@
-// ilanaModule's window: a slim header (name, zoom, undo) over the canvas.
+// ilanaModule's window: one bar (TopBar.h) over the canvas.
 // The editor is the canvas's host: it edits the processor's patch and keeps
 // the undo history (whole patches, small as JSON).
 #pragma once
@@ -8,6 +8,7 @@
 #include "PerformView.h"
 #include "ModuleProcessor.h"
 #include "PresetBar.h"
+#include "TopBar.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -29,6 +30,7 @@ public:
     // CanvasHost
     const Patch& currentPatch() const override { return processor.getPatch(); }
     bool applyEdit (const Patch& next, const juce::String& what) override;
+    void storeLayout (const Patch& next) override { processor.storeLayout (next); }
     void knobMoved (int moduleId, const std::string& paramId, float value) override;
     void knobGestureEnded() override;
     float boxMeter (int moduleId, int index) override { return processor.getEngine().meter (moduleId, index); }
@@ -93,8 +95,15 @@ private:
     std::unique_ptr<Canvas> canvas;
     std::unique_ptr<PerformView> perform;
     PresetBar presetBar;
-    juce::TextButton performTab { "PERFORM" }, patchTab { "PATCH" };
-    juce::TextButton undoButton { "UNDO" }, redoButton { "REDO" }, fitButton { "FIT" }, mcpButton { "MCP" }, scenesButton { "SCENES" }, mutateButton { "MUTATE" };
+    BarButton patchTab { "PATCH", BarButton::Look::tab }, performTab { "PERFORM", BarButton::Look::tab };
+    BarButton saveButton { "SAVE", BarButton::Look::filled }, undoButton { "Undo", BarButton::Look::undo }, redoButton { "Redo", BarButton::Look::redo };
+    BarButton scenesButton { "SCENES", BarButton::Look::word }, mutateButton { "MUTATE", BarButton::Look::word };
+    BarButton zoomButton { "100%", BarButton::Look::menu }, fitButton { "Fit", BarButton::Look::word }, moreButton { "More", BarButton::Look::dots };
+    void saveClicked();
+    void zoomMenu();
+    void moreMenu();
+    void updateHistoryButtons();
+    void updateZoomButton();
     void mcpClicked();
 public:
     void showReport (const juce::String& name, const juce::StringArray& report, bool ok);
@@ -114,7 +123,7 @@ public:
     ChatTab& getChatTab() { return chatTab; }
     static constexpr int chatWidth = 360;
 private:
-    void updateMcpButton();
+    void updateMcpButton(); // (the light on "...")
     int ensureMcp();
     std::unique_ptr<ChatPanel> chat;
     ChatTab chatTab;

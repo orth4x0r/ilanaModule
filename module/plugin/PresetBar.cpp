@@ -66,54 +66,42 @@ void PresetBar::mouseDown (const juce::MouseEvent& e)
 
 void PresetBar::paint (juce::Graphics& g)
 {
-    const auto bounds = getLocalBounds().toFloat().reduced (0.5f);
-    const float radius = 8.0f;
-    g.setColour (Ui::bg);
-    g.fillRoundedRectangle (bounds, radius);
-    // The part under the mouse lights a little.
-    if (hover >= -1 && hover <= 1)
+    const auto bounds = getLocalBounds().toFloat();
+    g.setColour (hover == 0 ? Ui::raised : juce::Colour (0xff1a1d24));
+    g.fillRoundedRectangle (bounds, 8.0f);
+    for (int s : { -1, 1 })
     {
-        const auto zone = hover < 0 ? bounds.withWidth ((float) arrowWidth) : hover > 0 ? bounds.withLeft (bounds.getRight() - (float) arrowWidth)
-                                                                               : bounds.reduced ((float) arrowWidth, 0.0f);
-        g.setColour (Ui::raised.withAlpha (0.8f));
-        g.saveState();
-        g.reduceClipRegion (zone.toNearestInt());
-        g.fillRoundedRectangle (bounds, radius);
-        g.restoreState();
-    }
-    g.setColour (hover == 0 ? accent().withAlpha (0.6f) : Ui::line);
-    g.drawRoundedRectangle (bounds.reduced (0.5f), radius, 1.0f);
-    // The rules between the arrows and the name.
-    g.setColour (Ui::line2);
-    g.fillRect (juce::Rectangle<float> ((float) arrowWidth, 1.0f, 1.0f, bounds.getHeight() - 1.0f));
-    g.fillRect (juce::Rectangle<float> ((float) (getWidth() - arrowWidth - 1), 1.0f, 1.0f, bounds.getHeight() - 1.0f));
-
-    // The arrows: drawn chevrons, centred in their segments.
-    for (int side : { -1, 1 })
-    {
-        const auto seg = side < 0 ? getLocalBounds().removeFromLeft (arrowWidth) : getLocalBounds().removeFromRight (arrowWidth);
-        const auto c = seg.getCentre().toFloat();
+        const auto c = (s < 0 ? getLocalBounds().removeFromLeft (arrowWidth) : getLocalBounds().removeFromRight (arrowWidth)).getCentre().toFloat();
         juce::Path chevron;
-        const float w = 3.5f * (float) side, h = 6.0f;
-        chevron.startNewSubPath (c.x - w, c.y - h);
+        const float w = 2.0f * (float) s;
+        chevron.startNewSubPath (c.x - w, c.y - 4.0f);
         chevron.lineTo (c.x + w, c.y);
-        chevron.lineTo (c.x - w, c.y + h);
-        g.setColour (hover == side ? Ui::text : Ui::text2);
-        g.strokePath (chevron, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        chevron.lineTo (c.x - w, c.y + 4.0f);
+        g.setColour (hover == s ? Ui::text : Ui::text2);
+        g.strokePath (chevron, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
-
-    // Where it's from over the name, the two lines centred as a block.
-    auto text = getLocalBounds().reduced (arrowWidth + 10, 0);
-    const int rowA = 13, rowB = 19;
-    text = text.withSizeKeepingCentre (text.getWidth(), rowA + rowB);
+    // The name, and in grey beside it what it is ("Bass", "edited").
+    auto text = getLocalBounds().withTrimmedLeft (arrowWidth).withTrimmedRight (arrowWidth + 4);
     const auto dot = juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 "));
-    const auto line = notice.isNotEmpty() ? notice : (where.isNotEmpty() ? where.toUpperCase() : juce::String ("PATCH")) + (edited ? dot + "EDITED" : juce::String());
-    g.setColour (accent());
-    g.setFont (font (TextSize::tiny, true).withKerningFactor (0.1f));
-    g.drawFittedText (line, text.removeFromTop (rowA), juce::Justification::centredLeft, 1, 0.85f);
+    auto kind = notice.isNotEmpty() ? notice.toLowerCase() : where.contains (dot) ? where.fromFirstOccurrenceOf (dot, false, false) : where.toLowerCase();
+    if (kind.isNotEmpty()) kind = kind.substring (0, 1).toUpperCase() + kind.substring (1);
+    if (notice.isEmpty() && edited) kind << dot << "edited";
+    const auto shown = name.isNotEmpty() ? name : juce::String ("Init");
+    const auto big = juce::Font (font (TextSize::title, true)), little = juce::Font (font (TextSize::label));
+    const float nameWidth = juce::GlyphArrangement::getStringWidth (big, shown);
+    const float kindWidth = juce::GlyphArrangement::getStringWidth (little, kind) + 2.0f;
+    const bool both = nameWidth + 10.0f + kindWidth <= (float) text.getWidth();
     g.setColour (Ui::text);
-    g.setFont (font (TextSize::title, true));
+    g.setFont (big);
     // (A long name shrinks a little before it is cut; the tooltip has all of it.)
-    drawFitted (g, name.isNotEmpty() ? name : juce::String ("Init"), text, juce::Justification::centredLeft, 1, TextSize::label);
+    drawFitted (g, shown, both ? text.withWidth ((int) std::ceil (nameWidth) + 1) : text, juce::Justification::centredLeft, 1, TextSize::label);
+    if (! both)
+    {
+        if (edited) { g.setColour (accent()); g.fillEllipse (juce::Rectangle<float> (5.0f, 5.0f).withCentre ({ (float) text.getRight() + 2.0f, 9.0f })); }
+        return;
+    }
+    g.setColour (notice.isNotEmpty() ? accent() : Ui::text3);
+    g.setFont (little);
+    g.drawText (kind, text.withTrimmedLeft ((int) std::ceil (nameWidth) + 10).translated (0, 1), juce::Justification::centredLeft, true);
 }
 } // namespace ilm

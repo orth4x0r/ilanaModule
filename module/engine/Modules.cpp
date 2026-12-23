@@ -11,6 +11,7 @@
 #include "dsp/airwindows/Registry.h"
 
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <cmath>
 
@@ -204,16 +205,43 @@ private:
 };
 
 // ---------------------------------------------------------------- VCA / Mix / Out
+// The level a box puts out, for its card's picture (Meter::left / right).
+struct OutLevel
+{
+    void prepare (double sr) { perSample = (float) (-1.0 / (0.12 * std::max (1.0, sr))); }
+    void read (const ProcessArgs& a)
+    {
+        const float decay = std::exp (perSample * (float) a.n);
+        for (int c = 0; c < 2; ++c)
+        {
+            float peak = 0.0f;
+            for (int i = 0; i < a.n; ++i) peak = std::max (peak, std::abs (a.audioOut[0][c][i]));
+            auto& l = level[(size_t) c];
+            l.store (std::max (l.load (std::memory_order_relaxed) * decay, peak), std::memory_order_relaxed);
+        }
+    }
+    float at (int index) const
+    {
+        return index == Meter::left || index == Meter::right ? level[index == Meter::right ? 1 : 0].load (std::memory_order_relaxed) : 0.0f;
+    }
+    float perSample = -1.0f / 5760.0f;
+    std::array<std::atomic<float>, 2> level { 0.0f, 0.0f };
+};
+
 class VcaModule : public Module
 {
 public:
-    void prepare (double) override {}
+    void prepare (double sr) override { level.prepare (sr); }
+    float meter (int index) const override { return level.at (index); }
     void process (const ProcessArgs& a) override
     {
         for (int c = 0; c < 2; ++c)
             for (int i = 0; i < a.n; ++i)
                 a.audioOut[0][c][i] = a.audioIn[0][c][i] * a.paramAt (0, i);
+        level.read (a);
     }
+private:
+    OutLevel level;
 };
 
 class MixModule : public Module
@@ -236,7 +264,8 @@ public:
 class OutModule : public Module
 {
 public:
-    void prepare (double sr) override { pole = (float) std::exp (-juce::MathConstants<double>::twoPi * 5.0 / std::max (1.0, sr)); reset(); }
+    void prepare (double sr) override { pole = (float) std::exp (-juce::MathConstants<double>::twoPi * 5.0 / std::max (1.0, sr)); level.prepare (sr); reset(); }
+    float meter (int index) const override { return level.at (index); }
     void reset() override { for (auto& s : dc) s[0] = s[1] = 0.0f; }
     void process (const ProcessArgs& a) override
     {
@@ -258,8 +287,10 @@ public:
             dc[(size_t) c][0] = std::isfinite (x1) ? x1 : 0.0f;
             dc[(size_t) c][1] = std::isfinite (y1) && std::abs (y1) > 1.0e-20f ? y1 : 0.0f;
         }
+        level.read (a);
     }
 private:
+    OutLevel level;
     float pole = 0.9993f;
     std::array<std::array<float, 2>, 2> dc {};
 };
