@@ -42,8 +42,8 @@ inline void paintTrace (juce::Graphics& g, const juce::Path& path, juce::Colour 
 inline void fillFading (juce::Graphics& g, const juce::Path& shape, juce::Colour colour, float baseY)
 {
     const auto bounds = shape.getBounds();
-    const auto far = baseY - bounds.getY() >= bounds.getBottom() - baseY ? bounds.getY() : bounds.getBottom();
-    g.setGradientFill (juce::ColourGradient (colour.withMultipliedAlpha (areaTop), 0.0f, far, colour.withMultipliedAlpha (areaBottom), 0.0f, baseY, false));
+    const auto farEdge = baseY - bounds.getY() >= bounds.getBottom() - baseY ? bounds.getY() : bounds.getBottom();
+    g.setGradientFill (juce::ColourGradient (colour.withMultipliedAlpha (areaTop), 0.0f, farEdge, colour.withMultipliedAlpha (areaBottom), 0.0f, baseY, false));
     g.fillPath (shape);
 }
 
