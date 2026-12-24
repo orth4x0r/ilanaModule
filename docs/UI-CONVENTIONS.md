@@ -47,6 +47,13 @@ The rules every page follows, so a control looks and reads the same wherever it 
 - What a control says stays in its tooltip; the live value line shows over the tabs while a knob moves.
 - The column pictures follow ilana's mockup in detail (2026-12-24, "the mockup had a bunch of stuff that looked better"): graph handles are hollow rings that always show, the playing spot is a white dot, the traces are thick over a stronger fill; no badge or "+N" beside a knob until the mouse is on it; "+" links are packed to the left, and when no column has a stage on, the wave pictures take the freed height; names that are not picked are regular weight.
 
+## The other pages (ilana's "Build all six", 2026-12-24)
+- Every page uses `PageLook`: cards 10 px apart, a title line with the name at the left and quiet words at the right, 13 to 17 px text. Things a click adds are "+ Name"; actions are plain words ("Reset", "Fit", "Remove"); a menu is its small name, its value and a chevron.
+- Knobs are rings with the value inside and the name under them, menus and switches on the line above; an FX column and a PATCH window order them the same way (`WindowLook`, `FxPage::packControl`).
+- Section titles keep capitals (FILTER 1, SPRAY); buttons, menu words and captions in pictures are sentence case.
+- An effect's small picture is `FxGlyphs`, the same on FX, PATCH and the "Add effect" list.
+- Compare with the picture at the picture's own sound before calling a page done.
+
 ## Vocabulary: one name for one thing (UI review 10, I10-3, I10-13)
 - **RANDOMISE** (the dice): scramble the parameters. The header's dice menu randomises the patch or a part of it; the FX page's dice (tooltip "Randomise FX") the chain. **RANDOM PRESET** (the browser) is a different action: it loads an existing preset from the list shown.
 - **SAVE** is the patch (header SAVE, SAVE AS in the browser); **SAVE CHAIN / LOAD CHAIN** is the FX chain's file. A button that writes or reads a chain says CHAIN.
