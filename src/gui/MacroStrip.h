@@ -31,6 +31,7 @@ public:
           macroIndex (macroIndexIn)
     {
         knob.setCompact (true);
+        knob.getSlider().getProperties().set ("openDial", true);
         addAndMakeVisible (knob);
         parameter = p.apvts.getParameter (parameterID);
         if (macroIndex >= 0)
@@ -101,14 +102,14 @@ public:
             // switched off) can't be heard: a small amber warning sign after
             // the name says so, its tooltip which (V7-28), and the macro's
             // card (rest on it) the same.
-            const auto font = IlanaTheme::font (IlanaTheme::TextSize::label, true).withKerningFactor (0.07f); // (the sheet's .mk b)
+            const auto font = IlanaTheme::font (nameSize);
             const auto name = title.toUpperCase();
             const auto nameWidth = juce::jmin (nameArea.getWidth(), // (the drift wave rides on the value line: it must not cut the name)
                                                juce::GlyphArrangement::getStringWidthInt (font, name) + 1);
             // A macro routed nowhere reads quietly, so the preset's own
             // macros stand out (V8-37).
             const auto quiet = macroIndex >= 0 && ! isAssigned();
-            g.setColour (hover ? IlanaTheme::Ui::text : quiet ? IlanaTheme::Ui::text3 : IlanaTheme::Ui::text2);
+            g.setColour (hover || ! quiet ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
             g.setFont (font);
             IlanaTheme::drawFitted (g, name, nameArea.removeFromLeft (nameWidth), juce::Justification::bottomLeft, 1);
 
@@ -174,7 +175,7 @@ public:
             return;
         }
 
-        // The second line, as in the dock mockup: "→ 2" (how many things the
+        // The second line: "2 targets" (how many things the
         // macro moves) while it rests, its value while the mouse is on it;
         // MASTER shows its level. A macro with targets that can't be heard
         // says so there in the warning colour, "1 OFF" (its tooltip which, V7-28;
@@ -193,15 +194,10 @@ public:
             return;
         }
 
-        if (valueLineHidden) // (something else sits there: VOICES' STEREO tag)
-            return;
-
         const auto routed = macroIndex >= 0 && routedTargets > 0 && ! hover;
         g.setColour (IlanaTheme::Ui::text3);
-        g.setFont (routed ? IlanaTheme::font (IlanaTheme::TextSize::label)
-                          : IlanaTheme::font (IlanaTheme::TextSize::label, false, true)); // a live value (the sheet's .mk i: 500)
-        g.drawText (routed ? juce::String (juce::CharPointer_UTF8 ("\xe2\x86\x92 ")) + juce::String (routedTargets) : valueText(),
-                    text, juce::Justification::topLeft, true);
+        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label, false, ! routed));
+        IlanaTheme::drawFitted (g, routed ? juce::String (routedTargets) + (routedTargets == 1 ? " target" : " targets") : valueText(), text, juce::Justification::topLeft, 1);
     }
 
     // Whether the macro moves anything: a routing, or its own EVOLVE.
@@ -386,24 +382,12 @@ private:
     static constexpr int knobBox = 38;
 
 public:
-    // The second line (the value) left to another control laid over it.
-    void setValueLineHidden (bool hidden)
-    {
-        valueLineHidden = hidden;
-        repaint();
-    }
+    // The second line's words when they are not just the value (VOICES: "3 of 32").
+    std::function<juce::String()> valueWords;
 
-    // Where the second line sits, in the parent's coordinates.
-    juce::Rectangle<int> valueLineBounds() const
-    {
-        auto text = textArea();
-        text.removeFromTop (text.getHeight() / 2);
-        return text + getPosition();
-    }
+    static constexpr float nameSize = 14.5f;
 
 private:
-    bool valueLineHidden = false;
-
     juce::Rectangle<int> textArea() const
     {
         auto area = getLocalBounds();
@@ -467,7 +451,7 @@ private:
         if (parameter == nullptr)
             return {};
 
-        return parameter->getCurrentValueAsText();
+        return valueWords != nullptr ? valueWords() : parameter->getCurrentValueAsText();
     }
 
     void timerCallback() override
@@ -498,9 +482,11 @@ private:
         // An evolving macro drifts round its knob: the sound hears both.
         const auto value = (parameter != nullptr ? parameter->getValue() : 0.0f) + 4.0f * shownDrift();
 
-        if (std::abs (value - lastValue) > 1.0e-5f)
+        const auto words = valueWords != nullptr ? valueWords() : juce::String();
+        if (std::abs (value - lastValue) > 1.0e-5f || words != lastWords)
         {
             lastValue = value;
+            lastWords = words;
             repaint();
         }
     }
@@ -512,6 +498,7 @@ private:
     juce::String defaultTitle;
     int macroIndex = -1;
     float lastValue = -1.0f;
+    juce::String lastWords;
     float hoverRest = 0.0f, idleCheck = 1.0f;
     int idleTargets = 0, routedTargets = -1, firstIdleSlot = -1;
     bool evolving = false;
@@ -647,17 +634,13 @@ public:
             const auto area = cellBounds (index).toFloat();
             const auto lit = index == page;
             const auto over = hoverCell == index && ! lit;
-            g.setColour (lit ? IlanaTheme::accent().withAlpha (0.22f) : (over ? IlanaTheme::Ui::raised : IlanaTheme::Ui::well));
-            g.fillRoundedRectangle (area, 4.0f);
-            g.setColour (lit ? IlanaTheme::accent() : IlanaTheme::Ui::line);
-            g.drawRoundedRectangle (area.reduced (0.5f), 4.0f, 1.0f);
-            g.setColour (lit ? IlanaTheme::accent() : (over ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2));
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::packedBody, true));
+            g.setColour (lit || over ? IlanaTheme::Ui::text : IlanaTheme::Ui::text3);
+            g.setFont (IlanaTheme::font (StripKnob::nameSize, lit));
             g.drawText (juce::String (index + 1), area, juce::Justification::centred, false);
             if (used[(size_t) index] && ! lit)
             {
                 g.setColour (IlanaTheme::accent());
-                g.fillEllipse (area.getRight() - 4.5f, area.getY() + 1.5f, 3.0f, 3.0f);
+                g.fillEllipse (area.getRight() - 2.5f, area.getY() + 2.0f, 3.0f, 3.0f);
             }
         }
     }

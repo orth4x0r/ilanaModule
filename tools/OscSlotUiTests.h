@@ -95,33 +95,24 @@ inline void runOscSlotUiTests (IlanaSynthAudioProcessor& processor, IlanaSynthAu
     expect (semi (processor, "osc1_semi") == 1.0f && semi (processor, "sub_semi") == 3.0f,
             "OSC 1-3 set apart by SEMI (" + juce::String (semi (processor, "osc1_semi")) + ", " + juce::String (semi (processor, "sub_semi")) + ")");
 
-    // The cards' headers, found by their x buttons (top to bottom).
-    const auto removeButtons = [&editor]
-    {
-        std::vector<juce::TextButton*> buttons, found;
-        findAll<juce::TextButton> (editor, buttons);
-        for (auto* button : buttons)
-            if (visibleInTree (button) && button->getTooltip().startsWith ("Remove this oscillator"))
-                found.push_back (button);
-        std::sort (found.begin(), found.end(), [&editor] (auto* x, auto* y)
-                   { return editor.getLocalArea (x, x->getLocalBounds()).getY() < editor.getLocalArea (y, y->getLocalBounds()).getY(); });
-        return found;
-    };
-    const auto headers = removeButtons();
-    expect (headers.size() == 3, "PLAY shows three cards, each with an x (" + juce::String ((int) headers.size()) + ")");
-    if (headers.size() != 3)
+    // The columns' headers, left to right.
+    auto* page = findChild<OscPage> (editor);
+    const auto columns = page != nullptr && page->isColumns() && ! page->getCardBounds (0).isEmpty() && ! page->getCardBounds (2).isEmpty();
+    expect (columns, "PLAY shows three columns");
+    if (! columns)
         return;
+    const auto at = [&] (int osc, float across) // a point on that column's header line, `across` of its width
+    {
+        const auto card = page->getCardBounds (osc).toFloat();
+        return editor.getLocalPoint (page, juce::Point<float> (card.getX() + across * card.getWidth(), card.getY() + 5.0f));
+    };
 
-    // OSC 1 dragged by its name to the lower half of OSC 3.
-    auto* page = headers[0]->getParentComponent();
-    const auto headerY = [&] (int card) { return (float) editor.getLocalArea (headers[(size_t) card], headers[(size_t) card]->getLocalBounds()).getCentreY(); };
-    const auto nameX = (float) editor.getLocalPoint (page, juce::Point<int> (32, 0)).x;
-    const juce::Point<float> grab (nameX, headerY (0));
-    const juce::Point<float> drop (nameX + 300.0f, headerY (2) + (headerY (2) - headerY (1)) * 0.75f);
+    // OSC 1 dragged by its header to the right half of OSC 3.
+    const auto grab = at (0, 0.12f), drop = at (2, 0.8f);
     drag (editor, grab, drop);
     settle (300);
     expect (semi (processor, "osc1_semi") == 2.0f && semi (processor, "osc2_semi") == 3.0f && semi (processor, "sub_semi") == 1.0f,
-            "OSC 1 dragged below OSC 3 lands last (the others move up)");
+            "OSC 1 dragged past OSC 3 lands last (the others move left)");
     processor.getUndoManager().undo();
     settle (200);
     expect (semi (processor, "osc1_semi") == 1.0f && semi (processor, "osc2_semi") == 2.0f && semi (processor, "sub_semi") == 3.0f,
@@ -134,12 +125,12 @@ inline void runOscSlotUiTests (IlanaSynthAudioProcessor& processor, IlanaSynthAu
     drag (editor, grab, grab);
     expect (semi (processor, "osc1_semi") == 1.0f, "a click on the header moves nothing");
 
-    // Duplicate OSC 1: the copy is OSC 2, the old OSC 2 and 3 move down.
+    // Duplicate OSC 1: the copy is OSC 2, the old OSC 2 and 3 move right.
     processor.performEdit ("Duplicate OSC 1", [&processor] { processor.duplicateOscillator (0); });
     settle (300);
     expect (processor.isOscillatorShown (3) && semi (processor, "osc2_semi") == 1.0f && semi (processor, "sub_semi") == 2.0f
                 && semi (processor, "osc4_semi") == 3.0f,
-            "Duplicate puts a copy of OSC 1 right under it");
+            "Duplicate puts a copy of OSC 1 right beside it");
     if (dir.isNotEmpty())
         save (editor, juce::File (dir).getChildFile ("osc-duplicated.png"));
     processor.getUndoManager().undo();
@@ -148,13 +139,11 @@ inline void runOscSlotUiTests (IlanaSynthAudioProcessor& processor, IlanaSynthAu
 
     if (dir.isNotEmpty())
     {
-        // The picture: OSC 1 held over OSC 2's lower half, the line between OSC 2 and 3.
+        // The picture: OSC 1 held over OSC 2's right half, the line between OSC 2 and 3.
         if (auto* viewport = page->findParentComponentOfClass<juce::Viewport>())
             viewport->setViewPosition (0, 0);
         settle (100);
-        const auto now = removeButtons();
-        const auto y = [&] (int card) { return (float) editor.getLocalArea (now[(size_t) card], now[(size_t) card]->getLocalBounds()).getCentreY(); };
-        drag (editor, { nameX, y (0) }, { nameX + 300.0f, y (1) + (y (2) - y (1)) * 0.75f }, [&]
+        drag (editor, grab, at (1, 0.8f), [&]
         {
             settle (100);
             juce::File (dir).createDirectory();
@@ -165,11 +154,10 @@ inline void runOscSlotUiTests (IlanaSynthAudioProcessor& processor, IlanaSynthAu
         settle (300);
     }
 
-    // The header's x removes the oscillator.
-    auto* remove = removeButtons()[2];
-    remove->triggerClick();
+    // Remove (the "..." menu's) takes the oscillator away.
+    page->removeOscillatorCard (2);
     settle (300);
-    expect (! processor.isOscillatorShown (2), "OSC 3's x removes it");
+    expect (! processor.isOscillatorShown (2), "OSC 3 can be removed");
     if (dir.isNotEmpty())
         editor.setBounds (oldSize);
 }

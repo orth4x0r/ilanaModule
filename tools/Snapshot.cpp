@@ -218,12 +218,20 @@ int uiChecks = 0;
 bool visibleInTree (const juce::Component* component)
 {
     // The editor itself is never put on screen here, so stop below it.
+    // (PLAY's columns wait dimmed behind an open All controls card: out of reach, so not shown.)
     for (; component != nullptr && component->getParentComponent() != nullptr; component = component->getParentComponent())
+    {
         if (! component->isVisible())
             return false;
+        if (dynamic_cast<const OscPageViewport*> (component) != nullptr)
+            if (auto* play = component->findParentComponentOfClass<PlayPage>(); play != nullptr && play->getFullView() != nullptr)
+                return false;
+    }
 
     return true;
 }
+
+#include "snapshot/AllControls.inc"
 
 void expect (bool condition, const juce::String& message)
 {
@@ -564,9 +572,6 @@ int main (int argc, char** argv)
 
     if (juce::String (argv[1]) == "--idlecpu")
         return runIdleCpu();
-
-    if (juce::String (argv[1]) == "--foldrepro" && argc > 2)
-        return runFoldRepro (juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]));
 
     if (juce::String (argv[1]) == "--blindspots" && argc > 2)
     {
@@ -1366,10 +1371,10 @@ int main (int argc, char** argv)
                 settle (300);
                 click ("PLAY LFO EDIT");
                 settle (300);
-                click ("STEREO");
+                click ("Stereo");
                 settle (400);
                 save (*editor, outDir.getChildFile ("play-stereo-popup.png"));
-                click ("STEREO");
+                click ("Stereo");
                 // OP PITCH (FM's link, UI review 25): its own editor in the pop-up on PLAY, by its dock chip.
                 set ("osc1_amp_env", (float) OperatorEg::envelopeChoice);
                 settle (500);
@@ -2884,6 +2889,8 @@ int main (int argc, char** argv)
             continue;
 
         pages->showPage (pageIds[i]);
+        if (pageIds[i] == "MAIN")
+            openForPicture (*editor, juce::SystemStats::getEnvironmentVariable ("ILANA_SNAPSHOT_FULL", ""));
         settle (450);
         // ILANA_SNAPSHOT_3D: the wavetable pictures flipped to their 3D stack.
         if (juce::SystemStats::getEnvironmentVariable ("ILANA_SNAPSHOT_3D", "").isNotEmpty())
@@ -3009,7 +3016,7 @@ int main (int argc, char** argv)
         }
     }
 
-    // The scope floats over a page; the hover line over the chip row
+    // The scope floats over a page
     // (ILANA_SNAPSHOT_PAGES=SCOPE shows only these).
     if (onlyPages.isEmpty() || onlyPages.contains ("SCOPE"))
     {
@@ -3019,17 +3026,6 @@ int main (int argc, char** argv)
         save (*editor, outDir.getChildFile ("scope-panel.png"));
         pages->setScopeOpen (false);
         settle (100);
-
-        std::vector<KnobControl*> knobs;
-        findAll<KnobControl> (*editor, knobs);
-        for (auto* knob : knobs)
-            if (visibleInTree (knob))
-            {
-                pages->getHoverLine().restOn (knob);
-                save (*editor, outDir.getChildFile ("hover-line.png"));
-                pages->getHoverLine().restOn (nullptr);
-                break;
-            }
     }
 
     if (! onlyPages.isEmpty())

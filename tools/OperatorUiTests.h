@@ -311,7 +311,7 @@ void runOperatorReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAud
     // OSC: the picture opens FM; no table tools; SEMI and OUTPUT / LEVEL in
     // FM's order; the caption names OP ENV (I8-15, I8-30, S8-9, V8-16).
     editor.showPage ("MAIN");
-    settle (400);
+    showAllControls (editor, 0);
     {
         std::vector<OperatorEnvDisplay*> graphs;
         findAll<OperatorEnvDisplay> (editor, graphs);
@@ -346,7 +346,8 @@ void runOperatorReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAud
         }
     }
 
-    // PLAY: an operator names itself where the MODE menu sits (S8-9).
+    // PLAY: an operator's type menu says what it is, never "Wavetable" (S8-9).
+    showAllControls (editor, 0, false);
     editor.showPage ("MAIN");
     settle (400);
     {
@@ -355,8 +356,8 @@ void runOperatorReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAud
         auto modeShown = false;
         const auto modeName = processor.apvts.getParameter ("osc2_mode")->getName (64);
         for (auto* combo : combos)
-            modeShown = modeShown || (visibleInTree (combo) && combo->getComboBox().getTooltip().startsWith (modeName + "\n"));
-        expect (! modeShown, "PLAY: a DX7 operator strip has no \"Wavetable\" MODE menu (S8-9, V8-16)");
+            modeShown = modeShown || (visibleInTree (combo) && combo->getComboBox().getTooltip().startsWith (modeName + "\n") && combo->getComboBox().getText() != "FM / DX7");
+        expect (! modeShown, "PLAY: a DX7 operator column's type menu never says \"Wavetable\" (S8-9, V8-16)");
     }
 
     // I8-39: on a patch without operators the OP ENV editor, opened there

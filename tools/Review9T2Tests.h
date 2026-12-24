@@ -79,7 +79,7 @@ void runReview9T2Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProc
             findAll<juce::Button> (editor, stereoButtons);
             juce::Button* stereoTag = nullptr;
             for (auto* button : stereoButtons)
-                if (button->getButtonText() == "STEREO" && visibleInTree (button))
+                if (button->getButtonText() == "Stereo" && visibleInTree (button))
                     stereoTag = button;
             if (stereoTag != nullptr)
             {
@@ -183,17 +183,13 @@ void runReview9T2Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProc
     {
         editor.showPage ("MAIN");
         settle (200);
-        const auto shortcut = [&editor] (int digit)
-        {
-            return editor.keyPressed (juce::KeyPress ((int) '0' + digit, juce::ModifierKeys::ctrlModifier | juce::ModifierKeys::shiftModifier, 0));
-        };
+        const auto shortcut = [&editor] (int digit) { return editor.keyPressed (juce::KeyPress ((int) '0' + digit, juce::ModifierKeys::ctrlModifier, 0)); };
         const auto ok2 = shortcut (2);
         settle (200);
         const auto vector = editor.getCurrentPageId();
         const auto ok1 = shortcut (1);
         settle (200);
-        expect (ok2 && ok1 && vector == "VECTOR" && editor.getCurrentPageId() == "MAIN",
-                "Ctrl+Shift+2 / 1 pick PLAY's VECTOR and OVERVIEW pages (" + vector + ")");
+        expect (ok2 && ok1 && vector == "VECTOR" && editor.getCurrentPageId() == "MAIN", "Ctrl+2 / 1 pick the VECTOR and PLAY tabs (" + vector + ")");
     }
 
     // S9-3: drawing in an engine that is off switches it on, in one undo step.

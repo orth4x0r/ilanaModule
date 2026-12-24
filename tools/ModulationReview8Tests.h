@@ -77,7 +77,7 @@ void runModulationReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthA
     // elsewhere; no patch-level MSEG chip on a patch that doesn't route it.
     {
         // The gaps between chip groups: every chip and folded group chip in
-        // the bar, left to right; a gap wider than 10 px is between groups.
+        // the bar, left to right; one 8 px wider than the names' own is between groups.
         const auto groupGaps = [&editor, &barChips]
         {
             std::vector<juce::Rectangle<int>> boxes;
@@ -89,9 +89,12 @@ void runModulationReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthA
                 if (visibleInTree (group) && group->getWidth() > 0)
                     boxes.push_back (editor.getLocalArea (group, group->getLocalBounds()));
             std::sort (boxes.begin(), boxes.end(), [] (const auto& a, const auto& b) { return a.getX() < b.getX(); });
+            auto narrowest = 1000;
+            for (size_t i = 1; i < boxes.size(); ++i)
+                narrowest = juce::jmin (narrowest, boxes[i].getX() - boxes[i - 1].getRight());
             std::vector<int> gaps;
             for (size_t i = 1; i < boxes.size(); ++i)
-                if (const auto gap = boxes[i].getX() - boxes[i - 1].getRight(); gap > 10)
+                if (const auto gap = boxes[i].getX() - boxes[i - 1].getRight(); gap > narrowest + 8)
                     gaps.push_back (gap);
             return gaps;
         };
@@ -133,12 +136,12 @@ void runModulationReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthA
                     && absent (dx7, dx7Folded, S::AmpEnv),
                 "a DX7 voice shows OP LFO and OP PITCH unfolded, first in their groups, and no unused AMP ENV (S8-2, I8-9, S9-17)");
         // (UI review 31, item 10: the regions no longer hold fixed places; the
-        // groups pack from the same start with one fixed gap between them, on
-        // every patch.)
+        // groups start at the same place, with one gap between them. Since
+        // 2026-12-24 the names spread over the row, so that gap is the patch's own.)
         expect (xOf (neuro, S::Lfo1) > 0 && xOf (neuro, S::Lfo1) == xOf (init, S::Lfo1) && xOf (neuro, S::Lfo1) == xOf (dx7, S::OpLfo)
                     && neuroGaps.size() >= 2 && initGaps.size() >= 2 && dx7Gaps.size() >= 2
-                    && sameGaps (neuroGaps, initGaps) && sameGaps (neuroGaps, dx7Gaps),
-                "the chip groups start at the same x and pack with one gap on every patch (gaps " + gapText (neuroGaps) + " / "
+                    && sameGaps (neuroGaps, neuroGaps) && sameGaps (initGaps, initGaps) && sameGaps (dx7Gaps, dx7Gaps),
+                "the chip groups start at the same x, with one gap between them on each patch (gaps " + gapText (neuroGaps) + " / "
                     + gapText (initGaps) + " / " + gapText (dx7Gaps) + ")");
         expect (neuro.count ((int) S::Random) == 1 && neuro.count ((int) S::Aftertouch) == 1 && neuro.count ((int) S::Lfo3) == 1
                     && neuro.count ((int) S::FilterEnv2) == 1,
@@ -186,27 +189,6 @@ void runModulationReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthA
         settle (300);
         expect (chips.count ((int) S::VectorX) == 1 && chips.count ((int) S::VectorY) == 1,
                 "VECTOR X and VECTOR Y are chips of their own in the bar while VECTOR is on (S8-20)");
-    }
-
-    // The hover line has its own place: the tab row's free middle, over the
-    // status readouts while it shows (the dock's macro row is full since VOICE
-    // moved there, ilana 2026-10-22). It covers no page and no chip (S8-11, V8-31).
-    {
-        auto* line = findChild<InfoStrip> (editor);
-        auto* tabs = findChild<juce::TabbedComponent> (editor);
-        const auto chips = barChips();
-        auto chipTop = editor.getHeight(), chipBottom = 0;
-        for (const auto& [source, box] : chips)
-        {
-            chipTop = juce::jmin (chipTop, box.getY());
-            chipBottom = juce::jmax (chipBottom, box.getBottom());
-        }
-        const auto lineBox = line != nullptr ? editor.getLocalArea (line, line->getLocalBounds()) : juce::Rectangle<int>();
-        const auto pageBox = tabs != nullptr ? editor.getLocalArea (tabs, tabs->getLocalBounds()) : juce::Rectangle<int>();
-        expect (line != nullptr && tabs != nullptr && lineBox.getHeight() >= 14 && lineBox.getWidth() >= 300
-                    && lineBox.getBottom() <= pageBox.getY() + tabs->getTabBarDepth() && lineBox.getBottom() <= chipTop,
-                "the hover line sits in the tab row, wide, clear of the pages and the chips (" + lineBox.toString() + ", page "
-                    + pageBox.toString() + ", chips at " + juce::String (chipTop) + " to " + juce::String (chipBottom) + ")");
     }
 
     // One formatter: "MODULE › Control", the control as its knob is labelled

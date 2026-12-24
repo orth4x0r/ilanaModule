@@ -7,7 +7,7 @@
 #include "AnimationUtils.h"
 
 // A stereo peak meter for the master output, named OUT: bars fall
-// smoothly, a peak line holds for a moment, ticks mark 0, -12 and -24 dB, and
+// smoothly, a peak line holds for a moment, and
 // the clip light beside the name lights red after a clip until clicked. The tooltip
 // gives the loudest peak since the last click.
 class OutputMeter : public juce::Component,
@@ -23,7 +23,7 @@ public:
     juce::String getTooltip() override
     {
         const auto db = juce::Decibels::gainToDecibels (loudest, -100.0f);
-        return juce::String ("Output level (peak, ticks at 0, -12 and -24 dB).\n")
+        return juce::String ("Output level (peak, -48 to +3 dB).\n")
                + (loudest < 1.0e-5f ? juce::String ("Silent since the last reset.")
                                     : "Loudest peak: " + juce::String (db, 1) + " dB" + (clipped ? " (clipped)." : "."))
                + "\nA red light at the right of the meter shows if the output went over 0 dB; click to reset it.";
@@ -33,15 +33,13 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        // The dock's meter (shell mockup): a 110 x 30 well holding two thin
-        // bars, left over right, with the 0, -12 and -24 dB ticks across
-        // them. The clip light is a red dot at the well's right end that
-        // only shows after a clip; the loudest peak is in the tooltip.
+        // The dock's meter: two thin bars, left over right. The clip light is
+        // a red dot at their right that only shows after a clip; the loudest
+        // peak is in the tooltip.
         const auto bounds = getLocalBounds().toFloat();
-        IlanaTheme::paintWell (g, bounds, 8.0f);
-        const auto inner = bounds.reduced (6.0f, 0.0f).withTrimmedRight (clipped ? 10.0f : 0.0f);
+        const auto inner = bounds.reduced (4.0f, 0.0f).withTrimmedRight (clipped ? 10.0f : 0.0f);
         const auto barHeight = 5.0f;
-        const auto barsTop = bounds.getY() + 4.0f;
+        const auto barsTop = bounds.getCentreY() - barHeight - 1.5f;
 
         if (clipped)
         {
@@ -71,14 +69,16 @@ public:
             const auto bar = juce::Rectangle<float> (inner.getX(), barsTop + (float) channel * (barHeight + 3.0f),
                                                      inner.getWidth(), barHeight);
             // The empty track, so the scale reads at rest (A16-7).
-            g.setColour (juce::Colours::white.withAlpha (0.06f));
-            g.fillRoundedRectangle (bar, 3.0f);
+            g.setColour (juce::Colours::white.withAlpha (0.1f));
+            g.fillRoundedRectangle (bar, 2.5f);
             const auto level = proportion (levels[(size_t) channel]);
             const auto filled = bar.withWidth (bar.getWidth() * level);
 
-            juce::ColourGradient gradient (juce::Colour (0xff4fd1a5), bar.getX(), bar.getY(),
+            juce::ColourGradient gradient (IlanaTheme::Ui::text2, bar.getX(), bar.getY(),
                                            juce::Colour (0xffff4f5e), bar.getRight(), bar.getY(), false);
-            gradient.addColour (proportion (juce::Decibels::decibelsToGain (-6.0f)), juce::Colour (0xffffd447));
+            // (Quiet grey until it is close to too loud.)
+            gradient.addColour (proportion (juce::Decibels::decibelsToGain (-9.0f)), IlanaTheme::Ui::text2);
+            gradient.addColour (proportion (juce::Decibels::decibelsToGain (-3.0f)), juce::Colour (0xffffd447));
             g.setGradientFill (gradient);
             g.fillRoundedRectangle (filled, 3.0f);
 
@@ -91,21 +91,6 @@ public:
             }
         }
 
-        // dB ticks across both bars, named below (-24, -12, 0): the scale
-        // shows at rest too.
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny));
-        for (const auto db : { 0.0f, -12.0f, -24.0f })
-        {
-            const auto x = inner.getX() + inner.getWidth() * proportion (juce::Decibels::decibelsToGain (db));
-            g.setColour (juce::Colours::white.withAlpha (0.28f));
-            g.fillRect (juce::Rectangle<float> (x - 0.5f, barsTop, 1.0f, barHeight * 2.0f + 5.0f));
-            const auto name = db == 0.0f ? juce::String ("0") : juce::String ((int) db);
-            g.setColour (IlanaTheme::Ui::text3);
-            // (The labels sit wholly inside the well, under the bars.)
-            const auto labelTop = juce::jmin (barsTop + barHeight * 2.0f + 5.0f, bounds.getBottom() - 11.0f);
-            IlanaTheme::drawFitted (g, name, juce::Rectangle<float> (28.0f, 10.0f).withCentre ({ x, labelTop + 5.0f }).getSmallestIntegerContainer(),
-                                    juce::Justification::centred, 1);
-        }
     }
 
     void mouseDown (const juce::MouseEvent&) override

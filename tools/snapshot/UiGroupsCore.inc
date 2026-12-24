@@ -183,8 +183,8 @@ void uiGroup_TABS (UiCtx& ctx)
 {
     UI_GROUP_PRELUDE
     expect (findChild<juce::TabbedComponent> (*editor) != nullptr
-                && findChild<juce::TabbedComponent> (*editor)->getNumTabs() == (IlanaSynthAudioProcessor::isEffectBuild ? 7 : 6),
-            "six tabs (PLAY, MATRIX, FM, SEQ, FX, PATCH; the INPUT tab on the effect build)");
+                && findChild<juce::TabbedComponent> (*editor)->getNumTabs() == (IlanaSynthAudioProcessor::isEffectBuild ? 8 : 7),
+            "seven tabs (PLAY, VECTOR, MATRIX, FM, SEQ, FX, PATCH; the INPUT tab on the effect build)");
 
 
     // Pages inside a tab: MATRIX is its own tab, and the scope opens over any page.
@@ -206,11 +206,11 @@ void uiGroup_TABS (UiCtx& ctx)
     pages->showPage ("MATRIX");
     settle (200);
     {
-        std::vector<juce::TextButton*> buttons;
-        findAll<juce::TextButton> (*editor, buttons);
-        juce::TextButton* scopeButton = nullptr;
+        std::vector<IconButton*> buttons;
+        findAll<IconButton> (*editor, buttons);
+        IconButton* scopeButton = nullptr;
         for (auto* b : buttons)
-            if (b->getButtonText() == "SCOPE" && b->getTooltip().startsWith ("Scope"))
+            if (b->getName() == "scope" && b->getTooltip().startsWith ("Scope"))
                 scopeButton = scopeButton == nullptr ? b : scopeButton;
         std::vector<SectionSwitcher*> switchers;
         findAll<SectionSwitcher> (*editor, switchers);
@@ -218,7 +218,7 @@ void uiGroup_TABS (UiCtx& ctx)
         for (auto* sw : switchers)
             shownSwitchers += visibleInTree (sw) && sw->getWidth() > 40 ? 1 : 0;
         expect (scopeButton != nullptr && visibleInTree (scopeButton) && scopeButton->getWidth() > 20,
-                "the SCOPE button is in the tab row (" + (scopeButton != nullptr ? scopeButton->getBounds().toString() : juce::String ("none")) + ")");
+                "the scope button is in the top bar (" + (scopeButton != nullptr ? scopeButton->getBounds().toString() : juce::String ("none")) + ")");
         juce::String where;
         for (auto* sw : switchers)
             if (sw->isVisible())
@@ -239,14 +239,15 @@ void uiGroup_KEYS (UiCtx& ctx)
     // KEYS opens the keyboard and gives the page less room; COMPARE flips
     // to B and lights; the page switch changes the page.
     {
-        std::vector<juce::TextButton*> buttons;
-        findAll<juce::TextButton> (*editor, buttons);
-        juce::TextButton* keys = nullptr;
+        std::vector<juce::Button*> buttons;
+        findAll<juce::Button> (*editor, buttons);
+        juce::Button* keys = nullptr;
         juce::TextButton* compare = nullptr;
         for (auto* b : buttons)
         {
-            keys = b->getButtonText() == "KEYBOARD" ? b : keys;
-            compare = dynamic_cast<ABButton*> (b) != nullptr ? b : compare;
+            keys = b->getName() == "keys" ? b : keys;
+            if (auto* ab = dynamic_cast<ABButton*> (b))
+                compare = ab;
         }
 
         auto* tabsComponent = findChild<juce::TabbedComponent> (*editor);
@@ -410,9 +411,8 @@ void uiGroup_KEYS (UiCtx& ctx)
             }
         }
 
-        // UI review 31, item 35: the FX chain's chips in the tab row, one per
-        // effect in chain order; a click bypasses (one undo step).
-        if (auto* chips = findChild<FxChainChips> (*editor))
+        // UI review 31, item 35, since 2026-12-23 in the header's "...": one item per effect in chain order, ticked
+        // while it is on; picking one bypasses it (one undo step).
         {
             // (An effect in an empty slot for the test, taken out after.)
             auto spare = -1;
@@ -430,34 +430,29 @@ void uiGroup_KEYS (UiCtx& ctx)
                     ++loaded;
                     firstSlot = firstSlot < 0 ? slot : firstSlot;
                 }
+            auto items = 0, previous = -1;
             auto inOrder = true;
-            auto previous = -1;
-            for (const auto& box : chips->getChipBoxes())
-            {
-                inOrder = inOrder && box.first > previous;
-                previous = box.first;
-            }
-            expect (chips->getNumChips() == loaded && inOrder, "one FX chip per effect, in chain order ("
-                                                                   + juce::String (chips->getNumChips()) + " of " + juce::String (loaded) + ")");
+            const auto menu = pages->buildMoreMenu();
+            for (juce::PopupMenu::MenuItemIterator item (menu, true); item.next();)
+                if (const auto id = item.getItem().itemID; id >= IlanaSynthAudioProcessorEditor::firstEffectItem)
+                {
+                    ++items;
+                    inOrder = inOrder && id > previous && item.getItem().isTicked;
+                    previous = id;
+                }
+            expect (items == loaded && inOrder, "the header's menu lists each effect once, in chain order (" + juce::String (items) + " of " + juce::String (loaded) + ")");
             if (firstSlot >= 0)
             {
                 auto* bypass = processor.apvts.getRawParameterValue ("fx_slot" + juce::String (firstSlot + 1) + "_bypass");
                 const auto before = bypass->load();
-                chips->toggleBypass (firstSlot);
+                pages->toggleFxBypass (firstSlot);
                 const auto after = bypass->load();
                 processor.getUndoManager().undo();
-                expect (after != before && bypass->load() == before, "an FX chip's click bypasses its effect, one undo step");
+                expect (after != before && bypass->load() == before, "an effect picked in the header's menu is bypassed, one undo step");
             }
-            auto& hover = pages->getHoverLine();
-            const auto chipsArea = chips->getBounds();
-            expect (chips->isVisible() && ! hover.getBounds().intersects (chipsArea), "the hover line never covers the FX chips");
             if (spareType != nullptr)
                 spareType->setValueNotifyingHost (0.0f);
             settle (300);
-        }
-        else
-        {
-            expect (false, "the FX chain's chips are in the tab row");
         }
 
         // UI review 6, header and global: VOICES as "3/32", a tuning
@@ -534,14 +529,15 @@ void uiGroup_KEYS (UiCtx& ctx)
             }
 
             auto& hover = pages->getHoverLine();
-            hover.restOn (compare);
-            expect (compare == nullptr || (hover.isShowingLine() && hover.getShownTitle().isNotEmpty()),
-                    "the hover line shows while the mouse rests on a control (" + hover.getShownTitle() + ")");
-            hover.restOn (nullptr);
+            InfoStrip::say (*pages, "OSC 1", "50 %");
+            hover.refresh();
+            const auto said = hover.getShownTitle();
+            InfoStrip::clear (*pages);
+            hover.refresh();
             bool clicksHere = true, clicksBelow = true;
             hover.getInterceptsMouseClicks (clicksHere, clicksBelow);
-            expect (! hover.isShowingLine() && ! clicksHere && ! clicksBelow,
-                    "the hover line is gone when the mouse leaves, and never takes a click");
+            expect (said == "OSC 1" && ! hover.isShowingLine() && ! clicksHere && ! clicksBelow,
+                    "the live line shows what a control says while it is worked, then goes, and never takes a click");
         }
 
         // MATRIX is a tab of its own (2026-10-10): no switcher shows on it.
@@ -819,7 +815,7 @@ void uiGroup_ENVLFO_PAGES (UiCtx& ctx)
             // Mirror of the display's geometry.
             const auto plot = amp->getPlotArea();
             const auto total = std::sqrt (0.25f) + std::sqrt (0.3f) + 0.55f + std::sqrt (0.5f);
-            const auto scale = plot.getWidth() / juce::jmax (1.6f, total * 1.15f);
+            const auto scale = plot.getWidth() / juce::jmax (0.8f, total);
             const auto xA = plot.getX() + scale * std::sqrt (0.25f);
             const auto xS = xA + scale * std::sqrt (0.3f) + scale * 0.55f;
             const auto xR = xS + scale * std::sqrt (0.5f);
@@ -848,7 +844,7 @@ void uiGroup_ENVLFO_PAGES (UiCtx& ctx)
 
             // Re-measure with the new attack, then drag the release end.
             const auto total2 = std::sqrt (get ("amp_attack")) + std::sqrt (0.3f) + 0.55f + std::sqrt (0.5f);
-            const auto scale2 = plot.getWidth() / juce::jmax (1.6f, total2 * 1.15f);
+            const auto scale2 = plot.getWidth() / juce::jmax (0.8f, total2);
             const auto xS2 = plot.getX() + scale2 * (std::sqrt (get ("amp_attack")) + std::sqrt (0.3f) + 0.55f);
             const auto xR2 = xS2 + scale2 * std::sqrt (0.5f);
             drag ({ xR2, plot.getBottom() }, { xR2 - 25.0f, plot.getBottom() });

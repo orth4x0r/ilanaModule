@@ -37,7 +37,15 @@ The rules every page follows, so a control looks and reads the same wherever it 
 - A card without a family colour (OUTPUT, SIGNAL FLOW) has no tag in its title: a grey dot read as "switched off" (`IlanaTheme::hasFamilyColour`, I8-32).
 
 ## Page switches
-- A top-level tab's own pages (today only PLAY has two: OVERVIEW / VECTOR; MATRIX, FM, SEQ, FX (RACK), PATCH and INPUT are single-page tabs; the old PHYSICAL, OSC, FILTER, ENV / LFO and MOD tabs were folded into PLAY and the source pop-ups) are picked with the switch right after the tabs, not at the far right beside SCOPE (UI review 8, V8-36).
+- Every tab is one page (PLAY, VECTOR, MATRIX, FM, SEQ, FX, PATCH, and INPUT on the effect build); the old PHYSICAL, OSC, FILTER, ENV / LFO and MOD tabs were folded into PLAY and the source pop-ups. The tabs stand in the one top bar, left of the preset (2026-12-23).
+
+## PLAY, "Side by side" (ilana's pick, 2026-12-23)
+- One column per oscillator, three in view; a fourth brings the slider under them. Nothing folds and no column shrinks. The column shows what is played most; the rest is in its "..." menu and under "All controls" (one wide card over the page, `OscFullView`).
+- A stage that is off is a quiet "+ Warp" link; picking from its list turns it on and the link becomes the menu.
+- Cards are a plain panel with no outline; a picture runs edge to edge. Menus in a card are bare words with a chevron.
+- Only live things have colour: an oscillator's name, its picture and its rings; SUB, NOISE and the bottom bar are neutral.
+- What a control says stays in its tooltip; the live value line shows over the tabs while a knob moves.
+- The column pictures follow ilana's mockup in detail (2026-12-24, "the mockup had a bunch of stuff that looked better"): graph handles are hollow rings that always show, the playing spot is a white dot, the traces are thick over a stronger fill; no badge or "+N" beside a knob until the mouse is on it; "+" links are packed to the left, and when no column has a stage on, the wave pictures take the freed height; names that are not picked are regular weight.
 
 ## Vocabulary: one name for one thing (UI review 10, I10-3, I10-13)
 - **RANDOMISE** (the dice): scramble the parameters. The header's dice menu randomises the patch or a part of it; the FX page's dice (tooltip "Randomise FX") the chain. **RANDOM PRESET** (the browser) is a different action: it loads an existing preset from the list shown.

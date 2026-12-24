@@ -71,7 +71,7 @@ public:
 
         // The well frames the plot only; the time ruler sits under it,
         // outside the frame (UI review 7, V7-23).
-        IlanaTheme::paintWell (g, bounds.withTrimmedBottom (slim || rulerInside ? 0.0f : rulerHeight + 2.0f), 6.0f);
+        IlanaTheme::paintWell (g, *this, bounds.withTrimmedBottom (slim || rulerInside ? 0.0f : rulerHeight + 2.0f), 6.0f);
 
         const auto geo = layoutGeometry();
 
@@ -101,10 +101,18 @@ public:
         filled.lineTo (geo.x0, geo.yBottom);
         filled.closeSubPath();
 
-        g.setColour (curveColour.withAlpha (0.12f));
-        g.fillPath (filled);
+        IlanaTrace::fillFading (g, filled, curveColour, geo.yBottom);
 
         IlanaTrace::paintTrace (g, path, curveColour);
+
+        // PLAY's: a dashed line where the key's hold ends and RELEASE starts.
+        if (slim)
+        {
+            const juce::Point<float> end (geo.xS, geo.ySustain);
+            g.setColour (curveColour.withAlpha (0.45f));
+            for (auto y = end.y + 6.0f; y < geo.yBottom; y += 6.0f)
+                g.fillRect (juce::Rectangle<float> (end.x - 0.5f, y, 1.0f, juce::jmin (2.0f, geo.yBottom - y)));
+        }
 
         // Stage handles.
         const auto handles = stageHandles (geo);
@@ -113,6 +121,12 @@ public:
         for (int i = 0; i < 4 && showHandles; ++i)
         {
             const auto hovered = hoverHandle == i;
+
+            if (slim)
+            {
+                IlanaTrace::paintHandle (g, handles[i], curveColour, hovered);
+                continue;
+            }
 
             if (hovered)
             {
@@ -130,7 +144,7 @@ public:
         // hovered.
         const auto tensionPoints = tensionHandlePositions (geo);
 
-        for (int segment = 0; segment < 3 && showHandles; ++segment)
+        for (int segment = 0; segment < 3 && showHandles && (! slim || isMouseOver() || dragHandle >= 0); ++segment)
         {
             const auto& point = tensionPoints[(size_t) segment];
             const auto tensionActive = hoverHandle == firstCurveHandle + segment || dragHandle == firstCurveHandle + segment;
@@ -153,6 +167,10 @@ public:
             const auto fade = playhead.has_value() ? 1.0f : dotFade;
             const auto at = lastDot;
 
+            if (slim)
+                IlanaTrace::paintPlace (g, at, curveColour, fade);
+            else
+            {
             // A soft halo, a ring in the curve's colour with a white rim,
             // and one ripple when a note starts.
             juce::ColourGradient halo (curveColour.withAlpha (0.45f * fade), at.x, at.y,
@@ -163,6 +181,7 @@ public:
             g.fillEllipse (juce::Rectangle<float> (9.0f, 9.0f).withCentre (at));
             g.setColour (juce::Colours::white.withAlpha (0.9f * fade));
             g.drawEllipse (juce::Rectangle<float> (9.0f, 9.0f).withCentre (at), 1.4f);
+            }
 
             if (const auto age = (juce::Time::getMillisecondCounterHiRes() - pingMs) / 450.0; age >= 0.0 && age < 1.0)
             {
@@ -247,7 +266,7 @@ public:
     juce::Rectangle<float> getPlotArea() const
     {
         if (slim)
-            return getLocalBounds().toFloat().reduced (12.0f, 9.0f);
+            return getLocalBounds().toFloat().reduced (10.0f, 9.0f);
         if (rulerInside)
             return getLocalBounds().toFloat().withTrimmedTop (12.0f).withTrimmedBottom (rulerHeight + 3.0f + 5.0f).reduced (12.0f, 0.0f);
         return getLocalBounds().toFloat().withTrimmedTop (14.0f).withTrimmedBottom (rulerHeight + 2.0f + 8.0f).reduced (12.0f, 0.0f);
@@ -319,7 +338,8 @@ private:
 
         // A little headroom so the release end is never pinned to the edge,
         // and a minimum span so tiny envelopes don't zoom in absurdly.
-        return plot.getWidth() / juce::jmax (1.6f, total * 1.15f);
+        // (PLAY's card: the whole envelope, edge to edge.)
+        return plot.getWidth() / (slim ? juce::jmax (0.8f, total) : juce::jmax (1.6f, total * 1.15f));
     }
 
     Geometry layoutGeometry() const
@@ -349,9 +369,11 @@ private:
 
     static std::array<juce::Point<float>, 4> stageHandles (const Geometry& geo)
     {
+        // (SUSTAIN's stands where the key is let go; mid-stage when RELEASE's would lie on top of it.)
+        const auto apart = juce::Point<float> (geo.xS, geo.ySustain).getDistanceFrom ({ geo.xR, geo.yBottom }) > 14.0f;
         return { juce::Point<float> { geo.xA, geo.yTop },
                  juce::Point<float> { geo.xD, geo.ySustain },
-                 juce::Point<float> { (geo.xD + geo.xS) * 0.5f, geo.ySustain },
+                 juce::Point<float> { apart ? geo.xS : (geo.xD + geo.xS) * 0.5f, geo.ySustain },
                  juce::Point<float> { geo.xR, geo.yBottom } };
     }
 
@@ -548,6 +570,54 @@ private:
         // dot, so it has no hard front edge.
         const auto headX = trailHead > 0.0f ? pointAt (geo, trailHead, from).x : 1.0e9f;
 
+        // The area under the lit stretch brightens in one fill, its strength running along x: a fill per segment cost
+        // most of the picture's frame and left a seam at every joint. (Not in PLAY's: its fill is one even fade.)
+        if (! slim)
+        {
+            juce::Path wash;
+            juce::ColourGradient light;
+            light.point1 = { geo.x0, 0.0f };
+            light.point2 = { juce::jmax (geo.x0 + 1.0f, pointAt (geo, 5.999f, from).x), 0.0f };
+            light.addColour (0.0, curveColour.withAlpha (0.0f));
+            const auto span = (double) (light.point2.x - light.point1.x);
+            auto at = previous;
+            auto open = false;
+            for (int i = 0; i < trailBins; ++i)
+            {
+                const auto next = pointAt (geo, juce::jmin (5.999f, (float) (i + 1) * step), from);
+                const auto lit = trail[(size_t) i];
+                if (lit > 0.0f && next.x - at.x > 0.01f)
+                {
+                    if (! open)
+                        wash.startNewSubPath (at.x, bottom);
+                    if (! open)
+                        wash.lineTo (at);
+                    open = true;
+                    wash.lineTo (next);
+                    const auto front = juce::jlimit (0.0f, 1.0f, (headX - next.x) / 24.0f);
+                    light.addColour (juce::jlimit (0.0, 1.0, (double) (next.x - light.point1.x) / span), curveColour.withAlpha (0.16f * lit * front));
+                }
+                else if (open && lit <= 0.0f)
+                {
+                    wash.lineTo (at.x, bottom);
+                    wash.closeSubPath();
+                    open = false;
+                }
+                at = next;
+            }
+            if (open)
+            {
+                wash.lineTo (at.x, bottom);
+                wash.closeSubPath();
+            }
+            light.addColour (1.0, light.getColour (light.getNumColours() - 1));
+            if (! wash.isEmpty())
+            {
+                g.setGradientFill (light);
+                g.fillPath (wash);
+            }
+        }
+
         for (int i = 0; i < trailBins; ++i)
         {
             const auto next = pointAt (geo, juce::jmin (5.999f, (float) (i + 1) * step), from);
@@ -555,14 +625,7 @@ private:
 
             if (lit > 0.0f && (std::abs (next.x - previous.x) > 0.01f || std::abs (next.y - previous.y) > 0.01f))
             {
-                // The area under the line brightens, then the line itself:
-                // a wide soft stroke and a bright core.
-                juce::Path wash;
-                wash.addQuadrilateral (previous.x, previous.y, next.x, next.y, next.x, bottom, previous.x, bottom);
-                const auto front = juce::jlimit (0.0f, 1.0f, (headX - next.x) / 24.0f);
-                g.setGradientFill (juce::ColourGradient (curveColour.withAlpha (0.3f * lit * front), 0.0f, juce::jmin (previous.y, next.y),
-                                                         curveColour.withAlpha (0.02f * lit * front), 0.0f, bottom, false));
-                g.fillPath (wash);
+                // The line itself: a wide soft stroke and a bright core.
                 g.setColour (curveColour.withAlpha (0.22f * lit));
                 g.drawLine (previous.x, previous.y, next.x, next.y, 5.0f);
                 g.setColour (curveColour.interpolatedWith (juce::Colours::white, 0.45f).withAlpha (0.9f * lit));

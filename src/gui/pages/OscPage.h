@@ -27,6 +27,7 @@
 #include "../SampleNameBox.h"
 #include "../TableBrowser.h"
 #include "../WaveDisplay.h"
+#include "OscColumnParts.h"
 #include "PageHelpers.h"
 
 // What an oscillator is in the patch's FM, read the same way by PLAY's
@@ -837,6 +838,7 @@ public:
     void mouseDrag (const juce::MouseEvent& event) override;
 
     void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent& event) override;
 
     // An open hand over a header's free space says it can be dragged.
     void mouseMove (const juce::MouseEvent& event) override;
@@ -847,7 +849,7 @@ public:
     int positionOf (int osc) const;
 
     // Where a card dragged to y lands: the number of other cards above y's line.
-    int dropPosition (int y) const;
+    int dropPosition (juce::Point<int> at) const;
 
     // Duplicate: the copy lands under the original and is selected.
     void duplicate (int osc);
@@ -893,13 +895,29 @@ public:
     // SOUNDBOARD, KEYS); VOICE is in the dock. This scrolls it into view.
     enum SharedTab { sharedVoice = 0, sharedSubNoise, sharedSympathetic, sharedKeys };
 
+    // PLAY's columns (OscPageColumns.cpp, 2026-12-23): three in view, each `columnWidth` wide.
+    static constexpr int columnWidth = 274, columnGap = 11, columnPitch = columnWidth + columnGap, columnsInView = 3;
+    static constexpr int columnsWidth (int columns) { return columns * columnPitch - columnGap; }
+    // Side by side: PLAY's page, unless this page shows one oscillator's wide card ("All controls").
+    bool isColumns() const { return embedded && fullOsc < 0; }
+    int getColumnsWidth() const { return columnsWidth (juce::jmax (columnsInView, numShown())); }
+    // This page is one oscillator's wide card with every control (OscFullView).
+    void setFullOscillator (int osc);
+    int getFullOscillator() const { return fullOsc; }
+    std::function<void (int)> onAllControls;
+    std::function<void()> onCloseFull;
+    void openAllControls (int osc);
+    // The words of an oscillator's quiet links ("Warp 2", "9 more"), those in view (the UI tests).
+    QuietLink* findLink (int osc, const juce::String& startsWith);
+    PlusButton& getPlusButton() { return plusButton; }
+
     // The card's rectangle in the page (the UI tests).
     juce::Rectangle<int> getCardBounds (int osc) const;
     // An oscillator's Modal Engine parts (K3; the UI tests and ilanaSnapshot).
     ModalEngineCard* modalCard (int osc) { return juce::isPositiveAndBelow (osc, OscillatorIds::count) && aux[(size_t) osc] != nullptr ? aux[(size_t) osc]->modal.get() : nullptr; }
 
 private:
-    static constexpr const char* listenedSuffixes[] { "_mode", "_on", "_excite", "_warp", "_warp2", "_spectral", "_tune", "_amp_env" };
+    static constexpr const char* listenedSuffixes[] { "_mode", "_on", "_excite", "_warp", "_warp2", "_spectral", "_tune", "_amp_env", "_scale", "_chord" };
     // (Only ids that change the cards' layout or switches: each change rebuilds the page. NOISE LEVEL was here,
     // left from when COLOUR dimmed at level 0, so every step of its knob relaid the page out and lit dimmed
     // controls until the next tick: ilana 2026-11-17, "slow and laggy".)
@@ -1058,6 +1076,16 @@ private:
     int contentHeight (const std::vector<int>& heights) const;
 
     void layoutPage();
+    void layoutColumns();
+    void layoutColumn (CardGeometry& card);
+    static juce::Rectangle<int> bodyNoteArea (const CardGeometry& card);
+    void updateBodyNote (int index);
+    int pictureGrow = 0; // (the columns' pictures: this much taller while nothing under them needs the room)
+    void applyColumnStyle (int index);
+    void paintColumn (juce::Graphics& g, const CardGeometry& card) const;
+    static juce::FontOptions columnTitleFont();
+    void addColumnItems (juce::PopupMenu& menu, int index);
+    void showAddMenu();
 
     // A grid cell of a card, in the page.
     juce::Rectangle<int> cellRect (const CardGeometry& card, int row, int col, int span) const;
@@ -1204,6 +1232,8 @@ private:
               spreadView (p, index), partials (p, index), status (p, index), outBar (p, index),
               xfadeBar (p.apvts, juce::String (OscillatorIds::prefixes[(size_t) index]) + "_sample_loop_xfade", "CROSSFADE") {}
 
+        juce::String bodyNote; // (a Physical column: the body its string rings in)
+        std::array<QuietLink, 6> links; // (a column's: Warp, Spectral, Warp 2, Scale, Chord, "9 more")
         PhysicalView stringView;
         OperatorEnvDisplay opEnvGraph;
         UnisonSpreadView spreadView;
@@ -1402,6 +1432,7 @@ private:
     std::vector<std::unique_ptr<HeldSliderAttachment>> scrubberAttachments;
     int lastRevealVersion = -1;
     int selected = 0;
+    int fullOsc = -1;
     bool embedded = false; // on PLAY: the oscillator cards without the voice strip
     float laidOutScale = 0.0f;
 
@@ -1414,6 +1445,7 @@ private:
     static constexpr int addFmWidth = 150;
     static constexpr int tileMinHeight = 56, tileButtonWidth = 104, tileButtonHeight = 26;
     OscDropTile dropTile;
+    PlusButton plusButton;
     juce::TextButton tuneButton { juce::String::fromUTF8 ("\xe2\x80\xba") };
     OscPicker oscTabs;
     std::unique_ptr<juce::FileChooser> tableChooser, exportChooser;
@@ -1475,7 +1507,7 @@ public:
     void mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override;
 
     // Moves the view straight to a place (the scroll bar, a card brought into view), stopping any glide.
-    void jumpTo (int y);
+    void jumpTo (int position);
 
     void visibleAreaChanged (const juce::Rectangle<int>& area) override;
 
@@ -1494,6 +1526,9 @@ private:
     bool gliding = false;
 
     int maxScroll() const;
+    bool sideways() const; // (PLAY's columns scroll sideways, a stack of cards up and down)
+    int position() const { return sideways() ? getViewPositionX() : getViewPositionY(); }
+    void moveTo (int position);
 
     // The resting place nearest y: either end, or a card edge (OscPage::scrollStops), so the view never stops
     // with a row cut through. Stops farther than snapRange away leave y where it is, and so do those behind the

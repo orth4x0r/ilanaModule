@@ -11,6 +11,14 @@ GlyphButton::GlyphButton (const juce::String& glyphIn)
 void GlyphButton::paintButton (juce::Graphics& g, bool hovered, bool down)
 {
     const auto bounds = getLocalBounds().toFloat().reduced (0.5f);
+    if (glyph == juce::String::fromUTF8 ("\xc3\x97")) // (a panel's close: a plain cross)
+    {
+        const auto c = bounds.getCentre();
+        g.setColour (hovered || down || hasKeyboardFocus (false) ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
+        g.drawLine (c.x - 3.5f, c.y - 3.5f, c.x + 3.5f, c.y + 3.5f, 1.6f);
+        g.drawLine (c.x - 3.5f, c.y + 3.5f, c.x + 3.5f, c.y - 3.5f, 1.6f);
+        return;
+    }
     g.setColour (IlanaTheme::Ui::raised.interpolatedWith (IlanaTheme::Ui::text, down ? 0.2f : hovered ? 0.1f : 0.0f));
     g.fillEllipse (bounds);
     g.setColour (IlanaTheme::Ui::line);
@@ -44,9 +52,12 @@ void ViewPills::setColour (juce::Colour newColour)
     repaint();
 }
 
+// (PLAY's pills since 2026-12-23: the chosen one filled, the others just their names.)
+static juce::Font pillFont() { return juce::Font (IlanaTheme::font (14.5f, true)); }
+
 int ViewPills::wordWidth (const juce::String& text)
 {
-    return juce::GlyphArrangement::getStringWidthInt (juce::Font (IlanaTheme::font (IlanaTheme::TextSize::packedBody, true)), text) + 2;
+    return juce::GlyphArrangement::getStringWidthInt (pillFont(), text) + 2;
 }
 
 int ViewPills::idealWidth () const
@@ -62,18 +73,16 @@ void ViewPills::paint (juce::Graphics& g)
     const auto mouse = getMouseXYRelative().toFloat();
     for (int option = 0; option < labels.size(); ++option)
     {
-        const auto cell = cellBounds (option).toFloat().reduced (0.5f, 0.0f);
+        const auto cell = cellBounds (option).toFloat();
         const auto on = option == selected;
         const auto hovered = isMouseOver() && cell.contains (mouse);
-        g.setColour (on ? colour : IlanaTheme::Ui::raised.interpolatedWith (colour, hovered ? 0.12f : 0.0f));
-        g.fillRoundedRectangle (cell, 4.0f);
-        if (! on)
+        if (on || hovered)
         {
-            g.setColour (IlanaTheme::Ui::line);
-            g.drawRoundedRectangle (cell.reduced (0.5f), 4.0f, 1.0f);
+            g.setColour (on ? colour : IlanaTheme::Ui::raised);
+            g.fillRoundedRectangle (cell, 6.0f);
         }
-        g.setColour (on ? IlanaTheme::Ui::header : IlanaTheme::Ui::text2);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::packedBody, true));
+        g.setColour (on ? IlanaTheme::Ui::header : hovered ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
+        g.setFont (on ? pillFont() : juce::Font (IlanaTheme::font (14.5f)));
         const auto marked = ! on && isMarked != nullptr && isMarked (option);
         g.drawText (labels[option], marked ? cell.withTrimmedLeft (8.0f) : cell, juce::Justification::centred);
         if (marked)
@@ -124,8 +133,25 @@ void PopButton::setColour (juce::Colour newColour)
 
 void PopButton::paintButton (juce::Graphics& g, bool hovered, bool down)
 {
-    const auto bounds = getLocalBounds().toFloat().reduced (0.5f);
     const auto lit = hovered || down || getToggleState();
+    if (plain)
+    {
+        g.setColour (lit || chevron ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
+        g.setFont (IlanaTheme::font (plainSize));
+        IlanaTheme::drawFitted (g, getButtonText(), getLocalBounds().withTrimmedRight (chevron ? Space::s12 : 0), juce::Justification::centred, 1);
+        if (chevron)
+        {
+            const auto x = (float) getWidth() - 7.0f, y = (float) getHeight() * 0.5f;
+            juce::Path mark;
+            mark.startNewSubPath (x - 2.75f, y - 1.4f);
+            mark.lineTo (x, y + 1.4f);
+            mark.lineTo (x + 2.75f, y - 1.4f);
+            g.setColour (lit ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
+            g.strokePath (mark, juce::PathStrokeType (1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+        return;
+    }
+    const auto bounds = getLocalBounds().toFloat().reduced (0.5f);
     const auto edge = tagStyle ? colour : lit ? colour : IlanaTheme::Ui::line.brighter (0.2f);
     g.setColour (tagStyle ? colour.withAlpha (lit ? 0.3f : 0.14f) : IlanaTheme::Ui::raised.interpolatedWith (colour, lit ? 0.12f : 0.0f));
     g.fillRoundedRectangle (bounds, 4.0f);
@@ -190,6 +216,7 @@ SourceCarouselCard::SourceCarouselCard (IlanaSynthAudioProcessor& p, Kind kindIn
     addAndMakeVisible (add);
     edit.setTooltip (kind == Kind::envelope ? "Edit\nThis envelope's pop-up editor, with its rarer settings a click away"
                                             : "Edit\nThis LFO's pop-up editor, with its rarer settings a click away");
+    edit.setPlain (true);
     edit.setName (kind == Kind::envelope ? "PLAY envelope EDIT" : "PLAY LFO EDIT");
     setName (kind == Kind::envelope ? "PLAY envelope card" : "PLAY LFO card");
     previous.setName (getName() + " previous");
@@ -221,92 +248,10 @@ void SourceCarouselCard::select (int source)
     repaint();
 }
 
-void SourceCarouselCard::paint (juce::Graphics& g)
-{
-    const auto colour = sourceTabColour (selected);
-    IlanaTheme::paintCard (g, getLocalBounds().toFloat(), 10.0f, colour);
-    g.setColour (IlanaTheme::Ui::line.withAlpha (0.6f));
-    g.fillRect (juce::Rectangle<int> (1, headerHeight - 1, getWidth() - 2, 1));
-    const auto centre = headerHeight / 2;
-    // (No title: the pills say which envelope or LFO shows, ilana's layout 2026-10-29.)
-    IlanaTheme::paintTag (g, { 14.0f, (float) centre }, colour);
-
-    if (! chipBounds.isEmpty())
-    {
-        const auto chip = chipBounds.toFloat().reduced (0.5f);
-        // (An LFO that drives nothing reads grey, idle; in its colour it looked like a warning, UI review 27.)
-        const auto chipColour = drivesNothing ? IlanaTheme::Ui::text3 : colour;
-        g.setColour (chipColour.withAlpha (0.12f));
-        g.fillRoundedRectangle (chip, chip.getHeight() * 0.5f);
-        g.setColour (chipColour.withAlpha (0.8f));
-        g.drawRoundedRectangle (chip, chip.getHeight() * 0.5f, 1.0f);
-        g.fillEllipse (juce::Rectangle<float> (4.0f, 4.0f).withCentre ({ chip.getX() + 8.0f, chip.getCentreY() }));
-        g.setColour (IlanaTheme::Ui::text);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::packedBody, true));
-        IlanaTheme::drawFitted (g, chipText, chipBounds.withTrimmedLeft (14).withTrimmedRight (Space::s4), juce::Justification::centredLeft, 1); // off-grid
-    }
-}
-
-void SourceCarouselCard::resized ()
-{
-    const auto centre = headerHeight / 2;
-    auto x = firstPillX;
-    previous.setBounds ({ x - 17, centre - 7, 14, 14 });
-    const auto tabWidth = pillWidth (kind);
-    // As many pills as fit before "+", ">" and EDIT; when there are more, the row shows a window of them
-    // that always holds the selected one (the arrows scroll it), so every source can be seen and picked.
-    const auto room = getWidth() - 14 - edit.idealWidth() - 17 - 17 - 8 - x;
-    const auto capacity = juce::jlimit (1, juce::jmax (1, (int) tabs.size()), (room + 3) / (tabWidth + 3));
-    const auto selectedIndex = (int) (std::find (sources.begin(), sources.end(), selected) - sources.begin());
-    if (selectedIndex < (int) sources.size())
-    {
-        if (selectedIndex < firstShown)
-            firstShown = selectedIndex;
-        else if (selectedIndex >= firstShown + capacity)
-            firstShown = selectedIndex - capacity + 1;
-    }
-    firstShown = juce::jlimit (0, juce::jmax (0, (int) tabs.size() - capacity), firstShown);
-    juce::String shownList;
-    for (int i = 0; i < (int) tabs.size(); ++i)
-    {
-        auto& tab = tabs[(size_t) i];
-        const auto shown = i >= firstShown && i < firstShown + capacity;
-        tab->setVisible (shown);
-        if (shown)
-        {
-            tab->setBounds ({ x, centre - 8, tabWidth, 16 });
-            x += tabWidth + 3;
-            shownList << tab->getSource() << ",";
-        }
-    }
-    // For the UI tests: the selected source and the sources with a pill on screen.
-    getProperties().set ("selectedSource", selected);
-    getProperties().set ("shownSources", shownList);
-    add.setBounds ({ x, centre - 7, 14, 14 });
-    next.setBounds ({ x + 17, centre - 7, 14, 14 });
-    edit.setBounds ({ getWidth() - 7 - edit.idealWidth(), centre - 8, edit.idealWidth(), 16 });
-    layoutBody();
-}
-
-int SourceCarouselCard::headerGapCentre () const
-{
-    // (Counted with every envelope added, so nothing moves when one is.)
-    const auto rowEnd = firstPillX + SectionColours::numEnvs * (pillWidth (kind) + 3) + 17 + 14;
-    return (rowEnd + edit.getX()) / 2;
-}
-
 void SourceCarouselCard::mouseDown (const juce::MouseEvent& event)
 {
     if (! event.mods.isPopupMenu() || sources.empty())
         return;
-
-    // Colour coding: on the card's dot, the source's colour instead.
-    if (event.eventComponent == this && event.y < headerHeight && event.x < 28)
-        if (const auto key = SectionColours::keyForSource (selected); key >= 0)
-        {
-            SectionColourPicker::show (processorRef, key, ModNames::source (selected, &processorRef), *this, { 4, 0, 20, headerHeight });
-            return;
-        }
 
     auto source = selected;
     for (auto& tab : tabs)
@@ -333,6 +278,16 @@ juce::PopupMenu SourceCarouselCard::buildModuleMenu (int source)
     else if (kind == Kind::envelope && env >= 0)
         ModuleMenu::addItems (menu, processorRef, ModuleMenu::Kind::Envelope, env, changed);
 
+    if (const auto key = SectionColours::keyForSource (source); key >= 0)
+    {
+        menu.addSeparator();
+        menu.addItem ("Colour...", [safeThis, key, source]
+        {
+            if (safeThis != nullptr)
+                SectionColourPicker::show (safeThis->processorRef, key, ModNames::source (source, &safeThis->processorRef), *safeThis, { 4, 0, 60, headerHeight });
+        });
+    }
+
     return menu;
 }
 
@@ -346,10 +301,7 @@ void SourceCarouselCard::mouseUp (const juce::MouseEvent& event)
     if (event.mods.isPopupMenu())
         return;
 
-    if (event.mouseWasClicked() && event.y < headerHeight && event.x < previous.getX() && onEdit != nullptr && ! sources.empty())
-        onEdit (selected, edit);
-
-    // The "Drives nothing" / "Cutoff +2" pill does what it says (audit 8): empty, it arms this LFO for
+    // The "Assign" / "Cutoff +2" words do what they say (audit 8): empty, it arms this LFO for
     // click-to-assign (on mouse-up, so the same press does not disarm it); with routes, it opens the
     // source's hover card with every target, its depth and remove.
     if (event.mouseWasClicked() && event.eventComponent == this && kind == Kind::lfo && ! sources.empty() && chipBounds.contains (event.getPosition()))
@@ -391,7 +343,7 @@ juce::String SourceCarouselCard::compactName (int source) const
 {
     auto name = sourceTabName (source, processorRef);
     if (kind == Kind::lfo)
-        return name.fromLastOccurrenceOf (" ", false, false);
+        return sources.empty() || source == sources.front() ? name : name.fromLastOccurrenceOf (" ", false, false); // (LFO 1, 2, 3)
     return name.endsWith (" ENV") ? name.dropLastCharacters (4) : name;
 }
 
@@ -484,13 +436,14 @@ void SourceCarouselCard::refreshSources ()
     {
         const auto slots = modSlotsDrivenBy (processorRef, selected);
         const auto armed = armedModSource() == selected;
-        auto text = armed ? juce::String ("Click a knob...")
-                  : slots.empty() ? juce::String ("Drives nothing")
-                                  : destinationShortName (processorRef.readModSlot (slots.front()).destination)
-                                        + (slots.size() > 1 ? " +" + juce::String ((int) slots.size() - 1) : juce::String());
+        auto text = armed ? juce::String ("Click a knob")
+                  : slots.empty() ? juce::String ("Assign")
+                  : slots.size() > 1 ? juce::String ((int) slots.size()) + " targets"
+                                  : destinationShortName (processorRef.readModSlot (slots.front()).destination);
         if (text != chipText)
         {
             chipText = text;
+            layoutBody();
             repaint();
         }
         if (drivesNothing != slots.empty())
@@ -513,11 +466,19 @@ void SourceCarouselCard::buildBody ()
 
     const auto colour = sourceTabColour (selected);
     auto& state = processorRef.apvts;
+    const auto dress = [] (KnobControl& knob)
+    {
+        knob.setPackedNameSize (12.6f);
+        knob.setPackedValueSize (15.2f);
+        knob.setCalmName (3);
+        knob.setPackedNameWrap (false);
+    };
     const auto dial = [&] (const juce::String& id, const juce::String& label)
     {
         auto knob = std::make_unique<KnobControl> (state, id, label, colour, false);
         knob->setPackedDial (dialSize);
         knob->setPackedValueRoom (12);
+        dress (*knob);
         addAndMakeVisible (*knob);
         knobs.push_back (std::move (knob));
     };
@@ -528,7 +489,6 @@ void SourceCarouselCard::buildBody ()
         const auto prefix = SourceEditor::envelopePrefix (juce::jmax (0, env));
         auto display = std::make_unique<EnvelopeDisplay> (processorRef, prefix, colour, false);
         display->setSlim (true);
-        display->setHandlesOnHover (true);
         graph = std::move (display);
         for (const auto& [suffix, label] : { std::pair<const char*, const char*> { "_delay", "DELAY" }, { "_attack", "ATTACK" }, { "_hold", "HOLD" },
                                              { "_decay", "DECAY" }, { "_sustain", "SUSTAIN" }, { "_release", "RELEASE" } })
@@ -546,76 +506,28 @@ void SourceCarouselCard::buildBody ()
         rate->getRateKnob().setPackedDial (dialSize);
         rate->getRateKnob().setPackedValueRoom (12);
         rate->getDivisionKnob().setPackedDial (dialSize);
+        dress (rate->getRateKnob());
+        dress (rate->getDivisionKnob());
         rate->setShown (true);
         dial (prefix + "_smooth", "SMOOTH");
         dial (prefix + "_phase", "START");
-        for (const auto& [suffix, label] : { std::pair<const char*, const char*> { "_sync", "SYNC" }, { "_retrig", "RETRIG" }, { "_key", "KEY" } })
+        for (const auto& [suffix, label] : { std::pair<const char*, const char*> { "_sync", "Sync" }, { "_retrig", "Retrig" }, { "_key", "Key" } })
         {
             auto toggle = std::make_unique<PillToggle> (state, prefix + suffix, label, colour, juce::String (label) + "\nThis LFO's " + juce::String (label).toLowerCase() + " setting.");
+            toggle->setQuiet (chipSize);
             addAndMakeVisible (*toggle);
             toggles.push_back (std::move (toggle));
         }
-        shape = std::make_unique<ComboControl> (state, prefix + "_shape", "SHAPE");
+        shape = std::make_unique<ComboControl> (state, prefix + "_shape", juce::String());
         LfoShapeMenu::apply (*shape, processorRef);
         shape->setPackedMenu (true);
+        shape->getComboBox().getProperties().set ("bare", true);
+        shape->getComboBox().getProperties().set ("packedMenuSize", 15.0f);
+        shape->getComboBox().onChange = [this] { resized(); }; // (as wide as its word)
         addAndMakeVisible (*shape);
     }
+    graph->getProperties().set ("well", "flat");
     addAndMakeVisible (*graph);
-}
-
-void SourceCarouselCard::layoutBody ()
-{
-    if (graph == nullptr)
-        return;
-
-    // (UI review 25: the graphs grow, the knobs go in a grid at its right.) The body keeps 7 px at the sides, 3 above and below.
-    auto body = getLocalBounds().withTrimmedTop (headerHeight).reduced (7, 3); // off-grid
-    const auto place = [&] (KnobControl& knob, int x, int y)
-    {
-        knob.setBounds (KnobControl::packedBoundsFor ({ x, y, cell, (int) dialSize + 10 }));
-    };
-
-    if (kind == Kind::envelope)
-    {
-        // DELAY ATTACK HOLD over DECAY SUSTAIN RELEASE at 45 px, so no two names touch; the graph takes the rest.
-        const auto grid = body.removeFromRight (2 * envPitch + cell);
-        body.removeFromRight (gapToKnobs);
-        graph->setBounds (body);
-        for (size_t i = 0; i < knobs.size(); ++i)
-            place (*knobs[i], grid.getX() + (int) (i % 3) * envPitch, i < 3 ? grid.getY() : grid.getBottom() - (int) dialSize - 10);
-        return;
-    }
-
-    // RATE, SMOOTH and START on top at 43 px, SHAPE and SYNC / RETRIG / KEY under them; the graph at the left with
-    // what the LFO drives under it.
-    auto column = body.removeFromRight (2 * lfoPitch + cell);
-    body.removeFromRight (gapToKnobs);
-    chipBounds = body.removeFromBottom (rowHeight);
-    body.removeFromBottom (Space::s4);
-    graph->setBounds (body);
-    // (ilana, 2026-10-29: "down a lil": the knobs centred between the header and SHAPE.)
-    const auto knobsY = column.getY() + juce::jmax (0, (column.getHeight() - 2 * rowHeight - 3 - (int) dialSize - 10) / 2);
-    place (rate->getRateKnob(), column.getX(), knobsY);
-    rate->matchBounds();
-    for (size_t i = 0; i < knobs.size(); ++i)
-        place (*knobs[i], column.getX() + (int) (i + 1) * lfoPitch, knobsY);
-    const auto switches = column.removeFromBottom (rowHeight);
-    column.removeFromBottom (3); // off-grid
-    shape->setBounds (column.removeFromBottom (rowHeight));
-    // Three pills at one gap, as wide as the column, the padding round each word the same.
-    auto textTotal = 0.0f;
-    for (auto& toggle : toggles)
-        textTotal += toggle->textWidth();
-    const auto count = juce::jmax (1, (int) toggles.size());
-    const auto pillGap = 2.0f;
-    const auto pad = ((float) switches.getWidth() - pillGap * (float) (count - 1) - textTotal) / (float) (2 * count);
-    auto edge = (float) switches.getX();
-    for (auto& toggle : toggles)
-    {
-        const auto right = edge + toggle->textWidth() + 2.0f * pad;
-        toggle->setBounds (switches.withLeft (juce::roundToInt (edge)).withRight (juce::roundToInt (right)));
-        edge = right + pillGap;
-    }
 }
 
 void SourceCarouselCard::timerCallback ()
@@ -638,7 +550,7 @@ WestDisplay::WestDisplay (IlanaSynthAudioProcessor& p)
 void WestDisplay::paint (juce::Graphics& g)
 {
     const auto bounds = getLocalBounds().toFloat();
-    IlanaTheme::paintWell (g, bounds, 6.0f);
+    IlanaTheme::paintWell (g, *this, bounds, 6.0f);
     const auto plot = bounds.reduced (6.0f, 6.0f);
     const auto colour = FilterColours::west();
     const auto on = read ("west_on") > 0.5f ? 1.0f : 0.4f;
@@ -821,7 +733,7 @@ BodyDisplay::BodyDisplay (IlanaSynthAudioProcessor& p)
 void BodyDisplay::paint (juce::Graphics& g)
 {
     const auto bounds = getLocalBounds().toFloat();
-    IlanaTheme::paintWell (g, bounds, 4.0f);
+    IlanaTheme::paintWell (g, *this, bounds, 4.0f);
     const auto plot = bounds.reduced (4.0f, 2.0f);
     const auto type = juce::jlimit (0, 4, juce::roundToInt (read ("body_type")));
     const auto material = juce::jlimit (0.0f, 1.0f, read ("body_material"));
@@ -846,7 +758,7 @@ void BodyDisplay::paint (juce::Graphics& g)
         width[m] = hz[m] * (0.012 + 0.07 / (1.0 + 5.0 * life * (double) lifeScale));
     }
 
-    juce::Path path;
+    juce::Path path; // (short of the plot's foot: LEVEL's modulation arc comes up to it)
     const auto steps = juce::jmax (16, (int) plot.getWidth() * 2);
     for (int i = 0; i <= steps; ++i)
     {
@@ -880,10 +792,10 @@ SubWaveDisplay::SubWaveDisplay (IlanaSynthAudioProcessor& p)
 void SubWaveDisplay::paint (juce::Graphics& g)
 {
     const auto bounds = getLocalBounds().toFloat();
-    IlanaTheme::paintWell (g, bounds, 4.0f);
+    IlanaTheme::paintWell (g, *this, bounds, 4.0f);
     const auto plot = bounds.reduced (4.0f, 2.0f);
     const auto shape = juce::roundToInt (read ("sub_shape"));
-    const auto cycles = juce::roundToInt (read ("sub_octave")) == 1 ? 1.0 : 2.0;
+    const auto cycles = juce::roundToInt (read ("sub_octave")) == 1 ? 1.5 : 3.0; // (an octave lower is half as many)
     const auto colour = (double) juce::jlimit (0.0f, 1.0f, read ("sub_colour"));
     juce::Path path;
     const auto steps = juce::jmax (16, (int) plot.getWidth() * 2);
@@ -897,7 +809,7 @@ void SubWaveDisplay::paint (juce::Graphics& g)
         // rounds the square and saw and fattens the sine (the picture didn't change).
         if (colour > 0.0005)
             v = std::tanh (v * (1.0 + 6.0 * colour)) / std::tanh (1.0 + 6.0 * colour);
-        const auto point = juce::Point<float> (plot.getX() + (float) i / (float) steps * plot.getWidth(), plot.getCentreY() - (float) v * plot.getHeight() * 0.5f);
+        const auto point = juce::Point<float> (plot.getX() + (float) i / (float) steps * plot.getWidth(), plot.getCentreY() - (float) v * plot.getHeight() * 0.38f);
         if (i == 0)
             path.startNewSubPath (point);
         else
@@ -951,7 +863,7 @@ double NoiseColourDisplay::typeGainAt (int type, double hz) const
 void NoiseColourDisplay::paint (juce::Graphics& g)
 {
     const auto bounds = getLocalBounds().toFloat();
-    IlanaTheme::paintWell (g, bounds, 4.0f);
+    IlanaTheme::paintWell (g, *this, bounds, 4.0f);
     const auto plot = bounds.reduced (4.0f, 2.0f);
     const auto type = juce::jlimit (0, NoiseColours::count - 1, juce::roundToInt (read ("noise_type")));
     const auto level = (double) juce::jlimit (0.0f, 1.0f, read ("noise_level"));
@@ -966,32 +878,46 @@ void NoiseColourDisplay::paint (juce::Graphics& g)
         colourGain = std::pow (colourCoeff / (2.0 - colourCoeff), -0.25);
     }
 
-    constexpr auto lowHz = 20.0, highHz = 20000.0, floorDb = -54.0, topDb = 24.0;
-    // (LEVEL lifts the picture from 60 percent to its full height, so a quiet noise still shows its shape.)
-    const auto height = plot.getHeight() * (float) (0.6 + 0.4 * level);
-    juce::Path path;
-    const auto steps = juce::jmax (16, (int) plot.getWidth());
-    for (int i = 0; i <= steps; ++i)
+    // A moment of the noise as a wave, always the same one: 48 partials at fixed phases, each as loud as the generator and
+    // COLOUR make it (white is busy, brown rolls). LEVEL lifts the picture from 60 percent to its full height.
+    constexpr int partials = 48;
+    std::array<double, partials> gains {}, phases {};
+    juce::Random random (7);
+    for (int k = 0; k < partials; ++k)
     {
-        const auto x = (double) i / (double) steps;
-        const auto hz = lowHz * std::pow (highHz / lowHz, x);
+        const auto hz = 400.0 * (double) (k + 1);
         auto gain = typeGainAt (type, hz);
         if (colour01 < 0.999)
         {
             const auto w = juce::MathConstants<double>::twoPi * hz / sampleRateShown;
             gain *= colourCoeff / std::abs (std::complex<double> (1.0) - (1.0 - colourCoeff) * std::polar (1.0, -w)) * colourGain;
         }
-        const auto db = juce::jlimit (floorDb, topDb, 20.0 * std::log10 (juce::jmax (1.0e-6, gain)));
-        const auto y = plot.getBottom() - (float) ((db - floorDb) / (topDb - floorDb)) * height;
-        const auto point = juce::Point<float> (plot.getX() + (float) x * plot.getWidth(), y);
+        gains[(size_t) k] = gain;
+        phases[(size_t) k] = random.nextDouble() * juce::MathConstants<double>::twoPi;
+    }
+    const auto steps = juce::jmax (16, (int) plot.getWidth());
+    std::vector<double> wave ((size_t) steps + 1);
+    auto peak = 1.0e-9;
+    for (int i = 0; i <= steps; ++i)
+    {
+        auto sum = 0.0;
+        for (int k = 0; k < partials; ++k)
+            sum += gains[(size_t) k] * std::sin (juce::MathConstants<double>::twoPi * (double) (k + 1) * (double) i / (double) steps + phases[(size_t) k]);
+        wave[(size_t) i] = sum;
+        peak = juce::jmax (peak, std::abs (sum));
+    }
+    juce::Path path;
+    const auto reach = (double) plot.getHeight() * 0.5 * (0.85 + 0.15 * level) / peak;
+    for (int i = 0; i <= steps; ++i)
+    {
+        const juce::Point<float> point (plot.getX() + plot.getWidth() * (float) i / (float) steps, plot.getCentreY() - (float) (wave[(size_t) i] * reach));
         if (i == 0)
             path.startNewSubPath (point);
         else
             path.lineTo (point);
     }
     const auto colour = IlanaTheme::subNoiseColour().withMultipliedAlpha (read ("noise_on") > 0.5f ? 1.0f : IlanaTheme::cardOffAlpha);
-    IlanaTrace::paintArea (g, path, colour, plot.getBottom(), plot.getX(), plot.getRight());
-    IlanaTrace::paintTrace (g, path, colour);
+    IlanaTrace::paintTrace (g, path, colour, 1.5f);
 }
 
 BoardResponseDisplay::BoardResponseDisplay (IlanaSynthAudioProcessor& p)
@@ -1004,7 +930,7 @@ BoardResponseDisplay::BoardResponseDisplay (IlanaSynthAudioProcessor& p)
 void BoardResponseDisplay::paint (juce::Graphics& g)
 {
     const auto bounds = getLocalBounds().toFloat();
-    IlanaTheme::paintWell (g, bounds, 4.0f);
+    IlanaTheme::paintWell (g, *this, bounds, 4.0f);
     const auto on = read ("sb_on") > 0.5f ? 1.0f : 0.45f;
     g.setColour (IlanaTheme::Ui::text3.withMultipliedAlpha (on));
     g.setFont (IlanaTheme::font (IlanaTheme::TextSize::packedLabel, true).withKerningFactor (0.09f));
@@ -1062,7 +988,7 @@ void StringsPicture::setKeys (bool shouldShowKeys)
 void StringsPicture::paint (juce::Graphics& g)
 {
     const auto bounds = getLocalBounds().toFloat();
-    IlanaTheme::paintWell (g, bounds, 4.0f);
+    IlanaTheme::paintWell (g, *this, bounds, 4.0f);
     const auto plot = bounds.reduced (8.0f, 8.0f);
     const auto colour = IlanaTheme::physicalColour();
     if (keys)
@@ -1125,7 +1051,7 @@ BodyPicture::BodyPicture (IlanaSynthAudioProcessor& p)
 void BodyPicture::paint (juce::Graphics& g)
 {
     const auto bounds = getLocalBounds().toFloat();
-    IlanaTheme::paintWell (g, bounds, 4.0f);
+    IlanaTheme::paintWell (g, *this, bounds, 4.0f);
     const auto plot = bounds.reduced (6.0f, 8.0f);
     const auto on = read ("res_on") > 0.5f;
     const auto amount = juce::jlimit (0.0f, 1.0f, read ("res_amount"));
@@ -1205,21 +1131,6 @@ void BalanceSlider::dragTo (float x)
     const auto track = trackArea();
     const ParameterEchoGuard::HandScope hand; // (the editor's own write: ParameterEchoGuard)
     attachment.setValueAsPartOfGesture (parameter.convertFrom0to1 (juce::jlimit (0.0f, 1.0f, (x - track.getX()) / track.getWidth())));
-}
-
-void OscScrollBar::paint (juce::Graphics& g)
-{
-    const auto bounds = getLocalBounds().toFloat();
-    g.setColour (IlanaTheme::Ui::line.withAlpha (0.9f));
-    g.fillRoundedRectangle (bounds, 2.5f);
-
-    const auto total = getMaximumRangeLimit() - getMinimumRangeLimit();
-    if (total <= 0.0)
-        return;
-    const auto top = (float) ((getCurrentRangeStart() - getMinimumRangeLimit()) / total) * bounds.getHeight();
-    const auto height = juce::jmax (16.0f, (float) (getCurrentRangeSize() / total) * bounds.getHeight());
-    g.setColour (IlanaTheme::Ui::text2);
-    g.fillRoundedRectangle (bounds.getX(), bounds.getY() + top, bounds.getWidth(), juce::jmin (height, bounds.getHeight() - top), 2.5f);
 }
 
 StereoPopover::StereoPopover (IlanaSynthAudioProcessor& p)
@@ -1318,69 +1229,6 @@ bool StereoPopover::keyPressed (const juce::KeyPress& key)
     return false;
 }
 
-BandsFoldRail::BandsFoldRail (bool isBar)
-    : juce::Button (isBar ? "Unfold modules" : "Fold modules")
-{
-    setMouseCursor (juce::MouseCursor::PointingHandCursor);
-    setFolded (isBar);
-}
-
-void BandsFoldRail::setFolded (bool shouldBeFolded)
-{
-    folded = shouldBeFolded;
-    setTooltip (folded ? "Unfold SUB, NOISE, FILTER, ENVELOPE, LFO, STRINGS, KEYS, BODY and BOARD"
-                       : "Fold this section down to see the whole oscillator section");
-    repaint();
-}
-
-juce::String BandsFoldRail::foldedText ()
-{
-        const auto dot = "  " + juce::String::charToString ((juce::juce_wchar) 0x00b7) + "  ";
-        return juce::StringArray { "SUB", "NOISE", "FILTER", "ENVELOPE", "LFO", "STRINGS", "KEYS", "BODY", "BOARD" }.joinIntoString (dot);
-    }
-
-void BandsFoldRail::paintButton (juce::Graphics& g, bool hovered, bool down)
-{
-    const auto r = getLocalBounds().toFloat();
-    const auto font = IlanaTheme::font (IlanaTheme::TextSize::packedLabel, true).withKerningFactor (0.09f);
-    const auto ink = (hovered || down ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
-    const auto chevron = [&g] (juce::Point<float> centre, bool up, juce::Colour colour)
-    {
-        juce::Path path;
-        const auto w = 3.5f, h = up ? -2.0f : 2.0f;
-        path.startNewSubPath (centre.x - w, centre.y - h);
-        path.lineTo (centre.x, centre.y + h);
-        path.lineTo (centre.x + w, centre.y - h);
-        g.setColour (colour);
-        g.strokePath (path, juce::PathStrokeType (1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    };
-
-    if (! folded)
-    {
-        // (Open: a small tab over the cards' edge, no row of its own, so no card loses height.)
-        const auto pill = r.reduced (0.5f);
-        g.setColour (hovered || down ? IlanaTheme::Ui::hover : IlanaTheme::Ui::raised);
-        g.fillRoundedRectangle (pill, pill.getHeight() * 0.5f);
-        g.setColour (IlanaTheme::Ui::line);
-        g.drawRoundedRectangle (pill.reduced (0.5f), pill.getHeight() * 0.5f, 1.0f);
-        g.setColour (ink);
-        g.setFont (font);
-        chevron (pill.getCentre().translated (0.0f, 0.5f), false, ink);
-        return;
-    }
-
-    const auto card = r.reduced (0.5f);
-    g.setColour (hovered || down ? IlanaTheme::Ui::raised : IlanaTheme::Ui::panel);
-    g.fillRoundedRectangle (card, 6.0f);
-    g.setColour (IlanaTheme::Ui::line);
-    g.drawRoundedRectangle (card, 6.0f, 1.0f);
-    g.setColour (ink);
-    g.setFont (font);
-    g.drawText (foldedText(), r, juce::Justification::centred, false);
-    chevron ({ r.getX() + 14.0f, r.getCentreY() }, true, ink);
-    chevron ({ r.getRight() - 14.0f, r.getCentreY() }, true, ink);
-}
-
 PlayPage::PlayPage (IlanaSynthAudioProcessor& p)
     : processorRef (p), oscView (p), envelopeCard (p, SourceCarouselCard::Kind::envelope), lfoCard (p, SourceCarouselCard::Kind::lfo),
       filterDisplay (p)
@@ -1396,37 +1244,21 @@ PlayPage::PlayPage (IlanaSynthAudioProcessor& p)
         oscBar.setAutoHide (false);
         oscBar.addListener (this);
         addChildComponent (oscBar);
-        addAndMakeVisible (foldTab);
-        addChildComponent (foldBar);
-        foldTab.onClick = [this] { setBandsFolded (true, true); };
-        foldBar.onClick = [this] { setBandsFolded (false, true); };
-        addChildComponent (foldPicture);
-        foldSlide.tick = [this]
+        if (auto* page = oscView.getPage())
+            page->onAllControls = [this] (int osc) { openFullView (osc); };
+
+        physicalPanel.setName ("PLAY physical panel");
+        physicalPanel.setVisible (false);
+        physicalPanel.onClose = [this] { closePhysical(); };
+        physicalPanel.isOwnPart = [this] (juce::Component* c)
         {
-            // (0.3 s end to end, by the clock, so a slow frame never slows the slide down.)
-            const auto target = bandsFolded ? 1.0f : 0.0f;
-            const auto step = foldSlide.frameSeconds() * (float) IlanaAnim::motionClockRate() / 0.30f;
-            foldShown = target > foldShown ? juce::jmin (target, foldShown + step) : juce::jmax (target, foldShown - step);
-            if (foldShown == target)
-            {
-                foldSlide.stopTimer();
-                foldPicture.setVisible (false);
-                foldPicture.image = {};
-                resized();
-                // (The cards' frames and headers are this page's own painting: moving the controls repaints only
-                // them, so the page repaints too, ilana 2026-11-05.)
-                repaint();
-                return;
-            }
-            // (Only the picture, the tab and the bar move: JUCE repaints where they were and are.)
-            placeFoldParts();
+            return bodyList.isParentOf (c) || c == &bodyList || c == &tuningPopover || tuningPopover.isParentOf (c);
         };
 
         auto& state = p.apvts;
         const auto knob = [&] (const juce::String& id, const juce::String& label, juce::Colour colour)
         {
             auto control = std::make_unique<KnobControl> (state, id, label, colour, false);
-            control->setPackedDial (dialSize);
             control->setPackedValueRoom (12);
             addAndMakeVisible (*control);
             return control;
@@ -1483,23 +1315,19 @@ PlayPage::PlayPage (IlanaSynthAudioProcessor& p)
             card.type->setPackedMenu (true);
             card.type->getComboBox().getProperties().set ("bare", true); // (a header line's menu: UI polish 2026-11-25)
             addAndMakeVisible (*card.type);
-            card.slope = std::make_unique<PillChoice> (state, prefix + "_slope", juce::StringArray { "12 dB", "24 dB" }, colour, "SLOPE\n12 dB is gentler and brighter; 24 dB cuts harder.");
-            card.slope->setStacked ("SLOPE");
+            card.slope = std::make_unique<WordMenu> (state, prefix + "_slope", juce::StringArray { "12 dB", "24 dB" }, "SLOPE\n12 dB is gentler and brighter; 24 dB cuts harder.");
             addAndMakeVisible (*card.slope);
             for (const auto& spec : { std::pair<const char*, const char*> { "_cutoff", "CUTOFF" }, { "_reso", "RESO" }, { "_drive", "DRIVE" },
                                       { "_keytrack", "KEY TRACK" }, { "_morph", "MORPH" } })
             {
                 card.knobs.push_back (knob (prefix + spec.first, spec.second, colour));
-                card.knobs.back()->setPackedNameWrap (true);
-                if (card.knobs.size() <= 2)
-                    card.knobs.back()->setPackedDial (filterMainDial); // (CUTOFF and RESO)
                 // A DX7 voice has no filter until CUTOFF comes down: the rest dims (I14-3).
                 if (juce::String (spec.first) != "_cutoff")
                     effectRules.add (*card.knobs.back(), [this] { return ! operatorFilterOff; },
                                      "a DX7 voice has no filter: turn CUTOFF down to bring one in");
             }
         }
-        routing = std::make_unique<PillChoice> (state, "filters_parallel", juce::StringArray { "SERIAL", "PARALLEL" }, IlanaTheme::Ui::text2,
+        routing = std::make_unique<WordMenu> (state, "filters_parallel", juce::StringArray { "Serial", "Parallel" },
                                                 "Filter routing\nSERIAL runs Filter 1 into Filter 2; PARALLEL runs them side by side and BALANCE mixes them.");
         addAndMakeVisible (*routing);
         balance = std::make_unique<BalanceSlider> (state, "filter_balance");
@@ -1518,7 +1346,7 @@ PlayPage::PlayPage (IlanaSynthAudioProcessor& p)
         physicalTabs.isMarked = [this] (int tab) { return tab != keysTab && physicalOn (tab); };
         addAndMakeVisible (physicalTabs);
         stringsOn = bareSwitch ("sym_on", stringsColour(), "Sympathetic strings: shared drone strings that ring with everything you play");
-        stringsManual = std::make_unique<PillChoice> (state, "sym_manual", juce::StringArray { "AUTO", "MANUAL" }, stringsColour(),
+        stringsManual = std::make_unique<WordMenu> (state, "sym_manual", juce::StringArray { "Auto tuning", "Manual tuning" },
                                                       "TUNING\nAUTO tunes the strings to what you play; MANUAL to the six NOTES you pick.");
         addAndMakeVisible (*stringsManual);
         tuneButton.setTooltip ("NOTES\nThe sympathetic strings' six notes (MANUAL tuning)");
@@ -1602,7 +1430,7 @@ PlayPage::PlayPage (IlanaSynthAudioProcessor& p)
         updateNoiseSilent();
         subShape = menuFor ("sub_shape", "WAVE", "SUB WAVE\nSine for clean weight, Square or Saw for grit.");
         noiseType = menuFor ("noise_type", "TYPE", "NOISE TYPE\nWhite, pink, brown, blue, violet or grey.");
-        subOctave = std::make_unique<PillChoice> (state, "sub_octave", juce::StringArray { "-2", "-1" }, subColour(), "SUB OCTAVE\n-1 or -2 octaves below the note.", std::vector<int> { 1, 0 });
+        subOctave = std::make_unique<WordMenu> (state, "sub_octave", juce::StringArray { "-2 oct", "-1 oct" }, "SUB OCTAVE\n-1 or -2 octaves below the note.", std::vector<int> { 1, 0 });
         addAndMakeVisible (*subOctave);
         subLevel = knob ("subosc_level", "LEVEL", subColour());
         subColourKnob = knob ("sub_colour", "COLOUR", subColour());
@@ -1653,10 +1481,40 @@ PlayPage::PlayPage (IlanaSynthAudioProcessor& p)
         addAndMakeVisible (envelopeCard);
         addAndMakeVisible (lfoCard);
 
+        static constexpr const char* rowNames[] { "STRINGS", "KEYS", "BODY", "BOARD" };
+        bodyList.setInterceptsMouseClicks (false, true); // (its empty parts: the page's own right-click)
+        addAndMakeVisible (bodyList);
+        for (int tab = 0; tab < 4; ++tab)
+        {
+            auto& row = bodyRows[(size_t) tab];
+            row.setButtonText (rowNames[tab]);
+            row.setChevron (tab == keysTab);
+            row.setTooltip (juce::String (rowNames[tab]) + "\nOpens its controls.");
+            row.onClick = [this, tab] { openPhysical (tab); };
+            bodyList.addAndMakeVisible (row);
+        }
+        for (auto* toggle : { stringsOn.get(), bodyOn.get(), boardOn.get() })
+        {
+            bodyList.addAndMakeVisible (*toggle);
+            toggle->toFront (false);
+        }
+        // The physical controls live in the panel their names open.
+        const auto intoPanel = [this] (juce::Component& part) { physicalPanel.addAndMakeVisible (part); };
+        for (auto* part : std::initializer_list<juce::Component*> { &physicalTabs, stringsManual.get(), &tuneButton, bodyType.get(), bodyCoupling.get(), boardModel.get(),
+                                                                    stringsPicture.get(), bodyPicture.get(), boardResponse.get(), &physicalClose })
+            intoPanel (*part);
+        for (auto* list : { &stringsKnobs, &keysKnobs, &bodyKnobs, &boardKnobs })
+            for (auto& part : *list)
+                intoPanel (*part);
+        physicalClose.setName ("PLAY physical close");
+        physicalClose.setTooltip ("Close (Escape)");
+        physicalClose.onClick = [this] { closePhysical(); };
+        addChildComponent (physicalPanel);
+
+        styleControls();
         showFilter (0);
-        showPhysical (stringsTab);
-        dotClock.tick = [this] { tickDots(); };
-        for (const auto* id : dotSwitchIds)
+        showPhysicalParts (stringsTab);
+        for (const auto* id : switchIds)
             processorRef.apvts.addParameterListener (id, this);
         startTimerHz (4);
     }
@@ -1664,11 +1522,10 @@ PlayPage::PlayPage (IlanaSynthAudioProcessor& p)
 PlayPage::~PlayPage ()
 {
     IlanaTheme::identityColourListeners (&processorRef).remove (this);
-    for (const auto* id : dotSwitchIds)
+    for (const auto* id : switchIds)
         processorRef.apvts.removeParameterListener (id, this);
     cancelPendingUpdate();
     stopTimer();
-    dotClock.stopTimer();
 }
 
 void PlayPage::mouseDown (const juce::MouseEvent& event)
@@ -1678,23 +1535,19 @@ void PlayPage::mouseDown (const juce::MouseEvent& event)
 
     const struct { juce::Rectangle<int> card; int key; const char* name; } tags[]
     {
-        { filterBounds, westShown() ? SectionColours::westKey : SectionColours::envKey (filterTabs.getSelected() == 0 ? 1 : 2),
-          westShown() ? "West coast" : filterTabs.getSelected() == 0 ? "Filter 1" : "Filter 2" },
-        { physicalBounds, SectionColours::physicalKey, "Strings and body" },
-        { westBounds, SectionColours::westKey, "West coast" },
+        { bodyListBounds, SectionColours::physicalKey, "Strings and body" },
         { subBounds, SectionColours::subKey, "Sub and noise" },
         { noiseBounds, SectionColours::subKey, "Sub and noise" },
     };
 
-    for (const auto& tag : tags)
-    {
-        const auto dot = juce::Rectangle<int> (tag.card.getX() + 4, tag.card.getY(), 22, headerHeight);
-        if (event.eventComponent == this && ! tag.card.isEmpty() && dot.contains (event.getPosition()))
-        {
-            SectionColourPicker::show (processorRef, tag.key, tag.name, *this, dot);
-            return;
-        }
-    }
+    // (On SUB, NOISE or the body's list there is no menu to share it with: the colours open at once.)
+    if (event.eventComponent == this)
+        for (const auto& tag : tags)
+            if (tag.card.contains (event.getPosition()))
+            {
+                SectionColourPicker::show (processorRef, tag.key, tag.name, *this, tag.card.withHeight (headerHeight)); // off-grid
+                return;
+            }
 
     showFilterMenuFor (event);
 }
@@ -1707,12 +1560,10 @@ void PlayPage::identityColoursChanged ()
     for (int f = 0; f < 2; ++f)
     {
         const auto colour = filterColour (f);
-        filters[(size_t) f].slope->setColour (colour);
         for (auto& knob : filters[(size_t) f].knobs)
             knob->setIdentityColour (colour);
     }
     filterTabs.setColour (filterCardColour());
-    routing->setColour (filterCardColour());
     if (balance != nullptr && ! westShown())
         balance->setColour (filterColour (filterTabs.getSelected()));
 
@@ -1720,7 +1571,6 @@ void PlayPage::identityColoursChanged ()
     physicalTabs.setColour (physical);
     for (auto* toggle : { stringsOn.get(), bodyOn.get(), boardOn.get() })
         toggle->setSwitchColour (physical);
-    stringsManual->setColour (physical);
     for (auto* list : { &stringsKnobs, &keysKnobs, &tuningNotes, &bodyKnobs, &boardKnobs })
         for (auto& knob : *list)
             knob->setIdentityColour (physical);
@@ -1733,7 +1583,6 @@ void PlayPage::identityColoursChanged ()
     const auto sub = subColour();
     for (auto* toggle : { subOn.get(), noiseOn.get() })
         toggle->setSwitchColour (sub);
-    subOctave->setColour (sub);
     for (auto* knob : { subLevel.get(), subColourKnob.get(), noiseLevel.get(), noiseColour.get() })
         knob->setIdentityColour (sub);
 
@@ -1753,124 +1602,39 @@ void PlayPage::showFilterMenuFor (const juce::MouseEvent& event)
     else if (event.eventComponent != this || ! filterBounds.withHeight (headerHeight).contains (event.getPosition()))
         return;
 
-    if (filter == 2)
-        return; // (WEST has no Copy / Paste / Init)
-
     buildFilterMenu (filter).showMenuAsync (IlanaTheme::menuOptions (&filterTabs).withMousePosition());
 }
 
 juce::PopupMenu PlayPage::buildFilterMenu (int filter)
 {
     juce::PopupMenu menu;
-    menu.addSectionHeader ("FILTER " + juce::String (filter + 1));
-    ModuleMenu::addItems (menu, processorRef, ModuleMenu::Kind::Filter, filter);
+    const auto name = filter == 2 ? juce::String ("West coast") : "Filter " + juce::String (filter + 1);
+    menu.addSectionHeader (name.toUpperCase());
+    if (filter < 2) // (WEST has no Copy / Paste / Init)
+    {
+        ModuleMenu::addItems (menu, processorRef, ModuleMenu::Kind::Filter, filter);
+        menu.addSeparator();
+    }
+    menu.addItem ("Colour...", [safe = juce::Component::SafePointer<PlayPage> (this), filter, name]
+    {
+        if (safe != nullptr)
+            SectionColourPicker::show (safe->processorRef, filter == 2 ? SectionColours::westKey : SectionColours::envKey (filter + 1), name, *safe,
+                                       safe->filterBounds.withHeight (headerHeight)); // off-grid
+    });
     return menu;
 }
-
-void PlayPage::paint (juce::Graphics& g)
-{
-        IlanaTheme::paintPageBackground (g, getLocalBounds());
-
-        for (size_t i = 0; i < dots.size(); ++i)
-        {
-            if (dots[i].lit < 0.0f)
-            {
-                dots[i].target = dotTarget (i);
-                dots[i].lit = dots[i].target ? 1.0f : 0.0f;
-            }
-        }
-
-        // (A switched-off card's dot dims as an off oscillator's does: UI review 26.)
-        paintCardWithHeader (g, filterBounds, "FILTER", filterCardColour(), dots[0]);
-        paintCardWithHeader (g, physicalBounds, {}, stringsColour(), dots[1]);
-        paintCardWithHeader (g, subBounds, "SUB", subColour(), dots[3]);
-        paintCardWithHeader (g, noiseBounds, "NOISE", subColour(), dots[4]);
-
-        // KEYS' NOISE over KEY, DAMPER and PEDAL.
-        if (physicalTabs.getSelected() == keysTab)
-            paintGroupLabel (g, noiseGroup, "NOISE", true);
-    }
-
-void PlayPage::paintGroupLabel (juce::Graphics& g, juce::Rectangle<int> area, const juce::String& text, bool lit)
-{
-    if (area.isEmpty())
-        return;
-    const auto font = IlanaTheme::font (IlanaTheme::TextSize::packedLabel, true).withKerningFactor (0.09f);
-    const auto textW = (float) juce::GlyphArrangement::getStringWidthInt (font, text) + 2.0f;
-    const auto r = area.toFloat();
-    const auto alpha = lit ? 1.0f : IlanaTheme::dimmedAlpha;
-    g.setColour (IlanaTheme::Ui::line.withMultipliedAlpha (alpha));
-    const auto ruleW = (r.getWidth() - textW) * 0.5f - 5.0f;
-    if (ruleW > 2.0f)
-    {
-        g.fillRect (juce::Rectangle<float> (r.getX(), r.getCentreY(), ruleW, 1.0f));
-        g.fillRect (juce::Rectangle<float> (r.getRight() - ruleW, r.getCentreY(), ruleW, 1.0f));
-    }
-    g.setColour (IlanaTheme::Ui::text3.withMultipliedAlpha (alpha));
-    g.setFont (font);
-    g.drawText (text, r, juce::Justification::centred, false);
-}
-
-void PlayPage::resized ()
-{
-        auto area = getLocalBounds().reduced (sideMargin, 0);
-        // The oscillator cards take what they need (all three of them, or the page scrolls them);
-        // the two module bands sit under them at one height.
-        const auto bottom = area.getBottom() - bottomMargin;
-        // (ilana's layout, 2026-10-29: two rows of 108, so the oscillator area is a little shorter and scrolls.)
-        // (ilana's layout, 2026-10-29: two rows, one height on every patch. 119 rather than her 108, so two wavetable
-        // cards and their add row end right above them, no empty strip; a third card scrolls.)
-        const auto bandsHeight = juce::jmin (2 * rowHeight + vGap, juce::jmax (2 * minBand + vGap, area.getHeight() / 2));
-        // (ilana 2026-11-04/05: the module block folds down to one line at the foot and slides there; open, the
-        // chevron tab sits on its top edge.)
-        // (Three full oscillator cards: the bands sit right under them, the little slack goes to the foot.)
-        const auto oscMin = oscView.getPage() != nullptr ? oscView.getPage()->getReferenceHeight() : 0;
-        const auto openTop = oscMin > bottom - bandsHeight - 14 ? juce::jmin (bottom - bandsHeight, oscMin) : bottom - bandsHeight;
-        const auto foldedTop = bottom - foldedRailHeight;
-        const auto slide = IlanaAnim::easeInOutCubic (foldShown);
-        const auto lerp = [slide] (int from, int to) { return juce::roundToInt ((float) from + (float) (to - from) * slide); };
-        foldOpenTop = openTop;
-        foldFoldedTop = foldedTop;
-        // (While the block slides, a picture of it moves over the oscillators, which already have their folded room,
-        // and the cards wait folded: each frame draws one image and lays nothing out.)
-        const auto sliding = foldPicture.isVisible();
-        oscView.setBounds (getLocalBounds().withHeight (juce::jmax (0, sliding ? foldedTop - vGap : lerp (openTop, foldedTop - vGap))));
-        oscBar.setBounds (getWidth() - sideMargin + 1, 4, sideMargin - 2, juce::jmax (0, oscView.getHeight() - 8));
-        syncOscBar();
-
-        // (Folded, the cards are laid out under the page's foot: clipped, out of reach, but every show / hide rule
-        // inside them keeps working, so they come back exactly as they were.)
-        const auto bandsTop = sliding || foldShown >= 1.0f ? getHeight() + 40 : lerp (openTop, getHeight() + 8);
-        layoutBands ({ area.getX(), bandsTop, area.getWidth(), bandsHeight });
-        placeFoldParts();
-        if (tuningPopover.isVisible())
-            tuningPopover.setBounds (tuningBounds());
-
-        // The cards' rectangles, for the layout tests' margin scan (x, y, width, height; name).
-        juce::String cards;
-        const auto note = [&cards] (const char* name, juce::Rectangle<int> r) { cards << name << "," << r.getX() << "," << r.getY() << "," << r.getWidth() << "," << r.getHeight() << ";"; };
-        note ("FILTER", filterBounds);
-        note ("PHYSICAL", physicalBounds);
-        note ("ENVELOPE", envelopeCard.getBounds());
-        note ("LFO", lfoCard.getBounds());
-        note ("SUB", subBounds);
-        note ("NOISE", noiseBounds);
-        getProperties().set ("playCards", cards);
-        getProperties().set ("bandsFolded", bandsFolded);
-    }
 
 void PlayPage::showFilter (int index)
 {
     index = juce::jlimit (0, 2, index);
     filterTabs.setSelected (index, false);
     filterTabs.setColour (filterCardColour());
-    routing->setColour (filterCardColour());
     refreshFilterParts();
     resized();
     repaint();
 }
 
-void PlayPage::showPhysical (int tab)
+void PlayPage::showPhysicalParts (int tab)
 {
     tab = juce::jlimit ((int) stringsTab, (int) boardTab, tab);
     physicalTabs.setSelected (tab, false);
@@ -1882,17 +1646,30 @@ void PlayPage::showPhysical (int tab)
             for (auto& knob : *knobs)
                 knob->setVisible (visible);
     };
-    show (tab == stringsTab, { stringsOn.get(), stringsManual.get(), &tuneButton }, { &stringsKnobs });
+    show (tab == stringsTab, { stringsManual.get(), &tuneButton }, { &stringsKnobs });
     show (tab == keysTab, {}, { &keysKnobs });
-    show (tab == bodyTab, { bodyOn.get(), bodyType.get(), bodyCoupling.get(), bodyPicture.get() }, { &bodyKnobs });
-    show (tab == boardTab, { boardOn.get(), boardModel.get(), boardResponse.get() }, { &boardKnobs });
+    show (tab == bodyTab, { bodyType.get(), bodyCoupling.get(), bodyPicture.get() }, { &bodyKnobs });
+    show (tab == boardTab, { boardModel.get(), boardResponse.get() }, { &boardKnobs });
     stringsPicture->setVisible (tab == stringsTab || tab == keysTab);
     stringsPicture->setKeys (tab == keysTab);
     if (tab != stringsTab)
         showTuning (false);
-    // (The card's dot takes the new view's state at once: the fade and the glow are for a switch, not for a tab.)
-    dots[1].lit = -1.0f;
-    repaint (physicalBounds);
+    for (int row = 0; row < 4; ++row)
+        bodyRows[(size_t) row].setOpen (physicalPanel.isVisible() && row == tab);
+}
+
+void PlayPage::showPhysical (int tab)
+{
+    const auto opening = ! physicalPanel.isVisible() || physicalGrow.isClosing();
+    physicalPanel.setVisible (true);
+    showPhysicalParts (tab);
+    layoutPhysicalPanel();
+    if (! opening)
+        return;
+    physicalPanel.toFront (false);
+    tuningPopover.toFront (false);
+    const auto& row = bodyRows[(size_t) physicalTabs.getSelected()];
+    physicalGrow.open (getLocalPoint (&row, juce::Point<int> (0, row.getHeight() / 2)).toFloat());
 }
 
 bool PlayPage::physicalOn (int tab) const
@@ -1914,73 +1691,11 @@ bool PlayPage::closeTuning ()
     return true;
 }
 
-void PlayPage::placeFoldParts ()
-{
-    const auto area = getLocalBounds().reduced (sideMargin, 0);
-    const auto slide = IlanaAnim::easeInOutCubic (foldShown);
-    const auto blockTop = juce::roundToInt ((float) foldOpenTop + (float) (getHeight() + 8 - foldOpenTop) * slide);
-    // (The tab rides the block's top edge a few px low: half over the oscillators, half over the block, ilana's mock C2
-    // 2026-11-05. FILTER's header has no room for it, so it stands over ENVELOPE's empty stretch.)
-    foldTab.setBounds (juce::Rectangle<int> (BandsFoldRail::tabWidth, BandsFoldRail::tabHeight).withCentre ({ envelopeCard.getX() + envelopeCard.headerGapCentre(), blockTop + tabDrop }));
-    foldTab.setVisible (foldShown < 1.0f);
-    foldTab.setAlpha (1.0f - slide);
-    foldBar.setBounds (area.getX(), foldFoldedTop, area.getWidth(), foldedRailHeight);
-    foldBar.setVisible (foldShown > 0.0f);
-    foldBar.setAlpha (slide);
-    if (foldPicture.isVisible())
-        foldPicture.setBounds (0, blockTop, getWidth(), foldPicture.height);
-    for (auto* control : { static_cast<juce::Component*> (&foldPicture), static_cast<juce::Component*> (&foldBar), static_cast<juce::Component*> (&foldTab) })
-        if (control->isVisible())
-            control->toFront (false);
-}
-
-void PlayPage::pictureFoldBlock ()
-{
-    const auto was = foldShown;
-    foldShown = 0.0f;
-    foldPicture.setVisible (false);
-    resized();
-    foldTab.setVisible (false);
-    const juce::Rectangle<int> block (0, foldOpenTop, getWidth(), juce::jmax (1, getHeight() - foldOpenTop));
-    foldPicture.image = createComponentSnapshot (block, true, juce::Component::getApproximateScaleFactorForComponent (this));
-    foldPicture.height = block.getHeight();
-    foldShown = was;
-    foldPicture.setVisible (foldPicture.image.isValid());
-    resized();
-}
-
-void PlayPage::setBandsFolded (bool shouldFold, bool notify)
-{
-    if (shouldFold == bandsFolded)
-        return;
-    bandsFolded = shouldFold;
-    if (bandsFolded)
-        showTuning (false);
-    if (IlanaAnim::fullMotion() && isShowing())
-    {
-        if (! foldSlide.isTimerRunning())
-            pictureFoldBlock();
-        foldSlide.startTimerHz (60);
-    }
-    else
-    {
-        foldSlide.stopTimer();
-        foldPicture.setVisible (false);
-        foldPicture.image = {};
-        foldShown = bandsFolded ? 1.0f : 0.0f;
-        resized();
-    }
-    repaint();
-    if (notify && onBandsFoldChanged)
-        onBandsFoldChanged (bandsFolded);
-}
-
 void PlayPage::timerCallback ()
 {
     if (! isVisible())
         return;
 
-    wakeDots();
     operatorFilterOff = operatorVoiceFilterOff (processorRef);
     filterDisplay.setVoiceOff (operatorFilterOff);
     effectRules.apply();
@@ -2024,8 +1739,7 @@ void PlayPage::refreshFilterParts ()
         auto& card = filters[(size_t) f];
         const auto on = f == shown;
         card.type->setVisible (on);
-        card.slope->setVisible (on && filterHasSlope (f) && ! FilterType::usesMorph (readInt (f == 0 ? "f1_type" : "f2_type")));
-        // (Slot 5 holds SLOPE on a classic type, MORPH on one that morphs.)
+        card.slope->setVisible (on && filterHasSlope (f));
         for (size_t k = 0; k < card.knobs.size(); ++k)
             card.knobs[k]->setVisible (on && (k < 4 || FilterType::usesMorph (readInt (f == 0 ? "f1_type" : "f2_type"))));
     }
@@ -2071,53 +1785,16 @@ void PlayPage::syncOscBar ()
     auto* page = oscView.getViewedComponent();
     if (page == nullptr)
         return;
-    oscBar.setRangeLimits (0.0, (double) page->getHeight());
-    oscBar.setCurrentRange ((double) oscView.getViewPositionY(), (double) oscView.getHeight());
-    oscBar.setVisible (page->getHeight() > oscView.getHeight() + 1);
-
-    // The fades at the oscillator area's edges follow the scroll (UI review 29, B3).
-    const auto fadeAbove = oscView.getViewPositionY() > 0;
-    const auto fadeBelow = oscView.getViewPositionY() + oscView.getHeight() < page->getHeight() - 1;
-    if (fadeAbove != oscFadeAbove || fadeBelow != oscFadeBelow)
-    {
-        oscFadeAbove = fadeAbove;
-        oscFadeBelow = fadeBelow;
-        repaint (oscView.getBounds());
-    }
-}
-
-void PlayPage::paintOverChildren (juce::Graphics& g)
-{
-    if (foldPicture.isVisible() || oscView.getHeight() <= 0)
-        return;
-    constexpr float fade = 22.0f;
-    const auto view = oscView.getBounds().toFloat();
-    // (The fold tab and the scroll bar stay on top of the fade.)
-    if (foldTab.isVisible())
-        g.excludeClipRegion (foldTab.getBounds());
-    if (oscBar.isVisible())
-        g.excludeClipRegion (oscBar.getBounds());
-    if (oscFadeBelow)
-    {
-        const auto band = view.withTop (view.getBottom() - fade);
-        g.setGradientFill (juce::ColourGradient (IlanaTheme::Ui::bg.withAlpha (0.0f), 0.0f, band.getY(),
-                                                 IlanaTheme::Ui::bg, 0.0f, band.getBottom(), false));
-        g.fillRect (band);
-    }
-    if (oscFadeAbove)
-    {
-        const auto band = view.withHeight (fade);
-        g.setGradientFill (juce::ColourGradient (IlanaTheme::Ui::bg, 0.0f, band.getY(),
-                                                 IlanaTheme::Ui::bg.withAlpha (0.0f), 0.0f, band.getBottom(), false));
-        g.fillRect (band);
-    }
+    oscBar.setRangeLimits (0.0, (double) page->getWidth());
+    oscBar.setCurrentRange ((double) oscView.getViewPositionX(), (double) oscView.getWidth());
+    oscBar.setVisible (page->getWidth() > oscView.getWidth() + 1);
 }
 
 void PlayPage::scrollBarMoved (juce::ScrollBar*, double newStart)
 {
     // (syncOscBar's own update comes back here a moment later: that one is where the view already is, and
     // jumping to it would stop a wheel glide after its first step, UI review 28.)
-    if (juce::roundToInt (newStart) != oscView.getViewPositionY())
+    if (juce::roundToInt (newStart) != oscView.getViewPositionX())
         oscView.jumpTo (juce::roundToInt (newStart));
 }
 
@@ -2147,373 +1824,6 @@ int PlayPage::switchesSignature () const
 {
     return readInt ("sym_on") + 2 * readInt ("west_on") + 4 * readInt ("res_on") + 8 * readInt ("sb_on")
            + 16 * readInt ("subosc_on") + 32 * readInt ("noise_on") + 64 * (noiseAudible() ? 1 : 0);
-}
-
-bool PlayPage::dotTarget (size_t index) const
-{
-    switch (index)
-    {
-        case 0: return ! westShown() || readInt ("west_on") != 0;
-        case 1: return physicalOn (physicalTabs.getSelected());
-        case 2: return readInt ("west_on") != 0;
-        case 3: return readInt ("subosc_on") != 0;
-        case 4: return readInt ("noise_on") != 0 && noiseAudible();
-        default: return true;
-    }
-}
-
-juce::Rectangle<int> PlayPage::dotArea (size_t index) const
-{
-    const std::array<juce::Rectangle<int>, 5> cards { filterBounds, physicalBounds, westBounds, subBounds, noiseBounds };
-    const auto& card = cards[index];
-    return juce::Rectangle<int> (28, 28).withCentre ({ card.getX() + 14, card.getY() + headerHeight / 2 });
-}
-
-void PlayPage::wakeDots ()
-{
-    auto changed = false;
-    for (size_t i = 0; i < dots.size(); ++i)
-        changed = changed || dots[i].lit < 0.0f || dotTarget (i) != dots[i].target;
-
-    if (changed || (IlanaAnim::fullMotion() && processorRef.getActiveVoiceCount() > 0))
-        if (! dotClock.isTimerRunning())
-            dotClock.startTimerHz (60);
-}
-
-void PlayPage::tickDots ()
-{
-    const auto seconds = dotClock.frameSeconds();
-    const auto full = IlanaAnim::fullMotion() && IlanaAnim::showing (*this);
-    const auto level = full && processorRef.getActiveVoiceCount() > 0 ? juce::jlimit (0.0f, 1.0f, processorRef.getOutputPeak() * 1.5f) : 0.0f;
-    auto busy = level > 0.0f;
-
-    for (size_t i = 0; i < dots.size(); ++i)
-    {
-        auto& dot = dots[i];
-        const auto target = dotTarget (i);
-        const auto before = dot;
-
-        if (dot.lit < 0.0f || ! full)
-        {
-            dot.lit = target ? 1.0f : 0.0f;
-            dot.glow = 0.0f;
-        }
-        else
-        {
-            if (target && ! dot.target)
-                dot.glow = 1.0f;
-            dot.lit += ((target ? 1.0f : 0.0f) - dot.lit) * (1.0f - std::exp (-seconds / 0.05f)); // ~180 ms to settle
-            dot.glow *= std::exp (-seconds / 0.18f);
-            if (dot.glow < 0.01f)
-                dot.glow = 0.0f;
-        }
-
-        dot.target = target;
-        const auto breathTarget = target ? level : 0.0f;
-        dot.breath += (breathTarget - dot.breath) * (1.0f - std::exp (-seconds / (breathTarget > dot.breath ? 0.03f : 0.25f)));
-        if (dot.breath < 0.01f && breathTarget == 0.0f)
-            dot.breath = 0.0f;
-
-        const auto moving = std::abs (dot.lit - (target ? 1.0f : 0.0f)) > 0.004f || dot.glow > 0.0f || dot.breath > 0.0f;
-        if (! moving)
-            dot.lit = target ? 1.0f : 0.0f;
-        busy = busy || moving;
-
-        if (std::abs (dot.lit - before.lit) > 0.002f || std::abs (dot.glow - before.glow) > 0.002f || std::abs (dot.breath - before.breath) > 0.004f)
-            repaint (dotArea (i));
-    }
-
-    if (! busy)
-        dotClock.stopTimer();
-}
-
-void PlayPage::paintCardWithHeader (juce::Graphics& g, juce::Rectangle<int> card, const juce::String& title, juce::Colour tint, const HeaderDot& dot) const
-{
-    if (card.isEmpty())
-        return;
-
-    IlanaTheme::paintCard (g, card.toFloat(), 10.0f, tint);
-    g.setColour (IlanaTheme::Ui::line.withAlpha (0.6f));
-    g.fillRect (juce::Rectangle<int> (card.getX() + 1, card.getY() + headerHeight - 1, card.getWidth() - 2, 1));
-    const auto centre = card.getY() + headerHeight / 2;
-    const auto lit = dot.lit < 0.0f ? 1.0f : dot.lit;
-    const auto dotCentre = juce::Point<float> ((float) card.getX() + 14.0f, (float) centre);
-    const auto colour = tint.withMultipliedSaturation (0.6f).withMultipliedBrightness (0.5f).interpolatedWith (tint, lit);
-    // (paintTag's dot, its halo bigger and brighter while it glows or breathes.)
-    const auto swell = juce::jmax (dot.glow, dot.breath * 0.8f);
-    g.setColour (colour.withAlpha (0.2f + 0.3f * swell));
-    g.fillEllipse (juce::Rectangle<float> (14.0f + 8.0f * swell, 14.0f + 8.0f * swell).withCentre (dotCentre));
-    g.setColour (colour.interpolatedWith (juce::Colours::white, 0.35f * dot.glow));
-    g.fillEllipse (juce::Rectangle<float> (8.0f, 8.0f).withCentre (dotCentre));
-    if (title.isEmpty())
-        return;
-    g.setColour (IlanaTheme::Ui::text);
-    g.setFont (IlanaTheme::font (13.0f, true));
-    IlanaTheme::drawFitted (g, title, juce::Rectangle<int> (card.getX() + Space::titleInsetX, centre - 9, titleWidth (title), 18), juce::Justification::centredLeft, 1);
-}
-
-int PlayPage::titleWidth (const juce::String& title)
-{
-    return juce::GlyphArrangement::getStringWidthInt (juce::Font (IlanaTheme::font (13.0f, true)), title) + 4;
-}
-
-void PlayPage::placeKnobRow (juce::Rectangle<int> area, const std::vector<KnobControl*>& row, int pitch, int extraBelow, int x)
-{
-    const auto width = (int) row.size() * pitch;
-    if (x < 0)
-        x = area.getX() + (area.getWidth() - width) / 2;
-    for (auto* knob : row)
-    {
-        knob->setBounds (KnobControl::packedBoundsFor ({ x, area.getY() + (area.getHeight() - (int) dialSize - 10 - extraBelow) / 2, pitch, (int) dialSize + 10 + extraBelow }));
-        x += pitch;
-    }
-}
-
-std::vector<KnobControl*> PlayPage::pointers (const std::vector<std::unique_ptr<KnobControl>>& knobs)
-{
-    std::vector<KnobControl*> row;
-    for (auto& knob : knobs)
-        row.push_back (knob.get());
-    return row;
-}
-
-juce::Rectangle<int> PlayPage::switchIn (juce::Rectangle<int> card)
-{
-    return juce::Rectangle<int> (30, 17).withCentre ({ card.getRight() - Space::s6 - 15, card.getY() + headerHeight / 2 }); // off-grid
-}
-
-int PlayPage::headerRowY (juce::Rectangle<int> card)
-{
-    return card.getY() + headerHeight / 2 - Space::headerControlHeight / 2;
-}
-
-int PlayPage::packedMenuWidth (const juce::String& prefix, const juce::StringArray& values)
-{
-    auto valueW = 0;
-    for (const auto& value : values)
-        valueW = juce::jmax (valueW, juce::GlyphArrangement::getStringWidthInt (IlanaTheme::font (IlanaLookAndFeel::packedMenuText), value) + Space::s2);
-    const auto prefixW = prefix.isEmpty() ? 0 : juce::GlyphArrangement::getStringWidthInt (IlanaTheme::font (IlanaLookAndFeel::packedNameText, true).withKerningFactor (0.09f), prefix) + 5; // off-grid
-    return 5 + prefixW + valueW + 15; // off-grid
-}
-
-void PlayPage::layoutBands (juce::Rectangle<int> bands)
-{
-    // (Both rows stand on the same three columns.)
-    const auto total = bands.getWidth() - 2 * hGap; // off-grid
-    const auto share = [total] (int weight) { return juce::roundToInt ((float) (total * weight) / (float) (subColumn + filterColumn + sourceColumn)); };
-    const auto leftW = share (subColumn), middleW = share (filterColumn);
-    const auto rowH = (bands.getHeight() - vGap) / 2;
-    const auto row1 = bands.withHeight (rowH);
-    const auto row2 = bands.withTrimmedTop (rowH + vGap).withHeight (rowH);
-    const auto x1 = bands.getX() + leftW + hGap, x2 = x1 + middleW + hGap;
-
-    subBounds = row1.withWidth (leftW);
-    noiseBounds = row2.withWidth (leftW);
-    filterBounds = row1.withX (x1).withWidth (middleW);
-    physicalBounds = row2.withX (x1).withWidth (middleW);
-    westBounds = {};
-    envelopeCard.setBounds (row1.withLeft (x2));
-    lfoCard.setBounds (row2.withLeft (x2));
-
-    layoutFilterCard();
-    physicalTabs.setBounds ({ physicalBounds.getX() + 22, headerRowY (physicalBounds), physicalTabs.idealWidth(), Space::headerControlHeight }); // off-grid
-    layoutStringsCard();
-    layoutBodyCard();
-    layoutSubNoise();
-}
-
-void PlayPage::layoutFilterCard ()
-{
-        const auto card = filterBounds;
-        const auto centre = card.getY() + headerHeight / 2;
-        auto x = card.getX() + Space::titleInsetX + titleWidth ("FILTER") + Space::s4;
-        filterTabs.setBounds ({ x, centre - Space::headerControlHeight / 2, filterTabs.idealWidth(), Space::headerControlHeight });
-        x += filterTabs.getWidth() + Space::s6;
-        const auto headerX = x;
-        auto body = card.withTrimmedTop (headerHeight).reduced (0, 3); // off-grid
-
-        // F1 / F2. Header: TYPE and Filter 2's switch.
-        for (auto& parts : filters)
-            parts.type->setBounds ({ x, centre - Space::headerControlHeight / 2, 84, Space::headerControlHeight });
-        f2Switch.setBounds (switchIn (card));
-
-        // Body (ilana, 2026-12-23: "filter section looks so ugly too", then "mix between b and c"): the graph as wide as
-        // the card; under it one row, CUTOFF and RESO, the two you reach for, on bigger dials, then DRIVE, KEY and a last
-        // slot (SLOPE on a classic type, MORPH on one that morphs), every name on one line; at the row's end SERIAL /
-        // PARALLEL and, while parallel, BALANCE under it.
-        const auto small = (int) dialSize + 10, big = (int) filterMainDial + 10;
-        auto graphArea = juce::Rectangle<int> (card.getX() + Space::s6, body.getY() + 1, card.getWidth() - 2 * Space::s6, body.getHeight() - Space::s2);
-        const auto row = graphArea.removeFromBottom (big);
-        graphArea.removeFromBottom (Space::s2);
-        filterDisplay.setBounds (graphArea);
-
-        const auto place = [&row] (juce::Component& control, int left, int width, int height)
-        {
-            control.setBounds (KnobControl::packedBoundsFor ({ left, row.getBottom() - height, width, height }));
-        };
-        const auto mainPitch = big + Space::s12, smallLeft = row.getX() + 2 * mainPitch + Space::s4;
-        for (auto& parts : filters)
-        {
-            for (int k = 0; k < 2; ++k)
-                place (*parts.knobs[(size_t) k], row.getX() + k * mainPitch, big, big);
-            for (int k = 2; k < 5; ++k)
-                place (*parts.knobs[(size_t) k], smallLeft + (k - 2) * filterPitch, cell, small);
-            place (*parts.slope, smallLeft + 2 * filterPitch - 3, cell + 6, small);
-        }
-        auto wiring = row.withTrimmedLeft (row.getWidth() - 112).withTrimmedTop (row.getHeight() - 2 * Space::headerControlHeight - Space::s2);
-        routing->setBounds (wiring.removeFromTop (Space::headerControlHeight));
-        balance->setBounds (wiring.removeFromBottom (Space::headerControlHeight));
-
-        // WEST. Header: GATE and PLACE as wide as their words, its switch at the right; body: the fold's curve over
-        // STRIKE BY, then seven knobs.
-        westOn->setBounds (switchIn (card));
-        x = headerX;
-        // (+4: at 75 % the text floor makes the words a little wider than at the design size.)
-        const auto modeW = packedMenuWidth ({}, { "Combo", "Low Pass", "VCA" }) + Space::s4;
-        const auto placeW = packedMenuWidth ({}, { "After Filters", "As Filter 2" }) + Space::s4;
-        westMode->setBounds ({ x, centre - Space::headerControlHeight / 2, modeW, Space::headerControlHeight });
-        x += modeW + Space::s4;
-        westPosition->setBounds ({ x, centre - Space::headerControlHeight / 2, placeW, Space::headerControlHeight });
-        // Body: the fold's curve, then the seven knobs in two rows, FOLD SYMMETRY STAGES DECAY over RESO STRIKE OPEN
-        // (centred under them), like the ENVELOPE card's grid.
-        const auto westX = card.getRight() - 3 * westPitch - cell; // off-grid
-        auto westArea = juce::Rectangle<int> (card.getX() + Space::s6, body.getY() + 1, westX - gapToKnobs - card.getX() - Space::s6, body.getHeight() - Space::s2);
-        westSource->setBounds (westArea.removeFromBottom (Space::headerControlHeight));
-        westDisplay->setBounds (westArea.withTrimmedBottom (Space::s4));
-        const auto westRow1 = body.getY() + 1, westRow2 = body.getBottom() - 1 - (int) dialSize - 10; // off-grid
-        for (size_t i = 0; i < westKnobs.size(); ++i)
-        {
-            const auto x = i < 4 ? westX + (int) i * westPitch : westX + westPitch / 2 + (int) (i - 4) * westPitch; // off-grid
-            westKnobs[i]->setBounds (KnobControl::packedBoundsFor ({ x, i < 4 ? westRow1 : westRow2, cell, (int) dialSize + 10 })); // off-grid
-        }
-    }
-
-void PlayPage::layoutStringsCard ()
-{
-    const auto card = physicalBounds;
-    const auto y = headerRowY (card);
-    stringsOn->setBounds (switchIn (card));
-    // (No room for a TUNING word beside the tabs: the pills' tooltips name it.)
-    // (At 75 % the text floor widens the tabs, so AUTO / MANUAL gives a few pixels.)
-    const auto notesW = 54, manualW = 84;
-    tuneButton.setBounds ({ stringsOn->getX() - Space::s8 - notesW, y, notesW, Space::headerControlHeight });
-    const auto manualRight = tuneButton.getX() - Space::s4;
-    const auto manualLeft = juce::jmax (manualRight - manualW, physicalTabs.getRight() + Space::s4);
-    stringsManual->setBounds ({ manualLeft, y, manualRight - manualLeft, Space::headerControlHeight });
-
-    const auto body = card.withTrimmedTop (headerHeight).reduced (0, 3); // off-grid
-    const auto pictureRight = card.getRight() - rightColumnWidth;
-    stringsPicture->setBounds ({ card.getX() + Space::s6, body.getY() + 1, pictureRight - card.getX() - Space::s6, body.getHeight() - Space::s2 });
-    placeBigRow (stringsKnobs, pictureRight, card.getRight(), body);
-
-    const auto knobH = (int) dialSize + 10; // off-grid
-    const auto left = centredColumnsX (pictureRight, card.getRight(), 3, stringsPitch);
-    const auto column = [left] (float i) { return left + juce::roundToInt (i * (float) stringsPitch); };
-    const auto place = [knobH] (KnobControl& knob, int x, int y) { knob.setBounds (KnobControl::packedBoundsFor ({ x, y, cell, knobH })); };
-    const auto row1 = body.getY() + 1, row2 = body.getBottom() - 1 - knobH;
-    place (*keysKnobs[0], column (0.5f), row1);
-    place (*keysKnobs[1], column (1.5f), row1);
-    for (size_t i = 2; i < keysKnobs.size(); ++i)
-        place (*keysKnobs[i], column ((float) i - 2.0f), row2);
-    // (NOISE centred between the knob names and the lower row.)
-    const auto groupW = 2 * stringsPitch + cell;
-    noiseGroup = juce::Rectangle<int> (left, row1 + knobH + (row2 - (row1 + knobH) - 10) / 2, groupW, 10).reduced (3, 0); // off-grid
-}
-
-void PlayPage::placeBigRow (std::vector<std::unique_ptr<KnobControl>>& knobs, int fromX, int toX, juce::Rectangle<int> body)
-{
-    const auto bigCell = bigPitch, knobH = bigDial + 10; // (cells side by side, the dial centred in each) (off-grid)
-    const auto first = (fromX + toX) / 2 - ((int) knobs.size() - 1) * bigPitch / 2 - bigCell / 2;
-    const auto y = body.getCentreY() - (knobH - KnobControl::packedPadTop) / 2;
-    for (size_t i = 0; i < knobs.size(); ++i)
-    {
-        knobs[i]->setPackedDial ((float) bigDial);
-        knobs[i]->setBounds (KnobControl::packedBoundsFor ({ first + (int) i * bigPitch, y, bigCell, knobH }));
-    }
-}
-
-int PlayPage::centredColumnsX (int fromX, int toX, int count, int pitch)
-{
-    return (fromX + toX) / 2 - ((count - 1) * pitch + cell) / 2;
-}
-
-void PlayPage::layoutBodyCard ()
-{
-    const auto card = physicalBounds;
-    const auto y = headerRowY (card);
-    bodyOn->setBounds (switchIn (card));
-    boardOn->setBounds (switchIn (card));
-
-    // The menus stand left of the switch and never reach the tabs.
-    const auto right = bodyOn->getX() - Space::s8;
-    const auto left = physicalTabs.getRight() + Space::s6;
-    // (+10: at 75 % the text floor makes the words wider than at the design size.)
-    const auto typeW = packedMenuWidth ({}, { "Classic", "Bar", "Plate", "Bell", "Shell", "Guitar" }) + 10; // off-grid
-    const auto couplingW = juce::jmin (couplingMenuWidth(), right - left - typeW - Space::s4);
-    bodyCoupling->setBounds ({ right - couplingW, y, couplingW, Space::headerControlHeight });
-    bodyType->setBounds ({ bodyCoupling->getX() - Space::s4 - typeW, y, typeW, Space::headerControlHeight });
-    const auto modelW = juce::jmin (packedMenuWidth ("MODEL", { "Classic", "Dense" }) + Space::s4, right - left);
-    boardModel->setBounds ({ right - modelW, y, modelW, Space::headerControlHeight });
-
-    const auto top = card.getY() + headerHeight;
-    const auto body = card.withTrimmedTop (headerHeight).reduced (0, 3); // off-grid
-    // BODY: the knobs at the foot, their names 3 px above the card's edge; the response fills the rest.
-    const auto rowY = card.getBottom() - 3 - (int) dialSize - 10; // off-grid
-    const auto first = centredColumnsX (card.getX(), card.getRight(), (int) bodyKnobs.size(), bodyPitch);
-    // (AMOUNT DECAY, then MATERIAL SIZE COUPLE OFFSET KEY TRACK, the old two rows' reading order.)
-    const std::array<size_t, 7> order { 0, 1, 3, 4, 2, 5, 6 };
-    for (size_t i = 0; i < order.size(); ++i)
-        bodyKnobs[order[i]]->setBounds (KnobControl::packedBoundsFor ({ first + (int) i * bodyPitch, rowY, cell, (int) dialSize + 10 })); // off-grid
-    bodyPicture->setBounds ({ card.getX() + Space::s6, top + Space::s4, card.getWidth() - Space::s12, rowY - KnobControl::packedPadTop - 3 - (top + Space::s4) }); // off-grid
-
-    // BOARD
-    const auto pictureRight = card.getRight() - rightColumnWidth;
-    boardResponse->setBounds ({ card.getX() + Space::s6, top + Space::s4, pictureRight - card.getX() - Space::s6, card.getBottom() - Space::s4 - top - Space::s4 });
-    placeBigRow (boardKnobs, pictureRight, card.getRight(), body);
-}
-
-int PlayPage::couplingMenuWidth () const
-{
-    juce::StringArray values;
-    const auto& box = bodyCoupling->getComboBox();
-    for (int i = 0; i < box.getNumItems(); ++i)
-        values.add (box.getItemText (i));
-    return packedMenuWidth ({}, values) + Space::s4;
-}
-
-void PlayPage::layoutSubNoise ()
-{
-    for (const auto isNoise : { false, true })
-    {
-        const auto card = isNoise ? noiseBounds : subBounds;
-        (isNoise ? noiseOn : subOn)->setBounds (switchIn (card));
-        const auto top = card.getY() + headerHeight + 5; // off-grid
-        const auto inner = card.reduced (5, 0); // off-grid
-        if (isNoise)
-        {
-            noiseType->setBounds ({ inner.getX(), top, inner.getWidth(), Space::headerControlHeight });
-        }
-        else
-        {
-            subShape->setBounds ({ inner.getX(), top, inner.getWidth() - 46, Space::headerControlHeight }); // off-grid
-            subOctave->setBounds ({ inner.getRight() - 42, top, 42, Space::headerControlHeight }); // off-grid
-        }
-        // (The picture takes what the two knobs leave.)
-        const auto graphTop = top + Space::headerControlHeight + Space::s4;
-        constexpr auto knobsW = 77, knobPitch = 40;
-        const auto graph = juce::Rectangle<int> (inner.getX(), graphTop, inner.getWidth() - knobsW, card.getBottom() - Space::s4 - graphTop);
-        (isNoise ? static_cast<juce::Component*> (noiseBand.get()) : subWave.get())->setBounds (graph);
-        const auto knobArea = juce::Rectangle<int> (graph.getRight(), graphTop, inner.getRight() - graph.getRight(), graph.getHeight());
-        placeKnobRow (knobArea, isNoise ? std::vector<KnobControl*> { noiseLevel.get(), noiseColour.get() }
-                                        : std::vector<KnobControl*> { subLevel.get(), subColourKnob.get() }, knobPitch, 0, inner.getRight() + 3 - 2 * knobPitch); // (COLOUR's name ends where the menu does)
-    }
-}
-
-juce::Rectangle<int> PlayPage::tuningBounds () const
-{
-    const auto width = TuningPopover::widthFor (6), height = TuningPopover::height;
-    const auto left = juce::jlimit (sideMargin, getWidth() - sideMargin - width, physicalBounds.getCentreX() - width / 2);
-    return { left, physicalBounds.getY() - height - 4, width, height };
 }
 
 void PlayPage::showTuning (bool show)

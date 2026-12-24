@@ -110,13 +110,13 @@ public:
         const auto pinned = isPinned();
         const auto lit = juce::jmax (hover, glow, pinned ? 1.0f : 0.0f);
 
-        // The sheet's chip (.chip): ink 2, a hairline, a 7 px dot in the
-        // source's colour; pinned (.chip.on) the colour at 22 % with a 70 %
-        // rim. The dot breathes while the source is moving something.
-        g.setColour (IlanaTheme::Ui::panel.interpolatedWith (colour, juce::jmax (0.06f * hover + 0.08f * glow, pinned ? 0.22f : 0.0f)));
-        g.fillRoundedRectangle (bounds, radius);
-        g.setColour (pinned ? colour.withAlpha (0.7f) : IlanaTheme::Ui::line.interpolatedWith (colour, 0.6f * juce::jmax (hover, glow)));
-        g.drawRoundedRectangle (bounds.reduced (0.5f), radius - 0.5f, 1.0f);
+        // A dot in the source's colour and its name, no box (2026-12-23); a pill behind them under the mouse, in the
+        // colour while pinned. The dot breathes while the source is moving something.
+        if (pinned || hover > 0.01f)
+        {
+            g.setColour (pinned ? IlanaTheme::Ui::raised.interpolatedWith (colour, 0.22f) : IlanaTheme::Ui::raised.withAlpha (hover));
+            g.fillRoundedRectangle (bounds, radius);
+        }
 
         // The live value as a faint trace across the chip (its last second
         // or so), so a moving source reads as moving before it is hovered.
@@ -142,7 +142,7 @@ public:
         // number of knobs it moves in it once it drives any; a halo while it
         // moves something.
         const auto routes = routeCount != nullptr ? routeCount() : 0;
-        const auto dotSize = routes > 0 ? 15.0f : 7.0f;
+        const auto dotSize = routes > 0 ? 14.4f : 6.8f;
         const auto dot = juce::Rectangle<float> (dotSize, dotSize).withCentre ({ bounds.getX() + 10.0f + (routes > 0 ? 1.5f : 0.0f), bounds.getCentreY() });
         if (glow > 0.02f)
         {
@@ -159,20 +159,22 @@ public:
         }
 
         const auto second = getSecondOutputBounds();
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::minInteractive, true));
-        g.setColour (IlanaTheme::Ui::text2.interpolatedWith (IlanaTheme::Ui::text, lit));
-        IlanaTheme::drawFitted (g, name, getLocalBounds().withTrimmedLeft (juce::roundToInt (bounds.getX() + (routes > 0 ? 21.5f : 18.5f)))
-                                    .withTrimmedRight (second.isEmpty() ? 5 : (int) secondOutputRoom + 4),
-                          juce::Justification::centred, 1);
+        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::minInteractive, routes > 0));
+        g.setColour (IlanaTheme::Ui::text2.interpolatedWith (IlanaTheme::Ui::text, routes > 0 ? 1.0f : lit));
+        IlanaTheme::drawFitted (g, name, getLocalBounds().withTrimmedLeft (juce::roundToInt (bounds.getX() + (routes > 0 ? 24.5f : 18.5f)))
+                                    .withTrimmedRight (second.isEmpty() ? 1 : (int) secondOutputRoom + 1),
+                          juce::Justification::centredLeft, 1);
 
         if (! second.isEmpty())
         {
             const auto hot = highlightedModSource() == secondIndex;
-            g.setColour (colour.withAlpha (hot ? 0.35f : 0.15f));
-            g.fillRoundedRectangle (second, 3.0f);
-            g.setColour (colour.withAlpha (0.8f));
-            g.drawRoundedRectangle (second.reduced (0.5f), 3.0f, 1.0f);
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
+            if (hot)
+            {
+                g.setColour (colour.withAlpha (0.35f));
+                g.fillRoundedRectangle (second, 3.0f);
+            }
+            g.setColour (hot ? IlanaTheme::Ui::text : IlanaTheme::Ui::text3);
+            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny));
             g.drawText ("OUT 2", second, juce::Justification::centred);
         }
     }
@@ -401,7 +403,7 @@ public:
 
     bool isOpen() const { return open; }
 
-    // A pill like the source chips (design: the dock's chips), its members'
+    // Like the source chips, its members'
     // colours as a small stack of dots where a chip's dot sits, then "+N"
     // and a caret.
     void paint (juce::Graphics& g) override
@@ -410,10 +412,8 @@ public:
         const auto radius = bounds.getHeight() * 0.5f;
         const auto lit = juce::jmax (hover, open ? 1.0f : 0.0f);
 
-        g.setColour (IlanaTheme::Ui::raised.interpolatedWith (juce::Colours::white, 0.05f * lit));
+        g.setColour (IlanaTheme::Ui::raised.withAlpha (lit));
         g.fillRoundedRectangle (bounds, radius);
-        g.setColour (IlanaTheme::Ui::line.interpolatedWith (IlanaTheme::Ui::text2, 0.6f * lit));
-        g.drawRoundedRectangle (bounds.reduced (0.5f), radius, 1.0f);
 
         const auto count = juce::jmin ((int) sources.size(), 3);
         const auto pitch = 4.5f;

@@ -414,8 +414,7 @@ void OscStatusView::paint (juce::Graphics& g)
         const auto chip = juce::Rectangle<float> (width, 12.0f).withCentre ({ area.getX() + width * 0.5f, area.getCentreY() });
         g.setColour (chipColour.withAlpha (0.2f));
         g.fillRoundedRectangle (chip, 6.0f);
-        g.setColour (chipColour.withAlpha (0.75f));
-        g.drawRoundedRectangle (chip.reduced (0.5f), 6.0f, 1.0f);
+        g.setColour (chipColour);
         g.fillEllipse (juce::Rectangle<float> (5.0f, 5.0f).withCentre ({ chip.getX() + 7.5f, chip.getCentreY() }));
         g.setColour (IlanaTheme::Ui::text);
         g.setFont (font);
@@ -602,6 +601,8 @@ OscPage::OscPage (IlanaSynthAudioProcessor& p)
             // LFO shapes (UI review 7, I7-25).
             bounceButtons[(size_t) i] = std::make_unique<juce::TextButton> ("RESAMPLE");
             aux[(size_t) i] = std::make_unique<CardAux> (p, i);
+            for (auto& link : aux[(size_t) i]->links)
+                addChildComponent (link);
         }
 
         for (int i = 0; i < OscillatorIds::count; ++i)
@@ -873,7 +874,13 @@ OscPage::OscPage (IlanaSynthAudioProcessor& p)
 
             // The header's x removes the oscillator (ilana 2026-10-26: "an easier way to ... delete oscs").
             card.removeButton.setTooltip ("Remove this oscillator (undo brings it back). Drag the header to move the card; right-click it to duplicate");
-            card.removeButton.onClick = [this, i] { removeOscillatorCard (i); };
+            card.removeButton.onClick = [this, i]
+            {
+                if (fullOsc < 0)
+                    removeOscillatorCard (i);
+                else if (onCloseFull != nullptr)
+                    onCloseFull();
+            };
             styleHeaderButton (card.removeButton);
             card.removeButton.getProperties().set ("packedButton", true);
             addChildComponent (card.removeButton);
@@ -881,6 +888,7 @@ OscPage::OscPage (IlanaSynthAudioProcessor& p)
             card.moreButton.onClick = [this, i] { showOscMenu (i, &aux[(size_t) i]->moreButton); };
             styleHeaderButton (card.moreButton);
             card.moreButton.getProperties().set ("packedButton", true);
+            card.moreButton.getProperties().set ("plainButton", true);
             addChildComponent (card.moreButton);
 
             // OCT - and OCT +: SEMI down or up by twelve (no parameter of their own), greyed at the end of its range.
@@ -980,12 +988,14 @@ OscPage::OscPage (IlanaSynthAudioProcessor& p)
             {
                 const auto colour = oscColour (i);
                 juce::Component::SafePointer<OscPage> safe (this);
-                TableBrowser::show (processorRef, id, colour, control->getComboBox(), [this, i] { loadButton (i).triggerClick(); },
+                auto& anchor = isColumns() && waveDisplay (i).isVisible() ? static_cast<juce::Component&> (waveDisplay (i)) : control->getComboBox();
+                TableBrowser::show (processorRef, id, colour, anchor, [this, i] { loadButton (i).triggerClick(); },
                                     [safe, id] (const juce::File& file)
                                     {
                                         if (safe != nullptr)
                                             safe->loadTableFile (id, 0, file, Wavetable::LoadMode::Automatic);
                                     });
+            waveDisplay (i).ownTableBrowser = [control] { control->getComboBox().showPopup(); };
             });
         }
 
@@ -1151,6 +1161,10 @@ OscPage::OscPage (IlanaSynthAudioProcessor& p)
         addChildComponent (dropTile);
         dropTile.onFileDropped = [this] (const juce::File& file) { addOscillatorFromFile (file); };
 
+        plusButton.setTooltip ("Add an oscillator: pick its type");
+        plusButton.onClick = [this] { showAddMenu(); };
+        addChildComponent (plusButton);
+
         lastRevealVersion = processorRef.getRevealVersion();
         updateModeVisibility();
         updateEnabled();
@@ -1270,7 +1284,11 @@ void OscPage::timerCallback ()
 
 void OscPage::paint (juce::Graphics& g)
 {
-    IlanaTheme::paintPageBackground (g, getLocalBounds());
+    // (The columns stand on the plain ground: the page's haze is a full-size gradient on every frame, and can't be seen here.)
+    if (isColumns())
+        g.fillAll (IlanaTheme::Ui::bg);
+    else
+        IlanaTheme::paintPageBackground (g, getLocalBounds());
 
     for (const auto& card : cards)
         paintOscCard (g, card);
@@ -1307,7 +1325,7 @@ void OscPage::mouseDrag (const juce::MouseEvent& event)
         const auto inViewport = viewport->getLocalPoint (this, event.getPosition());
         viewport->autoScroll (inViewport.x, inViewport.y, 30, 12);
     }
-    const auto position = dropPosition (event.y);
+    const auto position = dropPosition (event.getPosition());
     if (position != dropAt)
     {
         dropAt = position;
@@ -1361,6 +1379,13 @@ void OscPage::paintOverChildren (juce::Graphics& g)
         return;
 
     const auto target = dropAt > positionOf (dragOsc) ? dropAt + 1 : dropAt;
+    if (isColumns())
+    {
+        const auto x = target < (int) cards.size() ? cards[(size_t) target].bounds.getX() - columnGap / 2 : cards.back().bounds.getRight() + columnGap / 2;
+        g.setColour (oscColour (dragOsc));
+        g.fillRoundedRectangle (juce::Rectangle<float> ((float) juce::jlimit (1, getWidth() - 2, x) - 1.5f, 8.0f, 3.0f, (float) getHeight() - 16.0f), 1.5f);
+        return;
+    }
     const auto y = target < (int) cards.size() ? cards[(size_t) target].bounds.getY() - juce::jmax (1, gapNow()) / 2
                                                : cards.back().bounds.getBottom() + juce::jmax (1, gapNow()) / 2;
     const auto& first = cards.front().bounds;
@@ -1376,13 +1401,25 @@ int OscPage::positionOf (int osc) const
     return -1;
 }
 
-int OscPage::dropPosition (int y) const
+int OscPage::dropPosition (juce::Point<int> at) const
 {
     auto position = 0;
     for (const auto& card : cards)
-        if (card.osc != dragOsc && y > card.bounds.getCentreY())
+        if (card.osc != dragOsc && (isColumns() ? at.x > card.bounds.getCentreX() : at.y > card.bounds.getCentreY()))
             ++position;
     return position;
+}
+
+// A double click on a column's header opens the oscillator's wide card.
+void OscPage::mouseDoubleClick (const juce::MouseEvent& event)
+{
+    if (isColumns())
+        for (const auto& card : cards)
+            if (card.header.contains (event.getPosition()))
+            {
+                openAllControls (card.osc);
+                return;
+            }
 }
 
 void OscPage::duplicate (int osc)
@@ -1401,12 +1438,14 @@ std::vector<float> OscPage::scrollStops () const
     std::vector<float> stops;
     const auto half = (float) juce::jmax (1, gapNow()) * 0.5f;
     for (const auto& card : cards)
-        stops.push_back (juce::jmax (0.0f, (float) card.bounds.getY() - half));
+        stops.push_back (isColumns() ? (float) card.bounds.getX() : juce::jmax (0.0f, (float) card.bounds.getY() - half));
     return stops;
 }
 
 int OscPage::getMinimumHeight () const
 {
+    if (isColumns())
+        return 0; // (the columns take the height they are given)
     return contentHeight (minimumHeights());
 }
 
@@ -1447,6 +1486,16 @@ void OscPage::setEmbedded (bool shouldEmbed)
 
     embedded = shouldEmbed;
     updateModeVisibility();
+}
+
+void OscPage::setFullOscillator (int osc)
+{
+    embedded = true;
+    fullOsc = selected = osc;
+    for (auto& card : aux)
+        card->removeButton.setTooltip ("Close (Escape)");
+    updateModeVisibility();
+    updateEnabled();
 }
 
 void OscPage::addOscillatorFromFile (const juce::File& file)
@@ -1942,6 +1991,8 @@ int OscPage::maximumCardHeight (int osc) const
 
 std::vector<int> OscPage::shownList () const
 {
+    if (fullOsc >= 0)
+        return { fullOsc };
     std::vector<int> shown;
     for (int osc = 0; osc < OscillatorIds::count; ++osc)
         if (processorRef.isOscillatorShown (osc))
@@ -1959,6 +2010,8 @@ std::vector<int> OscPage::minimumHeights () const
 
 int OscPage::contentHeight (const std::vector<int>& heights) const
 {
+    if (fullOsc >= 0)
+        return 2 * sideMargin + heights.front();
     auto total = topNow() + (embedded ? 0 : stripHeight()) + bottomNow();
     for (const auto height : heights)
         total += height + gapNow();
@@ -1969,7 +2022,24 @@ int OscPage::contentHeight (const std::vector<int>& heights) const
 
 void OscPage::layoutPage ()
 {
+    if (isColumns())
+    {
+        layoutColumns();
+        return;
+    }
+
     cards.clear();
+    if (fullOsc >= 0)
+    {
+        CardGeometry card;
+        card.osc = fullOsc;
+        card.kind = kindOf (fullOsc);
+        card.bounds = { sideMargin, sideMargin, getWidth() - sideMargin * 2, minimumCardHeight (fullOsc) };
+        layoutCard (card);
+        cards.push_back (card);
+        return;
+    }
+
     const auto shown = shownList();
     auto heights = minimumHeights();
     const auto slack = getHeight() - contentHeight (heights);
@@ -2781,6 +2851,12 @@ void OscPage::layoutCard (CardGeometry& card)
 
 void OscPage::paintOscCard (juce::Graphics& g, const CardGeometry& card) const
 {
+    if (isColumns())
+    {
+        paintColumn (g, card);
+        return;
+    }
+
     const auto index = card.osc;
     const auto tint = oscColour (index);
     const auto off = isOff (index);
@@ -3080,6 +3156,16 @@ void OscPage::scrollTo (int osc)
     if (area.isEmpty())
         return;
 
+    if (isColumns())
+    {
+        const auto from = viewport->getViewPositionX(), width = viewport->getViewWidth();
+        if (area.getX() < from)
+            viewport->setViewPosition (area.getX(), 0);
+        else if (area.getRight() > from + width)
+            viewport->setViewPosition (area.getRight() - width, 0);
+        return;
+    }
+
     const auto top = viewport->getViewPositionY();
     const auto height = viewport->getViewHeight();
 
@@ -3100,6 +3186,10 @@ juce::String OscPage::layoutKey () const
             << (getMode (osc) == 1 ? juce::String (juce::roundToInt (readFloat (prefix + "_excite"))) : juce::String())
             << (isModalEngine (osc) || isModalKit (osc) ? juce::String (processorRef.isModalAdvanced (osc) ? "A" : "a") + juce::String (aux[(size_t) osc]->modal->getEditTab()) : juce::String()) << ";";
     }
+    if (isColumns())
+        for (const auto osc : shownList())
+            for (const auto* suffix : { "_warp", "_spectral", "_warp2", "_scale", "_chord" })
+                key << (readChoice (juce::String (OscillatorIds::prefixes[(size_t) osc]) + suffix) != 0 ? "1" : "0");
     key << (readBool ("sym_manual") ? "m" : "-") << (canAdd() ? "+" : "=");
     return key;
 }
@@ -3242,10 +3332,11 @@ void OscPage::updateCardPictures ()
         aux[(size_t) index]->octDown.setEnabled (canStepOctave (index, -1));
         aux[(size_t) index]->octUp.setEnabled (canStepOctave (index, 1));
         updateStatus (index);
+        updateBodyNote (index);
         dimSampleButtons (index);
 
         const auto* sample = processorRef.getSampleForOsc (index);
-        aux[(size_t) index]->sampleNameButton.setCaptionAndName (kindOf (index) == Kind::grain ? "SOURCE" : "SAMPLE",
+        aux[(size_t) index]->sampleNameButton.setCaptionAndName (isColumns() ? juce::String() : kindOf (index) == Kind::grain ? "SOURCE" : "SAMPLE",
                                                                  sample != nullptr && sample->getNumSamples() >= 2 ? (sample->name.isNotEmpty() ? sample->name : juce::String ("Loaded sample")) : juce::String ("None"));
     }
 
@@ -3265,6 +3356,8 @@ void OscPage::showOscMenu (int band, juce::Component* target)
     const auto on = ! isOff (band);
     juce::PopupMenu menu;
     menu.addSectionHeader ("OSC " + juce::String (band + 1));
+    if (isColumns())
+        addColumnItems (menu, band);
     menu.addItem (1, on ? "Switch off" : "Switch on");
     menu.addItem (3, "Duplicate oscillator", canAdd());
     menu.addItem (2, "Remove oscillator", numShown() > 1);
@@ -3467,6 +3560,8 @@ std::vector<juce::Component*> OscPage::componentsOf (int i)
              &pieces.removeButton, &pieces.moreButton, &pieces.octDown, &pieces.octUp, &pieces.frameTag,
              &pieces.typeBar, &pieces.routeBar, &pieces.outBar, &pieces.prevTable, &pieces.nextTable, &pieces.exciterPills, &pieces.exciterSwitch,
              &phys.resAmount, &phys.resOn, &phys.resBoard };
+    for (auto& link : pieces.links)
+        list.push_back (&link);
     if (pieces.modal != nullptr)
     {
         for (auto* component : pieces.modal->rowComponents())
@@ -3693,7 +3788,7 @@ void OscPage::updateModeVisibility ()
             pieces.sampleDetectButton.setVisible (kind == Kind::sample);
             bounceButtons[(size_t) index]->setVisible (kind != Kind::live && ! opEnv);
             pieces.opEnvButton.setVisible (false); // (the envelope picture opens the editor on a click)
-            pieces.removeButton.setVisible (numShown() > 1);
+            pieces.removeButton.setVisible (numShown() > 1 || fullOsc >= 0); // (a wide card's x closes it)
 
             // The well: the table (slim line), the string, the operator's
             // envelope, the sample, the live meter.
@@ -3735,6 +3830,8 @@ void OscPage::updateModeVisibility ()
                 pieces.modal->refresh();
             }
 
+            if (isColumns())
+                applyColumnStyle (index);
         }
 
         // The strip.
@@ -4234,160 +4331,4 @@ int OscPage::readTableChoiceIndex (const juce::String& tableId) const
         return param->getIndex();
 
     return 0;
-}
-
-OscPageViewport::OscPageViewport (IlanaSynthAudioProcessor& processor)
-{
-    setScrollBarsShown (true, false);
-    auto* page = new OscPage (processor);
-    page->onModeChanged = [this] { resized(); };
-    setViewedComponent (page, true);
-}
-
-void OscPageViewport::setOverlayScroll (bool overlay)
-{
-    overlayScroll = overlay;
-    setScrollBarsShown (! overlay, false);
-}
-
-void OscPageViewport::resized ()
-{
-    juce::Viewport::resized();
-    if (auto* page = getPage())
-    {
-        const auto width = (float) getWidth(), height = (float) getHeight();
-        const auto widest = juce::jlimit (1.0f, maxScale, width / minimumVirtualWidth);
-
-        auto chosen = 1.0f;
-        for (auto scale = widest; scale > 1.005f; scale -= 0.02f)
-        {
-            page->setSize (juce::jmax (1, juce::roundToInt (width / scale)), juce::jmax (1, juce::roundToInt (height / scale)));
-            if (page->getMinimumHeight() <= juce::roundToInt (height / scale))
-            {
-                chosen = scale;
-                break;
-            }
-        }
-
-        chosenScale = chosen;
-        stopTimer();
-        setOvershoot (0.0f);
-
-        if (chosen > 1.0f)
-        {
-            page->setSize (juce::roundToInt (width / chosen), juce::roundToInt (height / chosen));
-            return;
-        }
-
-        const auto needed = page->getMinimumHeight();
-        const auto scrolls = needed > getHeight();
-        page->setSize (juce::jmax (1, getWidth() - (scrolls && ! overlayScroll ? getScrollBarThickness() : 0)),
-                       juce::jmax (getHeight(), needed));
-    }
-}
-
-void OscPageViewport::mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel)
-{
-    auto* page = getPage();
-    const auto maxY = (float) maxScroll();
-    if (page == nullptr || maxY <= 0.0f || wheel.deltaY == 0.0f)
-    {
-        juce::Viewport::mouseWheelMove (event, wheel);
-        return;
-    }
-
-    if (! isTimerRunning())
-        current = target = (float) getViewPositionY();
-
-    const auto direction = wheel.deltaY > 0.0f ? -1.0f : 1.0f;
-    // (A new scroll: the view stands still, the wheel had rested, or it turned back.)
-    if (! isTimerRunning() || juce::Time::getMillisecondCounter() - lastWheel > wheelRestMs || ! juce::exactlyEqual (direction, scrollDirection))
-        scrollStart = juce::jlimit (0.0f, maxY, target);
-    scrollDirection = direction;
-    scrollNotch = std::abs (wheel.deltaY) * wheelPixels;
-
-    target -= wheel.deltaY * wheelPixels;
-    // (Past an end the target goes on at a third of the pace, and never more than overshootMax over.)
-    if (target < 0.0f)
-        target = juce::jmax (-overshootMax, target * 0.35f);
-    else if (target > maxY)
-        target = juce::jmin (maxY + overshootMax, maxY + (target - maxY) * 0.35f);
-    lastWheel = juce::Time::getMillisecondCounter();
-    startTimerHz (60);
-}
-
-void OscPageViewport::jumpTo (int y)
-{
-    stopTimer();
-    setOvershoot (0.0f);
-    current = target = (float) juce::jlimit (0, maxScroll(), y);
-    setViewPosition (0, (int) current);
-}
-
-void OscPageViewport::visibleAreaChanged (const juce::Rectangle<int>& area)
-{
-    juce::Viewport::visibleAreaChanged (area);
-    // (Moved by something else, its own scroll bar or a card brought into view: the glide starts from there.)
-    if (! gliding && ! isTimerRunning())
-        current = target = (float) area.getY();
-    if (onViewMoved)
-        onViewMoved();
-}
-
-int OscPageViewport::maxScroll () const
-{
-    const auto* page = getPage();
-    return page == nullptr ? 0 : juce::jmax (0, juce::roundToInt ((float) page->getHeight() * chosenScale) - getHeight());
-}
-
-float OscPageViewport::nearestStop (float y, float maxY) const
-{
-    const auto* page = getPage();
-    if (page == nullptr || maxY <= 0.0f)
-        return y;
-    auto best = y;
-    auto bestDistance = snapRange;
-    const auto consider = [&] (float stop)
-    {
-        stop = juce::jlimit (0.0f, maxY, stop);
-        if (! juce::exactlyEqual (scrollDirection, 0.0f) && (stop - scrollStart) * scrollDirection <= scrollNotch + 0.5f)
-            return;
-        if (std::abs (stop - y) < bestDistance)
-        {
-            best = stop;
-            bestDistance = std::abs (stop - y);
-        }
-    };
-    consider (0.0f);
-    consider (maxY);
-    for (const auto stop : page->scrollStops())
-        consider (stop * chosenScale);
-    return best;
-}
-
-void OscPageViewport::setOvershoot (float pixels)
-{
-    overshoot = pixels;
-    if (auto* page = getPage())
-        page->setTransform (juce::AffineTransform::scale (chosenScale).translated (0.0f, -overshoot));
-}
-
-void OscPageViewport::timerCallback ()
-{
-    const auto maxY = (float) maxScroll();
-    // (Once the wheel rests, a target past an end springs back to it.)
-    if (juce::Time::getMillisecondCounter() - lastWheel > wheelRestMs)
-        target = nearestStop (juce::jlimit (0.0f, maxY, target), maxY);
-
-    current = IlanaAnim::approach (current, target, 0.22f, frameTicks()); // (0.22 a 60 Hz tick, at any frame rate)
-    if (std::abs (target - current) < 0.5f)
-    {
-        current = target;
-        stopTimer();
-    }
-
-    const auto inside = juce::jlimit (0.0f, maxY, current);
-    const juce::ScopedValueSetter<bool> moving (gliding, true);
-    setOvershoot (current - inside);
-    setViewPosition (0, juce::roundToInt (inside));
 }

@@ -67,7 +67,7 @@ public:
             g.fillRoundedRectangle (bounds.expanded (4.0f), 8.0f);
         }
 
-        IlanaTheme::paintWell (g, wellArea(), 6.0f);
+        IlanaTheme::paintWell (g, *this, wellArea(), 6.0f);
 
         if (const auto simShape = (int) readParam ("_shape"); LfoSimShapes::isSim (simShape))
         {
@@ -85,7 +85,7 @@ public:
         if (! LfoShapes::isPhysics ((int) readParam ("_shape")))
             paintTimeRuler (g, plot);
         const auto centreY = plot.getCentreY();
-        const auto halfHeight = plot.getHeight() * 0.42f;
+        const auto halfHeight = plot.getHeight() * reach();
         const auto shape = (int) readParam ("_shape");
 
         g.setColour (juce::Colours::white.withAlpha (0.08f));
@@ -275,7 +275,15 @@ public:
         const auto dotX = plot.getX() + (float) phase * plot.getWidth() / (float) cycles;
         const auto dotY = centreY - value * halfHeight;
 
-        if (! minimal || isMouseOver())
+        // PLAY's: the wave's corners as rings and the dot, always; the longer pictures (random, physics) are the dot alone.
+        if (minimal)
+        {
+            if (const auto drawnCurve = shape == IlanaSynthAudioProcessor::curveShape; ! drawnCurve && shape <= LfoShapes::Square)
+                for (const auto& point : curveFromShape (shape).points)
+                    IlanaTrace::paintHandle (g, pointToScreen (point), traceColour);
+            IlanaTrace::paintPlace (g, { dotX, dotY }, traceColour);
+        }
+        else
         {
             // A short fading tail, about 120 ms of the dot's travel (as
             // Vital's): fresher points bigger and brighter. A wrap or a jump
@@ -759,6 +767,9 @@ private:
         return LfoSimShapes::isSim ((int) readParam ("_shape")) || rulerInside ? bounds : bounds.withTrimmedBottom (rulerHeight + 2.0f);
     }
 
+    // How far a full swing goes from the centre line, of the plot's height (PLAY's small graph uses all it has).
+    float reach() const { return minimal ? 0.46f : 0.42f; }
+
     juce::Rectangle<float> plotArea() const
     {
         if (minimal)
@@ -779,6 +790,12 @@ private:
     {
         if (path.isEmpty())
             return;
+        // (PLAY's: one body of light down to the graph's foot.)
+        if (minimal)
+        {
+            IlanaTrace::paintArea (g, path, traceColour, centreY + halfHeight, plot.getX(), path.getCurrentPosition().x);
+            return;
+        }
         auto filled = path;
         const auto end = path.getCurrentPosition();
         filled.lineTo (end.x, centreY);
@@ -867,7 +884,7 @@ private:
     juce::Point<float> pointToScreen (const LfoCurve::Point& point) const
     {
         const auto plot = plotArea();
-        return { plot.getX() + point.x * plot.getWidth(), plot.getCentreY() - point.y * plot.getHeight() * 0.42f };
+        return { plot.getX() + point.x * plot.getWidth(), plot.getCentreY() - point.y * plot.getHeight() * reach() };
     }
 
     // The little dot halfway along a segment that bends it.
@@ -878,7 +895,7 @@ private:
         const auto plot = plotArea();
         const auto midX = 0.5f * (a.x + b.x);
         const auto y = a.y + (b.y - a.y) * LfoCurve::bend (0.5f, a.tension);
-        return { plot.getX() + midX * plot.getWidth(), plot.getCentreY() - y * plot.getHeight() * 0.42f };
+        return { plot.getX() + midX * plot.getWidth(), plot.getCentreY() - y * plot.getHeight() * reach() };
     }
 
     juce::String pointReadout (int point) const
@@ -1284,11 +1301,18 @@ private:
     {
         for (int i = 0; i + 1 < (int) curve.points.size(); ++i)
         {
-            if (curve.points[(size_t) i + 1].x - curve.points[(size_t) i].x <= 0.02f)
+            if (curve.points[(size_t) i + 1].x - curve.points[(size_t) i].x <= 0.02f || (minimal && ! isMouseOver()))
                 continue;
 
             g.setColour (traceColour.withAlpha (0.8f));
             g.drawEllipse (juce::Rectangle<float> (7.0f, 7.0f).withCentre (tensionHandle (i)), 1.2f);
+        }
+
+        if (minimal)
+        {
+            for (const auto& point : curve.points)
+                IlanaTrace::paintHandle (g, pointToScreen (point), traceColour);
+            return;
         }
 
         for (const auto& point : curve.points)
@@ -1435,7 +1459,7 @@ private:
     {
         const auto plot = bounds.reduced (10.0f, 14.0f);
         const auto centreY = plot.getCentreY();
-        const auto halfHeight = plot.getHeight() * 0.42f;
+        const auto halfHeight = plot.getHeight() * reach();
         const auto stepWidth = plot.getWidth() / 16.0f;
         const auto playing = juce::jlimit (0, 15, (int) (phaseSmoother.get (processorRef.getLfoPhase (index), currentRate()) * 16.0f));
         // The step under the mouse lights as well, as an arp lane's does.
@@ -1529,9 +1553,9 @@ public:
     }
 
 private:
-    static float valueFromY (float y, juce::Rectangle<float> plot)
+    float valueFromY (float y, juce::Rectangle<float> plot) const
     {
-        const auto halfHeight = juce::jmax (1.0f, plot.getHeight() * 0.42f);
+        const auto halfHeight = juce::jmax (1.0f, plot.getHeight() * reach());
         return juce::jlimit (-1.0f, 1.0f, (plot.getCentreY() - y) / halfHeight);
     }
 

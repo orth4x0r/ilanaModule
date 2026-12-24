@@ -26,7 +26,6 @@
 #include "PluginProcessor.h"
 #include "gui/HeaderWidgets.h"
 #include "gui/ConfirmOverlay.h"
-#include "gui/FxChainChips.h"
 #include "gui/IlanaLookAndFeel.h"
 #include "gui/InfoStrip.h"
 #include "gui/KeyboardStrip.h"
@@ -35,7 +34,7 @@
 #include "gui/ModHoverPopup.h"
 #include "gui/ModSourceChip.h"
 #include "gui/OutputMeter.h"
-#include "gui/OutputView.h"
+#include "gui/pages/OscColumnParts.h"
 #include "gui/PopupStack.h"
 #include "gui/PresetPanel.h"
 #include "gui/SavePresetOverlay.h"
@@ -195,7 +194,15 @@ private:
     void chooseVitalFiles();
     int currentDesignWidth() const { return designWidth; }
     void applyAspectAndLimits();
-    void showPresetMenu();
+    void showMoreMenu();
+
+public:
+    static constexpr int firstEffectItem = 1000;
+    static constexpr const char* appVersion = "1.1";
+    juce::PopupMenu buildMoreMenu();
+    void toggleFxBypass (int slot);
+
+private:
     void showDiceMenu();
     void showSettingsMenu (bool tuningOnly = false);
 
@@ -252,7 +259,6 @@ private:
     // window, so the pages above keep their size and layout.
     static constexpr int keyboardHeight = 32;
     int totalDesignHeight() const { return designHeight + (keyboardVisible ? keyboardHeight : 0); }
-    static constexpr const char* appVersion = "1.1";
 
     IlanaSynthAudioProcessor& processorRef;
     std::array<bool, (size_t) Mod::Source::Count> usedModSources {};
@@ -310,16 +316,17 @@ private:
     SavePresetOverlay saveOverlay { processorRef };
 
     // The tabs span the whole width, so the pages start at x = 0 and keep their
-    // own 14 px gutter (the mockup's content rectangle); the tab bar's row of
-    // buttons is inset 14 px.
+    // own 14 px gutter; their buttons stand between the mark and the preset.
     struct ShellTabs : public juce::TabbedComponent
     {
         ShellTabs() : juce::TabbedComponent (juce::TabbedButtonBar::TabsAtTop) {}
 
+        static constexpr int tabsX = 50, tabsWidth = IlanaSynthAudioProcessor::isEffectBuild ? 450 : 386;
+
         void resized() override
         {
             juce::TabbedComponent::resized();
-            getTabbedButtonBar().setBounds (14, 0, getWidth() - 28, getTabBarDepth());
+            getTabbedButtonBar().setBounds (tabsX, 14, tabsWidth, 28);
         }
     };
     ShellTabs tabs;
@@ -334,22 +341,20 @@ private:
     int visibleTabCount = 0; // the tabs with a button in the row; (all of them now)
     std::unique_ptr<juce::Component> scopePanel;
     std::unique_ptr<juce::Component> scopeWindow; // the scope popped out (WINDOW)
-    GhostButton scopeButton { "SCOPE" };
+    IconButton scopeButton { "scope", IlanaIcons::Icon::Scope, "Scope\nShow the oscilloscope and spectrum over any page." };
 
     PresetDisplay presetDisplay;
     IconButton prevButton { "prev", IlanaIcons::Icon::ChevronLeft, "Previous preset" };
     IconButton nextButton { "next", IlanaIcons::Icon::ChevronRight, "Next preset" };
     IconButton favButton { "fav", IlanaIcons::Icon::Star, "Favourite  (Ctrl+L)\nMark this preset as a favourite." };
     IconButton saveButton { "save", IlanaIcons::Icon::Save, "Save preset\nSave the current sound as a user preset." };
-    IconButton moreButton { "more", IlanaIcons::Icon::More, "Preset options\nNew patch (Ctrl+N), load from file, open the preset folder." };
+    IconButton moreButton { "more", IlanaIcons::Icon::More, "More\nNew patch (Ctrl+N), save as, load and import; the edit history, the effects on now, CPU and tempo." };
     IconButton undoButton { "undo", IlanaIcons::Icon::Undo, "Undo  (Ctrl+Z)" };
     IconButton redoButton { "redo", IlanaIcons::Icon::Redo, "Redo  (Ctrl+Shift+Z)" };
-    IconButton historyButton { "history", IlanaIcons::Icon::History, "History\nJump back to any earlier change." };
     ABButton abButton;
     IconButton diceButton { "dice", IlanaIcons::Icon::Dice, "Randomise\nRoll a new patch (Ctrl+R), or randomise one part of it." };
     IconButton settingsButton { "settings", IlanaIcons::Icon::Gear, "Settings\nVoice mode, voices and pitch-bend range, skin, interface size, keyboard and the welcome tour." };
-    GhostButton keysButton { "KEYBOARD" };
-    GhostButton helpButton { "?" };
+    IconButton keysButton { "keys", IlanaIcons::Icon::Keys, "Keyboard" };
 
     std::unique_ptr<juce::FileChooser> fileChooser;
     std::unique_ptr<WavetableEditor> wavetableEditor;
@@ -386,29 +391,6 @@ private:
         void mouseDown (const juce::MouseEvent&) override { editor.claimGlobalHooks(); }
         IlanaSynthAudioProcessorEditor& editor;
     } hookClaimer { *this };
-    // The header's live waveform strip (click: the scope).
-    OutputView headerScope { processorRef };
-    // VOICES in the status line: a click opens the voice settings.
-    struct ClickArea : public juce::Component, public juce::SettableTooltipClient
-    {
-        std::function<void()> onClick;
-        // What the area draws (the tab bar's read-outs, the tuning pill).
-        std::function<void (juce::Graphics&, juce::Rectangle<int>, bool hover)> onPaint;
-        void paint (juce::Graphics& g) override
-        {
-            if (onPaint != nullptr)
-                onPaint (g, getLocalBounds(), isMouseOver());
-        }
-        void mouseEnter (const juce::MouseEvent&) override { if (onClick != nullptr) repaint(); }
-        void mouseExit (const juce::MouseEvent&) override { if (onClick != nullptr) repaint(); }
-        void mouseUp (const juce::MouseEvent& event) override
-        {
-            if (onClick != nullptr && getLocalBounds().contains (event.getPosition()))
-                onClick();
-        }
-    };
-    ClickArea voicesArea;
-    juce::String readoutSignature; // (what the BPM / CPU / VOICES readouts last said)
     // TUNING beside the preset's category while a Scala scale or MTS-ESP
     // plays (a click on it opens the tuning menu).
     juce::String tuningText;
@@ -422,23 +404,12 @@ private:
     bool browsingAccepted = false;
     void updateMasterTooltip();
     juce::String masterBaseTooltip, shownPresetLevel;
-    // The shell (shell mockup): a 52 px header, a 34 px tab bar and a 78 px
-    // dock; the pages get what is between (86 px from the top, 78 from the
-    // bottom).
-    static constexpr int headerHeight = 52, tabBarHeight = 34, dockHeight = 78;
-    // The tab bar's read-outs, right-aligned: tempo, VOICES (a button: it
-    // opens the voice settings) and CPU.
-    ClickArea bpmArea, cpuArea;
-    // BPM shows only while something follows the tempo (UI review 31, item 21).
-    bool tempoInUse() const;
-    bool bpmWanted = false;
-    // The FX chain's chips, in the tab row on every page (item 35).
-    FxChainChips fxChips { processorRef };
-    std::function<void (int)> openFxSlot;
+    // The shell (2026-12-23): one 46 px bar with the mark, the tabs, the preset and the tools, and a 74 px dock; the
+    // pages get what is between.
+    static constexpr int headerHeight = 46, dockHeight = 74;
     // The dock's place, and where its source groups part (x of the thin rules).
     juce::Rectangle<int> dockBounds, chipRowBounds;
     std::array<int, 2> chipSeparatorX {};
-    int statusStartX = 0;
 
     std::vector<std::unique_ptr<ModSourceChip>> chips;
     // Every LFO and envelope has a chip, shown while that module is in the
@@ -462,7 +433,7 @@ private:
     std::unique_ptr<ModSourceChip> makeSourceChip (int source);
     void showSourceMenu (juce::Component& target, int source);
     // "+": a picker for the LFOs and envelopes not in the pool yet.
-    GhostButton moreChipsButton;
+    PlusButton moreChipsButton;
     void updateChipVisibility();
     void layoutChips (juce::Rectangle<int> row);
     void showChipPicker();
@@ -507,8 +478,6 @@ private:
     juce::Rectangle<int> macroRowBounds;
     std::unique_ptr<StripKnob> masterKnob;
     std::unique_ptr<OutputMeter> outputMeter;
-    // Where the header's action groups (file, edit, tools) part, in header x.
-    std::array<int, 2> headerSeparatorX {};
     bool keyboardVisible = false;
     juce::int64 loadedFingerprint = 0;
     void rememberLoadedFingerprint();
