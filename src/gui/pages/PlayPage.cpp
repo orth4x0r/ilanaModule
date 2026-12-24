@@ -758,7 +758,7 @@ void BodyDisplay::paint (juce::Graphics& g)
         width[m] = hz[m] * (0.012 + 0.07 / (1.0 + 5.0 * life * (double) lifeScale));
     }
 
-    juce::Path path;
+    juce::Path path; // (short of the plot's foot: LEVEL's modulation arc comes up to it)
     const auto steps = juce::jmax (16, (int) plot.getWidth() * 2);
     for (int i = 0; i <= steps; ++i)
     {
@@ -809,7 +809,7 @@ void SubWaveDisplay::paint (juce::Graphics& g)
         // rounds the square and saw and fattens the sine (the picture didn't change).
         if (colour > 0.0005)
             v = std::tanh (v * (1.0 + 6.0 * colour)) / std::tanh (1.0 + 6.0 * colour);
-        const auto point = juce::Point<float> (plot.getX() + (float) i / (float) steps * plot.getWidth(), plot.getCentreY() - (float) v * plot.getHeight() * 0.5f);
+        const auto point = juce::Point<float> (plot.getX() + (float) i / (float) steps * plot.getWidth(), plot.getCentreY() - (float) v * plot.getHeight() * 0.38f);
         if (i == 0)
             path.startNewSubPath (point);
         else
