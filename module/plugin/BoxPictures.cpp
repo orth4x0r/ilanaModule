@@ -446,15 +446,6 @@ bool paintBoxPicture (juce::Graphics& g, juce::Rectangle<float> r, const KindDef
         p.caption ("GATE + PITCH -> NOTES");
         return true;
     }
-    if (id == "vca")
-    {
-        // In to out: a line whose slope is the gain.
-        const float gain = value ("gain");
-        p.hline (0.0f, -1.1f, 1.1f);
-        p.trace (p.curve ([gain] (float t) { return (t * 2.0f - 1.0f) * gain; }, -1.1f, 1.1f), p.at (0, 0, -1.1f, 1.1f).y, tint);
-        p.caption ("IN / OUT", juce::String (juce::roundToInt (gain * 100.0f)) + " %");
-        return true;
-    }
     if (id == "mix" || id == "macros")
     {
         const bool macros = id == "macros";
@@ -466,17 +457,6 @@ bool paintBoxPicture (juce::Graphics& g, juce::Rectangle<float> r, const KindDef
             p.bar (t0 + 0.02f, t1 - 0.02f, 1.0f, 0.0f, 1.0f, Ui::line);
             p.bar (t0 + 0.02f, t1 - 0.02f, juce::jmax (0.02f, v), 0.0f, 1.0f, tint.withAlpha (0.85f));
         }
-        p.caption (macros ? "MACROS " + choiceName ("bank") : juce::String ("LEVELS"));
-        return true;
-    }
-    if (id == "out")
-    {
-        const float level = value ("level");
-        p.bar (0.0f, 1.0f, 1.0f, 0.0f, 1.0f, Ui::line);
-        g.setColour (tint.withAlpha (0.85f));
-        const auto meter = juce::Rectangle<float> (p.r.getX(), p.r.getCentreY() - 6.0f, p.r.getWidth() * level, 12.0f);
-        g.fillRoundedRectangle (meter, 3.0f);
-        p.caption ("TO " + choiceName ("bus"), juce::String (juce::Decibels::toString (juce::Decibels::gainToDecibels (level), 1)));
         return true;
     }
     if (id == "midi_out")

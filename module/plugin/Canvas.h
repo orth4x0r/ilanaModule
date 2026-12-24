@@ -1,11 +1,14 @@
-// ilanaModule: the canvas. Boxes are ilanaSynth cards shrunk to the canvas
-// (tinted card, tag, rings, wells), cables run between their ports, and the
-// whole thing pans and zooms. Every edit goes through CanvasHost, which owns
+// ilanaModule: the canvas. Boxes that touch are connected (Snap.h): sound runs
+// sideways and down a stack of effects, a modulator sits under what it moves;
+// cables are drawn only for the rest. The whole thing pans and zooms.
+// SnapCanvas.cpp holds the snapping: where the cards sit, the seams between
+// them, the labels of their cables, and dragging a card into place. Every edit goes through CanvasHost, which owns
 // the patch (and the undo history).
 #pragma once
 
 #include "Patch.h"
 #include "Catalog.h"
+#include "Snap.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -21,6 +24,9 @@ struct CanvasHost
     virtual const Patch& currentPatch() const = 0;
     // A structural edit (undoable). False = refused, the patch stays.
     virtual bool applyEdit (const Patch& next, const juce::String& what) = 0;
+    // Where the boxes sit and what they are snapped to, taken as it is: no undo
+    // step, no rebuild (the canvas arranged a patch that never was).
+    virtual void storeLayout (const Patch&) {}
     // A knob moving (no rebuild); endKnobGesture makes it one undo step.
     virtual void knobMoved (int moduleId, const std::string& paramId, float value) = 0;
     virtual void knobGestureEnded() = 0;
@@ -70,6 +76,20 @@ public:
     void moveBox (int id, juce::Point<float> to); // and drop-on-cable insert
     void showLibrary (juce::Point<float> worldAt, std::function<void (const std::string&)> picked = {});
 
+    // Snapping. A box dragged to another's edge snaps to it: the two are
+    // connected; dragged away it comes loose and its cable shows.
+    bool isSnapped (int id) const;
+    void pullApart (int id);
+    void duplicateBox (int id);
+    // Another kind of box in the same place (an oscillator's menu): cables and
+    // knobs that exist there too stay.
+    void swapKind (int id, const std::string& kind);
+    // The slot under the last box: an effect goes in just before Out, snapped.
+    void addAtEnd (const std::string& kind);
+    const Snap::Links& getSnaps() const { return snaps; }
+    void boxSizeChanged(); // (a card grew or shrank: its neighbours follow)
+    void forgetLooks();    // (another patch: controls asked for with "+" are the last one's)
+
     // Foldable groups. Shift-click a box (or shift-drag over boxes) to pick
     // several; group them from a box's menu.
     void togglePicked (int id);
@@ -107,8 +127,17 @@ public:
     void setHoverBox (int id);
     int getHoverBox() const { return hoverBox; }
     juce::Component& getWorld();
+    // A cable's label or a seam under the mouse, on a card: the press is its own.
+    bool overlayPressed (const juce::MouseEvent& e);
+    void overlayDragged (const juce::MouseEvent& e);
+    void overlayReleased (const juce::MouseEvent& e);
+    void boxDragStarted (int id);
+    void boxDragged (int id, juce::Point<float> to);
+    void boxDropped (int id);
+    bool isDraggingBox() const { return boxDrag.moved; }
+    // Ports rest unseen until the card is under the mouse or a cable is held.
+    bool portsShownOn (const BoxView& box) const;
     void portPressed (BoxView& box, int port, bool output, const juce::MouseEvent& e);
-    void modPortPressed (BoxView& box, int param, const juce::MouseEvent& e);
     void portDragged (const juce::MouseEvent& e);
     void portReleased (const juce::MouseEvent& e);
     void boxSelected (int id);
@@ -150,6 +179,34 @@ private:
     int cableAt (juce::Point<float> world, float tolerance) const;
     int handleAt (juce::Point<float> world) const;
     void cableMenu (int cableIndex);
+    void showKnobMenu (int fromId, const std::string& fromPort, int toId); // which knob a cable moves
+
+    // SnapCanvas.cpp
+    struct Identity { juce::String title; juce::Colour colour; };
+    std::map<int, Identity> identities() const;
+    Patch patchAsShown() const;               // the patch, boxes where they are drawn
+    void fitCards (const Snap::Links& links); // the stacks' widths, the rows' heights
+    std::map<int, Snap::Size> cardSizes() const;
+    void arrangeIfNew();
+    void placeBoxes();
+    void separateFamilies();
+    void separateGroups();
+    void placeGroups();
+    void updateOverlay(); // seams and labels
+    juce::Rectangle<float> cardOf (int id) const; // in the world
+    struct CableEnd { juce::Point<float> at, out; }; // where it meets the card, which way it leaves
+    CableEnd cableEnd (int id, const std::string& port, bool output, juce::Point<float> toward) const;
+    bool edgeBlocked (int id, bool right, float y) const;
+    bool cableShown (const Cable& c) const; // drawn as a line
+    juce::String cableLabel (const Cable& c) const;
+    bool pressOverlay (juce::Point<float> world, const juce::MouseEvent& e);
+    int insertOnCable (Patch& next, int id, int cable) const; // 0 = it doesn't fit there
+    // Where a dragged box would snap: under or beside another, or another to it.
+    struct SnapSpot { int parent = 0, child = 0; bool below = false; float distance = 1.0e9f; };
+    SnapSpot findSnap (int id, juce::Rectangle<float> card, const std::vector<int>& moving) const;
+    bool canJoin (const Patch& p, int parent, int child, bool below) const;
+    void join (Patch& next, const SnapSpot& spot) const;
+    int seamNear (juce::Point<float> world, float reach) const; // a cable index, -1 = none
     // CABLE TOOLS: the badge a shaped wire wears, and the panel behind it.
     juce::Point<float> badgePoint (const Cable& c) const;
     int badgeAt (juce::Point<float> world) const;
@@ -159,6 +216,22 @@ private:
     juce::Point<float> inputPoint (int id, const std::string& port) const;
     const BoxGroup* foldedGroupOf (int boxId) const;
     bool hiddenCable (const Cable& c) const; // both ends inside one folded group
+
+    // What is drawn over the cards for the cables no line is drawn for, and at
+    // the end of those that move a knob.
+    struct Label { int cable = -1; juce::Rectangle<float> area; juce::String text; juce::Colour colour; };
+    struct Seam { int cable = -1; juce::Point<float> at; bool below = false, mod = false; juce::Colour colour; };
+    std::vector<Label> labels;
+    std::vector<Seam> seams;
+    Snap::Links snaps;
+    struct BoxDrag
+    {
+        bool moved = false;
+        std::vector<int> ids; // the box, and what is snapped to it
+        std::map<int, juce::Point<int>> from;
+        SnapSpot spot;
+    } boxDrag;
+    std::unique_ptr<juce::Button> addSlot;
 
     CanvasHost& host;
     std::unique_ptr<World> world;

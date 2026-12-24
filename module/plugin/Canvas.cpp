@@ -1,6 +1,7 @@
 #include "Canvas.h"
 #include "CableToolsPanel.h"
 #include "compiler/Split.h"
+#include "BoxKnobs.h"
 #include "BoxView.h"
 #include "GroupView.h"
 #include "GroupLibrary.h"
@@ -19,9 +20,9 @@ namespace ilm
 namespace
 {
 using namespace IlanaTheme;
-const juce::Colour notesColour { 0xff9be15d };
 constexpr float minZoom = 0.3f, maxZoom = 2.0f;
 constexpr int worldSize = 8000;
+constexpr float chatTabRoom = 14.0f; // (the CLAUDE tab on the right edge)
 
 PortType outType (const Patch& p, int id, const std::string& port)
 {
@@ -131,7 +132,7 @@ struct Canvas::World : public juce::Component,
             if (step == s.step && ! pulse) continue;
             const bool lineMoved = step != s.step;
             s.step = step;
-            if (canvas.hiddenCable (c) || canvas.findView (c.fromId) == nullptr || canvas.findView (c.toId) == nullptr) continue;
+            if (! canvas.cableShown (c)) continue;
             const auto path = canvas.cablePath (c);
             if (lineMoved) repaint (cableArea (path));
             if (pulse)
@@ -155,12 +156,22 @@ struct Canvas::World : public juce::Component,
     float phase = 0.0f;
     int lastOns = 0;
     std::uint64_t lastKeys[2] {};
-    // (Modulation cables land on their box's mod ports, so every cable runs
-    // under the boxes now.)
+    // Cables run under the cards; those of the card under the mouse over them.
     void paint (juce::Graphics& g) override { paintCables (g, false); paintCables (g, true); }
     void paintOverChildren (juce::Graphics& g) override
     {
+        if (canvas.hoverBox != 0 && ! canvas.drag.active)
+        {
+            hoverPass = true;
+            paintCables (g, false);
+            paintCables (g, true);
+            hoverPass = false;
+        }
+        paintSeams (g);
+        paintLabels (g);
         paintBadges (g);
+        paintPortNames (g);
+        if (canvas.boxDrag.spot.parent != 0) paintSpot (g);
         if (canvas.lassoing)
         {
             g.setColour (accent().withAlpha (0.08f));
@@ -198,7 +209,85 @@ struct Canvas::World : public juce::Component,
             }
         }
     }
-    // CABLE TOOLS badges, over the boxes (under them the port names cut them).
+    bool hoverPass = false;
+    // Where two snapped cards touch: which way the sound runs, or the modulator
+    // pointing up at what it moves.
+    void paintSeams (juce::Graphics& g)
+    {
+        for (auto& s : canvas.seams)
+        {
+            if (! g.clipRegionIntersects (juce::Rectangle<float> (24.0f, 24.0f).withCentre (s.at).toNearestInt())) continue;
+            g.setColour (s.colour);
+            juce::Path p;
+            if (s.mod)
+            {
+                p.addTriangle (s.at.x - 7.0f, s.at.y, s.at.x + 7.0f, s.at.y, s.at.x, s.at.y - 7.0f);
+                g.fillPath (p);
+                continue;
+            }
+            if (s.below) { p.startNewSubPath (s.at.x - 6.5f, s.at.y - 3.5f); p.lineTo (s.at.x, s.at.y + 3.0f); p.lineTo (s.at.x + 6.5f, s.at.y - 3.5f); }
+            else { p.startNewSubPath (s.at.x - 3.5f, s.at.y - 6.5f); p.lineTo (s.at.x + 3.0f, s.at.y); p.lineTo (s.at.x - 3.5f, s.at.y + 6.5f); }
+            g.strokePath (p, juce::PathStrokeType (2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+    }
+    // The knob a cable moves and how far, in its source's colour.
+    void paintLabels (juce::Graphics& g)
+    {
+        const bool words = BoxView::detailFor (canvas.zoom) == 0;
+        for (auto& l : canvas.labels)
+        {
+            if (! g.clipRegionIntersects (l.area.getSmallestIntegerContainer())) continue;
+            g.setColour (l.colour);
+            g.fillRoundedRectangle (l.area, l.area.getHeight() * 0.5f);
+            if (! words) continue;
+            g.setColour (juce::Colour (0xff101114));
+            g.setFont (font (TextSize::tiny, true, true));
+            g.drawText (l.text, l.area, juce::Justification::centred, false);
+        }
+    }
+    // The ports' names, outside the card, while its ports show.
+    void paintPortNames (juce::Graphics& g)
+    {
+        if (BoxView::detailFor (canvas.zoom) > 0) return;
+        const auto f = juce::Font (font (TextSize::tiny));
+        g.setFont (f);
+        auto name = [&] (juce::Point<float> at, const std::string& text, bool right)
+        {
+            const auto t = juce::String (text).toUpperCase();
+            const float w = juce::GlyphArrangement::getStringWidth (f, t) + 10.0f;
+            const auto r = juce::Rectangle<float> (right ? at.x + 10.0f : at.x - 10.0f - w, at.y - 8.0f, w, 16.0f);
+            g.setColour (Ui::bg.withAlpha (0.94f));
+            g.fillRoundedRectangle (r, 4.0f);
+            g.setColour (Ui::text2);
+            g.drawText (t, r, juce::Justification::centred, false);
+        };
+        const auto* source = canvas.drag.active ? canvas.findView (canvas.drag.boxId) : nullptr;
+        for (auto& [vid, v] : canvas.views)
+        {
+            if (! v->isVisible() || (vid != canvas.hoverBox && source == nullptr) || ! canvas.portsShownOn (*v)) continue;
+            const auto& k = v->getKind();
+            const auto at = v->getPosition().toFloat();
+            // (while a cable is held: only what it can go into)
+            const auto held = source == nullptr ? PortType::Audio : canvas.drag.fromOutput ? source->getKind().outputs[(size_t) canvas.drag.port].type : source->getKind().inputs[(size_t) canvas.drag.port].type;
+            for (size_t i = 0; i < k.inputs.size(); ++i)
+                if (source == nullptr || (canvas.drag.fromOutput && v.get() != source && cableFits (held, k.inputs[i].type))) name (at + v->inputPos ((int) i), k.inputs[i].name, false);
+            for (size_t i = 0; k.id != "out" && i < k.outputs.size(); ++i)
+                if (source == nullptr || (! canvas.drag.fromOutput && v.get() != source && cableFits (k.outputs[i].type, held))) name (at + v->outputPos ((int) i), k.outputs[i].name, true);
+        }
+    }
+    // A held card near an edge it can snap to: the edge lights.
+    void paintSpot (juce::Graphics& g)
+    {
+        const auto& s = canvas.boxDrag.spot;
+        const auto r = canvas.cardOf (s.parent);
+        const auto edge = s.below ? juce::Rectangle<float> (r.getX(), r.getBottom() - 1.0f, r.getWidth(), 4.0f)
+                                  : juce::Rectangle<float> (r.getRight() - 1.0f, r.getY(), 4.0f, r.getHeight());
+        g.setColour (accent());
+        g.fillRoundedRectangle (edge, 2.0f);
+        g.setColour (accent().withAlpha (0.25f));
+        g.fillRoundedRectangle (edge.expanded (4.0f), 6.0f);
+    }
+    // CABLE TOOLS badges, over the boxes.
     void paintBadges (juce::Graphics& g)
     {
         const auto& patch = canvas.host.currentPatch();
@@ -206,12 +295,11 @@ struct Canvas::World : public juce::Component,
         {
             if (! c.tools.active() || canvas.hiddenCable (c)) continue;
             if (canvas.findView (c.fromId) == nullptr || canvas.findView (c.toId) == nullptr) continue;
-            const auto colour = PinStyle::colour (outType (patch, c.fromId, c.fromPort));
+            const auto colour = colourOf (patch, c);
             const auto text = juce::String (c.tools.badge());
             const auto f = juce::Font (font (TextSize::tiny, true).withKerningFactor (0.04f));
             const float w = juce::GlyphArrangement::getStringWidth (f, text) + 14.0f;
-            const auto at = canvas.badgePoint (c);
-            const auto pill = juce::Rectangle<float> (w, 18.0f).withCentre (at);
+            const auto pill = juce::Rectangle<float> (w, 18.0f).withCentre (canvas.badgePoint (c));
             g.setColour (Ui::bg);
             g.fillRoundedRectangle (pill.expanded (1.5f), 9.0f);
             g.setColour (colour.withAlpha (0.22f));
@@ -223,71 +311,56 @@ struct Canvas::World : public juce::Component,
             g.drawText (text, pill, juce::Justification::centred, false);
         }
     }
+    // A cable has the colour of what it carries; one that moves a knob, its source box's.
+    juce::Colour colourOf (const Patch& patch, const Cable& c) const
+    {
+        const auto type = outType (patch, c.fromId, c.fromPort);
+        if (c.toParam() || type == PortType::Mod)
+            if (const auto* v = canvas.findView (c.fromId)) return v->colour();
+        return type == PortType::Audio ? BoxLook::audio : PinStyle::colour (type);
+    }
     void paintCables (juce::Graphics& g, bool modLayer)
     {
         const auto& patch = canvas.host.currentPatch();
+        const int h = canvas.hoverBox;
         for (size_t i = 0; i < patch.cables.size(); ++i)
         {
             const auto& c = patch.cables[i];
-            if (c.toParam() != modLayer || canvas.hiddenCable (c)) continue;
-            auto* from = canvas.findView (c.fromId);
-            if (from == nullptr || canvas.findView (c.toId) == nullptr) continue;
+            if (c.toParam() != modLayer || ! canvas.cableShown (c)) continue;
+            if (hoverPass && c.fromId != h && c.toId != h) continue;
             const auto path = canvas.cablePath (c);
             if (! g.clipRegionIntersects (cableArea (path))) continue;
             const auto type = outType (patch, c.fromId, c.fromPort);
             const auto signal = signalOf (i, c);
             const float fade = fadeOf (c), live = signal.level, glow = signal.line();
-            const auto colour = PinStyle::colour (type).withMultipliedAlpha (fade); // (by what it carries, as Blueprint's wires)
-            // Per note: a bundle of strands, shown when its box is hovered (at rest
-            // one line, so the busiest signal doesn't outweigh the audio).
-            const bool strands = canvas.runsPerNote (c.fromId) && type != PortType::Mod && ! c.toParam()
-                              && (type != PortType::Notes || (canvas.hoverBox != 0 && (c.fromId == canvas.hoverBox || c.toId == canvas.hoverBox)));
-            if (c.toParam())
+            const auto colour = colourOf (patch, c).withMultipliedAlpha (fade);
+            auto stroke = [&] (float width) { g.strokePath (path, juce::PathStrokeType (width, juce::PathStrokeType::curved, juce::PathStrokeType::rounded)); };
+            if (type == PortType::Mod || c.toParam())
             {
-                juce::Path dashed;
-                const float dashes[] { 5.0f, 4.0f };
-                // (quiet until its box is hovered or it carries something: many of them hatch the canvas otherwise)
-                const bool lit = canvas.hoverBox != 0 && fade > 0.99f;
-                juce::PathStrokeType (lit ? 2.0f : 1.3f).createDashedStroke (dashed, path, dashes, 2);
-                g.setColour (colour.withMultipliedAlpha (lit ? 1.0f : 0.45f + 0.55f * glow));
-                g.fillPath (dashed);
+                g.setColour (colour.withMultipliedAlpha (0.75f + 0.25f * glow));
+                stroke (2.0f);
                 // A pulse riding toward the knob while the modulator moves.
                 if (live > 1.0e-3f)
                 {
                     const float len = path.getLength();
-                    const float at = std::fmod (phase * pulseSpeed, juce::jmax (1.0f, len));
-                    const auto dot = path.getPointAlongPath (at);
-                    g.setColour (colour.withMultipliedAlpha (0.35f + 0.65f * live));
+                    const auto dot = path.getPointAlongPath (std::fmod (phase * pulseSpeed, juce::jmax (1.0f, len)));
+                    g.setColour (colour.brighter (0.4f).withMultipliedAlpha (0.35f + 0.65f * live));
                     g.fillEllipse (juce::Rectangle<float> (5.0f + 3.0f * live, 5.0f + 3.0f * live).withCentre (dot));
                 }
-                // The depth handle: a dot at the middle, its ring showing depth.
-                const auto mid = path.getPointAlongPath (path.getLength() * 0.5f);
-                g.setColour (Ui::bg);
-                g.fillEllipse (juce::Rectangle<float> (16.0f, 16.0f).withCentre (mid));
-                juce::Path arc;
-                const float d = juce::jlimit (-1.0f, 1.0f, c.depth);
-                arc.addCentredArc (mid.x, mid.y, 6.0f, 6.0f, 0.0f, 0.0f, d * juce::MathConstants<float>::pi, true);
-                g.setColour (colour);
-                g.strokePath (arc, juce::PathStrokeType (2.0f));
-                g.setColour (Ui::line);
-                g.drawEllipse (juce::Rectangle<float> (16.0f, 16.0f).withCentre (mid), 1.0f);
             }
-            else if (strands)
+            else if (type == PortType::Audio && canvas.runsPerNote (c.fromId))
             {
-                // Per note: a bundle of thin strands (it merges where it lands ONCE).
-                for (float off : { -3.0f, 0.0f, 3.0f })
-                {
-                    g.setColour (colour.withMultipliedAlpha (0.75f));
-                    g.strokePath (path, juce::PathStrokeType (1.3f), juce::AffineTransform::translation (0.0f, off));
-                }
+                // Per note: three thin strands; once: one line.
+                g.setColour (colour.withMultipliedAlpha (0.7f + 0.3f * glow));
+                for (float off : { -3.0f, 0.0f, 3.0f }) g.strokePath (path, juce::PathStrokeType (1.4f), juce::AffineTransform::translation (0.0f, off));
             }
             else
             {
                 // (the glow brightens with the level running through it)
-                g.setColour (colour.withMultipliedAlpha (0.25f + 0.35f * glow));
-                g.strokePath (path, juce::PathStrokeType (6.0f + 3.0f * glow, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                g.setColour (colour.withMultipliedAlpha (0.18f * glow));
+                stroke (6.0f + 3.0f * glow);
                 g.setColour (colour);
-                g.strokePath (path, juce::PathStrokeType (type == PortType::Notes ? 2.0f : 3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                stroke (type == PortType::Notes ? 2.0f : 3.0f);
             }
             // Reroute dots.
             for (auto& v : c.via)
@@ -326,7 +399,7 @@ juce::String Canvas::currentHint() const
     if (lassoing) return "let go to pick the boxes inside";
     if (! picked.empty()) return "ctrl+G: group" + dot + "drag: move them together" + dot + "click the canvas: let go";
     if (host.currentPatch().modules.size() <= 1) return "right-click: add a box";
-    return "right-click: add a box" + dot + "drag from a port: cable" + dot + "ctrl+wheel: zoom" + dot + "shift-drag: pick";
+    return "right-click: add a box" + dot + "drag a box to another: they snap" + dot + "drag from a port: cable" + dot + "ctrl+wheel: zoom" + dot + "shift-drag: pick";
 }
 
 void Canvas::paintOverChildren (juce::Graphics& g)
@@ -381,21 +454,8 @@ void Canvas::refresh()
             world->addAndMakeVisible (*view);
             it = views.insert_or_assign (m.id, std::move (view)).first;
         }
-        auto& v = *it->second;
-        v.sync (m);
-        v.setDetail (BoxView::detailFor (zoom));
-        std::vector<std::pair<int, float>> mods;
-        for (auto& c : patch.cables)
-            if (c.toId == m.id && c.toParam())
-            {
-                const int pi = v.getKind().paramIndex (c.paramId());
-                if (pi < 0) continue;
-                auto found = std::find_if (mods.begin(), mods.end(), [pi] (auto& e) { return e.first == pi; });
-                if (found == mods.end()) mods.push_back ({ pi, c.depth });
-                else found->second += c.depth;
-            }
-        v.setModulated (mods);
-        v.setTopLeftPosition ((int) m.x, (int) m.y);
+        it->second->setDetail (BoxView::detailFor (zoom));
+        it->second->sync (m);
     }
     for (auto it = views.begin(); it != views.end();)
         if (! seen.count (it->first)) it = views.erase (it);
@@ -408,179 +468,38 @@ void Canvas::refresh()
         if (drag.active && (dv == nullptr || drag.port < 0 || drag.port >= dn)) { drag = {}; lassoing = false; }
         if (selected != 0 && findView (selected) == nullptr) selected = 0;
         if (hoverBox != 0 && findView (hoverBox) == nullptr) hoverBox = 0;
+        if (boxDrag.moved) boxDrag = {};
         const int nc = (int) patch.cables.size();
         if (depthCable >= nc) depthCable = -1;
         if (rerouteCable >= nc) { rerouteCable = -1; rerouteIndex = -1; }
         if (clickCable >= nc) clickCable = -1;
     }
 
-    // Boxes grow (parity added knobs; a menu shows more): a card that would
-    // sit on top of the card above it is drawn just under it instead, so
-    // nothing hides. Display only: dragging the box saves where it shows.
+    // What each box is called and its colour, then who moves its knobs (in
+    // the movers' colours).
+    snaps = Snap::links (patch);
+    auto name = [this]
     {
-        std::vector<BoxView*> order;
-        std::map<int, bool> foldedMember;
-        for (auto& g : patch.groups)
-            if (g.folded) for (int mid : g.members) foldedMember[mid] = true;
-        for (auto& [vid, v] : views) if (! foldedMember.count (vid)) order.push_back (v.get());
-        std::sort (order.begin(), order.end(), [] (auto* a, auto* b) { return a->getY() != b->getY() ? a->getY() < b->getY() : a->getX() < b->getX(); });
-        auto card = [] (BoxView* v) { return v->cardArea().toNearestInt() + v->getPosition(); };
-        for (size_t i = 1; i < order.size(); ++i)
-            for (int pass = 0, moved = 1; moved && pass < 8; ++pass)
-            {
-                moved = 0;
-                for (size_t j = 0; j < i; ++j)
-                {
-                    const auto above = card (order[j]).expanded (0, 12), me = card (order[i]);
-                    if (! above.intersects (me)) continue;
-                    order[i]->setTopLeftPosition (order[i]->getX(), above.getBottom() - (me.getY() - order[i]->getY()));
-                    moved = 1;
-                }
-            }
-
-        // Open groups (split blocks) move as one: a frame that would sit on
-        // another frame, or on a card above its tab, slides right or down
-        // (whichever is less) with all its boxes. Display only, like above.
-        struct Frame { const BoxGroup* g; juce::Rectangle<int> r; };
-        auto frameOf = [this] (const BoxGroup& g)
-        {
-            juce::Rectangle<int> r;
-            bool first = true;
-            for (int m : g.members)
-                if (auto* v = findView (m)) { r = first ? v->getBounds() : r.getUnion (v->getBounds()); first = false; }
-            return first ? r : r.expanded (GroupView::pad).withTrimmedTop (-GroupView::tab);
-        };
-        std::vector<const BoxGroup*> open;
-        for (auto& g : patch.groups) if (! g.folded && ! g.members.empty()) open.push_back (&g);
-        // Inside a split block, parts side by side keep room for both port
-        // names between them (their chain is what the view is for).
-        for (auto* g : open)
-        {
-            if (! g->split) continue;
-            std::vector<BoxView*> parts;
-            for (int m : g->members) if (auto* v = findView (m)) parts.push_back (v);
-            std::sort (parts.begin(), parts.end(), [] (auto* a, auto* b) { return a->getX() < b->getX(); });
-            constexpr int minGap = 96;
-            for (size_t i = 1; i < parts.size(); ++i)
-            {
-                int shift = 0;
-                for (size_t j = 0; j < i; ++j)
-                {
-                    const auto a = card (parts[j]), b = card (parts[i]);
-                    if (a.getBottom() < b.getY() || b.getBottom() < a.getY()) continue; // (not side by side)
-                    if (a.getX() >= b.getX()) continue;
-                    shift = juce::jmax (shift, a.getRight() + minGap - b.getX());
-                }
-                if (shift > 0)
-                    for (size_t k = i; k < parts.size(); ++k) parts[k]->setTopLeftPosition (parts[k]->getX() + shift, parts[k]->getY());
-            }
-        }
-        std::sort (open.begin(), open.end(), [&] (auto* a, auto* b)
-        {
-            const auto ra = frameOf (*a), rb = frameOf (*b);
-            return ra.getY() != rb.getY() ? ra.getY() < rb.getY() : ra.getX() < rb.getX();
-        });
-        auto member = [] (const BoxGroup& g, int id) { return std::find (g.members.begin(), g.members.end(), id) != g.members.end(); };
-        std::vector<juce::Rectangle<int>> placed;
-        for (auto* g : open)
-        {
-            for (int pass = 0; pass < 8; ++pass)
-            {
-                const auto me = frameOf (*g);
-                int dx = 0, dy = 0;
-                for (auto& o : placed)
-                    if (o.expanded (8).intersects (me))
-                    {
-                        const int right = o.getRight() + 8 - me.getX(), down = o.getBottom() + 8 - me.getY();
-                        if (right < down) dx = juce::jmax (dx, right); else dy = juce::jmax (dy, down);
-                    }
-                for (auto& [vid, v] : views)
-                {
-                    if (member (*g, vid) || foldedMember.count (vid)) continue;
-                    const auto c = card (v.get());
-                    if (c.getY() < me.getY() && c.expanded (0, 8).intersects (me)) dy = juce::jmax (dy, c.getBottom() + 8 - me.getY());
-                }
-                if (dx == 0 && dy == 0) break;
-                for (int m : g->members)
-                    if (auto* v = findView (m)) v->setTopLeftPosition (v->getX() + dx, v->getY() + dy);
-            }
-            placed.push_back (frameOf (*g));
-        }
-    }
-
-    // Port names get half the gap to the nearest card on their side.
+        for (auto& [id, who] : identities())
+            if (auto* v = findView (id)) v->setIdentity (who.title, who.colour);
+    };
+    name();
     for (auto& [vid, v] : views)
     {
-        const auto me = v->cardArea().toNearestInt() + v->getPosition();
-        int left = 100000, right = 100000;
-        for (auto& [oid, o] : views)
-        {
-            if (oid == vid || ! o->isVisible()) continue;
-            const auto other = o->cardArea().toNearestInt() + o->getPosition();
-            if (other.getBottom() < me.getY() || other.getY() > me.getBottom()) continue;
-            if (other.getRight() <= me.getX()) left = juce::jmin (left, me.getX() - other.getRight());
-            if (other.getX() >= me.getRight()) right = juce::jmin (right, other.getX() - me.getRight());
-        }
-        v->setRooms (left, right);
+        std::vector<BoxView::Mod> mods;
+        for (auto& c : patch.cables)
+            if (c.toId == vid && c.toParam())
+                if (const int pi = v->getKind().paramIndex (c.paramId()); pi >= 0)
+                    mods.push_back ({ pi, c.depth, findView (c.fromId) != nullptr ? findView (c.fromId)->colour() : Ui::text });
+        v->setModulated (std::move (mods));
     }
-
-    // Groups: a frame behind its boxes, or (folded) one card in their place.
-    for (auto& [vid, v] : views) v->setVisible (true);
-    std::map<int, bool> seenGroups;
-    for (auto& g : patch.groups)
+    if (Snap::undecided (patch))
     {
-        seenGroups[g.id] = true;
-        auto& gv = groupViews[g.id];
-        if (gv == nullptr)
-        {
-            gv = std::make_unique<GroupView> (*this, g.id);
-            world->addAndMakeVisible (*gv);
-        }
-        juce::Rectangle<int> bounds;
-        bool first = true;
-        for (int m : g.members)
-            if (auto* v = findView (m))
-            {
-                bounds = first ? v->getBounds() : bounds.getUnion (v->getBounds());
-                first = false;
-                if (g.folded) v->setVisible (false);
-            }
-        std::vector<GroupView::Port> ins, outs;
-        if (g.folded)
-        {
-            auto inside = [&g] (int id) { return std::find (g.members.begin(), g.members.end(), id) != g.members.end(); };
-            auto labelFor = [&patch] (int id, const std::string& port, bool input)
-            {
-                const auto* m = patch.find (id);
-                const auto* k = m != nullptr ? findKind (m->kind) : nullptr;
-                if (k == nullptr) return juce::String (port);
-                juce::String what = port;
-                if (port.rfind ("param:", 0) == 0)
-                {
-                    const int pi = k->paramIndex (port.substr (6));
-                    what = juce::String (juce::CharPointer_UTF8 ("\xe2\x86\x92 ")) + (pi >= 0 ? juce::String (k->params[(size_t) pi].name) : juce::String (port.substr (6)));
-                }
-                else if (const int i = input ? k->inputIndex (port) : k->outputIndex (port); i >= 0)
-                    what = input ? k->inputs[(size_t) i].name : k->outputs[(size_t) i].name;
-                return juce::String (k->name) + " " + what;
-            };
-            for (auto& c : patch.cables)
-            {
-                if (inside (c.toId) && ! inside (c.fromId)
-                    && std::none_of (ins.begin(), ins.end(), [&c] (auto& p) { return p.boxId == c.toId && p.port == c.toPort; }))
-                    ins.push_back ({ c.toId, c.toPort, labelFor (c.toId, c.toPort, true) });
-                if (inside (c.fromId) && ! inside (c.toId)
-                    && std::none_of (outs.begin(), outs.end(), [&c] (auto& p) { return p.boxId == c.fromId && p.port == c.fromPort; }))
-                    outs.push_back ({ c.fromId, c.fromPort, labelFor (c.fromId, c.fromPort, false) });
-            }
-        }
-        gv->sync (g, bounds, std::move (ins), std::move (outs));
-        if (g.folded) gv->toFront (false);
-        else gv->toBack();
+        arrangeIfNew();
+        snaps = Snap::links (patch);
+        name(); // (an envelope is called after what it sits under)
     }
-    for (auto it = groupViews.begin(); it != groupViews.end();)
-        if (! seenGroups.count (it->first)) it = groupViews.erase (it);
-        else ++it;
+    placeBoxes();
     picked.erase (std::remove_if (picked.begin(), picked.end(), [this] (int id) { return findView (id) == nullptr; }), picked.end());
     world->repaint();
 }
@@ -842,25 +761,32 @@ void Canvas::setZoom (float z, juce::Point<float> anchor)
 void Canvas::fitAll (bool readable)
 {
     if (views.empty()) return;
-    juce::Rectangle<int> all;
+    juce::Rectangle<float> all;
     bool first = true;
-    auto add = [&] (juce::Component& c)
+    auto add = [&] (juce::Rectangle<float> r)
     {
-        if (! c.isVisible()) return;
-        all = first ? c.getBounds() : all.getUnion (c.getBounds());
+        all = first ? r : all.getUnion (r);
         first = false;
     };
-    for (auto& [id, v] : views) add (*v);
-    for (auto& [id, g] : groupViews) add (*g);
+    for (auto& [id, v] : views) if (v->isVisible()) add (cardOf (id));
+    for (auto& [id, g] : groupViews) if (g->isVisible()) add (g->getBounds().toFloat());
     if (first) return;
-    const auto area = getLocalBounds().reduced (24).toFloat();
-    const float wanted = juce::jmin (area.getWidth() / (float) all.getWidth(), area.getHeight() / (float) all.getHeight());
-    constexpr float readableZoom = 0.75f; // (card labels 12.1 px -> ~9 px: still read at 175 %)
+    // (cables that go over or under the boxes)
+    for (auto& c : host.currentPatch().cables)
+        if (cableShown (c))
+        {
+            const auto r = cablePath (c).getBounds();
+            add (r.withLeft (juce::jmax (r.getX(), all.getX())).withRight (juce::jmin (r.getRight(), all.getRight())).expanded (0.0f, 4.0f));
+        }
+    const auto area = getLocalBounds().toFloat().reduced (14.0f, 12.0f).withTrimmedRight (chatTabRoom);
+    const float wanted = juce::jmin (area.getWidth() / all.getWidth(), area.getHeight() / all.getHeight());
+    constexpr float readableZoom = 0.8f; // (names 9.2 px -> 7.4: still read at 175 %)
     zoom = juce::jlimit (readable ? readableZoom : minZoom, 1.0f, wanted);
-    pan = area.getCentre() - all.toFloat().getCentre() * zoom;
-    // Too big to fit: show it from the top (and, opening, from the left).
-    if (wanted < zoom) pan.y = area.getY() - (float) all.getY() * zoom;
-    if (readable && wanted < zoom) pan.x = area.getX() - (float) all.getX() * zoom;
+    pan = area.getCentre() - all.getCentre() * zoom;
+    // Opening, from the top left corner, where the patch begins; a patch too
+    // tall to fit always from its top.
+    if (readable || wanted < zoom) pan.y = area.getY() - all.getY() * zoom;
+    if (readable && all.getWidth() * zoom > area.getWidth()) pan.x = area.getX() - all.getX() * zoom;
     updateTransform();
 }
 
@@ -913,34 +839,9 @@ juce::Point<float> Canvas::inputPoint (int id, const std::string& port) const
     return v.getPosition().toFloat() + v.inputPos (juce::jmax (0, v.getKind().inputIndex (port)));
 }
 
-juce::Path Canvas::cablePath (const Cable& c) const
-{
-    const auto a = outputPoint (c.fromId, c.fromPort);
-    const auto b = inputPoint (c.toId, c.toPort);
-    // Through its reroute dots, each leg leaving and arriving level (Blueprint).
-    std::vector<juce::Point<float>> pts { a };
-    for (auto& v : c.via) pts.push_back ({ v[0], v[1] });
-    pts.push_back (b);
-    // A short straight stub out of and into each port, so the curve starts
-    // clear of the port names.
-    pts.front() = a.translated (8.0f, 0.0f);
-    pts.back() = b.translated (-8.0f, 0.0f);
-    juce::Path p;
-    p.startNewSubPath (a);
-    p.lineTo (pts.front());
-    for (size_t i = 1; i < pts.size(); ++i)
-    {
-        const auto from = pts[i - 1], to = pts[i];
-        const float dx = juce::jmax (c.via.empty() ? 40.0f : 20.0f, std::abs (to.x - from.x) * 0.5f);
-        p.cubicTo (from.translated (dx, 0.0f), to.translated (-dx, 0.0f), to);
-    }
-    p.lineTo (b);
-    return p;
-}
-
 void Canvas::cutPort (int boxId, const std::string& port, bool output)
 {
-    Patch next = host.currentPatch();
+    Patch next = patchAsShown();
     const auto before = next.cables.size();
     next.cables.erase (std::remove_if (next.cables.begin(), next.cables.end(), [&] (const Cable& c)
     {
@@ -957,7 +858,7 @@ std::pair<int, int> Canvas::rerouteAt (juce::Point<float> w) const
     for (int i = (int) patch.cables.size(); --i >= 0;)
     {
         const auto& c = patch.cables[(size_t) i];
-        if (hiddenCable (c)) continue;
+        if (! cableShown (c)) continue;
         for (int k = 0; k < (int) c.via.size(); ++k)
             if (juce::Point<float> (c.via[(size_t) k][0], c.via[(size_t) k][1]).getDistanceFrom (w) < 9.0f) return { i, k };
     }
@@ -989,7 +890,7 @@ int Canvas::cableAt (juce::Point<float> w, float tolerance) const
     const auto& patch = host.currentPatch();
     for (int i = (int) patch.cables.size(); --i >= 0;)
     {
-        if (hiddenCable (patch.cables[(size_t) i])) continue;
+        if (! cableShown (patch.cables[(size_t) i])) continue;
         const auto path = cablePath (patch.cables[(size_t) i]);
         juce::Point<float> nearest;
         path.getNearestPoint (w, nearest);
@@ -1000,14 +901,8 @@ int Canvas::cableAt (juce::Point<float> w, float tolerance) const
 
 int Canvas::handleAt (juce::Point<float> w) const
 {
-    const auto& patch = host.currentPatch();
-    for (int i = (int) patch.cables.size(); --i >= 0;)
-    {
-        const auto& c = patch.cables[(size_t) i];
-        if (! c.toParam() || hiddenCable (c)) continue;
-        const auto path = cablePath (c);
-        if (path.getPointAlongPath (path.getLength() * 0.5f).getDistanceFrom (w) < 10.0f) return i;
-    }
+    for (auto& l : labels)
+        if (l.area.expanded (3.0f, 4.0f).contains (w)) return l.cable;
     return -1;
 }
 
@@ -1015,6 +910,14 @@ juce::Point<float> Canvas::badgePoint (const Cable& c) const
 {
     // The middle; a knob cable's depth dot sits there, so a third of the way along.
     // (floats a little above the wire so it never sits on the ports)
+    if (Snap::shownBySnap (snaps, c))
+    {
+        // No line to sit on: on the seam, or left of the label.
+        for (auto& s : seams)
+            if (! s.mod && s.cable >= 0 && host.currentPatch().cables[(size_t) s.cable].sameEnds (c)) return s.at.translated (0.0f, s.below ? 0.0f : 22.0f);
+        for (auto& l : labels)
+            if (host.currentPatch().cables[(size_t) l.cable].sameEnds (c)) return { l.area.getCentreX(), l.area.getBottom() + 10.0f };
+    }
     const auto path = cablePath (c);
     auto p = path.getPointAlongPath (path.getLength() * (c.toParam() ? 0.33f : 0.5f)).translated (0.0f, -14.0f);
     // A short cable between close cards: the badge goes above both cards, never on a port or title.
@@ -1057,11 +960,11 @@ void Canvas::showCableTools (int index)
 
 void Canvas::paint (juce::Graphics& g)
 {
-    g.fillAll (Ui::bg);
+    g.fillAll (juce::Colour (0xff0c0d11));
     // The dot grid, moving and scaling with the world.
-    const float step = 24.0f * zoom;
+    const float step = 22.0f * zoom;
     if (step < 6.0f) return;
-    g.setColour (Ui::line.withAlpha (0.9f));
+    g.setColour (Ui::line.withAlpha (0.75f));
     const float ox = std::fmod (pan.x, step), oy = std::fmod (pan.y, step);
     for (float y = oy; y < (float) getHeight(); y += step)
         for (float x = ox; x < (float) getWidth(); x += step)
@@ -1074,6 +977,7 @@ void Canvas::mouseDown (const juce::MouseEvent& e)
 {
     grabKeyboardFocus();
     const auto w = toWorld (e.position);
+    if (pressOverlay (w, e)) return;
     if (e.mods.isPopupMenu())
     {
         if (const int c = cableAt (w, 6.0f / juce::jmin (1.0f, zoom)); c >= 0) { cableMenu (c); return; }
@@ -1098,22 +1002,6 @@ void Canvas::mouseDown (const juce::MouseEvent& e)
     }
     ++clickStamp;
     clickCable = -1;
-    if (const int b = badgeAt (w); b >= 0 && e.getNumberOfClicks() == 1) { showCableTools (b); return; }
-    if (const int h = handleAt (w); h >= 0)
-    {
-        depthCable = h;
-        depthStart = host.currentPatch().cables[(size_t) h].depth;
-        if (e.getNumberOfClicks() > 1)
-        {
-            Patch next = host.currentPatch();
-            next.cables[(size_t) h].depth = 0.5f;
-            host.applyEdit (next, "depth");
-            host.knobGestureEnded(); // (a later drag is its own step)
-            depthCable = -1;
-            world->repaint();
-        }
-        return;
-    }
     if (e.getNumberOfClicks() > 1)
     {
         // On a cable: a reroute dot there (Blueprint); on the canvas: the library.
@@ -1202,6 +1090,7 @@ void Canvas::mouseUp (const juce::MouseEvent& e)
         setPicked (std::move (ids));
         world->repaint();
     }
+    if (depthCable >= 0 && e.getDistanceFromDragStart() < 4) cableMenu (depthCable); // (a click on a label: what it moves)
     if (depthCable >= 0 || rerouteCable >= 0) host.knobGestureEnded();
     depthCable = -1;
     rerouteCable = rerouteIndex = -1;
@@ -1246,6 +1135,7 @@ int Canvas::addBox (const std::string& kind, juce::Point<float> at)
     Patch next = host.currentPatch();
     const int id = next.add (kind, juce::jlimit (0.0f, (float) (worldSize - 2 * BoxView::side), at.x - (float) BoxView::side),
                              juce::jlimit (0.0f, (float) worldSize - 400.0f, at.y - 16.0f));
+    if (auto* m = next.find (id)) m->snapTo = 0;
     if (! host.applyEdit (next, "add " + juce::String (kind))) return 0;
     refresh();
     boxSelected (id);
@@ -1254,9 +1144,30 @@ int Canvas::addBox (const std::string& kind, juce::Point<float> at)
 
 void Canvas::removeBox (int id)
 {
-    Patch next = host.currentPatch();
+    Patch next = patchAsShown();
     if (next.find (id) == nullptr) return;
+    // What was snapped to it closes up where the wire can run on (A > this > B: A > B).
+    const auto was = snaps.find (id);
+    // Its sound cables in and out, when it sat between two others.
+    std::vector<Cable> in, out;
+    for (auto& c : next.cables)
+    {
+        if (c.toParam()) continue;
+        if (c.toId == id && c.fromId != id) in.push_back (c);
+        if (c.fromId == id && c.toId != id) out.push_back (c);
+    }
     next.remove (id);
+    if (was != snaps.end() && ! was->second.mod && in.size() == 1 && out.size() == 1 && Snap::shownBySnap (snaps, out.front()))
+        next.connect (in.front().fromId, in.front().fromPort, out.front().toId, out.front().toPort);
+    if (was != snaps.end())
+        for (bool below : { true, false })
+            if (const int child = Snap::childOf (snaps, id, below); child != 0 && snaps.at (child).mod == was->second.mod)
+            {
+                auto* m = next.find (child);
+                m->snapTo = was->second.parent;
+                m->snapBelow = was->second.below;
+                break;
+            }
     if (selected == id) selected = 0;
     host.applyEdit (next, "delete");
     refresh();
@@ -1306,74 +1217,6 @@ bool Canvas::connect (int fromId, const std::string& fromPort, int toId, const s
     return ok;
 }
 
-void Canvas::moveBox (int id, juce::Point<float> to)
-{
-    Patch next = host.currentPatch();
-    auto* m = next.find (id);
-    if (m == nullptr) return;
-    const auto* shown = findView (id);
-    m->x = juce::jlimit (0.0f, (float) (worldSize - (shown != nullptr ? shown->getWidth() : 2 * BoxView::side)), to.x);
-    m->y = juce::jlimit (0.0f, (float) (worldSize - (shown != nullptr ? shown->getHeight() : 200)), to.y);
-
-    // Dropped on an audio cable, a box with an audio in and out and no cables
-    // yet goes into it (drop-on-cable insert).
-    const auto* kind = findKind (m->kind);
-    bool loose = true;
-    for (auto& c : next.cables) loose = loose && c.fromId != id && c.toId != id;
-    int in = -1, out = -1;
-    for (int i = 0; kind != nullptr && i < (int) kind->inputs.size() && in < 0; ++i)
-        if (kind->inputs[(size_t) i].type == PortType::Audio) in = i;
-    for (int i = 0; kind != nullptr && i < (int) kind->outputs.size() && out < 0; ++i)
-        if (kind->outputs[(size_t) i].type == PortType::Audio) out = i;
-    if (loose && in >= 0 && out >= 0)
-        if (auto* v = findView (id))
-        {
-            const auto centre = to + v->cardArea().getCentre();
-            if (const int ci = cableAt (centre, 28.0f); ci >= 0)
-            {
-                const auto c = next.cables[(size_t) ci];
-                if (! c.toParam() && outType (next, c.fromId, c.fromPort) == PortType::Audio && c.fromId != id && c.toId != id)
-                {
-                    next.cables.erase (next.cables.begin() + ci);
-                    next.connect (c.fromId, c.fromPort, id, kind->inputs[(size_t) in].id, c.depth, c.reduce);
-                    next.connect (id, kind->outputs[(size_t) out].id, c.toId, c.toPort);
-                    // Tidy: the box lines up just after the cable's source, and
-                    // the boxes after it move right to make room.
-                    const auto* src = next.find (c.fromId);
-                    auto* sv = findView (c.fromId);
-                    if (src != nullptr && sv != nullptr)
-                    {
-                        const float gap = 100.0f, side = (float) BoxView::side;
-                        m->x = src->x + (float) sv->getWidth() - 2.0f * side + gap;
-                        m->y = src->y;
-                        m->x = juce::jlimit (0.0f, (float) worldSize - (float) v->getWidth(), m->x);
-                        const float myRight = m->x + (float) v->getWidth() - side; // card right
-                        float shift = 0.0f;
-                        for (auto& other : next.modules)
-                            if (other.id != id && other.id != c.fromId && other.x > src->x)
-                                if (auto* ov = findView (other.id))
-                                {
-                                    const auto r = juce::Rectangle<float> (other.x, other.y, (float) ov->getWidth(), (float) ov->getHeight());
-                                    const auto mine = juce::Rectangle<float> (m->x, m->y, (float) v->getWidth(), (float) v->getHeight());
-                                    if (r.intersects (mine.withWidth (mine.getWidth() + gap)))
-                                        shift = juce::jmax (shift, myRight + gap - (other.x + side));
-                                }
-                        if (shift > 0.0f)
-                            for (auto& other : next.modules)
-                                if (other.id != id && other.x > src->x + 1.0f)
-                                {
-                                    const auto* ov = findView (other.id);
-                                    const float w = ov != nullptr ? (float) ov->getWidth() : (float) (2 * BoxView::side);
-                                    other.x = std::max (other.x, std::min (other.x + shift, (float) worldSize - w));
-                                }
-                    }
-                }
-            }
-        }
-    host.applyEdit (next, "move");
-    refresh();
-}
-
 void Canvas::showLibrary (juce::Point<float> worldAt, std::function<void (const std::string&)> picked)
 {
     // Saved groups only when the pick lands a box on the canvas, not when it
@@ -1401,6 +1244,18 @@ void Canvas::cableMenu (int index)
     juce::PopupMenu m;
     m.addItem (2, "Cable tools...");
     if (c.tools.active()) m.addItem (3, "Plain wire (no tools)");
+    const auto* target = patch.find (c.toId);
+    const auto* tk = target != nullptr ? findKind (target->kind) : nullptr;
+    if (c.toParam() && tk != nullptr)
+    {
+        juce::PopupMenu knobs;
+        for (size_t i = 0; i < tk->params.size(); ++i)
+            if (tk->params[i].kind == ParamKind::Continuous)
+                knobs.addItem (100 + (int) i, tk->params[i].name, true, c.paramId() == tk->params[i].id);
+        m.addSubMenu ("Moves", knobs);
+        m.addItem (4, "Turn it the other way");
+        m.addItem (5, "Depth 50 %");
+    }
     m.addItem (1, "Delete cable");
     if (runsPerNote (c.fromId) && outType (patch, c.fromId, c.fromPort) != PortType::Notes)
     {
@@ -1420,7 +1275,23 @@ void Canvas::cableMenu (int index)
                 if (cs[i].sameEnds (c)) { safe->showCableTools ((int) i); break; }
             return;
         }
-        Patch next = safe->host.currentPatch();
+        Patch next = safe->patchAsShown();
+        if (r == 4 || r == 5 || r >= 100)
+        {
+            const auto* to = next.find (c.toId);
+            const auto* kind = to != nullptr ? findKind (to->kind) : nullptr;
+            for (auto& cc : next.cables)
+                if (cc.sameEnds (c))
+                {
+                    if (r == 4) cc.depth = -cc.depth;
+                    else if (r == 5) cc.depth = 0.5f;
+                    else if (kind != nullptr) cc.toPort = "param:" + kind->params[(size_t) (r - 100)].id;
+                    break;
+                }
+            safe->host.applyEdit (next, "cable");
+            safe->refresh();
+            return;
+        }
         if (r == 3)
         {
             for (auto& cc : next.cables)
@@ -1455,7 +1326,7 @@ void Canvas::portPressed (BoxView& box, int port, bool output, const juce::Mouse
         for (auto& c : patch.cables)
             if (c.toId == box.getId() && c.toPort == inId)
             {
-                Patch next = patch;
+                Patch next = patchAsShown();
                 next.disconnect (c.fromId, c.fromPort, c.toId, c.toPort);
                 const int fromId = c.fromId;
                 const auto fromPort = c.fromPort;
@@ -1470,31 +1341,6 @@ void Canvas::portPressed (BoxView& box, int port, bool output, const juce::Mouse
             }
     }
     world->repaint();
-}
-
-void Canvas::modPortPressed (BoxView& box, int param, const juce::MouseEvent& e)
-{
-    // Grabbing a mod port picks up its newest cable from the source.
-    const auto& patch = host.currentPatch();
-    const auto target = "param:" + box.getKind().params[(size_t) param].id;
-    for (int i = (int) patch.cables.size(); --i >= 0;)
-    {
-        const auto c = patch.cables[(size_t) i];
-        if (c.toId != box.getId() || c.toPort != target) continue;
-        auto* src = findView (c.fromId);
-        if (src == nullptr) break;
-        Patch next = patch;
-        next.disconnect (c.fromId, c.fromPort, c.toId, c.toPort);
-        host.applyEdit (next, "unplug");
-        drag = {};
-        drag.active = true;
-        drag.boxId = c.fromId;
-        drag.port = src->getKind().outputIndex (c.fromPort);
-        drag.fromOutput = true;
-        drag.end = e.getEventRelativeTo (world.get()).position;
-        refresh();
-        return;
-    }
 }
 
 void Canvas::portDragged (const juce::MouseEvent& e)
@@ -1588,6 +1434,8 @@ void Canvas::finishConnection (juce::Point<float> w)
             connect (drag.boxId, out.id, target->getId(), "param:" + target->getKind().params[(size_t) mp].id);
         else if (const int knob = target->knobAt (local); knob >= 0 && out.type != PortType::Notes && ! insideBlockOnly (out.type))
             connect (drag.boxId, out.id, target->getId(), "param:" + target->getKind().params[(size_t) knob].id);
+        else if (out.type != PortType::Notes && ! insideBlockOnly (out.type) && ! target->getKind().params.empty())
+            showKnobMenu (drag.boxId, out.id, target->getId()); // (let go on the card: which knob?)
         return;
     }
 

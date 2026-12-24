@@ -261,6 +261,17 @@ void ModuleProcessor::followHostSlots()
     if (! moved.empty() && onHostKnobs) onHostKnobs (moved);
 }
 
+void ModuleProcessor::storeLayout (const Patch& next)
+{
+    for (auto& m : patch.modules)
+        if (const auto* n = next.find (m.id)) { m.x = n->x; m.y = n->y; m.snapTo = n->snapTo; m.snapBelow = n->snapBelow; }
+    for (auto& g : patch.groups)
+        for (auto& n : next.groups)
+            if (n.id == g.id) { g.x = n.x; g.y = n.y; }
+    if (next.cables.size() == patch.cables.size())
+        for (size_t i = 0; i < patch.cables.size(); ++i) patch.cables[i].via = next.cables[i].via;
+}
+
 void ModuleProcessor::setKnob (int moduleId, const std::string& paramId, float value)
 {
     patch.set (moduleId, paramId, value);

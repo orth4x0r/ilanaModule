@@ -24,6 +24,13 @@ struct ModuleState
     float x = 0, y = 0;       // canvas position
     std::string label;        // the user's name for the box, empty = the kind's
     std::string data;         // a file the box plays (a sample, SF2, SFZ) or "factory:N"; empty = its default
+    // Snapped boxes touch and need no cable drawn between them (Snap.h). The box
+    // this one is snapped to: 0 = none, undecided = never arranged (an old or
+    // imported patch: the canvas arranges it when it opens). Looks only: the
+    // engine reads the cables.
+    static constexpr int undecided = -1;
+    int snapTo = undecided;
+    bool snapBelow = false;   // under that box; else at its right
 };
 
 // CABLE TOOLS (identity feature 8): shaping right on the wire, without a

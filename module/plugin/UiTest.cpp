@@ -1087,6 +1087,15 @@ int main (int argc, char** argv)
             canvas.fitAll();
             juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
             snapshot (*editor, folder, "22-split-env-lfo-west");
+            {
+                bool clear = true;
+                for (auto* c : canvas.getWorld().getChildren())
+                    if (auto* frame = dynamic_cast<GroupView*> (c))
+                        for (auto* other : canvas.getWorld().getChildren())
+                            if (auto* v = dynamic_cast<BoxView*> (other); v != nullptr && (v->getId() == vca || v->getId() == out || v->getId() == wt))
+                                clear = clear && ! (v->cardArea().toNearestInt() + v->getPosition()).intersects (frame->getBounds());
+                check (clear, "no card outside a split block lies on its frame");
+            }
         }
         // The Sequencer split open: step clock, steps, chance, and CV to Notes.
         {
@@ -1350,7 +1359,7 @@ int main (int argc, char** argv)
             juce::Image img (juce::Image::ARGB, 200, 80, true);
             juce::Graphics g (img);
             std::string missing;
-            static const char* const own[] { "wavetable", "env", "lfo", "filter", "fm", "mseg", "notes_in", "code" };
+            static const char* const own[] { "wavetable", "env", "lfo", "filter", "fm", "mseg", "notes_in", "code", "vca", "out" };
             for (auto& k : catalog())
             {
                 const bool ownPicture = std::find_if (std::begin (own), std::end (own), [&] (const char* o) { return k.id == o; }) != std::end (own);
@@ -1596,6 +1605,198 @@ int main (int argc, char** argv)
         }
 
         proc.editorBeingDeleted (editor.get());
+    }
+
+    // Snap together: a patch no hand has placed is snapped where there is one
+    // obvious place; pulled apart, dragged back, a box let in, one added at the end.
+    {
+        ModuleProcessor sp;
+        sp.setPlayConfigDetails (0, 2, 48000.0, 512);
+        sp.prepareToPlay (48000.0, 512);
+        Patch p;
+        p.name = "Neuro Wobble";
+        const int notes = p.add ("notes_in", 0, 0), osc1 = p.add ("wavetable", 0, 0), osc2 = p.add ("wavetable", 0, 0), filter = p.add ("filter", 0, 0), vca = p.add ("vca", 0, 0);
+        const int fenv = p.add ("env", 0, 0), lfo = p.add ("lfo", 0, 0), aenv = p.add ("env", 0, 0), drive = p.add ("fx_drive", 0, 0), verb = p.add ("fx_reverb", 0, 0), out = p.add ("out", 0, 0);
+        for (int to : { osc1, osc2, fenv, aenv }) p.connect (notes, "notes", to, "notes");
+        const auto& dk = *findKind ("fx_drive");
+        const auto& rk = *findKind ("fx_reverb");
+        p.connect (osc1, "out", filter, "in");
+        p.connect (osc2, "out", filter, "in");
+        p.connect (filter, "out", vca, "in");
+        p.connect (vca, "out", drive, dk.inputs[0].id);
+        p.connect (drive, dk.outputs[0].id, verb, rk.inputs[0].id);
+        p.connect (verb, rk.outputs[0].id, out, "in");
+        p.connect (fenv, "out", filter, "param:cutoff", 0.6f);
+        p.connect (lfo, "out", filter, "param:cutoff", 0.18f);
+        p.connect (lfo, "out", osc2, "param:pos", 0.35f);
+        p.connect (aenv, "out", vca, "param:gain", 1.0f);
+        p.set (vca, "gain", 0.0f);
+        for (int o : { osc1, osc2 })
+        {
+            p.set (o, "table", o == osc1 ? 2.0f : 5.0f);
+            p.set (o, "pos", o == osc1 ? 0.2f : 0.35f);
+            p.set (o, "warp", o == osc1 ? 3.0f : 1.0f);
+            p.set (o, "warp_amt", o == osc1 ? 0.35f : 0.22f);
+            p.set (o, "unison", 2.0f);
+            p.set (o, "level", o == osc1 ? 0.8f : 0.55f);
+        }
+        p.set (osc2, "oct", -1.0f);
+        p.set (filter, "cutoff", 1200.0f);
+        p.set (filter, "reso", 0.65f);
+        p.set (filter, "drive", 0.4f);
+        const auto saved = p.toJson();
+        std::string error;
+        check (sp.applyPatch (p, &error), "SNAP: the patch loads " + error);
+        std::unique_ptr<ModuleEditor> ed (dynamic_cast<ModuleEditor*> (sp.createEditor()));
+        ed->setSize (1060, 720);
+        ed->showPerform (false);
+        auto& canvas = ed->getCanvas();
+        canvas.fitAll (true);
+        auto sits = [&canvas] (int id, int on, bool below, bool mod)
+        {
+            const auto it = canvas.getSnaps().find (id);
+            return it != canvas.getSnaps().end() && it->second.parent == on && it->second.below == below && it->second.mod == mod;
+        };
+        auto card = [&canvas] (int id)
+        {
+            for (auto* c : canvas.getWorld().getChildren())
+                if (auto* v = dynamic_cast<BoxView*> (c); v != nullptr && v->getId() == id) return v->cardArea() + v->getPosition().toFloat();
+            return juce::Rectangle<float>();
+        };
+        auto boxView = [&canvas] (int id) -> BoxView*
+        {
+            for (auto* c : canvas.getWorld().getChildren())
+                if (auto* v = dynamic_cast<BoxView*> (c); v != nullptr && v->getId() == id) return v;
+            return nullptr;
+        };
+        check (sits (vca, filter, false, false) && sits (drive, vca, false, false) && sits (verb, drive, true, false) && sits (out, verb, true, false),
+               "SNAP: sound runs FILTER | AMP | DRIVE and down to REVERB and OUT");
+        check (sits (fenv, filter, true, true) && sits (lfo, fenv, true, true) && sits (aenv, vca, true, true), "SNAP: modulators sit under what they move");
+        check (! canvas.isSnapped (osc1) && ! canvas.isSnapped (osc2) && ! canvas.isSnapped (filter), "SNAP: two sounds into one filter stay cables");
+        check (std::abs (card (vca).getX() - card (filter).getRight() - Snap::seam) < 1.1f && std::abs (card (fenv).getY() - card (filter).getBottom() - Snap::seam) < 1.1f
+                   && std::abs (card (aenv).getY() - card (fenv).getY()) < 1.1f && std::abs (card (fenv).getWidth() - card (filter).getWidth()) < 0.6f,
+               "SNAP: snapped cards touch, a stack is one width, the envelopes start on one line");
+        bool apart = true;
+        for (auto& a : p.modules)
+            for (auto& b : p.modules)
+                if (a.id < b.id && card (a.id).reduced (1.0f).intersects (card (b.id).reduced (1.0f))) apart = false;
+        check (apart, "SNAP: no card lies on another");
+        check (boxView (fenv)->getTitle() == "FILT ENV" && boxView (aenv)->getTitle() == "AMP ENV" && boxView (osc2)->getTitle() == "OSC 2" && boxView (osc1)->colour() != boxView (osc2)->colour(),
+               "SNAP: boxes are named after what they do (" + boxView (fenv)->getTitle().toStdString() + ")");
+        {
+            // (a chord held, so the picture has its levels and the new meters are checked)
+            juce::AudioBuffer<float> buffer (2, 512);
+            juce::MidiBuffer midi;
+            for (int note : { 36, 43, 48 }) midi.addEvent (juce::MidiMessage::noteOn (1, note, (juce::uint8) 100), 0);
+            for (int b = 0; b < 60; ++b) { sp.processBlock (buffer, midi); midi.clear(); }
+        }
+        check (sp.getEngine().meter (vca, Meter::left) > 0.001f && sp.getEngine().meter (out, Meter::right) > 0.001f && sp.getEngine().meter (filter, Meter::left) == 0.0f,
+               "SNAP: AMP and OUT show the level that comes out");
+        snapshot (*ed, folder, "33-snap-together");
+
+        Patch round;
+        check (Patch::fromJson (sp.getPatch().toJson(), round, error) && round.find (lfo)->snapTo == fenv && round.find (lfo)->snapBelow && round.toJson() == sp.getPatch().toJson(),
+               "SNAP: saved and loaded with the patch");
+        check (! ed->undo() && saved != sp.getPatch().toJson(), "SNAP: arranging a new patch is no undo step");
+
+        // Pulled apart its cable shows; dragged back to the edge it snaps again.
+        const auto cables = sp.getPatch().cables.size();
+        canvas.pullApart (verb);
+        check (! canvas.isSnapped (verb) && sp.getPatch().cables.size() == cables && sits (out, verb, true, false), "SNAP: pulled apart, the cable stays and OUT comes along");
+        canvas.moveBox (verb, { card (drive).getX() - (float) BoxView::side + 9.0f, card (drive).getBottom() + 12.0f });
+        check (sits (verb, drive, true, false) && sp.getPatch().cables.size() == cables, "SNAP: dropped near the edge it snaps back");
+        ed->undo();
+        check (! canvas.isSnapped (verb), "SNAP: a snap is one undo step");
+        ed->redo();
+
+        // By hand: the box and what hangs on it follow the mouse, and let go in the open they stay there.
+        const auto outWas = card (out).getPosition(), verbWas = card (verb).getPosition();
+        canvas.boxDragStarted (verb);
+        canvas.boxDragged (verb, { verbWas.x - (float) BoxView::side + 300.0f, verbWas.y + 90.0f });
+        const bool along = canvas.isDraggingBox() && std::abs (card (out).getX() - outWas.x - 300.0f) < 1.5f && std::abs (card (out).getY() - outWas.y - 90.0f) < 1.5f;
+        canvas.boxDropped (verb);
+        check (along && ! canvas.isDraggingBox() && ! canvas.isSnapped (verb) && std::abs (card (verb).getX() - verbWas.x - 300.0f) < 1.5f && sits (out, verb, true, false)
+                   && sp.getPatch().cables.size() == cables, "SNAP: dragged away by hand, OUT comes along and the cable shows");
+        ed->undo();
+        check (sits (verb, drive, true, false), "SNAP: and undo puts it back");
+
+        // An LFO dropped under a box moves its main knob; a loose effect let in at a seam.
+        const int lfo2 = canvas.addBox ("lfo", { 3000.0f, 1500.0f });
+        canvas.moveBox (lfo2, { card (osc2).getX() - (float) BoxView::side - 6.0f, card (osc2).getBottom() + 10.0f });
+        check (sits (lfo2, osc2, true, true) && findCable (sp.getPatch(), lfo2, "param:pos", osc2) != nullptr, "SNAP: an LFO dropped under an oscillator moves its position");
+        const int chorus = canvas.addBox ("fx_chorus", { 3000.0f, 2200.0f });
+        canvas.moveBox (chorus, { card (drive).getX() - (float) BoxView::side + 20.0f, card (drive).getBottom() - 20.0f });
+        check (sits (chorus, drive, true, false) && sits (verb, chorus, true, false), "SNAP: an effect dropped on a seam goes in between");
+        canvas.addAtEnd ("fx_delay");
+        int delay = 0;
+        for (auto& m : sp.getPatch().modules) if (m.kind == "fx_delay") delay = m.id;
+        check (delay != 0 && sits (delay, verb, true, false) && sits (out, delay, true, false), "SNAP: Add a box puts an effect before OUT");
+        canvas.removeBox (chorus);
+        check (sits (verb, drive, true, false), "SNAP: a removed box closes the gap");
+
+        // Another oscillator in the same place keeps its cables.
+        canvas.swapKind (osc1, "fm");
+        check (sp.getPatch().find (osc1)->kind == "fm" && std::any_of (sp.getPatch().cables.begin(), sp.getPatch().cables.end(), [&] (auto& c) { return c.fromId == osc1 && c.toId == filter; })
+                   && std::abs (sp.getPatch().find (osc1)->params.at ("level") - 0.8f) < 1.0e-5f, "SNAP: an oscillator changed to FM keeps its cables and level");
+
+        // What isn't used waits behind "+ ...".
+        auto* fv = boxView (filter);
+        const int hidden = fv->numHidden(), shown = (int) fv->visibleParams().size();
+        fv->showEverything();
+        const bool all = fv->numHidden() == 0 && (int) fv->visibleParams().size() > shown;
+        fv->hideUnused();
+        check (hidden > 0 && all && fv->numHidden() == hidden, "SNAP: unused controls wait behind + (" + std::to_string (hidden) + "), and go back there");
+        snapshot (*ed, folder, "34-snap-edited");
+
+        // Every 25th factory preset (all of them with ILM_ALL_PRESETS=1): arranged with no card on another.
+        {
+            const auto list = PresetLibrary::listOf (PresetEntry::Source::factory);
+            const size_t step = std::getenv ("ILM_ALL_PRESETS") != nullptr ? 1 : 25;
+            std::string over;
+            int tried = 0, bad = 0, joined = 0, drawn = 0;
+            double slowest = 0.0;
+            for (size_t i = 0; i < list.size(); i += step)
+            {
+                juce::StringArray report;
+                const auto t0 = juce::Time::getMillisecondCounterHiRes();
+                if (! ed->loadPreset (list[i], report)) { over += " (not loaded: " + list[i].name.toStdString() + ")"; continue; }
+                slowest = juce::jmax (slowest, juce::Time::getMillisecondCounterHiRes() - t0);
+                ++tried;
+                const auto& now = sp.getPatch();
+                joined += (int) canvas.getSnaps().size();
+                for (auto& c : now.cables) if (! Snap::shownBySnap (canvas.getSnaps(), c)) ++drawn;
+                bool clear = true;
+                for (auto& a : now.modules)
+                    for (auto& b : now.modules)
+                        if (a.id < b.id && boxView (a.id)->isVisible() && boxView (b.id)->isVisible() && card (a.id).reduced (1.0f).intersects (card (b.id).reduced (1.0f))) clear = false;
+                if (! clear && ++bad <= 5) over += " " + list[i].name.toStdString();
+            }
+            check (tried > 0 && bad == 0 && over.empty(), "SNAP: " + std::to_string (tried) + " factory presets open with no card on another (" + std::to_string (joined) + " boxes snapped, "
+                                                              + std::to_string (drawn) + " cables drawn, slowest load " + std::to_string ((int) slowest) + " ms)" + over);
+        }
+
+        // The bar over it at every width: nothing on anything else.
+        std::string crossed;
+        for (int w : { 720, 820, 900, 1060, 1600 })
+        {
+            ed->setSize (w, 720);
+            for (bool playing : { false, true })
+            {
+                ed->showPerform (playing);
+                std::vector<juce::Component*> bar;
+                for (auto* c : ed->getChildren())
+                    if (c->isVisible() && c->getBottom() <= topBarHeight) bar.push_back (c);
+                for (size_t i = 0; i < bar.size(); ++i)
+                    for (size_t j = 0; j < i; ++j)
+                        if (bar[i]->getBounds().intersects (bar[j]->getBounds())) crossed += " " + std::to_string (w) + ": " + bar[i]->getName().toStdString() + " / " + bar[j]->getName().toStdString();
+                if (bar.size() < 9) crossed += " " + std::to_string (w) + ": only " + std::to_string (bar.size());
+            }
+        }
+        check (crossed.empty(), "the top bar fits from 720 px up" + crossed);
+        ed->showPerform (false);
+        ed->setSize (720, 480);
+        snapshot (*ed, folder, "35-smallest-window");
+        sp.editorBeingDeleted (ed.get());
     }
 
     patchDir.deleteRecursively();

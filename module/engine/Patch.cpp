@@ -77,6 +77,8 @@ void Patch::remove (int id)
     for (auto& g : groups)
         g.members.erase (std::remove (g.members.begin(), g.members.end(), id), g.members.end());
     groups.erase (std::remove_if (groups.begin(), groups.end(), [] (auto& g) { return g.members.empty(); }), groups.end());
+    for (auto& m : modules)
+        if (m.snapTo == id) m.snapTo = 0;
     for (auto& sc : scenes) sc.params.erase (id);
     hostSlots.erase (std::remove_if (hostSlots.begin(), hostSlots.end(), [id] (auto& h) { return h.box == id; }), hostSlots.end());
     // A lock is "<id>.<knob>" or "<id>.*": drop the removed box's.
@@ -118,6 +120,12 @@ int Patch::insert (const Patch& part, float x, float y)
         m.y += y - top;
         modules.push_back (std::move (m));
     }
+    for (auto& [was, now] : newId) // (snapped to a box that came along: to its copy)
+        if (auto* m = find (now); m->snapTo > 0)
+        {
+            const auto it = newId.find (m->snapTo);
+            m->snapTo = it != newId.end() ? it->second : 0;
+        }
     for (auto c : part.cables)
     {
         if (newId.count (c.fromId) == 0 || newId.count (c.toId) == 0) continue;
@@ -206,6 +214,11 @@ std::string Patch::toJson() const
         o->setProperty ("y", m.y);
         if (! m.label.empty()) o->setProperty ("label", juce::String (m.label));
         if (! m.data.empty()) o->setProperty ("data", juce::String (m.data));
+        if (m.snapTo != ModuleState::undecided)
+        {
+            o->setProperty ("snap_to", m.snapTo);
+            if (m.snapTo > 0) o->setProperty ("snap_side", m.snapBelow ? "below" : "right");
+        }
         auto* p = new juce::DynamicObject();
         for (auto& [k, v] : m.params) p->setProperty (juce::Identifier (k), v);
         o->setProperty ("params", juce::var (p));
@@ -380,6 +393,8 @@ bool Patch::fromJson (const std::string& json, Patch& out, std::string& error)
             m.y = (float) v.getProperty ("y", 0.0);
             m.label = v.getProperty ("label", "").toString().toStdString();
             m.data = v.getProperty ("data", "").toString().toStdString();
+            m.snapTo = juce::jmax (ModuleState::undecided, (int) v.getProperty ("snap_to", ModuleState::undecided));
+            m.snapBelow = v.getProperty ("snap_side", "right").toString() == "below";
             if (auto* obj = v.getProperty ("params", {}).getDynamicObject())
                 for (auto& prop : obj->getProperties())
                     m.params[prop.name.toString().toStdString()] = (float) prop.value;

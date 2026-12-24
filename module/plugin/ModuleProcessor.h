@@ -64,6 +64,9 @@ public:
     // still there, the same kind); takeSlots (a state, an imported preset)
     // takes next's.
     bool applyPatch (const Patch& next, std::string* error = nullptr, bool takeSlots = false);
+    // Where next's boxes sit and what they are snapped to, for the boxes here
+    // too: no rebuild, nothing to hear.
+    void storeLayout (const Patch& next);
     // A knob: no rebuild.
     void setKnob (int moduleId, const std::string& paramId, float value);
 

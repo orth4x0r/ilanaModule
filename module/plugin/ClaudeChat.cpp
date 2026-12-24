@@ -313,13 +313,11 @@ void ChatTab::paintButton (juce::Graphics& g, bool over, bool down)
 {
     auto r = getLocalBounds().toFloat();
     juce::Path shape;
-    shape.addRoundedRectangle (r.getX(), r.getY(), r.getWidth() + 8.0f, r.getHeight(), 8.0f); // (square on the window's edge)
-    g.setColour (down ? Ui::hover : over ? Ui::raised : Ui::panel);
+    shape.addRoundedRectangle (r.getX(), r.getY(), r.getWidth() + 8.0f, r.getHeight(), 6.0f); // (square on the window's edge)
+    g.setColour (down ? Ui::hover.brighter (0.1f) : over ? Ui::hover : juce::Colour (0xff1e2129));
     g.fillPath (shape);
-    g.setColour (over ? accent() : Ui::line);
-    g.strokePath (shape, juce::PathStrokeType (1.0f));
     g.setColour (over ? Ui::text : accent());
-    g.setFont (font (TextSize::label, true).withKerningFactor (0.12f));
+    g.setFont (font (TextSize::tiny, true).withKerningFactor (0.05f));
     g.addTransform (juce::AffineTransform::rotation (-juce::MathConstants<float>::halfPi, r.getCentreX(), r.getCentreY()));
     g.drawText (getButtonText(), juce::Rectangle<float> (r.getHeight(), r.getWidth()).withCentre (r.getCentre()), juce::Justification::centred, false);
 }
