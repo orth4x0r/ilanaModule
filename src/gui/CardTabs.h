@@ -130,11 +130,11 @@ public:
                 if (hasDots() && onToggle != nullptr)
                     IlanaTheme::paintSwitch (g, switchBounds (i), IlanaTheme::fade (*this, 2000 + i, isTabOn (i) ? 1.0f : 0.0f), IlanaTheme::accent(),
                                              isMouseOver() && switchBounds (i).expanded (2.0f).contains (mouse) ? 1.0f : 0.0f);
-                else if (hasDots() && isTabOn (i))
+                else if (hasDots() && isTabOn (i) && ! chosen)
                 {
-                    // (Its part is on: a dot before the word.)
-                    g.setColour (chosen && filled ? IlanaTheme::Ui::header : colourFor (i));
-                    g.fillEllipse (juce::Rectangle<float> (5.0f, 5.0f).withCentre ({ pill.getX() + 7.0f, pill.getCentreY() }));
+                    // (Its part is on: a dot at the word's shoulder, as the page tabs have; the chosen one's card shows its switch.)
+                    g.setColour (colourFor (i));
+                    g.fillEllipse (juce::Rectangle<float> (5.0f, 5.0f).withCentre ({ pill.getRight() - 4.0f, pill.getY() + 6.0f }));
                 }
             }
             return;

@@ -676,7 +676,16 @@ private:
         };
 
         if (slim)
+        {
+            // (No ruler: the name stands beside its own line, when a tall enough picture has the room, as on FM.)
+            if (getHeight() >= 90 && geo.xR - geo.xS > 60.0f)
+            {
+                g.setColour (IlanaTheme::Ui::text3);
+                g.setFont (IlanaTheme::font (12.9f));
+                g.drawText ("key up", juce::Rectangle<float> (geo.xS + 7.0f, geo.yBottom - 17.0f, 60.0f, 14.0f), juce::Justification::centredLeft, false);
+            }
             return;
+        }
 
         const auto font = IlanaTheme::font (IlanaTheme::TextSize::tiny);
         g.setFont (font);
