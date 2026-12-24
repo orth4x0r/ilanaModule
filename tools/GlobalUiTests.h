@@ -388,7 +388,7 @@ void runGlobalReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudio
         findAll<juce::Button> (editor, addButtons);
         auto tallAdd = false, anyAdd = false;
         for (auto* add : addButtons)
-            if (visibleInTree (add) && add->getButtonText() == "+ ADD EFFECT")
+            if (visibleInTree (add) && add->getButtonText() == "Add effect")
             {
                 anyAdd = true;
                 tallAdd = add->getHeight() > 36;

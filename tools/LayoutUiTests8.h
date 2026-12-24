@@ -311,7 +311,7 @@ void runLayoutReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudio
             std::vector<juce::TextButton*> buttons;
             findAll<juce::TextButton> (editor, buttons);
             for (auto* button : buttons)
-                if (visibleInTree (button) && ! button->getBounds().isEmpty() && button->getButtonText() == "S")
+                if (visibleInTree (button) && ! button->getBounds().isEmpty() && button->getTooltip().startsWith ("More\nSolo"))
                     rights.push_back (area (button).getRight());
             std::sort (rights.begin(), rights.end());
             return rights;
@@ -344,8 +344,8 @@ void runLayoutReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudio
 
         // The toolbar: the two chains, one CHAIN menu beside them (copy, save,
         // load; V12-21) and the dice at the right.
-        auto* chainTwo = buttonNamed ("CHAIN 2");
-        auto* file = buttonNamed (juce::String::fromUTF8 ("CHAIN \xe2\x96\xbe"));
+        auto* chainTwo = buttonNamed ("Chain 2");
+        auto* file = buttonNamed ("Chain");
         expect (chainTwo != nullptr && file != nullptr
                     && std::abs (area (file).getCentreY() - area (chainTwo).getCentreY()) < 6
                     && buttonNamed ("COPY TO 2") == nullptr && buttonNamed ("SAVE / LOAD CHAIN") == nullptr,
@@ -353,7 +353,7 @@ void runLayoutReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudio
 
         // The all-in-one Airwindows module isn't offered to a new rack.
         loadFx ({ 2 });
-        if (auto* add = buttonNamed ("+ ADD EFFECT"); add != nullptr)
+        if (auto* add = findChild<FxAddButton> (editor); add != nullptr && visibleInTree (add))
         {
             add->triggerClick();
             settle (80); // (a call-out closes itself soon under xvfb)

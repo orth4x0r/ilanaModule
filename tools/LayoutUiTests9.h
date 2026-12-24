@@ -264,6 +264,13 @@ void runLayoutReview9Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudio
         editor.showPage ("MATRIX");
         settle (300);
         const auto matrix = shownAddButtons();
+        auto linkShown = false;
+        {
+            std::vector<QuietLink*> links;
+            findAll<QuietLink> (editor, links);
+            for (auto* link : links)
+                linkShown = linkShown || (visibleInTree (link) && link->getText() == "Add modulation");
+        }
         editor.showPage ("MAIN");
         // (Design round 2: a short FX rack ends in the same dashed add row,
         // which fills the space its few effects leave; the rack's top bar
@@ -275,8 +282,8 @@ void runLayoutReview9Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudio
             return texts.size() == 2 && texts[0].startsWith ("+  ADD OSC") && texts[1] == "+  ADD FM / DX7";
         };
         // (PLAY's free column offers them; three columns fill the row, so the last one's header has a "+".)
-        expect (play.isEmpty() && plusShown && oscRow (osc) && fx.size() <= 1 && matrix.size() >= 1,
-                "PLAY, OSC, the matrix and a short FX rack add with the one dashed add button (" + play.joinIntoString ("|") + ", " + osc.joinIntoString ("|")
+        expect (play.isEmpty() && plusShown && oscRow (osc) && fx.isEmpty() && linkShown,
+                "PLAY's free column has the one dashed add button; the matrix and the rack add from their title lines (" + play.joinIntoString ("|") + ", " + osc.joinIntoString ("|")
                     + ", " + fx.joinIntoString ("|") + ", " + matrix.joinIntoString ("|") + ")");
     }
 

@@ -30,9 +30,13 @@
 #include "../LfoShapeMenu.h"
 #include "../ParamControls.h"
 #include "../PatchCableView.h"
+#include "../FxGlyphs.h"
 #include "FxPage.h"
 #include "FxWidgets.h"
+#include "OscColumnParts.h"
+#include "PageLook.h"
 #include "PatchLfo.h"
+#include "WindowLook.h"
 
 // The selected loop cable's LEVEL and DELAY knobs (ilana 2026-10-11): the
 // usual KnobControl on two parameters of their own, written into the cable.
@@ -109,7 +113,7 @@ public:
     void setLimits (juce::Rectangle<int> area);
 
 private:
-    static constexpr int pad = Space::windowPad, gap = Space::windowGap, titleHeight = Space::windowTitleHeight, displayHeight = 64, cellWidth = Space::windowCellWidth, cellHeight = Space::windowCellHeight;
+    int layoutControls (juce::Rectangle<int> area); // (the height they take)
 
     // Dimmed as its RACK card is: everything while the effect is off, and a
     // control that does nothing in the present settings (FxPage::isIdleControl).
@@ -132,16 +136,34 @@ private:
     SlotSwitch power;
     FxDisplay display;
     std::unique_ptr<FxInstance::Shadow> shadow;
-    juce::TextButton closeButton { juce::String::fromUTF8 ("\xc3\x97") };
+    WordButton closeButton { true };
     std::vector<std::unique_ptr<juce::Component>> controls;
     std::function<juce::Colour (const juce::String&)> lfoMarker;
-    int columns = 1, rows = 1;
     juce::ComponentDragger dragger;
     Constrainer constrainer;
     juce::Rectangle<int> limits;
     bool dragging = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FxMiniWindow)
+};
+
+// The zoom's "-" and "+": two strokes, no box.
+class ZoomGlyph : public juce::TextButton
+{
+public:
+    explicit ZoomGlyph (bool in) : plus (in) {}
+
+    void paintButton (juce::Graphics& g, bool over, bool) override
+    {
+        const auto c = getLocalBounds().toFloat().getCentre();
+        g.setColour ((over ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2).withMultipliedAlpha (isEnabled() ? 1.0f : 0.35f));
+        g.fillRect (juce::Rectangle<float> (9.0f, 1.5f).withCentre (c));
+        if (plus)
+            g.fillRect (juce::Rectangle<float> (1.5f, 9.0f).withCentre (c));
+    }
+
+private:
+    const bool plus;
 };
 
 class PatchPage : public juce::Component,
@@ -184,25 +206,27 @@ public:
     static VoiceRouting::Patch voicePatchOf (const PatchGraph::Graph& graph);
 
 private:
-    static constexpr int toolbarHeight = 28;
-    static constexpr int inspectorHeight = 70;
-    static constexpr int idleInspectorHeight = 40;
-    // (FIT opens at 100 % at the most: polish pass 4; it was 1.8 x.)
-    static constexpr float minZoom = 0.5f, fitMaxZoom = 1.0f, fitPadX = 60.0f, fitPadY = 90.0f;
-    // The 10 px grid: voice columns 160 apart (a 130 px box and 30 px for the
-    // cables; R18-1: tighter than the rack's 180, so a whole patch fits the
-    // canvas at full size), rows 70 apart (a 50 px box and a 20 px gap).
-    // (Review 19, R19-1: with four boxes or fewer in the per-note column the
-    // rows are 100 apart, so the fitted graph fills the canvas's height, not a
-    // strip of it; five or six sources keep 70 so they still fit.)
-    static constexpr float columnStep = 160.0f;
-    static float rowStepFor (size_t sourceCount) { return sourceCount <= 4 ? 100.0f : 70.0f; }
+    // (FIT opens at 100 % at the most: polish pass 4; it was 1.8 x.) fitPadY: the group's name over the boxes and the
+    // line of words under them.
+    static constexpr float minZoom = 0.5f, fitMaxZoom = 1.0f, fitPadX = 40.0f, fitPadY = 76.0f;
+    // The 10 px grid (2026-12-24, boxes with pictures): voice columns 150 apart (a 120 px box and 30 px for the
+    // cables), effects 130 (a 110 px box and 20 px), rows 100 (an 80 px box and a 20 px gap), so Neuro Wobble's whole
+    // patch stands in the canvas at 100 %. More than four sources close up to 90.
+    static constexpr float voiceWidth = 120.0f, columnStep = 150.0f, effectStep = 130.0f;
+    static float rowStepFor (size_t sourceCount) { return sourceCount <= 4 ? 100.0f : 90.0f; }
     // (R20-1: and stretched, on the 10 px grid, up to 1.8 times, so the fitted graph fills the canvas's height.)
     static float stepOf (size_t sourceCount, float stretch) { return std::round (rowStepFor (sourceCount) * stretch / 10.0f) * 10.0f; }
     float rowStretch = 1.0f;
     bool stretching = false;
     size_t lastSourceCount = 0;
-    static constexpr float rackStep = 180.0f; // PatchGraph::rackGraph's
+    // A patch keeps its effects' places as they were when a box was 50 px tall (rows 70 apart): the page shows those
+    // rows 100 apart, and writes them back the same way, so an older patch opens with its boxes clear of each other.
+    static constexpr float storedRow = 70.0f, shownRow = 100.0f;
+    juce::Point<float> toShown (juce::Point<float> stored) const { return { stored.x - fxInput.x + voicesAt.x, (stored.y - fxInput.y) * shownRow / storedRow + voicesAt.y }; }
+    juce::Point<float> toStored (juce::Point<float> place) const { return { place.x - voicesAt.x + fxInput.x, (place.y - voicesAt.y) * storedRow / shownRow + fxInput.y }; }
+    juce::Point<float> storedOnGrid (juce::Point<float> place) const; // toStored() of the nearest 10 px here
+    // The rack's own routing with its boxes as close as they stand here.
+    static void compactRack (PatchGraph::Graph& rackGraph, bool parallel);
 
     static int localKind (const PatchGraph::Node& node) { return node.kind - voiceKind; }
 
@@ -224,27 +248,36 @@ private:
 
     juce::String hintText() const;
 
-    // "WEST > FILTER 1 > FILTER 2", the voice's stages in the order they run.
-    juce::String voiceOrderText() const;
+    // "Filter 1 to Filter 2 to voices to 3 effects to out".
+    juce::String pathText() const;
 
     juce::String fxSummaryText() const;
+    juce::String costText() const; // "Effects use 0.52% CPU, no loops"
 
     // "Goes to FILTER 1 and VOICES", from the shown cables.
     juce::String destinationText (const PatchGraph::Node& node) const;
 
     //==========================================================================
-    // The voice's band: behind every box that runs once per note, up to VOICES.
-    void paintVoiceBand (juce::Graphics& g) const;
+    // The two halves of the canvas, edge to edge: what runs once per note, up to VOICES, and what hears every note.
+    void paintHalves (juce::Graphics& g) const;
+    juce::Rectangle<int> noteHalf() const; // (canvas pixels; empty with no voice)
+
+    // A box's small picture.
+    void paintPicture (juce::Graphics& g, const PatchGraph::Node& node, juce::Rectangle<float> area) const;
+    juce::Path wavePicture (int osc, juce::Rectangle<float> area) const;
+    juce::String pictureState() const;
+
+    // "+ West + Body + Oscillator": what each note could also run through, under its boxes.
+    void layoutAddLinks();
+    void addStage (int stage);
+    void showOscillatorMenu();
 
     void paintInspector (juce::Graphics& g);
 
-    int splitSources() const;
-
     std::vector<juce::Component*> inspectorItems();
 
-    // The selected box's row on the 10 px grid: name and detail, the
-    // controls (one label line above one control line), the actions at the
-    // right.
+    // The selected box's row, in place of the row of effects while a box or a cable is picked: name and detail, its
+    // controls, what to do with it at the right.
     // A control in the bottom strip's row (the row's full height): a knob is
     // the standard ring with its value inside and its name under it (UI
     // review 31, item 42: the strip was the last place with pointer knobs
@@ -386,8 +419,8 @@ private:
 
     juce::String modTagOf (const PatchGraph::Cable& cable) const;
 
-    // An LFO box: its rate as the second line, its wave at the right.
-    void decorateLfo (juce::Graphics& g, const PatchGraph::Node& node, juce::Rectangle<float> box) const;
+    // An LFO box: its wave (its rate stands beside its name).
+    void paintLfoPicture (juce::Graphics& g, const PatchGraph::Node& node, juce::Rectangle<float> plot) const;
 
     // A view edit that touched an LFO box or cable: made here (one undo step), true if so.
     bool commitLfos();
@@ -419,28 +452,31 @@ private:
     const bool hasVoice;
     VoiceRouting::Table table;
     VoiceRouting::Patch voiceShown;
-    juce::Point<float> fxShift;
+    juce::Point<float> fxInput, voicesAt; // INPUT's place in the FX patch, and VOICES' here
     juce::Rectangle<float> voiceArea;
+    std::array<bool, VoiceRouting::numStages> keptStages {}; // WEST and BODY, once this sound has used them here
+    juce::String shownPreset;
 
-    juce::TextButton addButton { "+ ADD EFFECT" }, resetButton { "RESET" }, fitButton { "FIT" };
-    juce::TextButton zoomOutButton { juce::String::fromUTF8 ("\xe2\x88\x92") }, zoomInButton { "+" }, zoomLabel { "100%" };
-    juce::Rectangle<int> zoomWell, hint, inspector, inspectorText, onArea, powerArea, soloArea, bandArea;
+    PlusWordButton lfoButton { "LFO" }, addButton { "Effect" };
+    WordButton resetButton, fitButton, zoomLabel;
+    ZoomGlyph zoomOutButton { false }, zoomInButton { true };
+    QuietLink westLink, bodyLink, oscLink;
+    juce::Rectangle<int> canvasCard, hint, inspector, inspectorText;
+    int zoomRule = 0;
     bool carouselDrag = false; // a carousel tile is being dragged onto the canvas: no refit under the pointer
     bool autoFit = true; // false once the user moves the view (FIT gives it back)
 
     int inspectedVoice = -1, inspectedSlot = -1;
-    juce::TextButton onButton { "ON" };
-    std::unique_ptr<juce::ButtonParameterAttachment> onAttachment;
+    std::unique_ptr<ToggleControl> onSwitch;
     std::unique_ptr<SlotSwitch> power;
     std::unique_ptr<KnobControl> mixKnob;
-    juce::TextButton soloButton { "S" };
-    juce::ComboBox band;
+    std::unique_ptr<ComboControl> band;
+    WordButton soloButton, editButton, duplicateButton, removeButton;
+    WordButton closeInspector { true }; // back to the row of effects
     std::unique_ptr<juce::ButtonParameterAttachment> soloAttachment;
-    std::unique_ptr<juce::ComboBoxParameterAttachment> bandAttachment;
-    juce::TextButton editButton { "EDIT SETTINGS" }, duplicateButton { "DUPLICATE" }, removeButton { "REMOVE" };
 
     std::unique_ptr<LoopKnobs> loopKnobs;
-    juce::TextButton removeCableButton { "REMOVE CABLE" };
+    WordButton removeCableButton;
     bool loopGestureOpen = false;
 
     std::vector<std::unique_ptr<FxMiniWindow>> windows;
@@ -454,7 +490,7 @@ private:
     std::unique_ptr<FxLfoControls> lfoControls;
     std::unique_ptr<FxLfoDisplay> lfoDisplay;
     std::unique_ptr<FxLfoAmounts> lfoAmounts;
-    juce::TextButton lfoButton { "+ LFO" }, openTargetButton { "OPEN ITS WINDOW" }, openLfoButton { "OPEN WINDOW" }, removeLfoButton { "REMOVE" };
+    WordButton openTargetButton, openLfoButton, removeLfoButton;
     std::vector<std::unique_ptr<FxLfoWindow>> lfoWindows;
     juce::String lastSignature, lastState, refusal, lastReadouts;
     juce::uint32 refusedUntil = 0;

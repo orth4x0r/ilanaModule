@@ -4,6 +4,7 @@
 
 #include "FxLibrary.h"
 #include "IlanaLookAndFeel.h"
+#include "pages/PageLook.h"
 
 // The PATCH tab's row of effects under the canvas: every effect the library
 // has, in the library's order, one small tile each, coloured by its family.
@@ -31,8 +32,8 @@ public:
     std::function<void (const juce::MouseEvent&)> onGrabDrag, onGrabEnd;
     std::function<bool()> isFull;
 
-    // The category picker (a line of small text) above the tiles.
-    static constexpr int pickerHeight = 16, stripHeight = pickerHeight + 4 + 28 + 8; // (4 px over and under: the tiles' rims were cut)
+    // The category words over the tiles, in a card of its own (2026-12-24).
+    static constexpr int pickerHeight = 24, stripHeight = 75;
 
     FxCarousel()
     {
@@ -82,9 +83,8 @@ public:
 
     void resized() override
     {
-        auto area = getLocalBounds().reduced (0, 4);
-        picker = area.removeFromTop (pickerHeight).withTrimmedLeft (arrowWidth + 4).translated (0, -3); // (the text sits a little high)
-        area.removeFromTop (4);
+        auto area = getLocalBounds().reduced (1, Space::s6);
+        picker = area.removeFromTop (pickerHeight).withTrimmedLeft (5); // off-grid
         leftArrow = area.removeFromLeft (arrowWidth);
         rightArrow = area.removeFromRight (arrowWidth);
         area.reduce (4, 0);
@@ -96,16 +96,23 @@ public:
     {
         using namespace IlanaTheme;
         const auto full = isFull != nullptr && isFull();
+        PageLook::paintPanel (g, getLocalBounds());
         for (int chip = 0; chip < numChips(); ++chip)
         {
             const auto selected = chip - 1 == shownGroup;
-            const auto colour = chip == 0 ? Ui::text : fxColour (groupColourType (chip - 1));
-            const auto box = chipArea (chip).toFloat();
-            g.setFont (font (TextSize::label, selected));
-            g.setColour (selected ? colour : (chip == hoveredChip ? Ui::text2 : Ui::text3));
-            g.drawText (chipName (chip), box, juce::Justification::centred, false);
+            const auto box = chipArea (chip);
             if (selected)
-                g.fillRect (box.getX() + 4.0f, box.getBottom() - 1.0f, box.getWidth() - 8.0f, 1.5f);
+            {
+                g.setColour (Ui::hover);
+                g.fillRoundedRectangle (box.reduced (0, Space::s2).toFloat(), 6.0f);
+            }
+            g.setFont (font (14.5f, selected));
+            g.setColour (selected || chip == hoveredChip ? Ui::text : Ui::text2);
+            g.drawText (chipName (chip), box, juce::Justification::centred, false);
+        }
+        {
+            const auto words = picker.withLeft (chipArea (numChips() - 1).getRight() + Space::s16).withTrimmedRight (10); // off-grid
+            PageLook::paintNote (g, full ? "Every slot is in use" : "Drag one onto a cable, or click to add it at the end", words, juce::Justification::centredRight, Ui::text3, 13.7f);
         }
         paintArrow (g, leftArrow, true, scroll > 0.5f);
         paintArrow (g, rightArrow, false, scroll < maxScroll() - 0.5f);
@@ -120,28 +127,26 @@ public:
             const auto colour = fxColour (tiles[(size_t) i].type);
             const auto over = i == hovered && ! full;
             g.setColour (over ? Ui::hover : Ui::raised);
-            g.fillRoundedRectangle (box, 6.0f);
-            g.setColour (over ? colour.withAlpha (0.8f) : Ui::line);
-            g.drawRoundedRectangle (box.reduced (0.5f), 6.0f, 1.0f);
+            g.fillRoundedRectangle (box, 7.0f);
             // The family's colour: a dot, as the tags on the cards.
             g.setColour (colour.withAlpha (full ? 0.35f : 1.0f));
-            g.fillEllipse (box.getX() + 9.0f, box.getCentreY() - 3.0f, 6.0f, 6.0f);
-            g.setColour (full ? Ui::text3 : (over ? Ui::text : Ui::text2));
-            g.setFont (font (TextSize::label));
-            g.drawText (tiles[(size_t) i].name, box.withTrimmedLeft (21.0f).withTrimmedRight (6.0f), juce::Justification::centredLeft, true);
+            g.fillEllipse (box.getX() + 7.0f, box.getCentreY() - 3.0f, 6.0f, 6.0f);
+            g.setColour (full ? Ui::text3 : Ui::text);
+            g.setFont (font (tileSize));
+            g.drawText (tiles[(size_t) i].name, box.withTrimmedLeft (18.0f).withTrimmedRight (6.0f), juce::Justification::centredLeft, true);
         }
 
         // The ends fade into the arrows.
         const auto edge = (float) strip.getX();
         if (scroll > 0.5f)
         {
-            g.setGradientFill (juce::ColourGradient (Ui::bg, edge, 0.0f, Ui::bg.withAlpha (0.0f), edge + 18.0f, 0.0f, false));
+            g.setGradientFill (juce::ColourGradient (Ui::panel, edge, 0.0f, Ui::panel.withAlpha (0.0f), edge + 18.0f, 0.0f, false));
             g.fillRect (strip.withWidth (18));
         }
         if (scroll < maxScroll() - 0.5f)
         {
             const auto right = (float) strip.getRight();
-            g.setGradientFill (juce::ColourGradient (Ui::bg, right, 0.0f, Ui::bg.withAlpha (0.0f), right - 18.0f, 0.0f, false));
+            g.setGradientFill (juce::ColourGradient (Ui::panel, right, 0.0f, Ui::panel.withAlpha (0.0f), right - 18.0f, 0.0f, false));
             g.fillRect (strip.withTrimmedLeft (strip.getWidth() - 18));
         }
     }
@@ -229,7 +234,8 @@ public:
     }
 
 private:
-    static constexpr int arrowWidth = 22, tileHeight = 28, gap = 6;
+    static constexpr int arrowWidth = 22, tileHeight = 26, gap = 6;
+    static constexpr float tileSize = 14.3f;
 
     std::vector<Tile> allTiles, tiles;
     int shownGroup = -1, hoveredChip = -1;
@@ -240,7 +246,7 @@ private:
 
     static int tileWidthOf (const Tile& tile)
     {
-        return 21 + 8 + (int) std::ceil (juce::GlyphArrangement::getStringWidth (juce::Font (IlanaTheme::font (IlanaTheme::TextSize::label)), tile.name));
+        return 18 + 8 + (int) std::ceil (juce::GlyphArrangement::getStringWidth (juce::Font (IlanaTheme::font (tileSize)), tile.name));
     }
 
     int contentWidth() const
@@ -264,17 +270,14 @@ private:
     static juce::String chipName (int chip)
     {
         if (chip == 0)
-            return "ALL";
+            return "All";
         const juce::String title (fxLibraryGroups()[(size_t) chip - 1].title);
-        return title == "TONE & LEVEL" ? "TONE" : (title == "MORE AIRWINDOWS" ? "AIRWINDOWS" : title);
+        return title == "TONE & LEVEL" ? juce::String ("Tone") : title == "MORE AIRWINDOWS" ? juce::String ("Airwindows") : title.substring (0, 1) + title.substring (1).toLowerCase();
     }
-
-    // A type of the category's family, for its chip's colour.
-    static int groupColourType (int group) { return fxLibraryGroups()[(size_t) group].entries.front().type; }
 
     int chipWidth (int chip) const
     {
-        return (int) std::ceil (juce::GlyphArrangement::getStringWidth (juce::Font (IlanaTheme::font (IlanaTheme::TextSize::label, true)), chipName (chip))) + 18;
+        return (int) std::ceil (juce::GlyphArrangement::getStringWidth (juce::Font (IlanaTheme::font (14.5f, true)), chipName (chip))) + 16;
     }
 
     juce::Rectangle<int> chipArea (int chip) const

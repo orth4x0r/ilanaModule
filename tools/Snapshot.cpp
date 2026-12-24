@@ -38,6 +38,8 @@
 #include "gui/WavetableEditor.h"
 #include "PluginEditor.h"
 #include "gui/pages/PlayPage.h"
+#include "gui/pages/FxColumnParts.h"
+#include "gui/pages/FxWidgets.h"
 #include "gui/SectionColourPicker.h"
 #include "gui/EnvelopeDisplay.h"
 #include "gui/FmWidgets.h"
@@ -1696,10 +1698,10 @@ int main (int argc, char** argv)
             }
             else
             {
-                std::vector<DashedAddButton*> tiles;
-                findAll<DashedAddButton> (*editor, tiles);
+                std::vector<FxAddButton*> tiles;
+                findAll<FxAddButton> (*editor, tiles);
                 for (auto* tile : tiles)
-                    if (visibleInTree (tile) && tile->getButtonText().contains ("ADD EFFECT"))
+                    if (visibleInTree (tile))
                     {
                         tile->triggerClick();
                         break;
@@ -2987,7 +2989,7 @@ int main (int argc, char** argv)
             processor.assignFxSlot (5, 20); // a second OTT
             settle (600);
             if (auto* viewport = findChild<juce::Viewport> (*pages->getCurrentPage()))
-                viewport->setViewPosition (0, 10000);
+                viewport->setViewPosition (10000, 0);
             settle (100);
             save (*editor, outDir.getChildFile ("fx-duplicate.png"));
             // A mid / side group, then the empty rack with its library.

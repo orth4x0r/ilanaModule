@@ -324,7 +324,7 @@ void VectorPage::resized ()
     for (int i = 0; i < 5; ++i)
     {
         styleDial (*knobs[i], motionDial, 17.8f, nameSize, 4);
-        placeDial (*knobs[i], motionCard.getX() + 44 + juce::roundToInt (step * (float) i), motionCard.getY() + 85, motionDial, 84);
+        placeDial (*knobs[i], motionCard.getX() + 44 + juce::roundToInt (step * (float) i), motionCard.getY() + 85, motionDial, 78);
     }
     styleDial (division, motionDial, 16.0f, nameSize, 4);
     division.setBounds (rate.getBounds());

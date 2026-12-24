@@ -68,6 +68,19 @@ public:
 
     void paintButton (juce::Graphics& g, bool over, bool) override
     {
+        if (lit)
+        {
+            // (One of two, or a mode that is on: its own fill, dark words.)
+            if (getToggleState())
+            {
+                g.setColour (IlanaTheme::accent());
+                g.fillRoundedRectangle (getLocalBounds().toFloat(), 5.0f);
+            }
+            g.setColour (getToggleState() ? IlanaTheme::Ui::header : over ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
+            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::minInteractive, getToggleState()));
+            g.drawText (getButtonText(), getLocalBounds(), juce::Justification::centred, false);
+            return;
+        }
         if (centred && getToggleState())
         {
             g.setColour (IlanaTheme::Ui::hover);
@@ -81,15 +94,43 @@ public:
             g.drawLine ({ c.translated (-3.5f, 3.5f), c.translated (3.5f, -3.5f) }, 1.4f);
             return;
         }
-        g.setFont (QuietLink::linkFont());
-        IlanaTheme::drawFitted (g, getButtonText(), getLocalBounds(), centred ? juce::Justification::centred : juce::Justification::centredRight, 1);
+        if (strong)
+            g.setColour (IlanaTheme::Ui::text);
+        g.setFont (strong ? juce::Font (IlanaTheme::font (14.5f, true)) : QuietLink::linkFont());
+        IlanaTheme::drawFitted (g, getButtonText(), getLocalBounds(), centred ? juce::Justification::centred : left ? juce::Justification::centredLeft : juce::Justification::centredRight, 1);
     }
 
     // Words in the middle of a button that can stay lit (a tool: "Draw").
     void setCentred() { centred = true; }
+    void setStrong() { strong = true; } // (a reading that is also a button: "100%")
+    void setLeft() { left = true; } // (words that start on their edge)
+
+    // The chosen one filled in the accent ("Chain 1").
+    void setLit() { lit = true; }
 
 private:
-    bool cross = false, centred = false;
+    bool cross = false, centred = false, lit = false, left = false, strong = false;
+};
+
+// "+ Effect" on a title line, as a button (the tests and the keyboard press it).
+class PlusWordButton : public juce::TextButton
+{
+public:
+    explicit PlusWordButton (const juce::String& words) : juce::TextButton (words) {}
+
+    static juce::Font wordFont() { return juce::Font (IlanaTheme::font (14.5f)); }
+    static constexpr int plusWidth = 13;
+    int preferredWidth() const { return plusWidth + juce::GlyphArrangement::getStringWidthInt (wordFont(), getButtonText()) + 2; }
+
+    void paintButton (juce::Graphics& g, bool over, bool) override
+    {
+        const auto y = (float) getHeight() * 0.5f;
+        g.setColour (over || hasKeyboardFocus (false) ? IlanaTheme::accent() : IlanaTheme::Ui::text);
+        g.fillRect (juce::Rectangle<float> (8.4f, 1.4f).withCentre ({ 4.2f, y }));
+        g.fillRect (juce::Rectangle<float> (1.4f, 8.4f).withCentre ({ 4.2f, y }));
+        g.setFont (wordFont());
+        IlanaTheme::drawFitted (g, getButtonText(), getLocalBounds().withTrimmedLeft (plusWidth), juce::Justification::centredLeft, 1);
+    }
 };
 
 // A header's plain glyph button (the "+" that adds an oscillator): no box, brighter under the mouse.

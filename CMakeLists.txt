@@ -210,6 +210,7 @@ set(ILANA_GUI_SOURCES
     src/gui/pages/OscPage.cpp
     src/gui/pages/PatchLfo.cpp
     src/gui/pages/PatchPage.cpp
+    src/gui/pages/PatchPagePictures.cpp
     src/gui/pages/PlayPage.cpp
     src/gui/pages/SeqPage.cpp
 )

@@ -31,6 +31,16 @@ inline int titleWidth (const juce::String& title, float size = titleSize)
     return juce::GlyphArrangement::getStringWidthInt (juce::Font (IlanaTheme::font (size, true)), title);
 }
 
+inline void paintChevron (juce::Graphics& g, juce::Point<float> centre, juce::Colour colour)
+{
+    juce::Path chevron;
+    chevron.startNewSubPath (centre.translated (-3.4f, -1.6f));
+    chevron.lineTo (centre.translated (0.0f, 1.7f));
+    chevron.lineTo (centre.translated (3.4f, -1.6f));
+    g.setColour (colour);
+    g.strokePath (chevron, juce::PathStrokeType (1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+}
+
 // A line of words on a card's title line, from `x`.
 inline void paintNote (juce::Graphics& g, const juce::String& text, juce::Rectangle<int> area, juce::Justification place = juce::Justification::centredLeft,
                        juce::Colour colour = IlanaTheme::Ui::text3, float size = noteSize)

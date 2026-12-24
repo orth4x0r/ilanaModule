@@ -442,7 +442,7 @@ void runLayoutReview10Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudi
         probe = {};
     }
 
-    // V10-5: an FX card's knobs sit beside its picture in a tight group.
+    // V10-5: an FX column's controls sit under its picture, inside its width.
     {
         loadNamed ("Neuro Wobble");
         editor.showPage ("FX");
@@ -469,35 +469,23 @@ void runLayoutReview10Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudi
             if (! visibleInTree (display))
                 continue;
             const auto picture = area (display);
-            // (The card's own knobs: up to the next card's picture on the row.)
-            auto limit = 100000;
-            for (auto* other : displays)
-                if (other != display && visibleInTree (other) && area (other).getX() > picture.getRight()
-                    && area (other).getCentreY() > picture.getY() && area (other).getCentreY() < picture.getBottom())
-                    limit = juce::jmin (limit, area (other).getX());
-            std::vector<int> xs;
+            auto under = 0;
             for (auto* knob : knobs)
-                if (visibleInTree (knob) && ! knob->getBounds().isEmpty())
-                {
-                    const auto bounds = area (knob);
-                    if (bounds.getX() >= picture.getRight() - 2 && bounds.getRight() <= limit
-                        && bounds.getCentreY() > picture.getY() && bounds.getCentreY() < picture.getBottom())
-                        xs.push_back (bounds.getX());
-                }
-            if (xs.size() < 2)
-                continue;
-            std::sort (xs.begin(), xs.end());
-            ++cards;
-            auto widest = 0;
-            for (size_t i = 1; i < xs.size(); ++i)
-                widest = juce::jmax (widest, xs[i] - xs[i - 1]);
-            if (xs.front() - picture.getRight() > 60 || widest > 120)
-            {
-                ++loose;
-                detail << " (first knob " << xs.front() - picture.getRight() << " px from its picture, widest gap " << widest << ")";
-            }
+                if (visibleInTree (knob) && ! knob->getBounds().isEmpty() && knob->getParentComponent() == display->getParentComponent())
+                    if (const auto bounds = area (knob); bounds.getCentreX() > picture.getX() && bounds.getCentreX() < picture.getRight())
+                    {
+                        if (bounds.getY() < picture.getY())
+                            continue; // (the title line's switch)
+                        ++under;
+                        if (bounds.getY() < picture.getBottom() || bounds.getX() < picture.getX() || bounds.getRight() > picture.getRight())
+                        {
+                            ++loose;
+                            detail << " " << bounds.toString() << " against " << picture.toString();
+                        }
+                    }
+            cards += under > 1 ? 1 : 0;
         }
-        expect (cards > 0 && loose == 0, "FX cards group their knobs beside their picture" + detail);
+        expect (cards > 0 && loose == 0, "FX columns keep their controls under their picture" + detail);
     }
 
     // V13-20: no text is cut in the states that change a card's text: the

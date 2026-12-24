@@ -147,7 +147,7 @@ public:
         if (! IlanaAnim::showing (*this))
             refresh (false);
 
-        IlanaTheme::paintWell (g, getLocalBounds().toFloat(), 6.0f);
+        IlanaTheme::paintWell (g, *this, getLocalBounds().toFloat(), 6.0f);
 
         switch (kind)
         {
@@ -323,21 +323,40 @@ private:
     }
 
     // ---- Shared drawing ----
-    juce::Rectangle<float> plotArea() const { return getLocalBounds().toFloat().reduced (8.0f, 7.0f).withTrimmedTop (11.0f); }
+    // In an FX column (ilana 2026-12-24) the picture runs from edge to edge and stands tall, its lines a little heavier.
+    bool inColumn() const { return getProperties()["well"].toString() == "flat"; }
+    float traceWidth() const { return inColumn() ? 2.4f : 1.6f; }
+    juce::Rectangle<float> plotArea() const
+    {
+        return inColumn() ? getLocalBounds().toFloat().reduced (12.0f, 12.0f).withTrimmedTop (18.0f)
+                          : getLocalBounds().toFloat().reduced (8.0f, 7.0f).withTrimmedTop (11.0f);
+    }
+
+    // "DELAY SWEEP" as "Delay sweep"; units, initials and values as they are.
+    static juce::String sentence (const juce::String& words)
+    {
+        auto tokens = juce::StringArray::fromTokens (words, " ", {});
+        for (auto& token : tokens)
+            if (token.containsOnly ("ABCDEFGHIJKLMNOPQRSTUVWXYZ") && (token.length() > 2 || token == "OF" || token == "TO" || token == "AT" || token == "IN"))
+                token = token.toLowerCase();
+        auto text = tokens.joinIntoString (" ");
+        return text.substring (0, 1).toUpperCase() + text.substring (1);
+    }
 
     void paintCaption (juce::Graphics& g, const juce::String& left, const juce::String& right = {}) const
     {
         g.setColour (IlanaTheme::Ui::text3);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
-        auto line = getLocalBounds().reduced (8, 0).removeFromTop (16).withTrimmedTop (3);
+        g.setFont (inColumn() ? IlanaTheme::font (12.9f) : IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
+        auto line = inColumn() ? getLocalBounds().reduced (12, 0).removeFromTop (28).withTrimmedTop (8) : getLocalBounds().reduced (8, 0).removeFromTop (16).withTrimmedTop (3);
+        const auto calm = [this] (const juce::String& words) { return inColumn() ? sentence (words) : words; };
         // The right-hand reading keeps its room; a left one too long for
         // what's left is left out rather than cut short or run into it.
         if (right.isNotEmpty())
         {
-            g.drawText (right, line, juce::Justification::centredRight);
-            line.removeFromRight (juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), right) + 8);
+            g.drawText (calm (right), line, juce::Justification::centredRight);
+            line.removeFromRight (juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), calm (right)) + 8);
         }
-        g.drawText (IlanaTheme::fittedHint (left, g.getCurrentFont(), (float) line.getWidth()), line, juce::Justification::centredLeft, false);
+        g.drawText (IlanaTheme::fittedHint (calm (left), g.getCurrentFont(), (float) line.getWidth()), line, juce::Justification::centredLeft, false);
     }
 
     void strokeCurve (juce::Graphics& g, const juce::Path& curve, juce::Rectangle<float> plot, float baselineY) const
@@ -396,6 +415,19 @@ private:
 
     void paintTransferGrid (juce::Graphics& g, juce::Rectangle<float> plot) const
     {
+        if (inColumn())
+        {
+            const auto all = getLocalBounds().toFloat();
+            g.setColour (juce::Colours::white.withAlpha (0.08f));
+            g.fillRect (all.withHeight (1.0f).withY (plot.getCentreY()));
+            g.fillRect (all.withWidth (1.0f).withX (plot.getCentreX()));
+            g.setColour (juce::Colours::white.withAlpha (0.25f));
+            const float dots[] { 3.0f, 4.0f };
+            g.drawDashedLine ({ plot.getBottomLeft(), plot.getTopRight() }, dots, 2, 1.2f);
+            paintNote (g, "out", all.reduced (12.0f, 8.0f), juce::Justification::topLeft);
+            paintNote (g, "in", all.reduced (12.0f, 6.0f), juce::Justification::bottomRight);
+            return;
+        }
         g.setColour (juce::Colours::white.withAlpha (0.06f));
         g.fillRect (juce::Rectangle<float> (plot.getWidth(), 1.0f).withPosition (plot.getX(), plot.getCentreY()));
         g.fillRect (juce::Rectangle<float> (1.0f, plot.getHeight()).withPosition (plot.getCentreX(), plot.getY()));
@@ -405,7 +437,25 @@ private:
     }
 
     // The curve fills its picture, as the design draws it (a row's picture is wide and low).
-    juce::Rectangle<float> squarePlot() const { return plotArea(); }
+    juce::Rectangle<float> squarePlot() const { return inColumn() ? getLocalBounds().toFloat().reduced (14.0f) : plotArea(); }
+
+    // A quiet word in a tall picture's corner.
+    void paintNote (juce::Graphics& g, const juce::String& text, juce::Rectangle<float> area, juce::Justification place) const
+    {
+        g.setColour (IlanaTheme::Ui::text3);
+        g.setFont (IlanaTheme::font (12.9f));
+        g.drawText (text, area, place, false);
+    }
+
+    // Where the signal is on a curve: a white dot in a soft halo.
+    void paintPlace (juce::Graphics& g, juce::Point<float> centre) const
+    {
+        const auto halo = inColumn() ? 17.0f : 9.0f, dot = inColumn() ? 7.0f : 4.5f;
+        g.setColour (colour.withAlpha (inColumn() ? 0.32f : 0.25f));
+        g.fillEllipse (juce::Rectangle<float> (halo, halo).withCentre (centre));
+        g.setColour (juce::Colours::white);
+        g.fillEllipse (juce::Rectangle<float> (dot, dot).withCentre (centre));
+    }
 
     void paintTransfer (juce::Graphics& g)
     {
@@ -427,13 +477,16 @@ private:
         }
 
         g.setColour (colour);
-        g.strokePath (curve, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.strokePath (curve, juce::PathStrokeType (traceWidth(), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         paintInputDot (g, plot, transferAt (inputLevel));
 
         juce::String right;
         if (type == 3)
             right = "RATE / " + juce::String (juce::jlimit (1, 64, (int) param ("fx_crush_down")));
-        paintCaption (g, type == 1 ? "SHAPER" : "TRANSFER", right);
+        if (! inColumn())
+            paintCaption (g, type == 1 ? "SHAPER" : "TRANSFER", right);
+        else if (right.isNotEmpty())
+            paintNote (g, right.toLowerCase(), getLocalBounds().toFloat().reduced (12.0f, 8.0f).withTrimmedTop (18.0f), juce::Justification::topLeft);
     }
 
     // ---- Airwindows saturators: the chosen algorithm run on one sine ----
@@ -539,12 +592,15 @@ private:
                 else
                     curve.lineTo (point);
             }
+            if (inColumn())
+                curve.closeSubPath(); // (one whole cycle: it ends where it began)
             g.setColour (colour);
-            g.strokePath (curve, juce::PathStrokeType (1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.strokePath (curve, juce::PathStrokeType (inColumn() ? 2.4f : 1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
             paintInputDot (g, plot, measuredAt (inputLevel));
         }
 
-        paintCaption (g, "TRANSFER");
+        if (! inColumn())
+            paintCaption (g, "TRANSFER");
     }
 
     // ---- The live input on a transfer curve (step 14) ----
@@ -580,10 +636,7 @@ private:
 
         const juce::Point<float> centre (plot.getX() + (inputLevel + 1.0f) * 0.5f * plot.getWidth(),
                                          plot.getCentreY() - juce::jlimit (-1.1f, 1.1f, y) * 0.5f * plot.getHeight());
-        g.setColour (colour.withAlpha (0.25f));
-        g.fillEllipse (juce::Rectangle<float> (9.0f, 9.0f).withCentre (centre));
-        g.setColour (juce::Colours::white);
-        g.fillEllipse (juce::Rectangle<float> (4.5f, 4.5f).withCentre (centre));
+        paintPlace (g, centre);
     }
 
     bool updateInputLevel (bool smooth)
@@ -674,8 +727,103 @@ private:
         return (db < -0.05f ? minus : (signedValue && db > 0.05f ? juce::String ("+") : juce::String())) + value;
     }
 
+    // A column's dynamics: the curve on top, what the effect does to the level right now under it.
+    void paintDynamicsColumn (juce::Graphics& g) const
+    {
+        auto all = getLocalBounds().toFloat();
+        auto live = all.removeFromBottom (type == 20 ? all.getHeight() * 0.47f : 62.0f);
+        g.setColour (IlanaTheme::Ui::panel);
+        g.fillRect (live.withHeight (5.0f));
+        live.removeFromTop (5.0f);
+
+        const auto plot = all.reduced (12.0f);
+        const auto toX = [plot] (float db) { return plot.getX() + (db - floorDb) / (topDb - floorDb) * plot.getWidth(); };
+        const auto toY = [plot] (float db) { return plot.getBottom() - (juce::jlimit (floorDb, topDb, db) - floorDb) / (topDb - floorDb) * plot.getHeight(); };
+        for (const auto db : { -48.0f, -24.0f, 0.0f })
+        {
+            g.setColour (juce::Colours::white.withAlpha (0.06f));
+            g.fillRect (all.withHeight (1.0f).withY (toY (db)));
+            g.fillRect (all.withWidth (1.0f).withX (toX (db)));
+            paintNote (g, juce::String ((int) db), { toX (db) + (db < 0.0f ? 5.0f : -13.0f), all.getBottom() - 19.0f, 30.0f, 16.0f }, juce::Justification::centredLeft);
+        }
+        const float dashes[] { 3.0f, 4.0f };
+        g.setColour (juce::Colours::white.withAlpha (0.22f));
+        g.drawDashedLine ({ toX (floorDb), toY (floorDb), toX (topDb), toY (topDb) }, dashes, 2, 1.2f);
+        if (type == 4 || type == 21)
+        {
+            const auto db = type == 4 ? param ("fx_comp_threshold") : param ("fx_limit_ceiling");
+            g.setColour (colour.withAlpha (0.4f));
+            g.drawDashedLine (type == 4 ? juce::Line<float> (toX (db), all.getY(), toX (db), all.getBottom()) : juce::Line<float> (all.getX(), toY (db), all.getRight(), toY (db)), dashes, 2, 1.0f);
+        }
+
+        juce::Path curve;
+        for (int i = 0; i <= 66; ++i)
+        {
+            const auto inDb = floorDb + (topDb - floorDb) * (float) i / 66.0f;
+            const juce::Point<float> point (toX (inDb), toY (dynamicsOutDb (inDb)));
+            if (i == 0)
+                curve.startNewSubPath (point);
+            else
+                curve.lineTo (point);
+        }
+        g.setColour (colour);
+        g.strokePath (curve, juce::PathStrokeType (traceWidth(), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        if (inputLevel >= 0.004f)
+        {
+            const auto inDb = juce::jlimit (floorDb, topDb, juce::Decibels::gainToDecibels (inputLevel, floorDb));
+            paintPlace (g, { toX (inDb), toY (dynamicsOutDb (inDb)) });
+        }
+
+        if (type != 20)
+        {
+            // How much it holds the level down: 0 to -24 dB.
+            auto line = live.reduced (12.0f, 8.0f);
+            auto words = line.removeFromTop (20.0f);
+            paintNote (g, "Reduction", words, juce::Justification::centredLeft);
+            g.setColour (IlanaTheme::Ui::text);
+            g.setFont (IlanaTheme::font (14.3f, true));
+            g.drawText (dbText (meterGr[0]) + " dB", words, juce::Justification::centredRight, false);
+            const auto bar = line.withSizeKeepingCentre (line.getWidth(), 6.0f);
+            g.setColour (IlanaTheme::Ui::track);
+            g.fillRoundedRectangle (bar, 3.0f);
+            g.setColour (colour);
+            g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * juce::jlimit (0.0f, 1.0f, -meterGr[0] / 24.0f)), 3.0f);
+            return;
+        }
+
+        // LOW, MID and HIGH: each band's gain up or down from its zero line, -12 to +12 dB.
+        static const char* const bandNames[] { "LOW", "MID", "HIGH" };
+        const auto width = (live.getWidth() - 24.0f - 16.0f) / 3.0f;
+        for (int band = 0; band < 3; ++band)
+        {
+            const auto column = live.withX (live.getX() + 12.0f + (float) band * (width + 8.0f)).withWidth (width);
+            g.setColour (IlanaTheme::Ui::text);
+            g.setFont (IlanaTheme::font (14.3f, true));
+            g.drawText (dbText (meterGr[(size_t) band], true) + " dB", column.withHeight (20.0f).translated (0.0f, 7.0f), juce::Justification::centred, false);
+            paintNote (g, bandNames[band], column.withTrimmedTop (column.getHeight() - 24.0f), juce::Justification::centred);
+            const auto box = column.withTrimmedTop (33.0f).withTrimmedBottom (25.0f);
+            g.setColour (IlanaTheme::Ui::panel.withMultipliedBrightness (0.85f));
+            g.fillRoundedRectangle (box, 4.0f);
+            const auto db = juce::jlimit (-12.0f, 12.0f, meterGr[(size_t) band]);
+            const auto zero = box.getCentreY(), edge = zero - db / 12.0f * box.getHeight() * 0.5f;
+            const auto bar = juce::Rectangle<float>::leftTopRightBottom (box.getX(), juce::jmin (zero, edge), box.getRight(), juce::jmax (zero, edge));
+            g.setGradientFill (juce::ColourGradient (colour.withAlpha (0.7f), 0.0f, edge, colour.withAlpha (0.25f), 0.0f, zero, false));
+            g.fillRect (bar);
+            g.setColour (colour);
+            if (std::abs (db) > 0.05f)
+                g.fillRoundedRectangle (juce::Rectangle<float> (box.getWidth(), 3.0f).withPosition (box.getX(), db > 0.0f ? edge : edge - 3.0f), 1.5f);
+            g.setColour (juce::Colours::white.withAlpha (0.15f));
+            g.fillRect (box.withHeight (1.0f).withY (zero));
+        }
+    }
+
     void paintDynamics (juce::Graphics& g)
     {
+        if (inColumn())
+        {
+            paintDynamicsColumn (g);
+            return;
+        }
         auto area = plotArea();
         // OTT's three band meters take the width the curve and its readings leave (about 500 px stood
         // empty between them, UI review 27), up to 240.
@@ -724,7 +872,7 @@ private:
                 curve.lineTo (point);
         }
         g.setColour (colour);
-        g.strokePath (curve, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.strokePath (curve, juce::PathStrokeType (traceWidth(), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
         // The threshold or ceiling, as a quiet marker.
         if (type == 4 || type == 21)
@@ -742,10 +890,7 @@ private:
         {
             const auto inDb = juce::jlimit (floorDb, topDb, juce::Decibels::gainToDecibels (inputLevel, floorDb));
             const juce::Point<float> centre (toX (inDb), toY (dynamicsOutDb (inDb)));
-            g.setColour (colour.withAlpha (0.25f));
-            g.fillEllipse (juce::Rectangle<float> (9.0f, 9.0f).withCentre (centre));
-            g.setColour (juce::Colours::white);
-            g.fillEllipse (juce::Rectangle<float> (4.5f, 4.5f).withCentre (centre));
+            paintPlace (g, centre);
         }
 
         if (type == 20)
@@ -1086,14 +1231,16 @@ private:
         {
             const auto captionFont = IlanaTheme::font (IlanaTheme::TextSize::tiny, true);
             const auto readingWidth = (float) juce::GlyphArrangement::getStringWidthInt (juce::Font (captionFont), seconds);
-            const auto header = getLocalBounds().reduced (8, 0).removeFromTop (16).withTrimmedTop (3).toFloat();
-            const auto font = IlanaTheme::font (IlanaTheme::TextSize::tiny);
+            // (In a column it has the picture's top right corner, over the falling curves.)
+            const auto column = inColumn();
+            const auto header = column ? getLocalBounds().reduced (12, 0).withTrimmedTop (32).withHeight (18).toFloat() : getLocalBounds().reduced (8, 0).removeFromTop (16).withTrimmedTop (3).toFloat();
+            const auto font = column ? IlanaTheme::font (12.9f) : IlanaTheme::font (IlanaTheme::TextSize::tiny);
             g.setFont (font);
             const auto lowsWidth = (float) juce::GlyphArrangement::getStringWidthInt (juce::Font (font), "LOWS");
             const auto highsWidth = (float) juce::GlyphArrangement::getStringWidthInt (juce::Font (font), "HIGHS");
             constexpr auto sampleWidth = 14.0f, textGap = 4.0f, itemGap = 12.0f;
             const auto total = sampleWidth + textGap + lowsWidth + itemGap + sampleWidth + textGap + highsWidth;
-            auto x = header.getRight() - readingWidth - 14.0f - total;
+            auto x = header.getRight() - (column ? 0.0f : readingWidth + 14.0f) - total;
             if (x > header.getX() + 56.0f) // (clear of the DECAY title)
                 for (const auto& [highs, text, width] : { std::tuple<bool, const char*, float> { false, "LOWS", lowsWidth }, { true, "HIGHS", highsWidth } })
             {
@@ -1162,15 +1309,50 @@ private:
             return s / (s * s + k * s + 1.0);
         };
 
-        const auto plot = plotArea();
+        const auto column = inColumn();
+        const auto plot = column ? getLocalBounds().toFloat().withTrimmedTop (48.0f) : plotArea();
         constexpr double low = 100.0, high = 8000.0;
-        paintFrequencyGrid (g, plot, low, high);
+        if (! column)
+            paintFrequencyGrid (g, plot, low, high);
         const auto curve = responsePath (plot, low, high, -24.0f, 12.0f, [&] (double f)
         {
             const auto wet = bandPass (f, f1, 0.82) + 0.7 * bandPass (f, f2, 0.82) + 0.35 * bandPass (f, f3, 0.8);
             return 1.0 + (wet - 1.0) * (double) mix;
         });
         strokeCurve (g, curve, plot, plot.getBottom());
+
+        static const char* const vowels[] { "A", "E", "I", "O", "U" };
+        const auto nearest = juce::jlimit (0, 4, juce::roundToInt (position));
+        if (column)
+        {
+            // The five vowels, the one sounding lit; the formants' peaks on the curve, named at the foot.
+            for (int v = 0; v < 5; ++v)
+            {
+                g.setColour (v == nearest ? IlanaTheme::Ui::text : IlanaTheme::Ui::text3);
+                g.setFont (IlanaTheme::font (16.4f, v == nearest));
+                g.drawText (vowels[v], juce::Rectangle<float> (18.0f, 20.0f).withCentre ({ plot.getRight() - 88.0f + 18.0f * (float) v, 18.0f }), juce::Justification::centred, false);
+            }
+            for (const auto& [frequency, name] : { std::pair<double, const char*> { f1, "F1" }, { f2, "F2" }, { f3, "F3" } })
+            {
+                const auto x = logX (plot, frequency, low, high);
+                auto y = plot.getBottom();
+                for (juce::PathFlatteningIterator step (curve); step.next();)
+                    if (step.x1 <= x && step.x2 >= x)
+                    {
+                        y = step.y1 + (step.y2 - step.y1) * (x - step.x1) / juce::jmax (0.001f, step.x2 - step.x1);
+                        break;
+                    }
+                const float dots[] { 2.0f, 4.0f };
+                g.setColour (colour.withAlpha (0.4f));
+                g.drawDashedLine ({ x, y + 8.0f, x, plot.getBottom() }, dots, 2, 1.0f);
+                g.setColour (IlanaTheme::Ui::well);
+                g.fillEllipse (juce::Rectangle<float> (9.0f, 9.0f).withCentre ({ x, y }));
+                g.setColour (colour);
+                g.drawEllipse (juce::Rectangle<float> (8.0f, 8.0f).withCentre ({ x, y }), 2.0f);
+                paintNote (g, name, { x + 6.0f, plot.getBottom() - 21.0f, 24.0f, 16.0f }, juce::Justification::centredLeft);
+            }
+            return;
+        }
 
         // The formants' places, named.
         g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny));
@@ -1183,8 +1365,6 @@ private:
             g.drawText (name, juce::Rectangle<float> (x + 2.0f, plot.getBottom() - 11.0f, 20.0f, 10.0f), juce::Justification::centredLeft);
         }
 
-        static const char* const vowels[] { "A", "E", "I", "O", "U" };
-        const auto nearest = juce::jlimit (0, 4, juce::roundToInt (position));
         paintCaption (g, "FORMANTS", juce::String ("VOWEL  ") + vowels[nearest]);
     }
 
@@ -1248,7 +1428,7 @@ private:
                 sweep.lineTo (point);
         }
         g.setColour (colour.withAlpha (wetAlpha (mix))); // (the sweep is the wet part: as strong as MIX)
-        g.strokePath (sweep, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.strokePath (sweep, juce::PathStrokeType (traceWidth(), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         paintCaption (g, "DELAY SWEEP  " + mixText (mix), "7 ms " + juce::String (juce::CharPointer_UTF8 ("\xc2\xb1 ")) + juce::String (10.0f * depth, 1) + " ms");
     }
 
@@ -1282,7 +1462,7 @@ private:
             g.strokePath (responsePath (plot, low, high, -30.0f, 12.0f, responseAt (cutoffAt (lfo))), juce::PathStrokeType (1.0f));
         g.setColour (colour);
         g.strokePath (responsePath (plot, low, high, -30.0f, 12.0f, responseAt (cutoffAt (0.0))),
-                      juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                      juce::PathStrokeType (traceWidth(), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         paintCaption (g, "NOTCHES", juce::String (param ("fx_phaser_rate"), 2) + " Hz");
     }
 
@@ -1657,7 +1837,7 @@ private:
                     sweep.lineTo (point);
             }
             g.setColour (colour.withAlpha (alpha * strength));
-            g.strokePath (sweep, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.strokePath (sweep, juce::PathStrokeType (traceWidth(), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
             alpha *= 0.55f;
         }
     }
@@ -1728,7 +1908,7 @@ private:
                     wave.lineTo (point);
             }
             g.setColour (colour.withAlpha (s == 0 ? 0.45f : wetAlpha (mix))); // (the repeats are the wet part)
-            g.strokePath (wave, juce::PathStrokeType (1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.strokePath (wave, juce::PathStrokeType (inColumn() ? 2.4f : 1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
             if (plot.getHeight() > 30.0f)
                 paintTick (g, s == 0 ? "SLICE" : (flipped ? "REVERSED" : "REPEAT"), cell.withTrimmedLeft (3.0f).withHeight (10.0f), juce::Justification::centredLeft);
         }
@@ -1906,7 +2086,12 @@ private:
         draw (1.0f, IlanaTheme::Ui::text3.withAlpha (0.55f), 1.0f);
         draw ((invert ? -1.0f : 1.0f) * gain * 2.0f, colour, 1.6f);
 
-        // The two switches, lit while on.
+        // The two switches, lit while on (a column has them right under the picture).
+        if (inColumn())
+        {
+            paintCaption (g, "IN (GREY) / OUT", signedText (gainDb, 1, " dB"));
+            return;
+        }
         // (On the caption's line, left of the gain reading.)
         auto chips = getLocalBounds().toFloat().reduced (8.0f, 0.0f).removeFromTop (16.0f).withTrimmedTop (2.0f).withTrimmedBottom (1.0f);
         chips.removeFromRight (juce::GlyphArrangement::getStringWidth (IlanaTheme::font (IlanaTheme::TextSize::tiny, true), signedText (gainDb, 1, " dB")) + 12.0f);
@@ -2043,7 +2228,7 @@ private:
                 envelope.lineTo (top);
         }
         g.setColour (colour);
-        g.strokePath (envelope, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.strokePath (envelope, juce::PathStrokeType (traceWidth(), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         paintCaption (g, "LEVEL OVER TIME", juce::String (rate, 1) + " Hz " + juce::String::fromUTF8 ("\xc2\xb7") + " " + choiceText ("fx_trem_shape").toUpperCase());
     }
 
