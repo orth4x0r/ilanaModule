@@ -94,7 +94,7 @@ inline void runFxLfoUiTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudi
 
 
     // "+ LFO" adds FX LFO 1 as a box on the canvas.
-    auto* add = buttonNamed (editor, "+ LFO");
+    auto* add = buttonNamed (editor, "LFO");
     expect (add != nullptr, "FX LFO: the toolbar has + LFO");
     if (add == nullptr)
         return;
@@ -150,7 +150,7 @@ inline void runFxLfoUiTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudi
     // The cable selected: REMOVE CABLE takes it and its knob away.
     view->selectCable (view->getGraph().findCable ({ lfoNode, 0 }, { secondId, 0 }));
     settle (200);
-    if (auto* remove = buttonNamed (editor, "REMOVE CABLE"))
+    if (auto* remove = buttonNamed (editor, "Remove cable"))
         remove->triggerClick();
     settle (200);
     expect (processor.getFxPatch().lfoCables.empty() && processor.getFxPatch().lfoRoutes.empty(),
@@ -202,7 +202,7 @@ inline void runFxLfoUiTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudi
             settle (300);
             juce::Component* picture = nullptr;
             for (auto* child : lfoWindow->getChildren())
-                if (child->getHeight() == 124 && child->isVisible())
+                if (child->getHeight() == 128 && child->isVisible())
                     picture = child;
             expect (picture != nullptr, "FX LFO: the window has its picture");
             if (picture != nullptr)
@@ -226,7 +226,7 @@ inline void runFxLfoUiTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudi
     view->mouseDown (PatchCableUi::mouse (*view, centre(), true));
     view->mouseUp (PatchCableUi::mouse (*view, centre(), false));
     settle (200);
-    if (auto* remove = buttonNamed (editor, "REMOVE"))
+    if (auto* remove = buttonNamed (editor, "Remove"))
         remove->triggerClick();
     settle (200);
     expect (processor.getFxPatch().lfos.empty() && view->getGraph().find (lfoNode) == nullptr, "FX LFO: REMOVE takes the box away");

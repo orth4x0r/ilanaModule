@@ -7,6 +7,8 @@
 // puck then travels the path at RATE. The live position (after the path,
 // Evolve's drift and any modulation) is drawn as a ring.
 
+#include <algorithm>
+
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <array>
@@ -52,8 +54,21 @@ inline bool vectorCornerCycle (IlanaSynthAudioProcessor& processor, int osc, std
     return true;
 }
 
-// The picture of one corner's oscillator in its own colour, for the CORNERS
-// box under the corner's menu (V14-2: the page shows what it mixes).
+// A cycle as a line across `plot`, `reach` of its height each way.
+inline juce::Path vectorCyclePath (const std::array<float, 128>& cycle, juce::Rectangle<float> plot, float reach)
+{
+    juce::Path path;
+    for (int i = 0; i < (int) cycle.size(); ++i)
+    {
+        const juce::Point<float> point (plot.getX() + plot.getWidth() * (float) i / (float) (cycle.size() - 1),
+                                        plot.getCentreY() - juce::jlimit (-1.0f, 1.0f, cycle[(size_t) i]) * plot.getHeight() * reach);
+        if (i == 0) path.startNewSubPath (point); else path.lineTo (point);
+    }
+    return path;
+}
+
+// The picture of one corner's oscillator in its own colour, for the corner's
+// card under its menu (V14-2: the page shows what it mixes).
 class VectorCornerWave : public juce::Component,
                          private IlanaAnim::FrameTimer
 {
@@ -80,56 +95,40 @@ public:
     void paint (juce::Graphics& g) override
     {
         auto area = getLocalBounds().toFloat();
-        IlanaTheme::paintWell (g, area, 5.0f);
+        g.setColour (IlanaTheme::Ui::well);
+        if (getProperties().contains ("foot")) // (an empty corner's picture is the whole of its card: the card's corners at the foot)
+        {
+            juce::Path foot;
+            foot.addRoundedRectangle (area.getX(), area.getY(), area.getWidth(), area.getHeight(), 11.0f, 11.0f, false, false, true, true);
+            g.fillPath (foot);
+        }
+        else
+            g.fillRect (area);
         const auto osc = processorRef.getVectorCorner (corner);
         std::array<float, 128> cycle {};
-        const auto plot = area.reduced (8.0f, 8.0f);
-
-        // A quarter grid behind the cycle, as the design draws these wells.
-        g.setColour (juce::Colours::white.withAlpha (0.05f));
-        for (int i = 1; i < 4; ++i)
-        {
-            g.drawHorizontalLine ((int) (area.getY() + area.getHeight() * (float) i / 4.0f), area.getX() + 1.0f, area.getRight() - 1.0f);
-            g.drawVerticalLine ((int) (area.getX() + area.getWidth() * (float) i / 4.0f), area.getY() + 1.0f, area.getBottom() - 1.0f);
-        }
+        const auto plot = area.reduced (12.0f, juce::jmin (10.0f, area.getHeight() * 0.12f));
         if (isMissing())
         {
-            // Empty: the grid only (no centre line through the words), the add button's text in the middle.
+            const auto text = "Add OSC " + juce::String (osc + 1);
+            const auto font = juce::Font (IlanaTheme::font (IlanaTheme::TextSize::body));
+            const auto width = juce::GlyphArrangement::getStringWidth (font, text);
+            const auto x = area.getCentreX() - (width + 14.0f) * 0.5f, y = area.getCentreY();
             g.setColour (hover ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::body, true));
-            g.drawText ("+ add OSC " + juce::String (osc + 1), area, juce::Justification::centred);
+            g.fillRect (juce::Rectangle<float> (8.0f, 1.4f).withCentre ({ x + 4.0f, y }));
+            g.fillRect (juce::Rectangle<float> (1.4f, 8.0f).withCentre ({ x + 4.0f, y }));
+            g.setFont (font);
+            g.drawText (text, juce::Rectangle<float> (x + 14.0f, area.getY(), width + 4.0f, area.getHeight()), juce::Justification::centredLeft, false);
             return;
         }
+        const auto on = processorRef.apvts.getRawParameterValue (juce::String (OscillatorIds::prefixes[(size_t) osc]) + "_on")->load() > 0.5f;
+        const auto colour = IlanaTheme::oscColour (osc).withAlpha (on ? 1.0f : 0.4f);
         if (! vectorCornerCycle (processorRef, osc, cycle))
         {
-            g.setColour (IlanaTheme::Ui::text3);
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label, false));
-            const auto shown = osc >= 0 && osc < OscillatorIds::count && processorRef.isOscillatorShown (osc);
-            // (A missing oscillator's picture stays blank: the corner's menu says "OSC 4: none", R19-4.)
-            if (shown)
-                g.drawText ("NOT A WAVETABLE", area, juce::Justification::centred);
-            else
-            {
-                g.setColour (IlanaTheme::Ui::text3.withMultipliedAlpha (hover ? 1.0f : 0.7f));
-                g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label, true));
-                g.drawText ("+ add OSC " + juce::String (osc + 1), area, juce::Justification::centred);
-            }
-            return;
+            // (No single cycle to draw for a string, a sample or an operator: a plain sine stands for its tone.)
+            for (size_t i = 0; i < cycle.size(); ++i)
+                cycle[i] = 0.8f * std::sin (juce::MathConstants<float>::twoPi * (float) i / (float) (cycle.size() - 1));
         }
-
-        g.setColour (IlanaTheme::Ui::line);
-        g.drawHorizontalLine ((int) plot.getCentreY(), plot.getX(), plot.getRight());
-        juce::Path path; // (the zero line under a cycle only: it struck the words through)
-        for (int i = 0; i < (int) cycle.size(); ++i)
-        {
-            const auto x = plot.getX() + plot.getWidth() * (float) i / (float) (cycle.size() - 1);
-            const auto y = plot.getCentreY() - cycle[(size_t) i] * plot.getHeight() * 0.5f;
-            if (i == 0) path.startNewSubPath (x, y); else path.lineTo (x, y);
-        }
-
-        const auto on = processorRef.apvts.getRawParameterValue (juce::String (OscillatorIds::prefixes[(size_t) osc]) + "_on")->load() > 0.5f;
-        g.setColour (IlanaTheme::oscColour (osc).withAlpha (on ? 1.0f : 0.4f));
-        g.strokePath (path, juce::PathStrokeType (1.6f));
+        IlanaTrace::paintTrace (g, vectorCyclePath (cycle, plot, 0.5f), colour);
     }
 
 private:
@@ -177,19 +176,13 @@ public:
     void paint (juce::Graphics& g) override
     {
         const auto area = square();
-        IlanaTheme::paintWell (g, area, 6.0f);
+        juce::Path foot; // (edge to edge in its card, the card's corners at the foot)
+        foot.addRoundedRectangle (area.getX(), area.getY(), area.getWidth(), area.getHeight(), 11.0f, 11.0f, false, false, true, true);
+        g.setColour (IlanaTheme::Ui::well);
+        g.fillPath (foot);
         juce::Graphics::ScopedSaveState clip (g);
-        g.reduceClipRegion (area.toNearestInt());
+        g.reduceClipRegion (foot);
         const auto accent = IlanaTheme::accent();
-
-        // Grid and the four corners' shares, as soft glows.
-        g.setColour (juce::Colours::white.withAlpha (0.06f));
-        for (int i = 1; i < 4; ++i)
-        {
-            const auto t = (float) i / 4.0f;
-            g.drawHorizontalLine ((int) (area.getY() + area.getHeight() * t), area.getX(), area.getRight());
-            g.drawVerticalLine ((int) (area.getX() + area.getWidth() * t), area.getY(), area.getBottom());
-        }
 
         const auto live = processorRef.getVectorPosition();
         const auto shape = processorRef.getVectorShape();
@@ -198,11 +191,8 @@ public:
         const auto squarePad = shape == VectorShape::square;
         const auto vectorOn = read ("vec_on") > 0.5f;
 
-        // Where each corner sits, and the patch of pad that is "its" (the
-        // square's quadrants; on the other shapes, the part of the shape
-        // nearest the corner, cut at the edges' middles and the centre).
+        // Where each corner sits.
         std::array<juce::Point<float>, VectorShape::maxCorners> corners {};
-        std::array<juce::Path, VectorShape::maxCorners> regions {};
         const auto shapeCorners = VectorShape::corners (shape);
         const auto order = VectorShape::ring (shape);
         juce::Path outline;
@@ -210,80 +200,42 @@ public:
         {
             const juce::Point<float> square4[4] { area.getTopLeft(), area.getTopRight(), area.getBottomLeft(), area.getBottomRight() };
             for (int c = 0; c < 4; ++c)
-            {
                 corners[(size_t) c] = square4[c];
-                regions[(size_t) c].addRectangle (juce::Rectangle<float> (area.getWidth() * 0.5f, area.getHeight() * 0.5f)
-                                                      .withPosition (c % 2 == 0 ? area.getX() : area.getCentreX(), c < 2 ? area.getY() : area.getCentreY())
-                                                      .reduced (1.0f));
-            }
+            g.setColour (juce::Colours::white.withAlpha (0.07f));
+            g.fillRect (area.withSizeKeepingCentre (1.0f, area.getHeight()));
+            g.fillRect (area.withSizeKeepingCentre (area.getWidth(), 1.0f));
         }
         else
         {
             for (int c = 0; c < count; ++c)
                 corners[(size_t) c] = toScreen ({ shapeCorners[(size_t) c].x, shapeCorners[(size_t) c].y });
-            if (shape == VectorShape::slider)
+            for (int i = 0; i < count; ++i)
             {
-                // Two halves, and the slider's track across the middle.
-                for (int c = 0; c < 2; ++c)
-                    regions[(size_t) c].addRectangle (area.withWidth (area.getWidth() * 0.5f).withX (c == 0 ? area.getX() : area.getCentreX()).reduced (1.0f));
-                outline.startNewSubPath (corners[0]);
-                outline.lineTo (corners[1]);
+                const auto here = corners[(size_t) (shape == VectorShape::slider ? i : order[(size_t) i])];
+                if (i == 0) outline.startNewSubPath (here); else outline.lineTo (here);
             }
-            else
-            {
-                const auto centreValue = VectorShape::balance (shape);
-                const auto centre = toScreen ({ centreValue.x, centreValue.y });
-                for (int i = 0; i < count; ++i)
-                {
-                    const auto here = corners[(size_t) order[(size_t) i]];
-                    const auto next = corners[(size_t) order[(size_t) ((i + 1) % count)]];
-                    const auto previous = corners[(size_t) order[(size_t) ((i + count - 1) % count)]];
-                    auto& region = regions[(size_t) order[(size_t) i]];
-                    region.startNewSubPath (here);
-                    region.lineTo ((here + next) * 0.5f);
-                    region.lineTo (centre);
-                    region.lineTo ((here + previous) * 0.5f);
-                    region.closeSubPath();
-                    if (i == 0) outline.startNewSubPath (here); else outline.lineTo (here);
-                }
+            if (shape != VectorShape::slider)
                 outline.closeSubPath();
-            }
         }
 
-        // Each corner's patch is tinted in its oscillator's colour and holds
-        // that oscillator's cycle, faded, so the pad carries content at rest
-        // (A16-5, V15-6). The puck's weights brighten the corner it nears.
-        for (int c = 0; c < count; ++c)
+        // Each corner's light in its oscillator's colour, brighter the more of it you hear (A16-5, V15-6); one that is
+        // switched off steps well back (S1-13).
+        const auto oscAt = [this] (int c)
         {
             const auto osc = processorRef.getVectorCorner (c);
-            if (osc < 0 || osc >= OscillatorIds::count || ! processorRef.isOscillatorShown (osc))
-                continue;
-            const auto patch = regions[(size_t) c].getBounds();
-            const auto tint = IlanaTheme::oscColour (osc);
-            // (An oscillator that is switched off adds nothing: its patch and cycle step well back, S1-13.)
-            const auto presence = isCornerSounding (c) ? 1.0f : 0.3f;
-            juce::ColourGradient wash (tint.withAlpha ((0.16f + 0.14f * weights[(size_t) c]) * presence), corners[(size_t) c],
-                                       tint.withAlpha (0.04f * presence), patch.getCentre(), true);
-            g.setGradientFill (wash);
-            g.fillPath (regions[(size_t) c]);
-
-            std::array<float, 128> cycle {};
-            if (vectorCornerCycle (processorRef, osc, cycle))
+            return osc >= 0 && osc < OscillatorIds::count && processorRef.isOscillatorShown (osc) ? osc : -1;
+        };
+        for (int c = 0; c < count; ++c)
+            if (const auto osc = oscAt (c); osc >= 0)
             {
-                juce::Graphics::ScopedSaveState inPatch (g);
-                g.reduceClipRegion (regions[(size_t) c]);
-                const auto plot = patch.reduced (16.0f, 0.0f).withSizeKeepingCentre (juce::jmax (8.0f, patch.getWidth() - 32.0f), patch.getHeight() * 0.5f);
-                juce::Path wave;
-                for (int i = 0; i < (int) cycle.size(); ++i)
-                {
-                    const auto px = plot.getX() + plot.getWidth() * (float) i / (float) (cycle.size() - 1);
-                    const auto py = plot.getCentreY() - juce::jlimit (-1.0f, 1.0f, cycle[(size_t) i]) * plot.getHeight() * 0.5f;
-                    if (i == 0) wave.startNewSubPath (px, py); else wave.lineTo (px, py);
-                }
-                g.setColour (tint.withAlpha ((0.28f + 0.2f * weights[(size_t) c]) * presence));
-                g.strokePath (wave, juce::PathStrokeType (1.4f));
+                const auto tint = IlanaTheme::oscColour (osc);
+                const auto presence = isCornerSounding (c) ? 1.0f : 0.3f;
+                const auto reach = area.getWidth() * (squarePad ? 0.66f : 0.45f);
+                juce::ColourGradient wash (tint.withAlpha ((0.22f + 0.24f * weights[(size_t) c]) * presence), corners[(size_t) c],
+                                           tint.withAlpha (0.0f), corners[(size_t) c].translated (reach, 0.0f), true);
+                g.setGradientFill (wash);
+                g.fillRect (area.getIntersection (juce::Rectangle<float> (reach * 2.0f, reach * 2.0f).withCentre (corners[(size_t) c])));
             }
-        }
 
         // The shape's edge (the slider's track): where the dot can go.
         if (! squarePad)
@@ -294,72 +246,61 @@ public:
 
         for (int c = 0; c < count; ++c)
         {
-            // A corner whose oscillator is off (or not on the page) adds
-            // nothing: it is greyed and says so (UI review 4, S27).
+            // A corner whose oscillator is off (or not on the page) adds nothing: it is greyed and says so (UI review 4,
+            // S27). One on an oscillator the patch doesn't have offers to add it (UI review 30): "+ Add OSC 4", a button.
             const auto sounding = isCornerSounding (c);
             const auto corner = corners[(size_t) c];
-
-            if (sounding && vectorOn)
-            {
-                const auto radius = area.getWidth() * (0.12f + 0.3f * weights[(size_t) c]);
-                juce::ColourGradient glow (accent.withAlpha (0.35f * weights[(size_t) c] + 0.05f), corner,
-                                           accent.withAlpha (0.0f), corner.translated (radius, 0.0f), true);
-                g.setGradientFill (glow);
-                g.fillEllipse (juce::Rectangle<float> (radius * 2.0f, radius * 2.0f).withCentre (corner));
-            }
-
-            // Each corner names its oscillator on a small pill with the
-            // oscillator's dot, as the design draws it.
-            const auto font = IlanaTheme::font (IlanaTheme::TextSize::label, true);
             const auto osc = processorRef.getVectorCorner (c);
-            // A corner on an oscillator the patch doesn't have offers to add it (it took its share of the
-            // mix for nothing, UI review 30): "+ ADD OSC 4", a button.
             const auto missing = osc >= 0 && osc < OscillatorIds::count && ! processorRef.isOscillatorShown (osc);
-            const auto label = missing ? "+ ADD OSC " + juce::String (osc + 1) : getCornerLabel (c, weights[(size_t) c]);
             const auto tint = osc >= 0 && osc < OscillatorIds::count ? IlanaTheme::oscColour (osc) : IlanaTheme::Ui::text3;
-            const auto textWidth = (float) juce::GlyphArrangement::getStringWidthInt (juce::Font (font), label);
-            auto pill = juce::Rectangle<float> (textWidth + 28.0f, 20.0f);
+            const auto name = missing ? "+ Add OSC " + juce::String (osc + 1) : "OSC " + juce::String (osc + 1);
+            const auto share = missing ? juce::String() : ! sounding ? juce::String ("off")
+                                         : vectorOn ? juce::String (juce::roundToInt (weights[(size_t) c] * weights[(size_t) c] * 100.0f)) + "%" : juce::String();
+            const auto nameFont = juce::Font (IlanaTheme::font (missing ? IlanaTheme::TextSize::body : 17.8f, ! missing));
+            const auto shareFont = juce::Font (IlanaTheme::font (IlanaTheme::TextSize::body));
+            const auto nameW = juce::GlyphArrangement::getStringWidth (nameFont, name) + 2.0f;
+            const auto shareW = share.isEmpty() ? 0.0f : juce::GlyphArrangement::getStringWidth (shareFont, share) + 10.0f;
+
+            // The name with its share, the oscillator's cycle under it (over it at the foot): in the corner on the square,
+            // beside the node on the other shapes, always inside the pad.
+            constexpr auto lineH = 22.0f;
+            const auto waveW = squarePad ? area.getWidth() * 0.3f : area.getWidth() * 0.19f;
+            const auto waveH = squarePad ? area.getHeight() * 0.15f : area.getHeight() * 0.09f;
+            const auto drawWave = ! missing && oscAt (c) >= 0;
+            const auto rightSide = squarePad ? c % 2 == 1 : corner.x > area.getCentreX() + 1.0f;
+            const auto below = squarePad ? c >= 2 : corner.y > area.getCentreY() + 1.0f;
+            auto line = juce::Rectangle<float> (nameW + shareW, lineH);
+            const auto inside = area.reduced (20.0f, 14.0f);
             if (squarePad)
-                pill.setPosition (c % 2 == 0 ? area.getX() + 6.0f : area.getRight() - pill.getWidth() - 6.0f,
-                                  c < 2 ? area.getY() + 6.0f : area.getBottom() - 26.0f);
+                line.setPosition (rightSide ? inside.getRight() - line.getWidth() : inside.getX(), below ? inside.getBottom() - lineH : inside.getY());
             else
             {
-                // On the corner, kept inside the pad.
-                const auto inside = area.reduced (6.0f);
-                // Beside the node, not on it: above a node in the lower half, below one in the upper.
-                pill = pill.withCentre (corner);
-                pill.setY (corner.y < area.getCentreY() - 1.0f ? corner.y + 11.0f : corner.y - 11.0f - pill.getHeight());
-                pill.setPosition (juce::jlimit (inside.getX(), inside.getRight() - pill.getWidth(), pill.getX()),
-                                  juce::jlimit (inside.getY(), inside.getBottom() - pill.getHeight(), pill.getY()));
+                line = line.withCentre (corner);
+                line.setY (below ? corner.y - 14.0f - lineH : corner.y + 14.0f);
+                line.setPosition (juce::jlimit (inside.getX(), inside.getRight() - line.getWidth(), line.getX()),
+                                  juce::jlimit (inside.getY(), inside.getBottom() - lineH, line.getY()));
             }
-            addPills[(size_t) c] = missing ? pill : juce::Rectangle<float>();
+            addPills[(size_t) c] = missing ? line.expanded (6.0f, 3.0f) : juce::Rectangle<float>();
             const auto hot = missing && hoverAdd == c;
-            g.setColour (hot ? IlanaTheme::Ui::raised.brighter (0.15f) : IlanaTheme::Ui::raised.withAlpha (0.85f));
-            g.fillRoundedRectangle (pill, 10.0f);
-            g.setColour (hot ? tint : (sounding ? tint : IlanaTheme::Ui::line).withAlpha (sounding ? 0.7f : 1.0f));
-            g.drawRoundedRectangle (pill.reduced (0.5f), 10.0f, 1.0f);
-            g.setColour (sounding ? tint : IlanaTheme::Ui::text3);
-            g.fillEllipse (juce::Rectangle<float> (7.0f, 7.0f).withCentre ({ pill.getX() + 11.0f, pill.getCentreY() }));
-            g.setColour (sounding || hot ? IlanaTheme::Ui::text : missing ? IlanaTheme::Ui::text2 : IlanaTheme::Ui::text3);
-            g.setFont (font);
-            IlanaTheme::drawFitted (g, label, pill.withTrimmedLeft (18.0f).withTrimmedRight (4.0f).toNearestInt(),
-                                    juce::Justification::centredLeft, 1);
-        }
+            const auto nameArea = rightSide && shareW > 0.0f ? line.withTrimmedLeft (shareW) : line.withWidth (nameW);
+            const auto shareArea = rightSide ? line.withWidth (shareW - 8.0f) : line.withTrimmedLeft (nameW + 8.0f);
+            g.setColour (missing ? (hot ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2) : tint.withAlpha (sounding ? 1.0f : 0.45f));
+            g.setFont (nameFont);
+            g.drawText (name, nameArea.expanded (2.0f, 0.0f), rightSide ? juce::Justification::centredRight : juce::Justification::centredLeft, false);
+            g.setColour (sounding ? IlanaTheme::Ui::text2 : IlanaTheme::Ui::text3);
+            g.setFont (shareFont);
+            g.drawText (share, shareArea.expanded (2.0f, 0.0f), rightSide ? juce::Justification::centredRight : juce::Justification::centredLeft, false);
 
-        // Where the puck sits: over the pad's top edge on the square (the design's readout); at the top left on
-        // the other shapes, whose top middle is a corner (or the slider's empty field).
-        {
-            g.setColour (IlanaTheme::Ui::text2); // (ink 2: ink 3 was hard to read on the field, S1-12)
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label, true));
-            const auto readout = shape == VectorShape::slider
-                                     ? "X " + juce::String (juce::roundToInt (live.x * 100.0f)) + "%"
-                                     : "X " + juce::String (juce::roundToInt (live.x * 100.0f)) + "%  "
-                                           + juce::String::fromUTF8 ("\xc2\xb7") + "  Y "
-                                           + juce::String (juce::roundToInt (live.y * 100.0f)) + "%";
-            if (squarePad)
-                g.drawText (readout, area.withHeight (16.0f).translated (0.0f, 8.0f).toNearestInt(), juce::Justification::centred);
-            else
-                g.drawText (readout, area.reduced (12.0f, 0.0f).withHeight (16.0f).translated (0.0f, 10.0f).toNearestInt(), juce::Justification::centredLeft);
+            std::array<float, 128> cycle {};
+            if (drawWave && vectorCornerCycle (processorRef, osc, cycle))
+            {
+                auto plot = juce::Rectangle<float> (waveW, waveH);
+                plot.setX (squarePad ? (rightSide ? inside.getRight() - waveW : inside.getX())
+                                     : juce::jlimit (inside.getX(), inside.getRight() - waveW, line.getCentreX() - waveW * 0.5f));
+                plot.setY (below ? line.getY() - waveH - 6.0f : line.getBottom() + 6.0f);
+                g.setColour (tint.withAlpha (sounding ? 0.75f : 0.3f));
+                g.strokePath (vectorCyclePath (cycle, plot, 0.5f), juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            }
         }
 
         // The mix itself: the corners' cycles at the puck's weights,
@@ -378,36 +319,14 @@ public:
 
             if (any)
             {
-                const auto plot = area.reduced (24.0f, 0.0f);
-                juce::Path trace;
-                for (int i = 0; i < (int) mix.size(); ++i)
-                {
-                    const auto px = plot.getX() + plot.getWidth() * (float) i / (float) (mix.size() - 1);
-                    // (Kept inside the pad: a loud mix used to run off its foot.)
-                    const auto py = area.getCentreY() - juce::jlimit (-1.0f, 1.0f, mix[(size_t) i]) * area.getHeight() * 0.3f;
-                    if (i == 0) trace.startNewSubPath (px, py); else trace.lineTo (px, py);
-                }
-                g.setColour (accent.withAlpha (vectorOn ? 0.55f : 0.4f));
-                g.strokePath (trace, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved));
-            }
-        }
-
-        // While VECTOR is off the pad does nothing (the page dims it too), but
-        // it still shows what it would mix: each corner in its oscillator's
-        // colour, dim (V11-24).
-        if (! vectorOn)
-        {
-            for (int c = 0; c < count; ++c)
-            {
-                const auto osc = processorRef.getVectorCorner (c);
-                if (osc < 0 || osc >= OscillatorIds::count || ! processorRef.isOscillatorShown (osc))
-                    continue;
-                const auto tint = IlanaTheme::oscColour (osc);
-                const auto corner = corners[(size_t) c];
-                juce::ColourGradient glow (tint.withAlpha (0.22f), corner, tint.withAlpha (0.0f),
-                                           corner.translated (area.getWidth() * 0.4f, 0.0f), true);
-                g.setGradientFill (glow);
-                g.fillEllipse (juce::Rectangle<float> (area.getWidth() * 0.8f, area.getWidth() * 0.8f).withCentre (corner));
+                // (Kept inside the pad, its shape whole: a loud mix is drawn smaller, not cut flat.)
+                const auto loudest = std::abs (*std::max_element (mix.begin(), mix.end(), [] (float a, float b) { return std::abs (a) < std::abs (b); }));
+                if (loudest > 1.0f)
+                    for (auto& value : mix)
+                        value /= loudest;
+                const auto plot = area.withSizeKeepingCentre (area.getWidth() * 0.62f, area.getHeight());
+                g.setColour (accent.withAlpha (vectorOn ? 1.0f : 0.4f));
+                g.strokePath (vectorCyclePath (mix, plot, 0.24f), juce::PathStrokeType (2.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
             }
         }
 
@@ -421,30 +340,35 @@ public:
                 if (i == 0) path.startNewSubPath (p); else path.lineTo (p);
             }
             path.closeSubPath();
-            g.setColour (accent.withAlpha (0.5f));
-            g.strokePath (path, juce::PathStrokeType (1.4f, juce::PathStrokeType::curved), juce::AffineTransform());
+            // (A thin line and quiet points; the number shows on the one under the mouse.)
+            g.setColour (juce::Colours::white.withAlpha (0.35f));
+            g.strokePath (path, juce::PathStrokeType (1.3f, juce::PathStrokeType::curved));
             for (int i = 0; i < IlanaSynthAudioProcessor::numVectorPoints; ++i)
             {
                 const auto p = toScreen (processorRef.getVectorPathPoint (i));
                 const auto hot = i == dragPoint || (dragPoint < 0 && i == hoverPoint);
-                g.setColour (hot ? juce::Colours::white : accent);
-                g.fillEllipse (juce::Rectangle<float> (hot ? 11.0f : 9.0f, hot ? 11.0f : 9.0f).withCentre (p));
-                g.setColour (juce::Colours::black.withAlpha (0.8f));
+                g.setColour (juce::Colours::white.withAlpha (hot ? 1.0f : 0.55f));
+                g.fillEllipse (juce::Rectangle<float> (hot ? 13.0f : 5.0f, hot ? 13.0f : 5.0f).withCentre (p));
+                if (! hot)
+                    continue;
+                g.setColour (IlanaTheme::Ui::well);
                 g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
-                g.drawText (juce::String (i + 1), juce::Rectangle<float> (9.0f, 9.0f).withCentre (p), juce::Justification::centred);
+                g.drawText (juce::String (i + 1), juce::Rectangle<float> (13.0f, 13.0f).withCentre (p), juce::Justification::centred);
             }
         }
 
-        // The knob position (set by hand) and the live one (after the path,
-        // drift and modulation).
+        // The knob position (set by hand) and the live one (after the path, drift and modulation).
         const auto set = toScreen ({ read ("vec_x"), read ("vec_y") });
-        g.setColour (juce::Colours::white.withAlpha (0.35f));
-        g.drawEllipse (juce::Rectangle<float> (14.0f, 14.0f).withCentre (set), 1.2f);
         const auto now = toScreen ({ live.x, live.y });
-        g.setColour (accent);
-        g.fillEllipse (juce::Rectangle<float> (13.0f, 13.0f).withCentre (now));
+        if (set.getDistanceFrom (now) > 2.0f)
+        {
+            g.setColour (juce::Colours::white.withAlpha (0.35f));
+            g.drawEllipse (juce::Rectangle<float> (14.0f, 14.0f).withCentre (set), 1.2f);
+        }
+        g.setColour (juce::Colours::white.withAlpha (0.14f));
+        g.fillEllipse (juce::Rectangle<float> (30.0f, 30.0f).withCentre (now));
         g.setColour (juce::Colours::white);
-        g.fillEllipse (juce::Rectangle<float> (5.0f, 5.0f).withCentre (now));
+        g.fillEllipse (juce::Rectangle<float> (13.0f, 13.0f).withCentre (now));
 
         if (! vectorOn)
         {
@@ -636,8 +560,7 @@ public:
 private:
     juce::Rectangle<float> square() const
     {
-        const auto side = (float) juce::jmin (getWidth(), getHeight()) - 4.0f;
-        return juce::Rectangle<float> (side, side).withCentre (getLocalBounds().toFloat().getCentre());
+        return getLocalBounds().toFloat(); // (edge to edge in its card, near enough a square)
     }
 
     juce::Point<float> toScreen (juce::Point<float> p) const

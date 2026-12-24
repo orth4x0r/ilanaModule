@@ -1101,14 +1101,11 @@ void uiGroup_FX_QUICK_ADD (UiCtx& ctx)
             expect (std::none_of (libraryButtons.begin(), libraryButtons.end(), [] (FxLibraryButton* b) { return visibleInTree (b); }),
                     "no library or chain list beside the cards once the rack has an effect");
 
-            // (UI review 31: the one + ADD EFFECT is the add row at the page's foot.)
+            // (The last column's name, 2026-12-24.)
             juce::Button* addEffect = nullptr;
-            std::vector<DashedAddButton*> allButtons;
-            findAll<DashedAddButton> (*editor, allButtons);
-            for (auto* button : allButtons)
-                if (button->getButtonText().contains ("ADD EFFECT") && visibleInTree (button))
-                    addEffect = button;
-            expect (addEffect != nullptr, "the rack has + ADD EFFECT");
+            if (auto* button = findChild<FxAddButton> (*editor); button != nullptr && visibleInTree (button))
+                addEffect = button;
+            expect (addEffect != nullptr, "the rack has Add effect");
 
             if (addEffect != nullptr)
             {
@@ -1122,7 +1119,7 @@ void uiGroup_FX_QUICK_ADD (UiCtx& ctx)
                 for (auto* view : views)
                     if (view->getName() == "FX LIBRARY" && visibleInTree (view))
                         callout = view;
-                expect (callout != nullptr, "+ ADD EFFECT opens the library in a call-out");
+                expect (callout != nullptr, "Add effect opens the library in a call-out");
 
                 if (callout != nullptr)
                 {
@@ -1221,7 +1218,8 @@ void uiGroup_FX_CARDS (UiCtx& ctx)
             for (size_t i = 0; i < controls.size(); ++i)
             {
                 const auto bounds = controls[i]->getBounds();
-                if (! viewport->getViewedComponent()->getLocalBounds().contains (bounds) || (allInView && ! view.contains (bounds)))
+                // (By the cell too: the ring's room may reach past the first column's edge, the dial and its words never do.)
+                if (! viewport->getViewedComponent()->getLocalBounds().contains (cellOf (controls[i])) || (allInView && ! view.contains (cellOf (controls[i]))))
                     clipped << controls[i]->getName() << typeid (*controls[i]).name() << bounds.toString() << " ";
                 for (size_t j = i + 1; j < controls.size(); ++j)
                     if (cellOf (controls[i]).intersects (cellOf (controls[j])))
@@ -1259,7 +1257,7 @@ void uiGroup_FX_CARDS (UiCtx& ctx)
         loadFx ({ 27, 2, 20 }); // Neuro Wobble's rack: Vowel, Drive, OTT
         checkCards ("3 effects", true);
         expect (shownDisplays() == 3, "Vowel, Drive and OTT cards each show a display");
-        expect (findButtons ("S").size() == 3, "each card header has a SOLO button");
+        expect (findButtons ("SOLO").empty(), "no card says SOLO while none is soloed");
         loadFx ({ 27, 2, 20, 13 });
         checkCards ("4 effects", false);
         loadFx ({ 9, 4, 13, 21 });
@@ -1286,14 +1284,18 @@ void uiGroup_FX_CARDS (UiCtx& ctx)
         checkCards ("delay with taps", false);
         taps->setValueNotifyingHost (0.0f);
 
-        // Solo is a visible button in the card header.
-        if (auto soloButtons = findButtons ("S"); ! soloButtons.empty())
+        // SOLO is in the card's "..." menu; while on, the card says so and a click there ends it.
         {
-            soloButtons.front()->triggerClick();
-            settle (200);
-            expect (processor.apvts.getRawParameterValue ("fx_slot1_solo")->load() > 0.5f, "the header's SOLO button solos its slot");
-            soloButtons.front()->triggerClick();
-            settle (200);
+            const auto solo = [&] { return processor.apvts.getRawParameterValue ("fx_slot1_solo")->load() > 0.5f; };
+            processor.apvts.getParameter ("fx_slot1_solo")->setValueNotifyingHost (1.0f);
+            settle (300);
+            auto words = findButtons ("SOLO");
+            expect (words.size() == 1, "a soloed slot's column says SOLO");
+            if (! words.empty())
+                words.front()->triggerClick();
+            settle (300);
+            expect (! solo() && findButtons ("SOLO").empty(), "a click on SOLO ends it");
+            processor.apvts.getParameter ("fx_slot1_solo")->setValueNotifyingHost (0.0f);
         }
 
         // The slot's dry / wet, but only where the effect has no MIX of its
@@ -1355,22 +1357,24 @@ void uiGroup_FX_CARDS (UiCtx& ctx)
 
         // DICE starts its own undo step, and undo brings the chain back.
         loadFx ({ 13, 9 });
-        std::vector<DiceFxButton*> dice;
-        findAll<DiceFxButton> (*editor, dice);
-        if (! dice.empty())
         {
+            juce::Component* page = findChild<FxStackContent> (*editor);
+            while (page != nullptr && ! page->getProperties()["fxMoreAction"].isMethod())
+                page = page->getParentComponent();
             processor.getUndoManager().beginNewTransaction();
-            dice.front()->triggerClick();
+            if (page != nullptr)
+            {
+                const juce::var picked[] { 1 }; // (Randomise FX in the strip's "..." menu)
+                page->getProperties()["fxMoreAction"].getNativeFunction() (juce::var::NativeFunctionArgs ({}, picked, 1));
+            }
             settle (300);
             const auto described = processor.getUndoManager().getUndoDescription();
             processor.getUndoManager().undo();
             settle (300);
             expect (described == "Dice FX chain" && (int) processor.apvts.getRawParameterValue ("fx_slot1")->load() == 13
                         && (int) processor.apvts.getRawParameterValue ("fx_slot2")->load() == 9,
-                    "DICE FX is one undo step (" + described + ")");
+                    "Randomise FX is one undo step (" + described + ")");
         }
-        else
-            expect (false, "the FX toolbar has the FX dice");
 
         // UI review 6: small cards two to a row (S6-26), a split group with
         // its crossovers inline (S5-18, I6-27), a duplicate that says what it
@@ -1401,27 +1405,16 @@ void uiGroup_FX_CARDS (UiCtx& ctx)
             loadFx ({ 27, 2, 20 });
             auto titles = typeButtons();
             auto* viewport = stackViewport();
-            // The design's rack: one row per effect, one under the other (10 px
-            // apart), each at its one size, 80 (ilana 2026-11-17: no card grows
-            // on a short rack), and the dashed + ADD EFFECT row right under them.
+            // Side by side (ilana 2026-12-24): one column per effect at one width, four in view, the last one adding the next.
             {
-                const auto step1 = titles.size() == 3 ? titles[1]->getY() - titles[0]->getY() : 0;
-                const auto step2 = titles.size() == 3 ? titles[2]->getY() - titles[1]->getY() : 0;
-                expect (titles.size() == 3 && viewport != nullptr && titles[0]->getX() == titles[1]->getX() && step1 == step2
-                            && step1 == 90,
-                        "Vowel, Drive and OTT are equal 80 px rows one under the other, 10 apart, on a short rack too ("
-                            + juce::String (step1) + ", " + juce::String (step2) + ")");
-                std::vector<DashedAddButton*> tiles;
-                findAll<DashedAddButton> (*editor, tiles);
-                DashedAddButton* tile = nullptr;
-                for (auto* candidate : tiles)
-                    if (candidate->getButtonText().contains ("ADD EFFECT") && visibleInTree (candidate))
-                        tile = candidate;
-                const auto tileBox = tile != nullptr ? editor->getLocalArea (tile, tile->getLocalBounds()) : juce::Rectangle<int>();
-                const auto viewBox = viewport != nullptr ? editor->getLocalArea (viewport, viewport->getLocalBounds()) : juce::Rectangle<int>();
-                expect (tile != nullptr && tileBox.getY() >= viewBox.getBottom() - 4 && tileBox.getY() <= viewBox.getBottom() + 2
-                            && tileBox.getHeight() >= 32,
-                        "a short rack ends in a dashed + ADD EFFECT row right under its last effect");
+                const auto step1 = titles.size() == 3 ? titles[1]->getX() - titles[0]->getX() : 0;
+                const auto step2 = titles.size() == 3 ? titles[2]->getX() - titles[1]->getX() : 0;
+                expect (titles.size() == 3 && viewport != nullptr && titles[0]->getY() == titles[1]->getY() && std::abs (step1 - step2) <= 1
+                            && std::abs (step1 * 4 - viewport->getWidth()) <= 14,
+                        "Vowel, Drive and OTT are equal columns side by side, four to the page (" + juce::String (step1) + ", " + juce::String (step2) + ")");
+                auto* tile = findChild<FxAddButton> (*editor);
+                expect (tile != nullptr && titles.size() == 3 && visibleInTree (tile) && std::abs (tile->getX() - titles[2]->getX() - step2) <= 1,
+                        "a short rack ends in the Add effect column right after its last effect");
                 if (tile != nullptr)
                 {
                     tile->triggerClick();
@@ -1432,23 +1425,25 @@ void uiGroup_FX_CARDS (UiCtx& ctx)
                     for (auto* view : views)
                         if (view->getName() == "FX LIBRARY" && visibleInTree (view))
                             shown = view;
-                    expect (shown != nullptr, "the dashed + ADD EFFECT row opens the library in a call-out");
+                    expect (shown != nullptr, "Add effect opens the library in a call-out");
                     if (shown != nullptr)
                         if (auto* box = shown->findParentComponentOfClass<juce::CallOutBox>())
                             box->dismiss();
                     settle (300);
                 }
             }
-            // The knobs sit at the row's right end (no knobs stranded mid-row).
+            // The knobs stand at their column's foot, MIX the last of them.
             if (titles.size() == 3 && viewport != nullptr)
             {
                 std::vector<KnobControl*> knobs;
                 findAll<KnobControl> (*editor, knobs);
-                auto ottMixRight = 0;
+                KnobControl *amount = nullptr, *mix = nullptr;
                 for (auto* knob : knobs)
-                    if (knob->getParameterId() == "fx_ott_mix" && visibleInTree (knob))
-                        ottMixRight = knob->getRight();
-                expect (ottMixRight > viewport->getWidth() - 40, "a row's knobs end at its right edge (V9-3)");
+                    if (visibleInTree (knob))
+                        (knob->getParameterId() == "fx_ott_mix" ? mix : knob->getParameterId() == "fx_ott_amount" ? amount : mix) = knob->getParameterId() == "fx_ott_mix" || knob->getParameterId() == "fx_ott_amount" ? knob : mix;
+                expect (amount != nullptr && mix != nullptr && mix->getX() > amount->getX() && mix->getY() == amount->getY()
+                            && mix->getBottom() > viewport->getHeight() - 40 && mix->getBottom() <= viewport->getHeight(),
+                        "a column's knobs stand at its foot, MIX last");
             }
 
             loadFx ({ 7, 2, 13, 20 });
@@ -1464,7 +1459,7 @@ void uiGroup_FX_CARDS (UiCtx& ctx)
             setParam ("fx_slot3_band", 0.0f);
 
             loadFx ({ 20, 2, 20 });
-            auto removes = findButtons ("REMOVE");
+            auto removes = findButtons ("Remove");
             expect (removes.size() == 1, "a duplicate card offers REMOVE");
             if (! removes.empty())
             {
@@ -1489,7 +1484,7 @@ void uiGroup_FX_CARDS (UiCtx& ctx)
             {
                 auto source = juce::Desktop::getInstance().getMainMouseSource();
                 const auto now = juce::Time::getCurrentTime();
-                const auto from = juce::Point<float> ((float) titles[0]->getRight() + 12.0f, (float) titles[0]->getBounds().getCentreY());
+                const auto from = juce::Point<float> ((float) titles[0]->getRight() + 4.0f, (float) titles[0]->getBounds().getCentreY());
                 const auto to = juce::Point<float> ((float) titles[2]->getRight() + 40.0f, (float) titles[2]->getBounds().getCentreY() + 40.0f);
                 const auto make = [&] (juce::Point<float> at, bool dragged)
                 {
@@ -1509,7 +1504,7 @@ void uiGroup_FX_CARDS (UiCtx& ctx)
                 expect (false, "three FX cards to drag");
 
             // UI review 31: a short rack's dials are the SEQ page's 38, a long one's 32 (12); the
-            // OUTPUT stage in the top bar and SUGGESTED NEXT as chips beside + ADD EFFECT (13); a
+            // OUTPUT stage in the top bar and the likely next effects in the last column (13); a
             // card's menu duplicates, copies, pastes and resets one effect, Delete takes the
             // selected card out, and a new effect goes in after the selected card (31).
             {
@@ -1523,39 +1518,28 @@ void uiGroup_FX_CARDS (UiCtx& ctx)
                     return nullptr;
                 };
                 const auto dialOf = [&] (const juce::String& id) { auto* knob = knobOf (id); return knob != nullptr ? knob->getPackedDial() : 0.0f; };
-                // (ilana 2026-11-17: every card one size, a rack of five's, whatever the rack holds.)
-                loadFx ({ 7, 13 });
-                expect (juce::approximatelyEqual (dialOf ("fx_chorus_rate"), 32.0f) && juce::approximatelyEqual (dialOf ("fx_reverb_size"), 32.0f),
-                        "a short rack's cards have the long rack's 32 px dials (" + juce::String (dialOf ("fx_chorus_rate")) + ")");
-                const auto cardHeights = [&]
+                // (ilana 2026-11-17: every card one size, whatever the rack holds.)
+                const auto cardSteps = [&]
                 {
-                    juce::Array<int> tops;
-                    std::vector<FxTypeButton*> found;
-                    findAll<FxTypeButton> (*editor, found);
-                    for (auto* button : found)
-                        if (visibleInTree (button))
-                            tops.addUsingDefaultSort (editor->getLocalPoint (button, juce::Point<int>()).y);
-                    return tops;
+                    juce::Array<int> lefts;
+                    for (auto* button : typeButtons())
+                        lefts.add (button->getX());
+                    return lefts;
                 };
                 loadFx ({ 7 });
-                const auto loneTop = cardHeights();
+                const auto loneLeft = cardSteps();
+                const auto loneDial = dialOf ("fx_chorus_rate");
                 loadFx ({ 7, 13, 2, 4, 20 });
-                expect (juce::approximatelyEqual (dialOf ("fx_chorus_rate"), 32.0f), "a long rack's cards have 32 px dials (" + juce::String (dialOf ("fx_chorus_rate")) + ")");
-                const auto fiveTops = cardHeights();
+                const auto fiveLefts = cardSteps();
+                expect (loneDial > 0.0f && juce::approximatelyEqual (dialOf ("fx_chorus_rate"), loneDial), "a card's dials are the same size alone and in five (" + juce::String (loneDial) + ")");
+                std::vector<OscColumnBar*> bars;
+                findAll<OscColumnBar> (*editor, bars);
+                expect (std::count_if (bars.begin(), bars.end(), [] (OscColumnBar* bar) { return visibleInTree (bar); }) == 1, "five effects have the slider under their columns");
                 loadFx ({ 7, 13 });
-                const auto twoTops = cardHeights();
-                expect (loneTop.size() == 1 && fiveTops.size() == 5 && twoTops.size() == 2 && loneTop[0] == fiveTops[0]
-                            && twoTops[1] - twoTops[0] == fiveTops[1] - fiveTops[0],
-                        "a card is the same size alone, in two and in five (" + juce::String (loneTop[0]) + " / " + juce::String (fiveTops[0])
-                            + ", " + juce::String (twoTops[1] - twoTops[0]) + " / " + juce::String (fiveTops[1] - fiveTops[0]) + ")");
-                if (auto* page = stackViewport() != nullptr ? stackViewport()->getParentComponent() : nullptr)
-                {
-                    std::vector<DashedAddButton*> adds;
-                    findAll<DashedAddButton> (*page, adds);
-                    const auto* view = stackViewport();
-                    expect (adds.size() == 1 && adds.front()->getY() <= view->getBottom() + 10 && adds.front()->getY() < page->getHeight() - 200,
-                            "a short rack's add row follows its last card, not the page's foot");
-                }
+                const auto twoLefts = cardSteps();
+                expect (loneLeft.size() == 1 && fiveLefts.size() == 5 && twoLefts.size() == 2 && loneLeft[0] == fiveLefts[0] && twoLefts[1] == fiveLefts[1]
+                            && std::none_of (bars.begin(), bars.end(), [] (OscColumnBar* bar) { return visibleInTree (bar); }),
+                        "a card is the same size alone, in two and in five, and two need no slider");
                 loadFx ({ 7, 13, 2, 4, 20 });
 
                 auto* view = stackViewport();
@@ -1574,19 +1558,18 @@ void uiGroup_FX_CARDS (UiCtx& ctx)
                             "SOFT CLIP and the output meter are in the FX page's top bar");
 
                     loadFx ({ 7 });
-                    std::vector<DashedAddButton*> adds;
-                    findAll<DashedAddButton> (*page, adds);
                     std::vector<FxSuggestTile*> tiles;
                     findAll<FxSuggestTile> (*page, tiles);
-                    auto chips = 0, inRow = 0;
+                    auto shown = 0;
+                    auto apart = true;
                     for (auto* tile : tiles)
                         if (visibleInTree (tile))
                         {
-                            ++chips;
-                            inRow += adds.size() == 1 && tile->getY() == adds.front()->getY() && tile->getHeight() == adds.front()->getHeight() ? 1 : 0;
+                            ++shown;
+                            for (auto* other : tiles)
+                                apart = apart && (other == tile || ! visibleInTree (other) || ! other->getBounds().intersects (tile->getBounds()));
                         }
-                    expect (adds.size() == 1 && visibleInTree (adds.front()) && chips >= 3 && inRow == chips,
-                            "SUGGESTED NEXT is one row of chips beside + ADD EFFECT (" + juce::String (chips) + " chips, " + juce::String (inRow) + " in its row)");
+                    expect (shown >= 7 && apart, "the last column offers the likely next effects as tiles that don't overlap (" + juce::String (shown) + ")");
                 }
 
                 loadFx ({ 7, 13, 2 });
@@ -1658,7 +1641,7 @@ void uiGroup_FX_CARDS (UiCtx& ctx)
                     auto source = juce::Desktop::getInstance().getMainMouseSource();
                     const auto clickCard = [&] (FxTypeButton* title)
                     {
-                        const auto at = juce::Point<float> ((float) title->getX() + 2.0f, (float) title->getY() - 6.0f);
+                        const auto at = juce::Point<float> ((float) title->getRight() + 4.0f, (float) title->getY() - 3.0f);
                         const auto now = juce::Time::getCurrentTime();
                         const juce::MouseEvent event (source, at, juce::ModifierKeys::leftButtonModifier, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
                                                       content, content, now, at, now, 1, false);
@@ -1672,7 +1655,7 @@ void uiGroup_FX_CARDS (UiCtx& ctx)
                     for (auto* tile : tiles)
                         if (tile->getType() == 9 && visibleInTree (tile))
                             delay = tile;
-                    expect (delay != nullptr, "DELAY is a suggested chip");
+                    expect (delay != nullptr, "DELAY is a suggested tile");
                     if (delay != nullptr)
                     {
                         delay->triggerClick();

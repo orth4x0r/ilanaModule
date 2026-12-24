@@ -28,11 +28,11 @@ public:
     void paint (juce::Graphics& g) override
     {
         auto area = getLocalBounds().toFloat();
-        IlanaTheme::paintWell (g, area, 6.0f);
+        IlanaTheme::paintWell (g, *this, area, 6.0f);
 
         g.setColour (IlanaTheme::Ui::text3);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
-        g.drawText ("CUSTOM TAP GRID", getLocalBounds().removeFromTop (14).reduced (9, 0),
+        g.setFont (IlanaTheme::font (12.9f));
+        g.drawText ("Your taps", getLocalBounds().removeFromTop (20).reduced (12, 0),
                     juce::Justification::centredLeft);
 
         auto bars = getBarBounds().toFloat();
@@ -123,7 +123,7 @@ public:
 private:
     juce::Rectangle<int> getBarBounds() const
     {
-        return getLocalBounds().reduced (8, 9).withTrimmedTop (12);
+        return getLocalBounds().reduced (12, 8).withTrimmedTop (12);
     }
 
     int stepAt (juce::Point<int> position) const
@@ -199,7 +199,7 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        IlanaTheme::paintWell (g, getLocalBounds().toFloat(), 6.0f);
+        IlanaTheme::paintWell (g, *this, getLocalBounds().toFloat(), 6.0f);
         const auto colour = fxColour (16);
         const auto euclid = euclidTakesOver();
         const auto columns = numColumns();
@@ -214,19 +214,20 @@ public:
         const auto rotate = juce::jlimit (0, 31, juce::roundToInt (readValue ("euc_rotate")));
 
         g.setColour (IlanaTheme::Ui::text3);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
-        auto title = getLocalBounds().removeFromTop (14).reduced (9, 0);
+        const auto column = inColumn();
+        g.setFont (column ? IlanaTheme::font (12.9f) : IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
+        auto title = column ? getLocalBounds().withHeight (28).withTrimmedTop (8).reduced (12, 0) : getLocalBounds().removeFromTop (14).reduced (9, 0);
         if (const auto swing = swingAmount(); swing > 0.004f)
-            g.drawText ("SWING " + juce::String (juce::roundToInt (swing * 100.0f)) + "%", title, juce::Justification::centredRight);
-        juce::String label ("STEPS");
+            g.drawText (juce::String (column ? "Swing " : "SWING ") + juce::String (juce::roundToInt (swing * 100.0f)) + "%", title, juce::Justification::centredRight);
+        juce::String label (column ? "Steps" : "STEPS");
         if (euclid)
-            label = "EUCLID  " + juce::String (hits) + " IN " + juce::String (columns);
+            label = juce::String (column ? "Euclid  " : "EUCLID  ") + juce::String (hits) + (column ? " in " : " IN ") + juce::String (columns);
         else if (chosen == 4)
-            label = "RANDOM  NEW STEPS EVERY CYCLE";
+            label = column ? "Random: new steps every cycle" : "RANDOM  NEW STEPS EVERY CYCLE";
         else if (chosen == 6)
-            label = "BUILD  ONE MORE STEP OPENS EACH CYCLE";
+            label = column ? "One more step opens each cycle" : "BUILD  ONE MORE STEP OPENS EACH CYCLE";
         else if (chosen == 7)
-            label = "BREAK  ONE MORE STEP CLOSES EACH CYCLE";
+            label = column ? "One more step closes each cycle" : "BREAK  ONE MORE STEP CLOSES EACH CYCLE";
         g.drawText (label, title, juce::Justification::centredLeft);
 
         for (int step = 0; step < columns; ++step)
@@ -329,7 +330,8 @@ public:
     }
 
 private:
-    juce::Rectangle<int> getBarBounds() const { return getLocalBounds().reduced (8, 10).withTrimmedTop (10); }
+    bool inColumn() const { return getProperties()["well"].toString() == "flat"; } // (an FX column's picture, 2026-12-24)
+    juce::Rectangle<int> getBarBounds() const { return inColumn() ? getLocalBounds().reduced (12, 12).withTrimmedTop (20) : getLocalBounds().reduced (8, 10).withTrimmedTop (10); }
 
     int stepAt (juce::Point<int> position) const
     {
@@ -474,7 +476,7 @@ public:
         startTimerHz (10);
     }
 
-    // The rack's rows draw the pill alone, filling its area.
+    // The rack's columns draw the pill alone, small, in the middle of its area.
     void setBare (bool shouldBeBare) { bare = shouldBeBare; repaint(); }
 
     // On in the effect's family colour (colour pass, 2026-10-28).
@@ -483,7 +485,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         // Slides and fades as every switch does (the shared animator).
-        IlanaTheme::paintSwitch (g, (bare ? getLocalBounds() : getLocalBounds().withTrimmedTop (13)).toFloat(),
+        IlanaTheme::paintSwitch (g, bare ? getLocalBounds().withSizeKeepingCentre (22, 12).toFloat() : getLocalBounds().withTrimmedTop (13).toFloat(),
                                  IlanaTheme::fade (*this, 0, isOn() ? 1.0f : 0.0f),
                                  IlanaTheme::accent(), // (lit in the accent like every switch; the family colour stays on the card)
                                  IlanaTheme::fade (*this, 1, isMouseOver() ? 1.0f : 0.0f, IlanaTheme::FadeRate::hover));

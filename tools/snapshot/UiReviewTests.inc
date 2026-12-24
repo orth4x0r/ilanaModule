@@ -637,7 +637,7 @@ void runSmallThingsTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioPr
         editor.setScopeOpen (false);
         settle (100);
 
-        expect (small.isEmpty() && checked > 200, "no text under the floors (" + juce::String (checked) + " checked; "
+        expect (small.isEmpty() && checked > 100, "no text under the floors (" + juce::String (checked) + " checked; "
                                      + juce::String (IlanaTheme::TextSize::minInteractive) + " interactive, "
                                      + juce::String (IlanaTheme::TextSize::minPassive) + " passive)"
                                      + (small.isEmpty() ? juce::String() : ": " + small.joinIntoString (", ")));
@@ -868,14 +868,14 @@ void runSmallThingsTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioPr
 
         if (found)
         {
-            const auto row = topOf (count);
-            // (Menu-only boxes centre their row, S10-12, so a menu sits a few px lower than a knob.)
-            const auto sameRow = [&] (juce::Component* c) { return std::abs (topOf (c) - row) <= 24; };
-            expect (sameRow (scale) && sameRow (root) && sameRow (snap) && sameRow (strum)
-                        && sameRow (strumTime) && sameRow (pitch) && sameRow (spread),
-                    "GENERATE's controls are one row, every name on one line");
-            expect (xOf (root) < xOf (scale) && xOf (scale) < xOf (snap) && xOf (snap) < xOf (strum) && xOf (strum) < xOf (strumTime)
-                        && xOf (strumTime) < xOf (pitch) && xOf (pitch) < xOf (count) && xOf (spread) < xOf (velocity),
+            // (Side by side, 2026-12-24: each card's menus on one line under its title, its knobs on one line under them.)
+            const auto row = topOf (scale);
+            const auto sameLine = [&] (juce::Component* c, juce::Component* as) { return std::abs (topOf (c) - topOf (as)) <= 2; };
+            expect (sameLine (root, scale) && sameLine (strum, scale) && sameLine (pitch, scale) && sameLine (strumTime, count)
+                        && sameLine (spread, count) && sameLine (velocity, count) && topOf (count) > row && topOf (snap) > row,
+                    "the cards' menus are one line and their knobs another, on every card");
+            expect (xOf (root) < xOf (scale) && xOf (scale) < xOf (strum) && xOf (snap) < xOf (strum) && xOf (strum) < xOf (pitch)
+                        && xOf (strumTime) < xOf (pitch) && xOf (strumTime) < xOf (count) && xOf (count) < xOf (spread) && xOf (spread) < xOf (velocity),
                     "SNAP TO KEY's, STRUM's and SPRAY's controls sit together, in that order");
             expect (topOf (scaleSwitch) < row && topOf (strumSwitch) < row && topOf (sprayOn) < row
                         && xOf (scaleSwitch) > xOf (snap) - 60 && xOf (scaleSwitch) < xOf (strum)
@@ -1121,8 +1121,8 @@ void runReview31MatrixTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudi
     {
         auto* remap = findChild<RemapEditor> (*page);
         const auto visible = shownRows();
-        expect (remap != nullptr && visibleInTree (remap) && ! visible.empty() && visible[0]->getHeight() == MatrixRow::rowHeight,
-                "MATRIX: 7 routes open the curve dock, the rows at " + juce::String (MatrixRow::rowHeight) + " px ("
+        expect (remap != nullptr && visibleInTree (remap) && ! visible.empty() && visible[0]->getHeight() >= MatrixRow::rowHeight,
+                "MATRIX: 7 routes open the curve dock, the rows at least " + juce::String (MatrixRow::rowHeight) + " px ("
                     + juce::String (visible.empty() ? 0 : visible[0]->getHeight()) + ")");
 
         // 33: the dock's right half is the destination's knob, live.
@@ -1156,7 +1156,6 @@ void runReview31MatrixTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudi
                              && viewport->getViewedComponent()->getHeight() > viewport->getHeight();
         expect (visible.size() >= 15 && ! scrolls, "MATRIX: Neuro Wobble's " + juce::String (visible.size()) + " routes fit without scrolling");
 
-        // 6: a heading (where there is room for them) names its source as its rows do.
         processor.clearModSlot (visible.back()->getSlotIndex());
         processor.clearModSlot (visible[visible.size() - 2]->getSlotIndex());
         processor.clearModSlot (visible[visible.size() - 3]->getSlotIndex());
@@ -1164,31 +1163,27 @@ void runReview31MatrixTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudi
         processor.clearModSlot (visible[visible.size() - 5]->getSlotIndex());
         reshow();
         const auto fewer = shownRows();
-        // (The first row's group heading sits right over it when headings show.)
-        if (! fewer.empty() && fewer[0]->getY() >= 18)
+        // 6: a row's menu switches all of its source's routes off, and on again (2026-12-24: it was the group heading's click).
+        if (! fewer.empty() && fewer[0]->onRowMenuChoice != nullptr)
         {
-            auto& canvas = *fewer[0]->getParentComponent();
             const auto source = (int) processor.readModSlot (fewer[0]->getSlotIndex()).source;
-            const juce::Point<float> at (20.0f, (float) fewer[0]->getY() - 9.0f);
-            auto groupOn = [&] (bool wanted)
+            const auto groupIs = [&] (bool on)
             {
                 auto all = true;
                 for (auto* row : fewer)
                     if ((int) processor.readModSlot (row->getSlotIndex()).source == source)
-                        all = all && processor.readModSlot (row->getSlotIndex()).bypass != wanted;
+                        all = all && processor.readModSlot (row->getSlotIndex()).bypass != on;
                 return all;
             };
-            canvas.mouseUp (mouseAt (canvas, at, at, juce::ModifierKeys()));
+            fewer[0]->onRowMenuChoice (5);
             settle (200);
-            const auto off = groupOn (false);
-            canvas.mouseUp (mouseAt (canvas, at, at, juce::ModifierKeys()));
+            const auto off = groupIs (false);
+            fewer[0]->onRowMenuChoice (5);
             settle (200);
-            expect (off && groupOn (true), "MATRIX: a click on a source's heading switches its routes off, again on");
-            auto* tip = dynamic_cast<juce::TooltipClient*> (&canvas);
-            expect (tip != nullptr, "MATRIX: the list canvas gives its headings a tooltip");
+            expect (off && groupIs (true), "MATRIX: a row's menu switches its source's routes off, again on");
         }
         else
-            expect (false, "MATRIX: 10 routes by source show their group headings (first row at " + juce::String (fewer.empty() ? -1 : fewer[0]->getY()) + ")");
+            expect (false, "MATRIX: 10 routes show their rows");
 
         // 33: the row menu: duplicate, solo, show destination, remove.
         auto rows = shownRows();

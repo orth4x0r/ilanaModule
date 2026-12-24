@@ -36,6 +36,15 @@ public:
 
     void paintButton (juce::Graphics& g, bool highlighted, bool down) override
     {
+        if (plain)
+        {
+            // (MATRIX's VIA, 2026-12-24: just the "+".)
+            g.setColour (highlighted || down || hasKeyboardFocus (false) ? IlanaTheme::Ui::text : IlanaTheme::Ui::text3.withAlpha (0.65f));
+            const auto c = juce::Point<float> (6.0f, (float) getHeight() * 0.5f); // off-grid
+            g.fillRoundedRectangle (juce::Rectangle<float> (9.0f, 1.5f).withCentre (c), 0.75f);
+            g.fillRoundedRectangle (juce::Rectangle<float> (1.5f, 9.0f).withCentre (c), 0.75f);
+            return;
+        }
         const auto area = getLocalBounds().toFloat().reduced (1.0f);
         juce::Path outline, dashed;
         outline.addRoundedRectangle (area, 5.0f);
@@ -71,6 +80,9 @@ public:
         }
     }
 
+    // Just the "+", with no box.
+    void setPlain() { plain = true; }
+
     // A tile nobody has used: its rim and "+" step back until the pointer is on it.
     void setQuiet (bool shouldBeQuiet)
     {
@@ -83,7 +95,7 @@ public:
 
 private:
     juce::String text, hoverText;
-    bool quiet = false, solid = false;
+    bool quiet = false, solid = false, plain = false;
 };
 
 namespace MatrixMenus
@@ -508,12 +520,6 @@ public:
         }
     }
 
-    void setColour (juce::Colour newColour)
-    {
-        colour = newColour;
-        repaint();
-    }
-
     // Called when the polarity changes (the amount's text follows it).
     std::function<void()> onChange;
 
@@ -531,35 +537,35 @@ public:
         attachment.setValueAsCompleteGesture ((float) (choice == wanted ? 0 : wanted));
     }
 
+    // Bare signs; the one the row has now on a light fill, rimmed once it is fixed by hand (not auto).
     void paint (juce::Graphics& g) override
     {
-        const auto bounds = getLocalBounds().toFloat().reduced (0.5f, 2.5f);
-        IlanaTheme::paintWell (g, bounds, 5.0f);
         const auto lit = choice == 3 ? 1 : isEffectivelyBipolar() ? 2 : 0;
+        const auto hover = isMouseOver() ? juce::jlimit (0, 2, getMouseXYRelative().x * 3 / juce::jmax (1, getWidth())) : -1;
 
         for (int segment = 0; segment < 3; ++segment)
         {
             const auto area = segmentBounds (segment);
-
             if (segment == lit)
             {
-                g.setColour (colour.withAlpha (0.85f));
-
-                if (choice == 0)
-                    g.drawRoundedRectangle (area.reduced (1.0f), 4.0f, 1.2f); // Auto: outlined in the source's colour.
-                else
-                    g.fillRoundedRectangle (area.reduced (1.0f), 4.0f);
+                g.setColour (IlanaTheme::Ui::hover);
+                g.fillRoundedRectangle (area, 5.4f);
+                if (choice != 0)
+                {
+                    g.setColour (IlanaTheme::Ui::text3.withAlpha (0.6f));
+                    g.drawRoundedRectangle (area.reduced (0.5f), 5.0f, 1.0f);
+                }
             }
-
-            // The signs as strokes as tall as the row's text, not the font's
-            // small + - glyphs (UI review 31, item 10: they were 4 px).
-            g.setColour (segment == lit ? (choice == 0 ? IlanaTheme::Ui::text : IlanaTheme::Ui::bg) : IlanaTheme::Ui::text2);
+            g.setColour (segment == lit || segment == hover ? IlanaTheme::Ui::text : IlanaTheme::Ui::text3);
             paintSign (g, segment, area);
         }
     }
 
+    void mouseMove (const juce::MouseEvent&) override { repaint(); }
+    void mouseExit (const juce::MouseEvent&) override { repaint(); }
+
     // The arms of + and - are this long (design px); one stroke weight.
-    static constexpr float signSize = 8.0f, signStroke = 1.6f;
+    static constexpr float signSize = 6.6f, signStroke = 1.4f;
 
     static void paintSign (juce::Graphics& g, int segment, juce::Rectangle<float> area)
     {
@@ -600,11 +606,12 @@ public:
     void mouseDoubleClick (const juce::MouseEvent&) override { const ParameterEchoGuard::HandScope hand; attachment.setValueAsCompleteGesture (0.0f); }
 
 private:
+    static constexpr float segmentWidth = 24.0f, segmentHeight = 18.0f;
+
     juce::Rectangle<float> segmentBounds (int segment) const
     {
-        auto area = getLocalBounds().toFloat().reduced (2.0f, 4.0f);
-        const auto width = area.getWidth() / 3.0f;
-        return area.withX (area.getX() + width * (float) segment).withWidth (width);
+        const auto step = ((float) getWidth() - segmentWidth) * 0.5f;
+        return juce::Rectangle<float> (step * (float) segment, ((float) getHeight() - segmentHeight) * 0.5f, segmentWidth, segmentHeight);
     }
 
     void updateTooltip()
@@ -619,7 +626,119 @@ private:
     juce::ParameterAttachment attachment;
     int choice = 0;
     bool autoBipolar = false;
+};
+
+// A row's amount: a thin line with zero in its middle, filled as far as the route moves its knob (both ways when it
+// swings both ways), and a small mark where the source holds it now.
+class MatrixAmountSlider : public juce::Slider
+{
+public:
+    static constexpr float puck = 5.4f;
+
+    void setLook (juce::Colour newColour, bool swingsBothWays)
+    {
+        if (colour != newColour || both != swingsBothWays)
+        {
+            colour = newColour;
+            both = swingsBothWays;
+            repaint();
+        }
+    }
+
+    // What the route adds now (-1..1), or 0 when it adds nothing.
+    void setLive (float newLive)
+    {
+        if (std::abs (newLive - live) > 0.002f)
+        {
+            live = newLive;
+            repaint();
+        }
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto y = (float) getHeight() * 0.5f;
+        const auto left = getPositionOfValue (getMinimum()), right = getPositionOfValue (getMaximum());
+        const auto middle = (left + right) * 0.5f, at = getPositionOfValue (getValue());
+        const auto line = [&] (float from, float to)
+        {
+            g.fillRoundedRectangle (juce::Rectangle<float>::leftTopRightBottom (juce::jmin (from, to), y - 2.0f, juce::jmax (from, to), y + 2.0f), 2.0f);
+        };
+        g.setColour (IlanaTheme::Ui::track);
+        line (left, right);
+        g.setColour (colour);
+        const auto start = both ? 2.0f * middle - at : middle;
+        line (start, at);
+        if (both)
+            g.fillEllipse (juce::Rectangle<float> (5.2f, 5.2f).withCentre ({ start, y }));
+        g.setColour (IlanaTheme::Ui::text3.withAlpha (0.7f));
+        g.fillRect (middle - 0.5f, y - 5.0f, 1.0f, 10.0f);
+        if (std::abs (live) >= 0.002f)
+        {
+            const auto x = middle + juce::jlimit (-1.0f, 1.0f, live) * (right - left) * 0.5f;
+            g.setColour (IlanaTheme::Ui::panel);
+            g.fillRoundedRectangle (juce::Rectangle<float> (5.0f, 12.0f).withCentre ({ x, y }), 2.5f);
+            g.setColour (colour.interpolatedWith (juce::Colours::white, 0.6f));
+            g.fillRoundedRectangle (juce::Rectangle<float> (2.4f, 10.0f).withCentre ({ x, y }), 1.2f);
+        }
+        const auto grown = isMouseOverOrDragging() ? puck + 0.8f : puck;
+        g.setColour (IlanaTheme::Ui::text);
+        g.fillEllipse (juce::Rectangle<float> (2.0f * grown, 2.0f * grown).withCentre ({ at, y }));
+    }
+
+private:
     juce::Colour colour = IlanaTheme::accent();
+    bool both = false;
+    float live = 0.0f;
+};
+
+// A switch that is only its word: quiet when off, in the row's colour when on (MATRIX's Stereo).
+class MatrixWordSwitch : public juce::TextButton
+{
+public:
+    void setWordColour (juce::Colour newColour)
+    {
+        colour = newColour;
+        repaint();
+    }
+
+    void paintButton (juce::Graphics& g, bool over, bool) override
+    {
+        const auto on = getToggleState();
+        g.setColour (on ? colour : over || hasKeyboardFocus (false) ? IlanaTheme::Ui::text : IlanaTheme::Ui::text3);
+        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::body, on));
+        IlanaTheme::drawFitted (g, getButtonText(), getLocalBounds(), juce::Justification::centredLeft, 1);
+    }
+
+private:
+    juce::Colour colour = IlanaTheme::accent();
+};
+
+// The cross that removes a row; the row shows it while the mouse is on it.
+class MatrixCross : public juce::TextButton
+{
+public:
+    void setShown (bool shouldShow)
+    {
+        if (shown != shouldShow)
+        {
+            shown = shouldShow;
+            repaint();
+        }
+    }
+
+    void paintButton (juce::Graphics& g, bool over, bool) override
+    {
+        if (! shown && ! hasKeyboardFocus (false))
+            return;
+        const auto c = getLocalBounds().toFloat().getCentre();
+        g.setColour (over ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
+        for (const auto way : { -1.0f, 1.0f })
+            g.drawLine (c.x - 3.4f, c.y - 3.4f * way, c.x + 3.4f, c.y + 3.4f * way, 1.5f);
+    }
+
+private:
+    bool shown = false;
 };
 
 // One row of the modulation matrix, bound to one slot's parameters.
@@ -690,9 +809,19 @@ public:
         via.setTooltip ("Via (aux)\nA second source that scales this routing: e.g. the mod wheel fading an LFO in.  "
                         "None leaves the amount as set.");
 
-        viaButton.setQuiet (true); // (no row uses VIA until one says so: setViaExpanded)
-        // Until a via source is set, VIA is an empty dashed "+" (the
-        // destination's "+" style) and opens the same list.
+        // Bare words and a chevron, as on every page since PLAY's "Side by side".
+        for (auto* box : { &source, &via, &destination })
+        {
+            auto& look = box->getProperties();
+            look.set ("packedMenu", true);
+            look.set ("bare", true);
+            look.set ("boldValue", box != &via);
+            look.set ("packedMenuSize", box == &via ? IlanaTheme::TextSize::minInteractive : nameSize);
+        }
+        destination.getProperties().set ("splitValue", true); // ("FILTER 1" bold, "Cutoff" lighter)
+
+        // Until a via source is set, VIA is a quiet "+" and opens the same list.
+        viaButton.setPlain();
         viaButton.setTooltip ("Via (aux)\nScale this routing by a second source (the mod wheel fading an LFO in, say).");
         viaButton.onClick = [this]
         {
@@ -706,15 +835,18 @@ public:
         destination.setTooltip ("Destination\nWhat gets modulated.");
 
         amount.setSliderStyle (juce::Slider::LinearHorizontal);
-        amount.setTextBoxStyle (juce::Slider::TextBoxRight, false, 44, 16);
+        amount.getProperties().set ("rightValue", nameSize);
+        amount.setTextBoxStyle (juce::Slider::TextBoxRight, false, Columns::percent, 18);
         amount.setTooltip ("Amount\nHow far the destination moves.  Negative values invert.  Double-click to zero.  "
-                           "The bar under it shows what the routing adds right now.");
+                           "The small mark on it shows what the routing adds right now.");
         amount.setDoubleClickReturnValue (true, 0.0);
 
         bypass.setClickingTogglesState (true);
         bypass.getProperties().set ("switch", true);
+        bypass.getProperties().set ("switchHeight", 12.0f);
         bypass.setTooltip ("Switch this routing on or off without losing its settings.");
 
+        stereo.setButtonText ("Stereo");
         stereo.setClickingTogglesState (true);
         stereo.setTooltip ("Stereo\nOn: the left and right sides get opposite amounts (the sign flips on the right), "
                            "so the sound spreads across the stereo field.  Works on filter cutoff, resonance, morph and drive, "
@@ -747,7 +879,7 @@ public:
             return (double) juce::jlimit (-1.0f, 1.0f, Mod::depthFromShownPercent (text.retainCharacters ("-+0123456789.").getFloatValue(),
                                                                                     polarity.isEffectivelyBipolar()));
         };
-        polarity.onChange = [this] { amount.updateText(); };
+        polarity.onChange = [this] { amount.updateText(); amount.setLook (lastColour, polarity.isEffectivelyBipolar()); };
         amount.updateText();
         amount.addMouseListener (this, true); // right-click: polarity and typed amount
         // A left-click anywhere on the row (its number, the gaps, any of its
@@ -787,7 +919,7 @@ public:
     // Opens the destination list (a duplicated row picks its new target).
     void showDestinationList() { destination.showPopup(); }
 
-    // The row whose remap the dock shows is outlined.
+    // The row whose remap the dock shows is lit like the one under the mouse.
     void setSelected (bool shouldBeSelected)
     {
         if (selected != shouldBeSelected)
@@ -807,17 +939,20 @@ public:
         displayNumber = number;
         duplicateOf = duplicateRows;
         updateTooltip();
+        resized();
         repaint();
     }
 
-    // VIA takes its full width only while some row uses it.
-    void setViaExpanded (bool shouldExpand)
+    // The rows of one source stand together: its first row says the source in full, the others dimmer, and a thin line
+    // parts it from the group above (none over the list's first row).
+    void setGroupPlace (bool firstOfSource, bool lineAbove)
     {
-        if (viaExpanded != shouldExpand)
+        if (firstOfGroup != firstOfSource || lineOver != lineAbove)
         {
-            viaExpanded = shouldExpand;
-            viaButton.setQuiet (! viaExpanded);
-            resized();
+            firstOfGroup = firstOfSource;
+            lineOver = lineAbove;
+            setMenuColour (source, firstOfGroup ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
+            repaint();
         }
     }
 
@@ -835,20 +970,13 @@ public:
         if (colour != lastColour)
         {
             lastColour = colour;
-            // The row's switch takes the source's colour, as the design draws
-            // it (the dock's chips and the matrix agree on a source's colour).
-            bypass.getProperties().set ("switchColour", (int) colour.getARGB());
-            bypass.repaint();
-            // SOURCE reads in its source's colour, outlined with it, as the
-            // design draws the row.
-            source.setColour (juce::ComboBox::outlineColourId, IlanaTheme::Ui::line);
-            source.setColour (juce::ComboBox::backgroundColourId, IlanaTheme::Ui::raised);
-            source.setColour (juce::ComboBox::textColourId, IlanaTheme::Ui::text);
-            source.repaint();
-            amount.setColour (juce::Slider::rotarySliderFillColourId, colour);
             curve.setColour (IlanaTheme::Ui::text2);
-            polarity.setColour (IlanaTheme::Ui::text2);
+            stereo.setWordColour (colour);
+            repaint();
         }
+        amount.setLook (colour, polarity.isEffectivelyBipolar());
+        if (hasVia)
+            setMenuColour (via, modSourceColour ((int) slot.aux));
 
         // STEREO only where a destination can split left and right: elsewhere the cell is left
         // empty, so the chips that do something stand out (UI review 31, item 42; it was a greyed
@@ -872,8 +1000,7 @@ public:
         curve.refresh();
         // An operator's level by its name on the pages (UI review 8, I8-2).
         ModNames::nameOperatorTrims (destination, processorRef);
-        liveValue = slot.isActive() ? Mod::shape (slot, processorRef.getSourceDisplayValue ((int) slot.source)) * slot.depth : 0.0f;
-        active = slot.isActive();
+        const auto live = slot.isActive() ? Mod::shape (slot, processorRef.getSourceDisplayValue ((int) slot.source)) * slot.depth : 0.0f;
 
         // A routing into a module that is off can't be heard: the row dims
         // and says why (UI review 6, S6-15 / V5-20).
@@ -890,67 +1017,32 @@ public:
                 component->setAlpha (idle.isNotEmpty() ? IlanaTheme::dimmedAlpha : 1.0f);
         }
 
-        repaint();
+        amount.setLive (idle.isEmpty() ? live : 0.0f);
     }
 
     void paint (juce::Graphics& g) override
     {
-        const auto bounds = getLocalBounds().toFloat().reduced (0.0f, 2.0f);
-        const auto idle = idleReason.isNotEmpty();
+        if (lineOver)
+        {
+            g.setColour (juce::Colours::white.withAlpha (0.06f));
+            g.fillRect (Columns::bypass, 0, getWidth() - 2 * Columns::bypass, 1);
+        }
+        if (hovered || selected)
+        {
+            g.setColour (IlanaTheme::Ui::raised);
+            g.fillRoundedRectangle (getLocalBounds().toFloat().withTrimmedTop (1.0f), 7.0f);
+        }
 
-        // Flat row; the source's colour marks its left edge.
-        // (Every other row a shade lighter: a long list reads in lines, review 12, S12-9.)
-        g.setColour (IlanaTheme::Ui::panel
-                         .interpolatedWith (juce::Colours::white, displayNumber % 2 == 0 ? 0.025f : 0.0f));
-        g.fillRoundedRectangle (bounds, 5.0f);
-        g.setColour (selected ? lastColour.withAlpha (0.8f) : IlanaTheme::Ui::line);
-        g.drawRoundedRectangle (bounds.reduced (0.5f), 5.0f, selected ? 1.5f : 1.0f);
-        g.setColour (lastColour.withAlpha (active && ! idle ? 0.9f : 0.3f));
-        g.fillRoundedRectangle (bounds.withWidth (3.0f).reduced (0.0f, 6.0f).translated (1.0f, 0.0f), 1.5f);
+        g.setColour (lastColour.withAlpha (idleReason.isEmpty() ? 1.0f : IlanaTheme::dimmedAlpha));
+        g.fillEllipse (juce::Rectangle<float> (7.2f, 7.2f).withCentre ({ (float) Columns::dot, (float) getHeight() * 0.5f }));
 
-        // The row number; a second routing of the same source to the same
-        // destination is marked in amber, and clicking it offers a merge.
-        const auto numberArea = numberBounds();
-
+        // A second routing of the same source to the same destination says so in amber; a click on it offers a merge.
         if (isDuplicate())
         {
-            g.setColour (amber().withAlpha (numberHover ? 0.4f : 0.22f));
-            g.fillRoundedRectangle (numberArea.toFloat().reduced (1.0f, 5.0f), 4.0f);
-            g.setColour (amber());
+            g.setColour (amber().withAlpha (repeatHover ? 1.0f : 0.85f));
+            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::minInteractive));
+            IlanaTheme::drawFitted (g, "Repeated", repeatBounds(), juce::Justification::centredRight, 1);
         }
-        else
-        {
-            g.setColour (active ? IlanaTheme::Ui::text2 : IlanaTheme::Ui::text3);
-        }
-
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label, true));
-        g.drawText (juce::String (displayNumber) + (isDuplicate() ? "!" : ""), numberArea, juce::Justification::centred);
-
-        // (No arrow before the destination: the unlabelled mark said nothing
-        // the column heads don't, S7-35. A dimmed row says why in its tooltip.)
-    }
-
-    // The live bar: what the routing adds right now, drawn in the amount
-    // slider's track from zero, as wide as the track and brighter than the
-    // amount's own fill, ending in a white tick (Vital's matrix shows the
-    // same; UI review 6, V6-22).
-    void paintOverChildren (juce::Graphics& g) override
-    {
-        if (! active || std::abs (liveValue) < 0.002f)
-            return;
-
-        const auto track = amountTrack();
-        const auto zeroX = track.getCentreX();
-        const auto liveX = zeroX + juce::jlimit (-1.0f, 1.0f, liveValue) * track.getWidth() * 0.5f;
-        const auto bar = juce::Rectangle<float>::leftTopRightBottom (juce::jmin (zeroX, liveX), track.getY() - 1.0f,
-                                                                    juce::jmax (zeroX, liveX), track.getBottom() + 1.0f);
-        const auto idle = idleReason.isNotEmpty();
-        g.setColour (IlanaTheme::Ui::bg.withAlpha (0.6f));
-        g.fillRoundedRectangle (bar.expanded (0.0f, 1.0f), 3.0f);
-        g.setColour (lastColour.interpolatedWith (juce::Colours::white, 0.3f).withAlpha (idle ? 0.35f : 0.95f));
-        g.fillRoundedRectangle (bar, 2.5f);
-        g.setColour (juce::Colours::white.withAlpha (idle ? 0.4f : 0.95f));
-        g.fillRoundedRectangle (juce::Rectangle<float> (2.0f, bar.getHeight() + 6.0f).withCentre ({ liveX, bar.getCentreY() }), 1.0f);
     }
 
     void mouseDown (const juce::MouseEvent& event) override
@@ -988,75 +1080,75 @@ public:
                             });
     }
 
-    void mouseMove (const juce::MouseEvent& event) override { setNumberHover (isDuplicate() && numberBounds().contains (event.getPosition())); }
-    void mouseExit (const juce::MouseEvent&) override { setNumberHover (false); }
+    void mouseMove (const juce::MouseEvent& event) override { setRepeatHover (isDuplicate() && repeatBounds().contains (event.getPosition())); }
+    void mouseExit (const juce::MouseEvent&) override { setRepeatHover (false); }
+
+    // Lit while the mouse is anywhere on it (its cross shows then). Public for the tests and the pictures.
+    void setHovered (bool shouldBeHovered)
+    {
+        if (hovered == shouldBeHovered)
+            return;
+        hovered = shouldBeHovered;
+        remove.setShown (hovered);
+        repaint();
+    }
 
     void mouseUp (const juce::MouseEvent& event) override
     {
-        if (isDuplicate() && numberBounds().contains (event.getPosition()) && ! event.mouseWasDraggedSinceMouseDown()
+        if (isDuplicate() && repeatBounds().contains (event.getPosition()) && ! event.mouseWasDraggedSinceMouseDown()
             && onDuplicateClicked != nullptr)
             onDuplicateClicked (slotIndex);
     }
 
-    // Column layout shared with the header labels. VIA is narrow (a "+")
-    // until some row uses it.
+    // Where each column starts in the row, shared with the headings (the picture of 2026-12-24).
     struct Columns
     {
-        static constexpr int number = 30, bypass = 34, source = 150, viaWide = 120, viaNarrow = 32, viaPill = 32,
-                             amountBase = 158, curve = 50, polarity = 76, stereo = 60, destination = 216, remove = 24, gap = 6;
-        static int via (bool expanded) { return expanded ? viaWide : viaNarrow; }
-        // While no row uses VIA its column is a small "+" and the AMOUNT slider, the control people drag, takes the width (S14-2).
-        static int amount (bool viaExpanded) { return amountBase + (viaExpanded ? 0 : viaWide - viaNarrow); }
+        static constexpr int bypass = 6, dot = 44, source = 55, via = 166, amount = 242, track = 170, percent = 56, curve = 500, curveWidth = 46,
+                             polarity = 570, polarityWidth = 76, stereo = 670, stereoWidth = 62, destination = 750, remove = 32;
     };
 
-    static constexpr int rowHeight = 28;
+    // A row's least height, and the height it has while they all fit.
+    static constexpr int rowHeight = 28, fullRowHeight = 35;
+    static constexpr float nameSize = 15.3f;
 
     void resized() override
     {
-        // A taller row (few routings fill the page: V8-20) keeps its controls
-        // at their size, centred.
-        auto area = getLocalBounds().withSizeKeepingCentre (getWidth(), juce::jmin (getHeight(), rowHeight + 2)).reduced (0, 3);
-        area.removeFromLeft (Columns::number);
-        bypass.setBounds (area.removeFromLeft (Columns::bypass).withSizeKeepingCentre (32, 18));
-        area.removeFromLeft (Columns::gap * 2);
-        source.setBounds (area.removeFromLeft (Columns::source));
-        area.removeFromLeft (Columns::gap);
-        const auto viaArea = area.removeFromLeft (Columns::via (viaExpanded));
-        via.setBounds (viaArea);
-        viaButton.setBounds (viaArea.withWidth (juce::jmin (viaArea.getWidth(), Columns::viaPill)).reduced (0, 2));
-        area.removeFromLeft (Columns::gap * 2);
-        amount.setBounds (area.removeFromLeft (Columns::amount (viaExpanded)));
-        area.removeFromLeft (Columns::gap);
-        curve.setBounds (area.removeFromLeft (Columns::curve));
-        area.removeFromLeft (Columns::gap);
-        polarity.setBounds (area.removeFromLeft (Columns::polarity));
-        area.removeFromLeft (Columns::gap);
-        stereo.setBounds (area.removeFromLeft (Columns::stereo).reduced (0, 2));
-        area.removeFromLeft (Columns::gap * 2);
-        // (DESTINATION takes the row's spare width, the cross at the row's end: no empty column after it, UI review 26.)
-        destination.setBounds (area.removeFromLeft (juce::jmax (Columns::destination, area.getWidth() - Columns::gap - Columns::remove - 4)));
-        area.removeFromLeft (Columns::gap);
-        remove.setBounds (area.removeFromLeft (Columns::remove));
+        const auto at = [this] (int x, int width, int height) { return juce::Rectangle<int> (x, (getHeight() - height) / 2, width, height); };
+        bypass.setBounds (at (Columns::bypass - 3, 26, 15)); // off-grid
+        source.setBounds (at (Columns::source, Columns::via - Columns::source - Space::s6, 22));
+        via.setBounds (at (Columns::via, Columns::amount - Columns::via - Space::s8, 22));
+        viaButton.setBounds (at (Columns::via, Space::s24, 22));
+        const auto room = amount.getLookAndFeel().getSliderThumbRadius (amount);
+        amount.setTextBoxStyle (juce::Slider::TextBoxRight, false, Columns::percent - room, 18);
+        amount.setBounds (at (Columns::amount - room, Columns::track + Columns::percent + room, 22));
+        curve.setBounds (at (Columns::curve - 1, Columns::curveWidth + 2, 22));
+        polarity.setBounds (at (Columns::polarity, Columns::polarityWidth, 22));
+        stereo.setBounds (at (Columns::stereo, Columns::stereoWidth, 22));
+        remove.setBounds (at (getWidth() - Columns::remove, 24, 22));
+        destination.setBounds (at (Columns::destination, getWidth() - Columns::destination - Columns::remove - Space::s8 - (isDuplicate() ? repeatWidth : 0), 22));
     }
 
     static juce::Colour amber() { return juce::Colour (0xffffb020); }
 
 private:
-    juce::Rectangle<int> numberBounds() const { return { 4, 0, 24, getHeight() }; }
+    static constexpr int repeatWidth = 66;
+    juce::Rectangle<int> repeatBounds() const { return { getWidth() - Columns::remove - Space::s6 - repeatWidth, 0, repeatWidth, getHeight() }; }
 
-    // The amount slider's track, in row coordinates.
-    juce::Rectangle<float> amountTrack()
+    // (PageLook's, which lives with the pages.)
+    static void setMenuColour (juce::ComboBox& box, juce::Colour colour)
     {
-        const auto layout = amount.getLookAndFeel().getSliderLayout (amount);
-        return layout.sliderBounds.toFloat().translated ((float) amount.getX(), (float) amount.getY())
-            .withSizeKeepingCentre ((float) layout.sliderBounds.getWidth(), 6.0f);
+        const auto value = (juce::int64) colour.getARGB();
+        if ((juce::int64) box.getProperties().getWithDefault ("valueColour", (juce::int64) 0) == value)
+            return;
+        box.getProperties().set ("valueColour", value);
+        box.repaint();
     }
 
-    void setNumberHover (bool hover)
+    void setRepeatHover (bool hover)
     {
-        if (hover != numberHover)
+        if (hover != repeatHover)
         {
-            numberHover = hover;
+            repeatHover = hover;
             setMouseCursor (hover ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
             repaint();
         }
@@ -1066,7 +1158,7 @@ private:
     {
         setTooltip ("Slot " + juce::String (slotIndex + 1)
                     + (duplicateOf.isNotEmpty() ? "\nSame source and destination as row " + duplicateOf
-                                                      + ": the two add up.  Click the ! to merge them into one row."
+                                                      + ": the two add up.  Click Repeated to merge them into one row."
                                                 : juce::String())
                     + (idleReason.isNotEmpty() ? "\nNo effect now: " + idleReason + "." : juce::String()));
     }
@@ -1100,16 +1192,20 @@ private:
                 return;
             row.onRowClicked (row.slotIndex);
         }
+        void mouseEnter (const juce::MouseEvent&) override { row.setHovered (true); }
+        void mouseExit (const juce::MouseEvent&) override { row.setHovered (row.isMouseOver (true)); }
         MatrixRow& row;
     };
 
     int slotIndex;
     RowClick rowClick { *this };
-    juce::TextButton bypass, remove, stereo { "STEREO" }; // (full words: Impeccable re-score toward 35)
+    juce::TextButton bypass;
+    MatrixCross remove;
+    MatrixWordSwitch stereo;
     std::unique_ptr<juce::ButtonParameterAttachment> stereoAttachment;
     DashedAddButton viaButton { "+", "VIA" };
     juce::ComboBox source, via, destination;
-    juce::Slider amount;
+    MatrixAmountSlider amount;
     CurveControl curve;
     PolarityToggle polarity;
     std::unique_ptr<IdComboAttachment> sourceAttachment, viaAttachment, destinationAttachment;
@@ -1117,11 +1213,8 @@ private:
     std::unique_ptr<ReverseButtonAttachment> bypassAttachment;
     juce::Colour lastColour = IlanaTheme::accent();
     juce::String idleReason;
-    float liveValue = 0.0f;
-    bool active = false;
-    bool viaExpanded = false;
-    bool selected = false;
-    bool numberHover = false;
+    bool selected = false, hovered = false, repeatHover = false;
+    bool firstOfGroup = true, lineOver = false;
     int displayNumber = 0;
     juce::String duplicateOf;
 };

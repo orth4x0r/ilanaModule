@@ -29,7 +29,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         const auto bounds = getLocalBounds().toFloat();
-        IlanaTheme::paintWell (g, bounds, 6.0f);
+        IlanaTheme::paintWell (g, *this, bounds, 6.0f);
 
         const auto plot = plotArea();
 
@@ -43,14 +43,14 @@ public:
 
         // The scale: dB at the left, frequency under the plot.
         g.setColour (IlanaTheme::Ui::text3);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny));
+        g.setFont (inColumn() ? IlanaTheme::font (12.9f) : IlanaTheme::font (IlanaTheme::TextSize::tiny));
         for (const auto db : { -12.0f, 0.0f, 12.0f })
             g.drawText ((db > 0.0f ? "+" : "") + juce::String ((int) db),
-                        juce::Rectangle<float> (bounds.getX() + 2.0f, dbToY (db) - 6.0f, plot.getX() - bounds.getX() - 4.0f, 12.0f),
-                        juce::Justification::centredRight);
+                        inColumn() ? juce::Rectangle<float> (12.0f, dbToY (db) - 17.0f, 40.0f, 16.0f) : juce::Rectangle<float> (bounds.getX() + 2.0f, dbToY (db) - 6.0f, plot.getX() - bounds.getX() - 4.0f, 12.0f),
+                        inColumn() ? juce::Justification::centredLeft : juce::Justification::centredRight);
         for (const auto hz : { 100.0f, 1000.0f, 10000.0f })
             g.drawText (hz >= 1000.0f ? juce::String ((int) (hz / 1000.0f)) + "k" : juce::String ((int) hz),
-                        juce::Rectangle<float> (frequencyToX (hz) - 20.0f, plot.getBottom() + 1.0f, 40.0f, 10.0f),
+                        juce::Rectangle<float> (frequencyToX (hz) - 20.0f, plot.getBottom() + 1.0f, 40.0f, inColumn() ? 18.0f : 10.0f),
                         juce::Justification::centred);
 
         const auto settings = processorRef.getEqSettings();
@@ -83,7 +83,7 @@ public:
         g.setColour (colour.withAlpha (0.12f));
         g.fillPath (fill);
         g.setColour (colour);
-        g.strokePath (curve, juce::PathStrokeType (1.8f));
+        g.strokePath (curve, juce::PathStrokeType (inColumn() ? 2.4f : 1.8f));
 
         const char* const labels[] { "LOW", "MID", "HIGH" };
 
@@ -98,8 +98,8 @@ public:
             g.fillEllipse (juce::Rectangle<float> (8.0f, 8.0f).withCentre (handle));
 
             g.setColour (IlanaTheme::Ui::text2);
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
-            g.drawText (labels[band], juce::Rectangle<float> (40.0f, 12.0f).withCentre (handle.translated (0.0f, -15.0f)),
+            g.setFont (inColumn() ? IlanaTheme::font (12.9f) : IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
+            g.drawText (labels[band], juce::Rectangle<float> (40.0f, inColumn() ? 16.0f : 12.0f).withCentre (handle.translated (0.0f, -15.0f)),
                         juce::Justification::centred);
         }
     }
@@ -180,7 +180,9 @@ private:
     static constexpr float maxDb = 18.0f;
 
     // (Room at the left and below for the scale.)
-    juce::Rectangle<float> plotArea() const { return getLocalBounds().toFloat().reduced (8.0f, 6.0f).withTrimmedLeft (18.0f).withTrimmedBottom (10.0f); }
+    // (In an FX column, 2026-12-24: from edge to edge, with bigger words.)
+    bool inColumn() const { return getProperties()["well"].toString() == "flat"; }
+    juce::Rectangle<float> plotArea() const { return inColumn() ? getLocalBounds().toFloat().withTrimmedBottom (24.0f) : getLocalBounds().toFloat().reduced (8.0f, 6.0f).withTrimmedLeft (18.0f).withTrimmedBottom (10.0f); }
 
     float frequencyToX (float hz) const
     {

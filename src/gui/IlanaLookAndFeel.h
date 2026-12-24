@@ -750,12 +750,19 @@ inline void paintWell (juce::Graphics& g, const juce::Component& display, juce::
     const auto style = display.getProperties()["well"].toString();
     if (style == "none")
         return;
-    if (style != "flat")
+    if (style != "flat" && style != "foot")
     {
         paintWell (g, bounds, radius);
         return;
     }
     g.setColour (Ui::well);
+    if (style == "foot") // (the last thing in its card: the card's own corners at the foot)
+    {
+        juce::Path shape;
+        shape.addRoundedRectangle (bounds.getX(), bounds.getY(), bounds.getWidth(), bounds.getHeight(), 11.0f, 11.0f, false, false, true, true);
+        g.fillPath (shape);
+        return;
+    }
     g.fillRect (bounds);
 }
 
@@ -1340,6 +1347,13 @@ public:
             label->setJustificationType (juce::Justification::centredLeft);
             label->setBorderSize ({ 1, 0, 1, 1 });
             label->setFont (IlanaTheme::font (IlanaTheme::TextSize::body, false, true));
+        }
+        // (MATRIX's amounts: the numbers end on one line, at a size of their own.)
+        if (const auto size = (float) slider.getProperties().getWithDefault ("rightValue", 0.0f); size > 0.0f)
+        {
+            label->setJustificationType (juce::Justification::centredRight);
+            label->setBorderSize ({ 0, 0, 0, 0 });
+            label->setFont (IlanaTheme::font (size, true, true));
         }
 
         return label;
@@ -1967,7 +1981,7 @@ public:
         auto chevronX = (float) width - 9.0f;
         if (bare)
         {
-            const auto textW = juce::GlyphArrangement::getStringWidthInt (packedBox ? juce::Font (packedValueFont (box)) : getComboBoxFont (box), comboValueText (box));
+            const auto textW = packedBox ? packedValueWidth (box) : juce::GlyphArrangement::getStringWidthInt (getComboBoxFont (box), comboValueText (box));
             const auto inset = packedBox ? 0 : valueInsetOf (box);
             chevronX = juce::jmin ((float) width - 5.0f, (float) (inset + prefixW + dotW + textW) + 8.0f);
         }
@@ -2008,8 +2022,21 @@ public:
                 textX += dotW;
             }
             // (A bare "Off" reads text2: in text3 beside a text3 name the whole menu looked switched off.)
-            g.setColour ((isPlaceholderValue (value) ? (bare ? Ui::text2 : Ui::text3) : Ui::text).withMultipliedAlpha (textOn));
+            // ("valueColour": an oscillator's name in its own colour.)
+            const auto own = (juce::int64) box.getProperties().getWithDefault ("valueColour", (juce::int64) 0);
+            g.setColour ((own != 0 ? juce::Colour ((juce::uint32) own) : isPlaceholderValue (value) ? (bare ? Ui::text2 : Ui::text3) : Ui::text).withMultipliedAlpha (textOn));
             g.setFont (packedValueFont (box));
+            if (const auto [head, tail] = splitValueOf (box); tail.isNotEmpty())
+            {
+                // ("splitValue": MATRIX's target, the module bold and the control lighter after it.)
+                const auto headW = juce::GlyphArrangement::getStringWidthInt (packedValueFont (box), head);
+                g.drawText (head, textX, 0, headW + 2, height, juce::Justification::centredLeft, false);
+                textX += headW + splitGap;
+                g.setColour (Ui::text2.withMultipliedAlpha (textOn));
+                g.setFont (font (packedValueFont (box).getHeight()));
+                IlanaTheme::drawFitted (g, tail, juce::Rectangle<int> (textX, 0, juce::jmax (0, width - textX - 13), height), juce::Justification::centredLeft, 1);
+                return;
+            }
             IlanaTheme::drawFitted (g, value, juce::Rectangle<int> (textX, 0, juce::jmax (0, width - textX - (bare ? 11 : 15)), height), juce::Justification::centredLeft, 1);
             return;
         }
@@ -2030,6 +2057,22 @@ public:
     {
         const auto& shown = box.getProperties()["valueText"];
         return shown.isVoid() || shown.toString().isEmpty() ? box.getText() : shown.toString();
+    }
+    static constexpr int splitGap = 8;
+    // A "splitValue" menu's words before and after the "›" (all of them before it when there is none).
+    static std::pair<juce::String, juce::String> splitValueOf (const juce::ComboBox& box)
+    {
+        const auto value = comboValueText (box);
+        static const auto mark = juce::String::fromUTF8 (" \xe2\x80\xba ");
+        if (! (bool) box.getProperties().getWithDefault ("splitValue", false) || ! value.contains (mark))
+            return { value, {} };
+        return { value.upToFirstOccurrenceOf (mark, false, false), value.fromFirstOccurrenceOf (mark, false, false) };
+    }
+    static int packedValueWidth (const juce::ComboBox& box)
+    {
+        const auto [head, tail] = splitValueOf (box);
+        const auto headW = juce::GlyphArrangement::getStringWidthInt (packedValueFont (box), head);
+        return tail.isEmpty() ? headW : headW + splitGap + juce::GlyphArrangement::getStringWidthInt (juce::Font (IlanaTheme::font (packedValueFont (box).getHeight())), tail);
     }
     // A bare packed select's width with its name, value and chevron and nothing after (a header lays out from it).
     static int bareNaturalWidth (const juce::ComboBox& box)

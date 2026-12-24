@@ -169,7 +169,7 @@ void FxLfoControls::parameterGestureChanged (int, bool starting)
 void FxLfoDisplay::paint (juce::Graphics& g)
 {
     const auto bounds = getLocalBounds().toFloat();
-    IlanaTheme::paintWell (g, bounds, 6.0f);
+    IlanaTheme::paintWell (g, *this, bounds, 6.0f);
     const auto detailed = bounds.getHeight() >= 100.0f;
     paintFxLfoWave (g, plotArea(), live.has_value() ? *live : controls.settings(), fxLfoColour (controls.id),
                     processorRef.getFxLfoPhase (controls.id), true, true, detailed);
@@ -270,16 +270,17 @@ FxLfoWindow::FxLfoWindow (IlanaSynthAudioProcessor& p, int lfoId)
     setName ("FX WINDOW " + fxLfoName (lfoId)); // (the UI test finds it by name)
     constrainer.owner = this;
     closeButton.setTooltip ("Close this window");
-    closeButton.setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
-    closeButton.setColour (juce::TextButton::textColourOffId, IlanaTheme::Ui::text2);
     closeButton.onClick = [this] { if (onClose) onClose (*this); };
     addAndMakeVisible (closeButton);
     addAndMakeVisible (display);
+    display.getProperties().set ("well", "flat");
     for (auto* item : controls.allItems())
+    {
+        WindowLook::style (*item);
         addChildComponent (item);
-    controls.onLayoutChanged = [safe = juce::Component::SafePointer<FxLfoWindow> (this)] { if (safe != nullptr) safe->resized(); };
-    const auto rows = 3;
-    setSize (3 * cellWidth + 2 * gap + 2 * pad, titleHeight + displayHeight + gap + rows * cellHeight + (rows - 1) * gap + pad);
+    }
+    controls.onLayoutChanged = [safe = juce::Component::SafePointer<FxLfoWindow> (this)] { if (safe != nullptr) safe->fitControls(); };
+    fitControls();
 }
 
 void FxLfoWindow::refresh ()
@@ -287,48 +288,45 @@ void FxLfoWindow::refresh ()
     const auto synced = controls.isSynced();
     controls.show();
     if (synced != controls.isSynced())
-        resized();
+        fitControls();
     display.repaint();
+}
+
+// As tall as its controls (SYNC adds a line: the division's menu for the RATE knob).
+void FxLfoWindow::fitControls ()
+{
+    const auto top = WindowLook::title + displayHeight + Space::s8;
+    const auto bounds = getBounds().withSize (WindowLook::width, top + WindowLook::layout (controls.windowItems(), top) + Space::s6);
+    if (bounds == getBounds())
+        resized();
+    else
+        setBounds (limits.isEmpty() ? bounds : bounds.constrainedWithin (limits));
 }
 
 void FxLfoWindow::paint (juce::Graphics& g)
 {
-    using namespace IlanaTheme;
-    const auto colour = fxLfoColour (id);
-    const auto bounds = getLocalBounds().toFloat();
-    g.setColour (juce::Colours::black.withAlpha (0.35f));
-    g.fillRoundedRectangle (bounds.translated (0.0f, 3.0f).reduced (2.0f), 10.0f);
-    paintCard (g, bounds.reduced (1.0f), 10.0f, colour.withAlpha (0.55f));
-    auto title = getLocalBounds().removeFromTop (titleHeight).reduced (pad, 0);
-    paintTag (g, { (float) title.getX() + 4.0f, (float) title.getCentreY() }, colour);
-    g.setColour (Ui::text);
-    g.setFont (font (TextSize::body, true));
-    g.drawText (fxLfoName (id), title.withTrimmedLeft (Space::s16).withTrimmedRight (60), juce::Justification::centredLeft, true); // off-grid
+    WindowLook::paint (g, getLocalBounds(), fxLfoName (id).toUpperCase(), fxLfoColour (id));
 }
 
 void FxLfoWindow::resized ()
 {
     auto area = getLocalBounds();
-    auto title = area.removeFromTop (titleHeight).reduced (pad, 0);
-    closeButton.setBounds (title.removeFromRight (28).withSizeKeepingCentre (28, 28)); // off-grid
-    area = area.withTrimmedLeft (pad).withTrimmedRight (pad).withTrimmedBottom (pad);
-    display.setBounds (area.removeFromTop (displayHeight));
-    area.removeFromTop (gap);
+    auto title = area.removeFromTop (WindowLook::title).reduced (PageLook::inset, 0);
+    closeButton.setBounds (title.removeFromRight (18).withSizeKeepingCentre (18, 22)); // off-grid
+    display.setBounds (area.removeFromTop (displayHeight).reduced (1, 0));
+    area.removeFromTop (Space::s8);
     for (auto* item : controls.allItems())
         item->setVisible (false);
     const auto items = controls.windowItems();
-    for (size_t k = 0; k < items.size(); ++k)
-    {
-        const auto column = (int) k % 3, row = (int) k / 3;
-        items[k]->setBounds (area.getX() + column * (cellWidth + gap), area.getY() + row * (cellHeight + gap), cellWidth, cellHeight);
-        items[k]->setVisible (true);
-    }
+    WindowLook::layout (items, area.getY());
+    for (auto* item : items)
+        item->setVisible (true);
 }
 
 void FxLfoWindow::mouseDown (const juce::MouseEvent& e)
 {
     toFront (false);
-    dragging = e.y < titleHeight;
+    dragging = e.y < WindowLook::title;
     if (dragging)
         dragger.startDraggingComponent (this, e);
 }

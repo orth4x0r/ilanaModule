@@ -1,20 +1,21 @@
 #include "VectorPage.h"
 
 #include "PageHelpers.h"
+#include "PageLook.h"
 
 VectorPage::VectorPage (IlanaSynthAudioProcessor& p)
     : processorRef (p),
       pad (p),
       on (p.apvts, "vec_on", "ON"),
       path (p.apvts, "vec_path", "PATH"),
-      sync (p.apvts, "vec_sync", "SYNC"),
+      sync (p.apvts, "vec_sync", "Sync", motionColour(), "Path sync\nThe path's rate as a note value at the host tempo."),
       shape (p.apvts, "vec_shape", "SHAPE"),
-      x (p.apvts, "vec_x", "X", colour(), true),
-      y (p.apvts, "vec_y", "Y", colour(), true),
+      x (p.apvts, "vec_x", "X", IlanaTheme::Ui::text, false),
+      y (p.apvts, "vec_y", "Y", IlanaTheme::Ui::text, false),
       // (The motion's own colour, not the accent again: UI review 31, item 40.)
-      rate (p.apvts, "vec_rate", "PATH RATE", motionColour(), false),
+      rate (p.apvts, "vec_rate", "RATE", motionColour(), false),
       // PATH RATE as a note value while SYNC is on, in the same place (as an LFO's RATE: UI review 31, item 36).
-      division (p.apvts, "vec_div", "PATH RATE", motionColour(), false),
+      division (p.apvts, "vec_div", "RATE", motionColour(), false),
       // The pad's own wander, apart from the oscillators' analog drift
       // (UI review 6, I6-25).
       drift (p.apvts, "vec_drift", "WANDER", motionColour(), false),
@@ -30,11 +31,19 @@ VectorPage::VectorPage (IlanaSynthAudioProcessor& p)
         addAndMakeVisible (*cornerWaves[(size_t) c]);
     }
     addAll (*this, pad, on, path, shape, x, y, rate, drift, driftRate, sync, pathShapes);
+    for (auto& link : openLinks)
+    {
+        link.setText ("Open on PLAY");
+        link.setPlain();
+        link.setTooltip ("Open on PLAY\nThis oscillator's column, with everything else it has.");
+        link.onClick = [this] { if (onOpenPlay) onOpenPlay(); };
+        addChildComponent (link);
+    }
     addChildComponent (division);
-    path.showAsSwitch();
-    sync.showAsSwitch();
-    path.setSwitchColour (motionColour());
-    sync.setSwitchColour (motionColour());
+    PageLook::styleSwitch (on);
+    PageLook::styleSwitch (path);
+    path.setTooltip (path.getTooltip().isEmpty() ? juce::String ("Motion path\nOn, the dot travels the path on the pad.") : path.getTooltip());
+    sync.setQuiet (PageLook::noteSize);
     division.setTooltip ("Path rate (synced)\nSYNC is on, so PATH RATE is a note value at the host tempo: one trip round the path "
                          "per note. Turn SYNC off for Hz.");
 
@@ -42,8 +51,8 @@ VectorPage::VectorPage (IlanaSynthAudioProcessor& p)
     // menu reads the shape the points make, or Custom after a drag on the pad.
     pathShapes.addItemList (pathShapeNames(), 1);
     pathShapes.setTextWhenNothingSelected ("Custom");
-    pathShapes.getProperties().set ("packedMenu", true);
-    pathShapes.getProperties().set ("textPrefix", "PATH");
+    PageLook::styleMenu (pathShapes);
+    pathShapes.getProperties().set ("menuName", "PATH");
     pathShapes.setTooltip ("Path shape\nWrites the path's eight points as a Circle, a Figure 8, a Square (every corner), "
                            "or a line across (X) or up and down (Y), in one undo step. Drag the points on the pad for your own.");
     pathShapes.onChange = [this]
@@ -51,13 +60,12 @@ VectorPage::VectorPage (IlanaSynthAudioProcessor& p)
         if (const auto id = pathShapes.getSelectedId(); id > 0 && id != matchedPathShape())
             writePathShape (id - 1);
     };
-    // (One box with its name inside, on the CORNERS box's title line.)
-    shape.setPackedMenu (true);
-    // Both at the size of the page's other menus, not a packed card's.
-    for (auto* box : { &shape.getComboBox(), &pathShapes })
+    PageLook::styleMenu (shape);
+    shape.setLabelText ({});
+    for (auto& menu : cornerMenus)
     {
-        box->getProperties().set ("packedMenuSize", IlanaTheme::TextSize::body);
-        box->getProperties().set ("packedNameSize", IlanaTheme::TextSize::tiny);
+        PageLook::styleMenu (*menu, true, PageLook::bigTitleSize);
+        menu->setLabelText ({});
     }
 
     // The corners name the oscillators as the pad does ("OSC 1").
@@ -175,198 +183,151 @@ juce::String VectorPage::cornerName (int shapeIndex, int corner)
 
 void VectorPage::paint (juce::Graphics& g)
 {
-        IlanaTheme::paintPageBackground (g, getLocalBounds());
-        IlanaTheme::paintCard (g, vectorCard.toFloat(), 7.0f, colour().withAlpha (0.35f));
+    IlanaTheme::paintPageBackground (g, getLocalBounds());
+    const auto active = readParam ("vec_on") > 0.5f;
+    PageLook::paintPanel (g, vectorCard, "VECTOR");
+    const auto live = processorRef.getVectorPosition();
+    const auto percent = [] (float value) { return juce::String (juce::roundToInt (value * 100.0f)) + "%"; };
+    PageLook::paintNote (g, processorRef.getVectorShape() == VectorShape::slider ? "X " + percent (live.x) : "X " + percent (live.x) + "   Y " + percent (live.y),
+                         readoutArea(), juce::Justification::centredRight, IlanaTheme::Ui::text2.withMultipliedAlpha (active ? 1.0f : FilterColours::offAlpha));
 
-        // The switch is at the header's right like every card's own module
-        // (UI-CONVENTIONS; V13-10), the caption after the title.
-        auto header = vectorCard.reduced (12, 0).removeFromTop (28);
-        IlanaTheme::paintCardHeader (g, header, "VECTOR", readParam ("vec_on") > 0.5f ? "one oscillator at each corner; drag VECTOR X or Y from the source bar onto a knob"
-                                                                                       : "one oscillator at each corner", colour());
-
-        // The controls in two boxes, as SEQ's GENERATE has them (UI review
-        // 9, V9-7): where the oscillators sit, and where the point is and how it moves.
-        const struct { juce::Rectangle<int> box; const char* title; } boxes[] {
-            { cornersBox, "CORNERS" }, { motionBox, "POSITION AND MOTION" } };
-        for (const auto& part : boxes)
-        {
-            IlanaTheme::paintRecessedPanel (g, part.box.toFloat(), 5.0f);
-            paintSubBoxTitle (g, part.box.reduced (10, 0).withHeight (boxHeaderHeight), part.title, {}, false, 0, colour());
-        }
+    for (const auto& corner : cornerCards)
+    {
+        PageLook::paintPanel (g, corner.card);
+        if (corner.words.isEmpty() || corner.osc < 0)
+            continue;
+        // What the oscillator is and what it plays.
+        const auto fade = active ? 1.0f : FilterColours::offAlpha;
+        const auto lines = oscWords (corner.osc);
+        auto area = corner.words;
+        PageLook::paintNote (g, lines.first, area.removeFromTop (18), juce::Justification::centredLeft, IlanaTheme::Ui::text2.withMultipliedAlpha (fade), IlanaTheme::TextSize::body);
+        g.setColour (IlanaTheme::Ui::text.withMultipliedAlpha (fade));
+        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::body, true));
+        IlanaTheme::drawFitted (g, lines.second, area.removeFromTop (18), juce::Justification::centredLeft, 1);
     }
+
+    PageLook::paintPanel (g, motionCard, "MOTION", motionColour());
+}
+
+juce::Rectangle<int> VectorPage::readoutArea() const
+{
+    return juce::Rectangle<int> (140, 22).withPosition (on.getX() - Space::s12 - 140, vectorCard.getY() + PageLook::titleY - 11);
+}
+
+std::pair<juce::String, juce::String> VectorPage::oscWords (int osc) const
+{
+    const juce::String prefix (OscillatorIds::prefixes[(size_t) osc]);
+    const auto choice = [this] (const juce::String& id)
+    {
+        auto* parameter = dynamic_cast<juce::AudioParameterChoice*> (processorRef.apvts.getParameter (id));
+        return parameter != nullptr ? parameter->getCurrentChoiceName() : juce::String();
+    };
+    const auto* mode = processorRef.apvts.getRawParameterValue (prefix + "_mode");
+    return { choice (prefix + "_mode"), mode != nullptr && OscMode::playsWavetable ((int) mode->load()) ? choice (prefix + "_table") : juce::String() };
+}
 
 void VectorPage::resized ()
 {
-    auto area = getLocalBounds().reduced (12);
-    // The pad gets most of the page, square at the card's full height
-    // (no band above it: V7-21); the controls take the width left.
-    vectorCard = area;
+    using namespace PageLook;
+    const auto area = cards (getLocalBounds());
+    // The pad's card is a square the page's height; the corners' cards and MOTION take the width left.
+    vectorCard = area.withWidth (area.getHeight());
+    pad.setBounds (vectorCard.withTrimmedTop (header));
+    on.setBounds (switchIn (vectorCard));
+    shape.setBounds (vectorCard.getX() + inset + titleWidth ("VECTOR") + Space::s16, vectorCard.getY() + titleY - 11, menuWidth (shape.getComboBox()), 22);
 
-    auto inner = vectorCard.reduced (12, 0);
-    inner.removeFromTop (30);
-    inner.removeFromBottom (12);
-    // (The pad is a square: it takes the card's height and the controls
-    // the rest of the width, so no bare strip stands beside it, V12-3.)
-    const auto padWidth = juce::jlimit (200, juce::jmax (200, inner.getWidth() - 330 - 12), inner.getHeight());
-    pad.setBounds (inner.removeFromLeft (padWidth));
-    inner.removeFromLeft (12);
-    // The vector's on switch in its header, like every card's.
-    on.setBounds (IlanaTheme::cardSwitchBounds (vectorCard, vectorCard.getY() + 14));
-    // Two boxes fill the controls column's height (no empty foot): CORNERS
-    // (the menus, each over a picture of its oscillator, V14-2) over
-    // POSITION AND MOTION in one row (X, Y, PATH, its rate, WANDER and its rate).
-    constexpr int gap = 8, padding = 12;
-    const auto motionHeight = boxHeaderHeight + 2 + 72 + 8; // (a row of PLAY's rings, UI review 26)
-    cornersBox = inner.removeFromTop (juce::jmax (boxHeaderHeight + 2 * 90, inner.getHeight() - gap - motionHeight));
-    inner.removeFromTop (gap);
-    motionBox = inner;
+    auto side = area.withTrimmedLeft (vectorCard.getWidth() + gap);
+    constexpr int motionHeight = 154;
+    motionCard = side.removeFromBottom (motionHeight);
+    side.removeFromBottom (gap);
 
-    // SHAPE closes the CORNERS box's title line, the PATH shapes POSITION AND MOTION's.
-    // (Each as wide as its longest shape, centred on the title's line, not a 200 px box round one short word.)
-    const auto titleMenu = [] (juce::Component& control, const juce::ComboBox& box, juce::Rectangle<int> panel)
-    {
-        const auto textFont = juce::Font (IlanaTheme::font (IlanaLookAndFeel::packedMenuSizeOf (box)));
-        auto widest = 0;
-        for (int i = 0; i < box.getNumItems(); ++i)
-            widest = juce::jmax (widest, juce::GlyphArrangement::getStringWidthInt (textFont, box.getItemText (i)));
-        const auto now = juce::GlyphArrangement::getStringWidthInt (textFont, IlanaLookAndFeel::comboValueText (box));
-        const auto width = IlanaLookAndFeel::bareNaturalWidth (box) + juce::jmax (0, widest - now) + Space::s16;
-        control.setBounds (juce::Rectangle<int> (width, 20).withPosition (panel.getRight() - padding - width, panel.getY() + 3));
-    };
-    titleMenu (shape, shape.getComboBox(), cornersBox);
-    titleMenu (pathShapes, pathShapes, motionBox);
-
-    // The corners in rows: two for a slider, three for a triangle, two by two for the square, three over two
-    // for a pentagon, three by two for a hexagon. Each row spans the box, so no cell stands empty.
+    // A card per corner, two in a row (a last odd one takes the row), sharing the height that MOTION leaves.
     const auto shapeIndex = processorRef.getVectorShape();
     const auto count = VectorShape::cornerCount (shapeIndex);
-    std::vector<int> rows;
-    switch (count)
-    {
-        case 2:  rows = { 2 }; break;
-        case 3:  rows = { 3 }; break;
-        case 5:  rows = { 3, 2 }; break;
-        case 6:  rows = { 3, 3 }; break;
-        default: rows = { 2, 2 }; break;
-    }
-
-    auto corners = cornersBox.reduced (padding, 0).withTrimmedTop (boxHeaderHeight + 10).withTrimmedBottom (8);
-    // Every corner has the same cell (menu, picture, LEVEL and on switch), so the rows stay even. A corner with
-    // no oscillator ("OSC 4: none") shows a dimmed empty picture over the whole of its cell with "+ add OSC n".
-    const auto missing = [this] (int corner)
-    {
-        const auto osc = processorRef.getVectorCorner (corner);
-        return ! (osc >= 0 && osc < OscillatorIds::count && processorRef.isOscillatorShown (osc));
-    };
-    // A row of empty corners is one short "+ add OSC n" row (the menu and the add button side by side); the rows with
-    // an oscillator share the height that leaves.
-    constexpr int addRowHeight = 46;
-    std::vector<bool> emptyRow;
-    auto fullRows = 0, shortHeight = 0, firstOfRow = 0;
-    for (const auto inRow : rows)
-    {
-        auto allMissing = true;
-        for (int i = 0; i < inRow; ++i)
-            allMissing = allMissing && missing (firstOfRow + i);
-        firstOfRow += inRow;
-        emptyRow.push_back (allMissing);
-        fullRows += allMissing ? 0 : 1;
-        shortHeight += allMissing ? addRowHeight + Space::s4 : 0;
-    }
-    const auto fullHeight = fullRows > 0 ? (corners.getHeight() - shortHeight) / fullRows : 0;
-
-    auto first = 0;
-    for (size_t r = 0; r < rows.size(); ++r)
-    {
-        auto row = corners.removeFromTop (r + 1 == rows.size() ? corners.getHeight() : emptyRow[r] ? addRowHeight + Space::s4 : fullHeight);
-        const auto inRow = rows[r];
-        // (The cells reach the box's own margins, 8 px between them: their edges are the title's and the menu's.)
-        const auto cellWidth = (row.getWidth() - Space::s8 * (inRow - 1)) / inRow;
-        for (int i = 0; i < inRow; ++i)
-        {
-            auto cell = (i + 1 == inRow ? row : row.removeFromLeft (cellWidth)).reduced (0, 2);
-            row.removeFromLeft (Space::s8);
-            auto& menu = *cornerMenus[(size_t) (first + i)];
-            auto& wave = *cornerWaves[(size_t) (first + i)];
-            auto* level = cornerLevels[(size_t) (first + i)].get();
-            auto* power = cornerSwitches[(size_t) (first + i)].get();
-            const auto controlled = level != nullptr && power != nullptr && ! missing (first + i);
-            if (level != nullptr && power != nullptr)
-            {
-                level->setVisible (controlled);
-                power->setVisible (controlled);
-            }
-            if (! controlled)
-            {
-                // Empty corner: "+ add OSC n" fills the cell under the menu, as tall as the corner beside it.
-                // (A whole row of them: the menu, and the button beside it, one short row.)
-                if (! emptyRow[r])
-                {
-                    menu.setBounds (cell.removeFromTop (addRowHeight));
-                    wave.setBounds (cell.withTrimmedTop (Space::s4));
-                    wave.setVisible (true);
-                    continue;
-                }
-                auto top = cell.removeFromTop (addRowHeight);
-                menu.setBounds (top.removeFromLeft (top.getWidth() / 2));
-                top.removeFromLeft (Space::s8);
-                wave.setBounds (top.withSizeKeepingCentre (top.getWidth(), 40));
-                wave.setVisible (true);
-                continue;
-            }
-            menu.setBounds (cell.removeFromTop (addRowHeight));
-            cell.removeFromTop (Space::s2);
-            // The corner oscillator's LEVEL ring and on switch side by side on one row (the switch level with the
-            // ring's middle), the picture the card's full width beneath (the pad already shows the wave; balancing
-            // the corners needs their levels).
-            // (The pair centred over the picture.)
-            constexpr int ringColumn = 66, ringRow = 64;
-            auto ringCell = cell.removeFromTop (ringRow);
-            ringCell = ringCell.withSizeKeepingCentre (juce::jmin (ringCell.getWidth(), 2 * ringColumn), ringRow);
-            level->placeAsRing (ringCell.removeFromLeft (ringColumn), 40);
-            power->setBounds ({});
-            placeSwitchBeside (*power, *level, ringCell.removeFromLeft (ringColumn));
-            cell.removeFromTop (Space::s4);
-            wave.setBounds (cell);
-            wave.setVisible (cell.getHeight() > 20);
-        }
-        first += inRow;
-    }
+    const auto rows = (count + 1) / 2;
+    const auto cardHeight = (side.getHeight() - gap * (rows - 1)) / rows;
+    const auto half = (side.getWidth() - gap) / 2;
+    cornerCards.clear();
     for (int c = 0; c < VectorShape::maxCorners; ++c)
     {
-        cornerMenus[(size_t) c]->setVisible (c < count);
-        cornerMenus[(size_t) c]->setLabelText (cornerName (shapeIndex, c));
-        if (c >= count)
+        auto& menu = *cornerMenus[(size_t) c];
+        auto& wave = *cornerWaves[(size_t) c];
+        auto& link = openLinks[(size_t) c];
+        auto* level = cornerLevels[(size_t) c].get();
+        auto* power = cornerSwitches[(size_t) c].get();
+        const auto used = c < count;
+        const auto osc = processorRef.getVectorCorner (c);
+        const auto missing = ! (osc >= 0 && osc < OscillatorIds::count && processorRef.isOscillatorShown (osc));
+        menu.setVisible (used);
+        wave.setVisible (used);
+        link.setVisible (false);
+        for (auto* control : { (juce::Component*) level, (juce::Component*) power })
+            if (control != nullptr)
+                control->setVisible (used && ! missing);
+        if (! used)
+            continue;
+
+        const auto row = c / 2;
+        const auto alone = count % 2 == 1 && c == count - 1;
+        const auto card = juce::Rectangle<int> (side.getX() + (c % 2) * (half + gap), side.getY() + row * (cardHeight + gap),
+                                                alone ? side.getWidth() : half, row == rows - 1 ? side.getBottom() - (side.getY() + row * (cardHeight + gap)) : cardHeight);
+        menu.setTooltip (cornerName (shapeIndex, c) + " corner\nThe oscillator that sits there.");
+        menu.setBounds (card.getX() + inset, card.getY() + titleY - 11, juce::jmin (card.getWidth() - 60, 120), 22);
+        auto body = card.withTrimmedTop (header);
+        CornerCard info { card, osc, {} };
+        if (missing)
         {
-            cornerWaves[(size_t) c]->setVisible (false);
-            for (auto* control : { (juce::Component*) cornerLevels[(size_t) c].get(), (juce::Component*) cornerSwitches[(size_t) c].get() })
-                if (control != nullptr)
-                    control->setVisible (false);
+            wave.getProperties().set ("foot", true);
+            wave.setBounds (body);
+            cornerCards.push_back (info);
+            continue;
         }
+        wave.getProperties().remove ("foot");
+        if (power != nullptr)
+            power->setBounds (switchIn (card));
+        // A tall card: the picture over the words and LEVEL; a short one (five or six corners): LEVEL beside the picture.
+        constexpr int dial = 41, levelRow = 78;
+        const auto tall = body.getHeight() >= levelRow + 60;
+        if (tall)
+        {
+            auto foot = body.removeFromBottom (levelRow + 2);
+            wave.setBounds (body);
+            if (level != nullptr)
+            {
+                styleDial (*level, dial, 16.7f, nameSize, 3);
+                placeDial (*level, foot.getRight() - 38, foot.getY() + 33, dial, 50);
+            }
+            info.words = juce::Rectangle<int> (foot.getX() + inset, foot.getY() + 12, foot.getWidth() - 84, 32); // off-grid
+            link.setVisible (true);
+            link.setBounds (info.words.getX(), info.words.getBottom() + 2, link.preferredWidth(), QuietLink::height);
+        }
+        else
+        {
+            auto beside = body.removeFromRight (74); // off-grid
+            wave.setBounds (body.withTrimmedBottom (Space::s12));
+            if (level != nullptr)
+            {
+                styleDial (*level, dial, 16.7f, nameSize, 3);
+                placeDial (*level, beside.getCentreX(), beside.getY() + 34, dial, 50);
+            }
+        }
+        cornerCards.push_back (info);
     }
 
-    auto knobs = motionBox.reduced (padding, 0).withTrimmedTop (boxHeaderHeight + 2).withTrimmedBottom (6);
-    // (Every name on one line, the PATH switch under its own: the row no longer drops it, S1-14.)
-    // SYNC beside PATH RATE, the note value in RATE's place while it is on (UI review 31, item 36).
-    layoutRow (knobs, { &x, &y, &path, &rate, &sync, &drift, &driftRate }, true);
-    // PLAY's ring knobs (one knob style, UI review 26), at SEQ's and FM's dial, so the values are one size
-    // with theirs (14 px, not 16: UI review 31, item 39); the switches level with their middles.
-    for (auto* knob : { &x, &y, &rate, &drift, &driftRate })
-        knob->placeAsRing (knobs.withX (knob->getX()).withWidth (knob->getWidth()), 40);
-    division.placeAsRing (knobs.withX (rate.getX()).withWidth (rate.getWidth()), 40);
-    for (auto* toggle : { &path, &sync })
-        placeSwitchBeside (*toggle, x, toggle->getBounds().withY (x.getY()));
-}
-
-void VectorPage::placeSwitchBeside (ToggleControl& toggle, KnobControl& knob, juce::Rectangle<int> cell)
-{
-    const auto middle = knob.getY() + juce::roundToInt (knob.getDialCentre().y);
-    const auto nameTop = knob.getY() + knob.getPackedNameArea().getY();
-    toggle.setPackedName (ToggleControl::NamePlace::below);
-    toggle.setBelowNameSize (knob.packedNameUnits());
-    toggle.setBounds (juce::Rectangle<int> (cell.getCentreX() - knob.getWidth() / 2, middle - 7, knob.getWidth(),
-                                            knob.getBottom() - (middle - 7)));
-    toggle.setNameDrop (juce::jmax (0, nameTop - (middle - 7 + 15 + 1)));
+    path.setBounds (switchIn (motionCard));
+    const auto line = motionCard.getY() + titleY - 11;
+    pathShapes.setBounds (motionCard.getX() + inset + titleWidth ("MOTION") + Space::s16, line, menuWidth (pathShapes), 22);
+    sync.setBounds (pathShapes.getRight() + Space::s8, line + 1, sync.quietWidth(), 20);
+    constexpr int motionDial = 47;
+    const auto step = (float) (motionCard.getWidth() - 2 * 44) / 4.0f; // off-grid
+    KnobControl* const knobs[] { &x, &y, &rate, &drift, &driftRate };
+    for (int i = 0; i < 5; ++i)
+    {
+        styleDial (*knobs[i], motionDial, 17.8f, nameSize, 4);
+        placeDial (*knobs[i], motionCard.getX() + 44 + juce::roundToInt (step * (float) i), motionCard.getY() + 85, motionDial, 78);
+    }
+    styleDial (division, motionDial, 16.0f, nameSize, 4);
+    division.setBounds (rate.getBounds());
 }
 
 void VectorPage::updateCornerControls ()
@@ -382,8 +343,7 @@ void VectorPage::updateCornerControls ()
         const auto oscColour = IlanaTheme::oscColour (osc);
         cornerLevels[(size_t) c] = std::make_unique<KnobControl> (processorRef.apvts, prefix + "_level", "LEVEL", oscColour, false);
         cornerSwitches[(size_t) c] = std::make_unique<ToggleControl> (processorRef.apvts, prefix + "_on", "ON");
-        cornerSwitches[(size_t) c]->showAsSwitch();
-        cornerSwitches[(size_t) c]->setSwitchColour (oscColour);
+        PageLook::styleSwitch (*cornerSwitches[(size_t) c]);
         const auto tip = "OSC " + juce::String (osc + 1) + " level and on switch\nThe same controls as its card on PLAY.";
         cornerLevels[(size_t) c]->setTooltip (tip);
         addChildComponent (*cornerLevels[(size_t) c]);
@@ -486,7 +446,7 @@ void VectorPage::timerCallback ()
     {
         const auto id = corner->getComboBox().getSelectedId();
         if (id >= 1 && id <= OscillatorIds::count)
-            corner->setTint (IlanaTheme::oscColour (id - 1));
+            PageLook::setMenuColour (corner->getComboBox(), IlanaTheme::oscColour (id - 1));
     }
 
     const auto active = readParam ("vec_on") > 0.5f;
@@ -519,6 +479,29 @@ void VectorPage::timerCallback ()
     if (shownActive != active)
     {
         shownActive = active;
-        repaint (vectorCard);
+        repaint();
     }
+    // The readout and the corners' words follow what they say.
+    const auto live = processorRef.getVectorPosition();
+    if (const auto spot = juce::roundToInt (live.x * 100.0f) * 1000 + juce::roundToInt (live.y * 100.0f); spot != shownSpot)
+    {
+        shownSpot = spot;
+        repaint (readoutArea());
+    }
+    juce::String words;
+    for (const auto& corner : cornerCards)
+        if (corner.osc >= 0 && ! corner.words.isEmpty())
+        {
+            const auto lines = oscWords (corner.osc);
+            words << lines.first << lines.second << ";";
+        }
+    if (words != shownWords)
+    {
+        shownWords = words;
+        for (const auto& corner : cornerCards)
+            repaint (corner.words);
+    }
+    for (auto& link : openLinks)
+        if (const auto alpha = active ? 1.0f : FilterColours::offAlpha; link.getAlpha() != alpha)
+            link.setAlpha (alpha);
 }

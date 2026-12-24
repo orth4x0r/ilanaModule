@@ -12,6 +12,7 @@
 #include "../IlanaLookAndFeel.h"
 #include "../ParamControls.h"
 #include "../VectorPad.h"
+#include "OscColumnParts.h"
 #include "OscPage.h"
 #include "PageHelpers.h"
 
@@ -60,9 +61,8 @@ public:
 
     void resized() override;
 
-    // A switch level with `knob`'s ring middle and its name on the ring's name line (as FM's EXTRAS row, UI
-    // review 28), centred in `cell`'s width.
-    static void placeSwitchBeside (ToggleControl& toggle, KnobControl& knob, juce::Rectangle<int> cell);
+    // "Open on PLAY" under a corner's oscillator.
+    std::function<void()> onOpenPlay;
 
     // Each corner's LEVEL and on switch follow the oscillator its menu picks (made again when that changes).
     void updateCornerControls();
@@ -81,15 +81,29 @@ private:
     VectorPadDisplay pad;
     std::array<std::unique_ptr<VectorCornerWave>, VectorShape::maxCorners> cornerWaves;
     std::array<std::unique_ptr<ComboControl>, VectorShape::maxCorners> cornerMenus;
-    ToggleControl on, path, sync;
+    ToggleControl on, path;
+    PillToggle sync;
     ComboControl shape;
     KnobControl x, y, rate, division, drift, driftRate;
     juce::ComboBox pathShapes;
     std::array<std::unique_ptr<KnobControl>, VectorShape::maxCorners> cornerLevels;
     std::array<std::unique_ptr<ToggleControl>, VectorShape::maxCorners> cornerSwitches;
     std::array<int, VectorShape::maxCorners> cornerOsc { -1, -1, -1, -1, -1, -1 };
-    juce::Rectangle<int> vectorCard, cornersBox, motionBox;
-    static constexpr int boxHeaderHeight = 24;
+    juce::Rectangle<int> readoutArea() const;
+    std::pair<juce::String, juce::String> oscWords (int osc) const; // (its type, and its table when it plays one)
+
+    // A corner's card: the oscillator there and where its words go (empty: no room, or no oscillator).
+    struct CornerCard
+    {
+        juce::Rectangle<int> card;
+        int osc = -1;
+        juce::Rectangle<int> words;
+    };
+    std::vector<CornerCard> cornerCards;
+    std::array<QuietLink, VectorShape::maxCorners> openLinks;
+    juce::Rectangle<int> vectorCard, motionCard;
+    int shownSpot = -1;
+    juce::String shownWords;
     bool shownActive = false;
     int shownOscillators = -1;
     juce::int64 cornerKey = -1; // (the shape and the corners' picks: a change relayouts the corner rows)

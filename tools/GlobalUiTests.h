@@ -388,7 +388,7 @@ void runGlobalReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudio
         findAll<juce::Button> (editor, addButtons);
         auto tallAdd = false, anyAdd = false;
         for (auto* add : addButtons)
-            if (visibleInTree (add) && add->getButtonText() == "+ ADD EFFECT")
+            if (visibleInTree (add) && add->getButtonText() == "Add effect")
             {
                 anyAdd = true;
                 tallAdd = add->getHeight() > 36;
@@ -420,9 +420,8 @@ void runGlobalReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudio
             for (auto* picker : pickers)
                 if (visibleInTree (picker) && picker->getParentComponent() != nullptr && picker->getY() > 150)
                 {
-                    // (The operator card starts at the page's 12 px margin; its title 12 px in.)
                     const auto selected = picker->getSelectedOsc();
-                    const auto titleRight = 12 + 12 + IlanaTheme::cardTitleWidth ("OSC " + juce::String (selected + 1));
+                    const auto titleRight = PageLook::margin + PageLook::inset + PageLook::titleWidth ("OSC " + juce::String (selected + 1), PageLook::bigTitleSize);
                     if (titleRight > picker->getX())
                         titleClash << (small ? "75 %: " : "100 %: ") << "title ends at " << titleRight << ", picker starts at " << picker->getX() << " ";
                 }

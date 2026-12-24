@@ -200,7 +200,7 @@ void runReview9T2Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProc
         setParam ("pseq_on", 0.0f);
         setParam ("euc_on", 0.0f);
 
-        if (auto* tabs = cardTabsWith ("PROB SEQ"))
+        if (auto* tabs = cardTabsWith ("Prob seq"))
         {
             tabs->setSelected (0, true);
             settle (200);
@@ -213,8 +213,8 @@ void runReview9T2Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProc
 
             if (arpLanes != nullptr)
             {
-                expect (arpLanes->getTooltip().contains ("STEP LEN") && ! arpLanes->getTooltip().contains (juce::String (juce::CharPointer_UTF8 ("GATE \xc3\x97"))),
-                        "the arp's step-length lane is STEP LEN, not a second GATE (I9-13)");
+                expect (arpLanes->getTooltip().contains ("LENGTH") && ! arpLanes->getTooltip().contains (juce::String (juce::CharPointer_UTF8 ("GATE \xc3\x97"))),
+                        "the arp's step-length lane is LENGTH, not a second GATE (I9-13)");
                 processor.getUndoManager().clearUndoHistory();
                 click (*arpLanes, arpLanes->cellCentre (ArpLanesEditor::velocity, 2));
                 settle (100);
@@ -329,15 +329,15 @@ void runReview9T2Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProc
         file.deleteFile();
         expect (same, "EXPORT MIDI writes a clip that IMPORT MIDI reads back unchanged (" + error + ")");
 
-        if (auto* tabs = cardTabsWith ("CLIP"))
+        if (auto* tabs = cardTabsWith ("Clip"))
         {
             editor.showPage ("ARP/SEQ");
             tabs->setSelected (3, true);
             settle (300);
-            auto* exportButton = buttonNamed ("EXPORT MIDI");
-            auto* importButton = buttonNamed ("IMPORT MIDI");
+            auto* exportButton = buttonNamed ("Export MIDI");
+            auto* importButton = buttonNamed ("Import MIDI");
             expect (exportButton != nullptr && importButton != nullptr && ! inEditor (exportButton).intersects (inEditor (importButton))
-                        && inEditor (exportButton).getWidth() >= 70,
+                        && inEditor (exportButton).getWidth() >= juce::GlyphArrangement::getStringWidthInt (juce::Font (IlanaTheme::font (IlanaTheme::TextSize::minInteractive)), "Export MIDI"),
                     "the clip row has an EXPORT MIDI button beside IMPORT MIDI");
             tabs->setSelected (0, true);
         }
@@ -345,7 +345,7 @@ void runReview9T2Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProc
 
     // S9-11: the clip's VEL lane has its scale, as the arp's does.
     {
-        if (auto* tabs = cardTabsWith ("CLIP"))
+        if (auto* tabs = cardTabsWith ("Clip"))
         {
             tabs->setSelected (3, true);
             settle (300);
@@ -455,7 +455,7 @@ void runReview9T2Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProc
         for (auto* viewport : viewports)
             if (visibleInTree (viewport) && viewport->getHeight() > 100 && viewport->getWidth() > 600)
                 viewportBottom = juce::jmax (viewportBottom, editor.getLocalArea (viewport->getParentComponent(), viewport->getBounds()).getBottom());
-        expect (shown >= 8 && tallest <= 34, "matrix rows are at most 34 px tall (" + juce::String (tallest) + " px, " + juce::String (shown) + " rows; S9-7)");
+        expect (shown >= 8 && tallest <= MatrixRow::fullRowHeight, "matrix rows are at most 35 px tall (" + juce::String (tallest) + " px, " + juce::String (shown) + " rows; S9-7)");
         expect (viewportBottom >= editor.getHeight() - 140,
                 "the matrix list takes the page down to the macro strip, with no REMAP placeholder under it (bottom " + juce::String (viewportBottom) + "; S9-6)");
     }

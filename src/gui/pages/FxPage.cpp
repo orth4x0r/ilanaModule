@@ -14,7 +14,7 @@ FxPage::FxPage (IlanaSynthAudioProcessor& p)
       driveMix (p.apvts, "fx_drive_mix", "MIX"),
       foldAmount (p.apvts, "fx_fold", "FOLD"),
       driveType (p.apvts, "fx_drive_type", "CLIP"),
-      foldType (p.apvts, "fx_fold_type", "FOLD TYPE"),
+      foldType (p.apvts, "fx_fold_type", "FOLD"),
       crushOn (p.apvts, "fx_crush_on", "ON"),
       crushBits (p.apvts, "fx_crush_bits", "BITS"),
       crushDown (p.apvts, "fx_crush_down", "DOWN"),
@@ -137,11 +137,7 @@ FxPage::FxPage (IlanaSynthAudioProcessor& p)
       filterType (p.apvts, "fx_filter_type", "TYPE"), filterSlope (p.apvts, "fx_filter_slope", "SLOPE"),
       filterCutoff (p.apvts, "fx_filter_cutoff", "CUTOFF"), filterReso (p.apvts, "fx_filter_reso", "RESO"),
       filterDrive (p.apvts, "fx_filter_drive", "DRIVE"), filterMorph (p.apvts, "fx_filter_morph", "MORPH"),
-      filterSpread (p.apvts, "fx_filter_spread", "SPREAD"),
-      filterPicker (p, "fx_filter_type", fxColour (42), "Filter FX type"),
-      filterCategories (p, "fx_filter_type", fxColour (42), "Filter FX type"),
-      filterSlopePills (p.apvts, "fx_filter_slope", { "12 dB", "24 dB" }, fxColour (42),
-                        "Slope: 12 dB per octave, or 24 dB for a steeper cut.")
+      filterSpread (p.apvts, "fx_filter_spread", "SPREAD")
 {
     setOpaque (true); // paint() covers every pixel (paintPageBackground first); the editor skips its ground under it
     addAll (*this, eqLowFreq, eqLowGain, eqMidFreq, eqMidGain, eqMidQ, eqHighFreq, eqHighGain);
@@ -299,12 +295,6 @@ FxPage::FxPage (IlanaSynthAudioProcessor& p)
         for (auto* item : group)
             packControl (item);
 
-    diceButton.setTooltip ("Randomise FX\nRandomises the FX chain: new effects (each once) in every slot of this chain. Undo brings the old chain back.");
-    diceButton.onClick = [this]
-    {
-        processorRef.getUndoManager().beginNewTransaction ("Dice FX chain");
-        processorRef.randomizeFxChain();
-    };
     // Chains 1 and 2, named apart from the header's A / B compare (V7-22, S7-16).
     chainAButton.setTooltip ("Chain 1: one of two FX chains this patch stores. Click to hear and edit it; chain 2 keeps its own settings.");
     chainBButton.setTooltip ("Chain 2: one of two FX chains this patch stores. Click to hear and edit it; chain 1 keeps its own settings.");
@@ -343,27 +333,26 @@ FxPage::FxPage (IlanaSynthAudioProcessor& p)
                                                 safeThis->chainABChanged();
                                             }));
     };
-    // The rack's one + ADD EFFECT is the tile after the last card (S7-16).
-    addButton.onClick = [this] { showLibrary (addButton, addButton.getLocalBounds()); };
-    addTile.onClick = [this] { showLibrary (addTile, addTile.getLocalBounds().withSizeKeepingCentre (120, addTile.getHeight())); };
-    addChildComponent (addTile);
+    // The last column: its name adds an effect, as "All effects" does; the tiles under it are the likely next ones.
+    addTile.onClick = [this] { showLibrary (addTile, addTile.getLocalBounds()); };
+    addTile.setTooltip ("Add an effect: the library, every effect grouped by what it does. It goes in after the selected card.");
+    stackContent.addChildComponent (addTile);
+    allEffects.setButtonText ("All effects");
+    allEffects.setTooltip (addTile.getTooltip());
+    allEffects.onClick = [this] { showLibrary (allEffects, allEffects.getLocalBounds()); };
+    stackContent.addChildComponent (allEffects);
     for (const auto type : FxSuggestTile::candidates())
     {
         auto tile = std::make_unique<FxSuggestTile> (type);
         tile->onClick = [this, type] { pickFromLibrary (type); };
-        addChildComponent (*tile);
+        stackContent.addChildComponent (*tile);
         suggestTiles.push_back (std::move (tile));
     }
     fileButton.setTooltip ("This chain as a whole: copy it over the other chain, save it to a file, or load one into it");
     fileButton.onClick = [this] { showFileMenu(); };
     updateKeepMark();
-    // The chain's own actions are quiet.
-    for (auto* quiet : { &copyChainButton, &fileButton })
-    {
-        quiet->setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
-        quiet->setColour (juce::TextButton::textColourOffId, IlanaTheme::Ui::text2);
-    }
-    loadIrButton.getProperties().set ("packedButton", true); // (the size of the menus beside it)
+    loadIrButton.setButtonText ("Load IR...");
+    loadIrButton.setLeft();
     loadIrButton.onClick = [this]
     {
         fileChooser = std::make_unique<juce::FileChooser> (
@@ -383,17 +372,22 @@ FxPage::FxPage (IlanaSynthAudioProcessor& p)
                                   });
     };
 
-    addAndMakeVisible (diceButton);
-    addAndMakeVisible (addButton);
+    moreButton.setTooltip ("More\nRandomise the chain, clear it, copy it over the other one.");
+    moreButton.onClick = [this] { showMoreMenu(); };
+    addAndMakeVisible (moreButton);
+    chainLine.onPick = [this] (int slot) { showSlot (slot); };
+    addAndMakeVisible (chainLine);
     addAndMakeVisible (fileButton);
-    IlanaTheme::makePill (chainAButton, IlanaTheme::accent());
-    IlanaTheme::makePill (chainBButton, IlanaTheme::accent());
+    chainAButton.setButtonText ("Chain 1");
+    chainBButton.setButtonText ("Chain 2");
+    chainAButton.setLit();
+    chainBButton.setLit();
     addAndMakeVisible (chainAButton);
     addAndMakeVisible (chainBButton);
 
     // SERIES / PARALLEL: the rack's routing (fx_routing), one undo step a
     // click. A mode, as the slot types, so not automatable (no MIDI learn).
-    seriesButton.setTooltip ("Series\nEach effect feeds the next one, top to bottom.");
+    seriesButton.setTooltip ("Series\nEach effect feeds the next one, left to right.");
     parallelButton.setTooltip ("Parallel\nEvery effect hears the rack's input; their outputs are summed "
                                "(averaged, so effects that leave the sound alone give it back unchanged).");
     patcherButton.setTooltip ("Patcher\nThe effects as boxes wired with cables (the PATCH tab): parallel branches, "
@@ -409,7 +403,7 @@ FxPage::FxPage (IlanaSynthAudioProcessor& p)
     }
     routingOnPatchButton.setTooltip ("Routing\nHow the effects are wired (series, parallel, branches, loops) is drawn and edited as cables on the PATCH tab.");
     routingOnPatchButton.setDescription ("Open PATCH to change the FX routing");
-    IlanaTheme::makePill (routingOnPatchButton, IlanaTheme::accent());
+    routingOnPatchButton.setButtonText ("Routing on PATCH");
     routingOnPatchButton.onClick = [this] { if (onShowPatcher != nullptr) onShowPatcher(); };
     addAndMakeVisible (routingOnPatchButton);
     seriesButton.onClick = [this] { setRouting (false); };
@@ -437,8 +431,7 @@ FxPage::FxPage (IlanaSynthAudioProcessor& p)
 
     // The final stage after the rack.
     softClip = std::make_unique<ToggleControl> (p.apvts, "master_clip", "ON"); // its name is drawn at its left (review 11, S11-14)
-    softClip->showAsSwitch();
-    softClip->setBareSwitch (true);
+    PageLook::styleSwitch (*softClip);
     clipGain = std::make_unique<StripKnob> (p, "master_clip_gain", "Clip Gain");
     // (In the top bar since UI review 31; CLIP GAIN's tooltip says where it acts.)
     clipGain->setTooltip ("CLIP GAIN\nThe level into the soft clipper, after the rack and before the master volume.");
@@ -474,14 +467,11 @@ FxPage::FxPage (IlanaSynthAudioProcessor& p)
     stackContent.addChildComponent (tapGrid);
     eqCurve.setColour (fxColour (29));
     stackContent.addChildComponent (eqCurve);
+    for (juce::Component* picture : { (juce::Component*) gateGrid.get(), (juce::Component*) &tapGrid, (juce::Component*) &eqCurve })
+        picture->getProperties().set ("well", "flat");
     stackContent.addChildComponent (loadIrButton);
-    stackContent.addChildComponent (filterPicker);
-    stackContent.addChildComponent (filterCategories);
-    stackContent.addChildComponent (filterSlopePills);
-    filterSlopePills.setStacked ("SLOPE");
-    filterSlopePills.getProperties().set ("packedCell", true); // (placed as a packed knob: the UI test judges its cell)
     stackContent.painter = [this] (juce::Graphics& g) { paintStack (g); };
-    stackContent.overPainter = [this] (juce::Graphics& g) { paintDragGhost (g); };
+    stackContent.overPainter = [this] (juce::Graphics& g) { paintStackOver (g); };
     stackContent.onDown = [this] (const juce::MouseEvent& event) { stackMouseDown (event); };
     stackContent.onDrag = [this] (const juce::MouseEvent& event) { stackMouseDrag (event); };
     stackContent.onUp = [this] (const juce::MouseEvent& event) { stackMouseUp (event); };
@@ -506,10 +496,18 @@ FxPage::FxPage (IlanaSynthAudioProcessor& p)
             showLibrary (button, button.getLocalBounds(), slot);
         };
         stackContent.addChildComponent (header.type);
+        header.more.setTooltip ("More\nSolo, band, the Airwindows model, move, duplicate, copy, reset, remove.");
+        header.more.onClick = [this, slot]
+        {
+            select (slot);
+            showTypeMenu (slot, &cardHeaders[(size_t) slot].more);
+        };
+        stackContent.addChildComponent (header.more);
 
         header.solo.setClickingTogglesState (true);
-        header.solo.setTooltip ("SOLO: hear only this slot's effect (wet only)");
-        IlanaTheme::makePill (header.solo, IlanaTheme::accent());
+        header.solo.setTooltip ("SOLO: only this slot's effect is heard (wet only). Click to end it.");
+        header.solo.setLit();
+        header.solo.setButtonText ("SOLO");
         if (auto* solo = p.apvts.getParameter (prefix + "_solo"))
             header.soloAttachment = std::make_unique<juce::ButtonParameterAttachment> (*solo, header.solo, nullptr);
         stackContent.addChildComponent (header.solo);
@@ -520,14 +518,10 @@ FxPage::FxPage (IlanaSynthAudioProcessor& p)
                                 "each other form a split group, with its crossovers above them.");
         if (auto* band = p.apvts.getParameter (prefix + "_band"))
             header.bandAttachment = std::make_unique<juce::ComboBoxParameterAttachment> (*band, header.band, nullptr);
-        // (A packed menu, as the card's others: its name inside the box.)
-        header.band.getProperties().set ("packedMenu", true);
+        PageLook::styleMenu (header.band, true);
         header.band.getProperties().set ("textPrefix", "BAND");
         stackContent.addChildComponent (header.band);
 
-        if (auto* blend = p.apvts.getParameter (prefix + "_mix"))
-            header.blendAttachment = std::make_unique<juce::SliderParameterAttachment> (*blend, header.blend, nullptr);
-        stackContent.addChildComponent (header.blend);
         // The slot's dry / wet as a MIX knob in the card's row, where the
         // effect has no MIX of its own: one widget, one name and one
         // place for dry / wet on every card (UI review 8, S8-6).
@@ -535,25 +529,15 @@ FxPage::FxPage (IlanaSynthAudioProcessor& p)
         packControl (header.mix.get());
         stackContent.addChildComponent (*header.mix);
 
-        header.model.onSwitch = [this, slot]
-        {
-            const auto other = fxTwinOf (getSlotType (slot));
-            if (other > 0 && slotHoldingType (other, slot) < 0)
-                processorRef.performEdit ("Change effect to " + getSlotName (other), [this, slot, other] { processorRef.assignFxSlot (slot + 1, other); });
-            updateVisibility();
-        };
-        // (The model switch's logic stays; the row shows it as the engine tag.)
-        header.chip.onClick = [&header] { if (header.model.onSwitch != nullptr) header.model.onSwitch(); };
-        stackContent.addChildComponent (header.chip);
-
         header.remove.setTooltip ("Take this instance out of the rack (the others keep their settings)");
         header.remove.onClick = [this, slot] { removeSlot (slot); };
         stackContent.addChildComponent (header.remove);
+        header.edit.setTooltip ("Give this copy its own settings and engine, so it can sound different from the first");
         header.edit.onClick = [this, slot] { editInstance (slot); };
-        IlanaTheme::makePill (header.edit, IlanaTheme::accent());
         stackContent.addChildComponent (header.edit);
 
         displays[(size_t) slot] = std::make_unique<FxDisplay> (p);
+        displays[(size_t) slot]->getProperties().set ("well", "flat");
         stackContent.addChildComponent (*displays[(size_t) slot]);
     }
 
@@ -564,8 +548,11 @@ FxPage::FxPage (IlanaSynthAudioProcessor& p)
     }
 
     stackView.setViewedComponent (&stackContent, false);
-    stackView.setScrollBarsShown (true, false);
-    stackView.setScrollBarThickness (12);
+    stackView.setScrollBarsShown (false, false, false, true);
+    stackView.onViewMoved = [this] { syncColumnBar(); };
+    columnBar.setAutoHide (false);
+    columnBar.addListener (this);
+    addChildComponent (columnBar);
     addAndMakeVisible (stackView);
 
     // The library fills the page while the rack is empty; + ADD EFFECT
@@ -595,6 +582,14 @@ FxPage::FxPage (IlanaSynthAudioProcessor& p)
         return {};
     })));
 
+    // (And into the strip's "..." menu: what picking its item does.)
+    getProperties().set ("fxMoreAction", juce::var (juce::var::NativeFunction ([this] (const juce::var::NativeFunctionArgs& args) -> juce::var
+    {
+        if (args.numArguments >= 1)
+            moreMenuResult ((int) args.arguments[0]);
+        return {};
+    })));
+
     updateVisibility();
     startTimerHz (30);
 }
@@ -603,239 +598,103 @@ void FxPage::paint (juce::Graphics& g)
 {
     IlanaTheme::paintPageBackground (g, getLocalBounds());
 
-    // The top bar: the two chains as one switch, the routing (what it
-    // means is its tooltip), and the OUTPUT stage.
-    IlanaTheme::paintWell (g, chainSeg.toFloat(), (float) chainSeg.getHeight() * 0.5f);
-    IlanaTheme::paintWell (g, routingSeg.toFloat(), (float) routingSeg.getHeight() * 0.5f);
-
-    // The rail's ends: IN above the first effect, OUT under the last. In
-    // PARALLEL two buses leave IN and reach OUT: the input's on the left,
-    // which every effect taps, and the sum's on the right.
-    const auto railX = (float) inColumn.getCentreX();
-    if (! stackView.isVisible())
-    {
-        paintRailPill (g, inColumn, "IN");
-        return paintOutput (g);
-    }
-
-    if (patcherOn)
-    {
-        const auto faint = IlanaTheme::Ui::text3.withAlpha (0.5f);
-        paintRailLine (g, railX, (float) inColumn.getCentreY() + 11.0f, (float) stackView.getY() + 1.0f, faint, true);
-        paintRailLine (g, railX, (float) stackView.getBottom() - 1.0f, (float) outColumn.getCentreY() - 11.0f, faint, true);
-    }
-    else if (parallelRouting)
-    {
-        const auto inX = (float) inColumn.getX() + (float) parallelInBusX;
-        const auto outX = (float) outColumn.getX() + (float) parallelOutBusX;
-        paintRailLine (g, inX, (float) inColumn.getCentreY() + 8.0f, (float) stackView.getY() + 1.0f, railGood(), false);
-        paintRailLine (g, outX, (float) stackView.getBottom() - 1.0f, (float) outColumn.getCentreY() - 8.0f, railGood(), false);
-        paintRailArrow (g, outX, (float) outColumn.getCentreY() - 8.0f, railGood(), false);
-    }
-    else
-    {
-        paintRailLine (g, railX, (float) inColumn.getCentreY() + 11.0f, (float) stackView.getY() + 1.0f, firstRailColour(), false);
-        paintRailLine (g, railX, (float) stackView.getBottom() - 1.0f, (float) outColumn.getCentreY() - 11.0f, lastRailColour(), false);
-        paintRailArrow (g, railX, (float) outColumn.getCentreY() - 11.0f, lastRailColour(), false);
-    }
-    paintRailPill (g, inColumn, "IN");
-    paintRailPill (g, outColumn, "OUT");
-    paintOutput (g);
-
-    if (! suggestCaption.isEmpty())
-    {
-        // (Two short lines beside the chips: "SUGGESTED" over "NEXT".)
-        g.setColour (IlanaTheme::Ui::text3);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true).withKerningFactor (0.08f));
-        auto caption = suggestCaption.withSizeKeepingCentre (suggestCaption.getWidth(), 30);
-        g.drawText ("SUGGESTED", caption.removeFromTop (15), juce::Justification::centredLeft, false); // off-grid
-        g.drawText ("NEXT", caption, juce::Justification::centredLeft, false);
-    }
-}
-
-void FxPage::paintOutput (juce::Graphics& g)
-{
-    if (! stackView.isVisible())
-        paintRailPill (g, outColumn, "OUT");
-
-    g.setColour (IlanaTheme::Ui::text2);
-    g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label, true).withKerningFactor (0.09f));
-    g.drawText ("SOFT CLIP", outputSoftLabel, juce::Justification::centredRight);
-    g.setColour (IlanaTheme::Ui::line);
-    g.fillRect (outputSeparator);
+    // The top strip: the two chains, the rack as one line, and the output stage.
+    PageLook::paintPanel (g, topStrip);
+    PageLook::paintNote (g, "Soft clip", softClipLabel, juce::Justification::centredRight, IlanaTheme::Ui::text2);
 
     if (library->isVisible())
     {
-        // One hint line (the heading and its sentence were a 60 px band above the tiles).
-        g.setColour (IlanaTheme::Ui::text2);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::body));
-        g.drawText ("The rack is empty. Pick an effect to start the chain; drag a row's name to reorder it.",
-                    emptyHeading, juce::Justification::centredLeft, true);
-    }
-}
-
-void FxPage::paintOverChildren (juce::Graphics& g)
-{
-    if (! stackView.isVisible())
-        return;
-
-    const auto background = IlanaTheme::Ui::bg;
-
-    if (stackView.getViewPositionY() + stackView.getHeight() < stackContent.getHeight() - 2)
-    {
-        const auto foot = stackView.getBounds().removeFromBottom (28).toFloat(); // off-grid
-        g.setGradientFill (juce::ColourGradient (background.withAlpha (0.0f), 0.0f, foot.getY(), background, 0.0f, foot.getBottom(), false));
-        g.fillRect (foot);
-    }
-
-    if (stackView.getViewPositionY() > 2)
-    {
-        // The card cut off under the toolbar is hidden almost wholly, then
-        // fades in: its half-drawn controls no longer show through (N16-5).
-        const auto head = stackView.getBounds().removeFromTop (34).toFloat(); // off-grid
-        auto fade = juce::ColourGradient (background, 0.0f, head.getY(), background.withAlpha (0.0f), 0.0f, head.getBottom(), false);
-        fade.addColour (0.55, background.withAlpha (0.92f));
-        g.setGradientFill (fade);
-        g.fillRect (head);
+        PageLook::paintPanel (g, stackArea);
+        PageLook::paintNote (g, "The rack is empty. Pick an effect to start the chain.", emptyHeading, juce::Justification::centredLeft, IlanaTheme::Ui::text2);
     }
 }
 
 void FxPage::resized ()
 {
-    // A 12 px gutter at the right, as the other pages keep (N16-4).
-    auto area = getLocalBounds().reduced (0, Space::s8).withTrimmedRight (Space::s12);
-
-    // The top bar: IN above the rail, the two chains, the routing; then
-    // the OUTPUT stage after the rack (SOFT CLIP, CLIP GAIN and the meter,
-    // UI review 31: they had a strip of their own at the foot); at the
-    // right the chain's file menu and the dice.
-    auto toolbar = area.removeFromTop (toolbarHeight);
-    const auto item = [] (juce::Rectangle<int> r) { return r.withSizeKeepingCentre (r.getWidth(), toolbarItemHeight); };
-    inColumn = toolbar.removeFromLeft (railWidth);
-    toolbar.removeFromLeft (railGap);
-    chainSeg = toolbar.removeFromLeft (136).withSizeKeepingCentre (136, toolbarItemHeight + 4); // off-grid
-    chainAButton.setBounds (chainSeg.withTrimmedLeft (3).removeFromLeft (64).reduced (0, Space::s2)); // off-grid
-    chainBButton.setBounds (chainSeg.withTrimmedLeft (3 + 66).removeFromLeft (64).reduced (0, Space::s2)); // off-grid
-    toolbar.removeFromLeft (10); // off-grid
-    routingSeg = toolbar.removeFromLeft (172).withSizeKeepingCentre (172, toolbarItemHeight + 4); // off-grid
-    routingOnPatchButton.setBounds (routingSeg.reduced (3, Space::s2)); // off-grid
-    toolbar.removeFromLeft (10); // off-grid
-    diceButton.setBounds (item (toolbar.removeFromRight (112))); // off-grid
-    toolbar.removeFromRight (Space::s6);
-    fileButton.setBounds (item (toolbar.removeFromRight (84))); // off-grid
-    toolbar.removeFromRight (Space::s16);
-    addButton.setVisible (false); // (+ ADD EFFECT is the add row at the foot)
+    auto area = PageLook::cards (getLocalBounds());
+    topStrip = area.removeFromTop (stripHeight);
+    area.removeFromTop (PageLook::gap);
     {
-        // OUTPUT, right-aligned against the chain's menu: the meter, CLIP
-        // GAIN, SOFT CLIP and its name, a rule before them.
-        outputMeter->setBounds (toolbar.removeFromRight (110).withSizeKeepingCentre (110, 28)); // off-grid
-        toolbar.removeFromRight (14); // off-grid
-        clipGain->setBounds (toolbar.removeFromRight (136)); // off-grid
-        toolbar.removeFromRight (14); // off-grid
-        softClip->setBounds (toolbar.removeFromRight (40).withSizeKeepingCentre (40, 22)); // off-grid
-        toolbar.removeFromRight (Space::s6);
-        outputSoftLabel = toolbar.removeFromRight (70); // off-grid
-        toolbar.removeFromRight (14); // off-grid
-        outputSeparator = toolbar.removeFromRight (1).withSizeKeepingCentre (1, 26); // off-grid
+        auto line = topStrip.reduced (Space::s8, 0);
+        const auto row = [] (juce::Rectangle<int> r, int height) { return r.withSizeKeepingCentre (r.getWidth(), height); };
+        for (auto* chain : { &chainAButton, &chainBButton })
+            chain->setBounds (row (line.removeFromLeft (chain->preferredWidth() + Space::s16), 20)); // off-grid
+        line.removeFromLeft (44); // off-grid
+
+        moreButton.setBounds (row (line.removeFromRight (Space::s24), Space::s24));
+        fileButton.setBounds (row (line.removeFromRight (fileButton.preferredWidth()), 20)); // off-grid
+        line.removeFromRight (Space::s16);
+        routingOnPatchButton.setBounds (row (line.removeFromRight (routingOnPatchButton.preferredWidth()), 20)); // off-grid
+        line.removeFromRight (Space::s16);
+        outputMeter->setBounds (row (line.removeFromRight (88), 28)); // off-grid
+        line.removeFromRight (Space::s8);
+        clipGain->setBounds (row (line.removeFromRight (104), 38)); // off-grid
+        line.removeFromRight (Space::s8);
+        softClip->setBounds (row (line.removeFromRight (26), 15)); // off-grid
+        line.removeFromRight (Space::s8);
+        softClipLabel = line.removeFromRight (64); // off-grid
+        line.removeFromRight (Space::s12);
+        chainLine.setBounds (line);
     }
-    copyChainButton.setVisible (false);
-    area.removeFromTop (rowGap - stackTopMargin);
 
-    // The foot: OUT at the rail's end, and beside it the add row. (The
-    // stack's foot margin is wider than the gap: a rack that fits reaches
-    // 4 px into the add row's band, so the row sits one gap under its last
-    // card; one that scrolls ends a gap above it.)
-    auto outRow = area.removeFromBottom (addTileHeight);
-    const auto stackArea = area.withBottom (outRow.getY() + stackFootMargin - rowGap);
-    const auto scrollArea = area.withBottom (outRow.getY() - rowGap);
-    outColumn = outRow.withWidth (railWidth);
-
-    // An empty rack shows the library in the stack's place (one view
-    // of the chain, not a list beside the cards: S5-18, S6-25).
+    // An empty rack shows the library in the columns' place.
     const auto empty = stackPanelsWouldBeEmpty();
     library->setVisible (empty);
     stackView.setVisible (! empty);
-
+    stackArea = area;
     if (empty)
     {
-        // (The library ends on the page's right gutter, as every card does, and its rows take the height to the foot.)
-        auto box = stackArea.withTrimmedLeft (Space::s12);
-        emptyHeading = box.removeFromTop (Space::s24);
-        box.removeFromTop (Space::s6);
-        library->setBounds (box);
+        auto box = area.reduced (PageLook::inset, 0);
+        emptyHeading = box.removeFromTop (PageLook::header + Space::s4);
+        library->setBounds (box.withTrimmedBottom (PageLook::inset));
     }
 
-    // The rows take their own height (one size whatever the rack holds); a long rack scrolls.
-    availableStackHeight = stackArea.getHeight();
-    stackView.setBounds (stackArea);
+    // Four columns in view, the last one for the next effect; more of them slide.
+    auto columns = area;
+    if (columnCount() > columnsInView)
+        columnBar.setBounds (columns.removeFromBottom (Space::s12).withTrimmedTop (Space::s2));
+    stackView.setBounds (columns);
     layoutStack();
-    if (! empty)
-    {
-        // (Two pixels over still count as fitting: the view reaches them into the add row's band, so the last level
-        // tag is whole at rest instead of half under the foot's fade: polish pass 1.)
-        const auto fits = stackNaturalHeight <= stackArea.getHeight() + 2;
-        availableStackHeight = fits ? stackArea.getHeight() : scrollArea.getHeight();
-        stackView.setBounds (fits ? stackArea.withHeight (stackNaturalHeight) : scrollArea);
-        layoutStack();
-        // Every card keeps one size whatever the rack holds (ilana 2026-11-17: a lone card grown
-        // to the page looked odd), so a short rack ends above the foot: OUT and the add row
-        // follow its last card, one gap under it, as they do under a full rack.
-        if (fits)
-        {
-            outRow.setY (juce::jmin (outRow.getY(), stackView.getBottom() - stackFootMargin + rowGap));
-            outColumn = outRow.withWidth (railWidth);
-        }
-    }
-
-    // The add row: + ADD EFFECT, then the suggested next effects as chips
-    // (the ones not in the rack, as many as the row holds; whole chips only).
-    for (auto& suggest : suggestTiles)
-        suggest->setVisible (false);
-    suggestCaption = {};
-    addTile.setVisible (! empty);
-    if (! empty)
-    {
-        auto row = outRow.withTrimmedLeft (railWidth + railGap);
-        const auto free = firstEmptySlot() >= 0;
-        std::vector<int> offered;
-        if (free)
-            for (const auto type : FxSuggestTile::candidates())
-                if (slotHoldingType (type) < 0 && (fxTwinOf (type) < 0 || slotHoldingType (fxTwinOf (type)) < 0))
-                    offered.push_back (type);
-        const auto fits = juce::jmax (0, (row.getWidth() - addTileMinWidth - suggestCaptionWidth + suggestChipGap) / (suggestChipWidth + suggestChipGap));
-        const auto count = juce::jmin ((int) offered.size(), fits);
-        if (count > 0)
-        {
-            auto chips = row.removeFromRight (suggestCaptionWidth + count * (suggestChipWidth + suggestChipGap));
-            suggestCaption = chips.removeFromLeft (suggestCaptionWidth).withTrimmedLeft (suggestChipGap + 8);
-            for (int i = 0; i < count; ++i)
-            {
-                chips.removeFromLeft (suggestChipGap);
-                const auto bounds = chips.removeFromLeft (suggestChipWidth);
-                for (auto& suggest : suggestTiles)
-                    if (suggest->getType() == offered[(size_t) i])
-                    {
-                        suggest->setBounds (bounds);
-                        suggest->setVisible (true);
-                    }
-            }
-        }
-        addTile.setBounds (row);
-    }
-    updateAddButton();
+    syncColumnBar();
+    updateChainLine();
     repaint();
 }
 
-void FxPage::updateAddButton ()
+int FxPage::columnCount () const
 {
-    const auto free = firstEmptySlot() >= 0;
-    addButton.setEnabled (free);
-    addTile.setEnabled (free);
-    addTile.setQuiet (! free);
-    addTile.setLabel (free ? "+ ADD EFFECT" : "EVERY SLOT IS IN USE");
-    addTile.setTooltip (free ? "Add an effect: the library, every effect grouped by what it does. It goes in after the selected card."
-                             : "Every slot is in use: remove an effect to add another.");
-    addButton.setTooltip (addTile.getTooltip());
+    auto count = firstEmptySlot() >= 0 ? 1 : 0; // ("+ Add effect" while a slot is free)
+    for (int slot = 0; slot < IlanaSynthAudioProcessor::numFxSlots; ++slot)
+        count += getSlotType (slot) > 0 && getSlotType (slot) < (int) slotGroups.size() ? 1 : 0;
+    return count;
+}
+
+juce::Rectangle<int> FxPage::columnBounds (int column, int span) const
+{
+    const auto pitch = (float) (stackView.getWidth() + PageLook::gap) / (float) columnsInView;
+    const auto left = juce::roundToInt ((float) column * pitch), right = juce::roundToInt ((float) (column + span) * pitch) - PageLook::gap;
+    return { left, 0, right - left, stackView.getHeight() };
+}
+
+void FxPage::syncColumnBar ()
+{
+    columnBar.setRangeLimits (0.0, (double) stackContent.getWidth());
+    columnBar.setCurrentRange ((double) stackView.getViewPositionX(), (double) stackView.getWidth(), juce::dontSendNotification);
+    columnBar.setVisible (stackView.isVisible() && stackContent.getWidth() > stackView.getWidth() + 1);
+}
+
+void FxPage::scrollBarMoved (juce::ScrollBar*, double newStart)
+{
+    stackView.setViewPosition (juce::roundToInt (newStart), 0);
+}
+
+void FxPage::updateChainLine ()
+{
+    std::vector<FxChainLine::Node> nodes;
+    for (int slot = 0; slot < IlanaSynthAudioProcessor::numFxSlots; ++slot)
+        if (const auto type = getSlotType (slot); type > 0 && type < (int) slotGroups.size())
+            nodes.push_back ({ slot, cardTitle (type), fxColour (type), isModuleOff (slot) });
+    chainLine.setChain (std::move (nodes), patcherOn ? FxChainLine::Routing::patcher
+                                           : parallelRouting ? FxChainLine::Routing::parallel : FxChainLine::Routing::series);
 }
 
 void FxPage::editInstance (int slot)
@@ -1132,10 +991,10 @@ juce::String& fxChainClipboard()
 }
 } // namespace
 
-// The CHAIN button wears a dot while KEEP FX is on (loading a preset leaves the rack alone).
+// The Chain menu wears a dot while KEEP FX is on (loading a preset leaves the rack alone).
 void FxPage::updateKeepMark ()
 {
-    fileButton.setButtonText (juce::String::fromUTF8 (keepRackOnPresetLoad() ? "CHAIN \xe2\x80\xa2 \xe2\x96\xbe" : "CHAIN \xe2\x96\xbe"));
+    fileButton.setMarked (keepRackOnPresetLoad());
     fileButton.setTooltip (keepRackOnPresetLoad() ? "This chain as a whole. KEEP FX is on: loading a preset leaves this rack as it is."
                                                   : "This chain as a whole: copy it, save it to a file, or load one into it");
 }
@@ -1207,6 +1066,41 @@ void FxPage::showFileMenu ()
                         });
 }
 
+void FxPage::showMoreMenu ()
+{
+    juce::PopupMenu menu;
+    menu.addItem (1, "Randomise FX");
+    menu.addItem (2, processorRef.isShowingChainA() ? "Copy to chain 2..." : "Copy to chain 1...");
+    menu.addItem (3, "Remove every effect", ! stackPanelsWouldBeEmpty());
+    juce::Component::SafePointer<FxPage> safeThis (this);
+    menu.showMenuAsync (IlanaTheme::menuOptions (&moreButton), [safeThis] (int result)
+    {
+        if (safeThis != nullptr)
+            safeThis->moreMenuResult (result);
+    });
+}
+
+void FxPage::moreMenuResult (int result)
+{
+    if (result == 1)
+    {
+        // New effects (each once) in every slot of this chain.
+        processorRef.getUndoManager().beginNewTransaction ("Dice FX chain");
+        processorRef.randomizeFxChain();
+    }
+    else if (result == 2 && copyChainButton.onClick != nullptr)
+        copyChainButton.onClick();
+    else if (result == 3)
+        processorRef.performEdit ("Remove every effect", [this]
+        {
+            for (int slot = IlanaSynthAudioProcessor::numFxSlots - 1; slot >= 0; --slot)
+                if (getSlotType (slot) != 0)
+                    processorRef.removeFxEffect (slot);
+        });
+    if (result > 0)
+        updateVisibility();
+}
+
 void FxPage::showTypeMenu (int slot, juce::Component* target)
 {
     juce::Component::SafePointer<FxPage> safeThis (this);
@@ -1225,33 +1119,11 @@ juce::PopupMenu FxPage::buildTypeMenu (int slot)
     const auto bypassed = processorRef.apvts.getParameter (prefix + "_bypass")->getValue() > 0.5f;
     const auto soloed = processorRef.apvts.getParameter (prefix + "_solo")->getValue() > 0.5f;
 
-    // The library's groups and names; a type in another slot is greyed
-    // here (picking it would only mirror that slot's settings).
-    for (const auto& group : fxLibraryGroups())
-    {
-        // The all-in-one Airwindows module is kept for the patches that
-        // use it; new ones pick an effect's AIRWINDOWS model instead (UI
-        // review 8, I8-33).
-        if (group.column < 0 && slotHoldingType (30, -1) < 0)
-            continue;
-        menu.addSectionHeader (group.title);
-        for (const auto& entry : group.entries)
-            for (const auto type : { entry.type, entry.twin })
-            {
-                if (type < 0)
-                    continue;
-                const auto holder = slotHoldingType (type, slot);
-                auto text = type == entry.twin ? juce::String (entry.name) + ": Airwindows model (" + entry.twinName + ")"
-                                               : juce::String (entry.name);
-                if (holder >= 0)
-                    text << "  (in slot " << (holder + 1) << ")";
-                menu.addItem (type + 1, text, holder < 0, getSlotType (slot) == type);
-            }
-    }
-
-    menu.addSeparator();
     menu.addItem (1001, "Bypass", true, bypassed);
     menu.addItem (1002, "Solo (wet only)", true, soloed);
+    if (const auto twin = fxTwinOf (getSlotType (slot)); twin > 0)
+        menu.addItem (1401, isAirwindowsFxType (twin) ? "Airwindows model (" + getSlotName (twin) + ")" : "Airwindows model (" + getSlotName (getSlotType (slot)) + ")",
+                      slotHoldingType (twin, slot) < 0, ! isAirwindowsFxType (twin));
 
     // Splitters: the slot works on one band, the rest passes around it.
     juce::PopupMenu bands;
@@ -1276,6 +1148,33 @@ juce::PopupMenu FxPage::buildTypeMenu (int slot)
                             : juce::String ("Paste settings"),
                   loaded && settingsClip.type == getSlotType (slot));
     menu.addItem (1304, "Reset to default", loaded);
+    // The library's groups and names; a type in another slot is greyed
+    // here (picking it would only mirror that slot's settings).
+    juce::PopupMenu types;
+    for (const auto& group : fxLibraryGroups())
+    {
+        // The all-in-one Airwindows module is kept for the patches that
+        // use it; new ones pick an effect's AIRWINDOWS model instead (UI
+        // review 8, I8-33).
+        if (group.column < 0 && slotHoldingType (30, -1) < 0)
+            continue;
+        types.addSectionHeader (group.title);
+        for (const auto& entry : group.entries)
+            for (const auto type : { entry.type, entry.twin })
+            {
+                if (type < 0)
+                    continue;
+                const auto holder = slotHoldingType (type, slot);
+                auto text = type == entry.twin ? juce::String (entry.name) + ": Airwindows model (" + entry.twinName + ")"
+                                               : juce::String (entry.name);
+                if (holder >= 0)
+                    text << "  (in slot " << (holder + 1) << ")";
+                types.addItem (type + 1, text, holder < 0, getSlotType (slot) == type);
+            }
+    }
+
+    menu.addSeparator();
+    menu.addSubMenu ("Change effect", types);
     menu.addItem (1003, "Remove from the rack", loaded);
     return menu;
 }
@@ -1313,6 +1212,12 @@ void FxPage::typeMenuResult (int slot, int result)
     else if (result == 1003)
     {
         page.removeSlot (slot);
+    }
+    else if (result == 1401)
+    {
+        // (An effect and its Airwindows model: each keeps its own settings.)
+        if (const auto twin = fxTwinOf (getSlotType (slot)); twin > 0 && slotHoldingType (twin, slot) < 0)
+            processorRef.performEdit ("Change effect to " + getSlotName (twin), [this, slot, twin] { processorRef.assignFxSlot (slot + 1, twin); });
     }
     else if (result == 1301)
         page.duplicateSlot (slot);
@@ -1509,15 +1414,15 @@ void FxPage::routingChanged (bool parallel, bool force)
     // (What the routing means, which was a sentence in the top bar: UI review 31.)
     routingOnPatchButton.setTooltip ("Routing\n" + routingHintText()
                                      + "\nHow the effects are wired (series, parallel, branches, loops) is drawn and edited as cables on the PATCH tab.");
+    updateChainLine();
     repaint();
-    stackContent.repaint();
 }
 
 juce::String FxPage::routingHintText () const
 {
     if (patcherOn)
         return "The cables on PATCH decide what feeds what.";
-    return parallelRouting ? "Parallel: every effect hears the input, and the outputs are summed." : "Effects run top to bottom. ROUTING ON PATCH rewires them.";
+    return parallelRouting ? "Parallel: every effect hears the input, and the outputs are summed." : "Effects run left to right.";
 }
 
 void FxPage::chainABChanged ()
@@ -1560,9 +1465,6 @@ void FxPage::updateVisibility ()
     gateGrid->setVisible (shown[16]);
     eqCurve.setVisible (shown[29]);
     loadIrButton.setVisible (shown[13]);
-    for (juce::Component* part : { (juce::Component*) &filterPicker, (juce::Component*) &filterCategories, (juce::Component*) &filterSlopePills })
-        part->setVisible (false); // (placeCard shows them on the FILTER card in front)
-
     library->refresh();
     // (A patch load sets which chain shows: the pills follow it here.)
     chainAButton.setToggleState (processorRef.isShowingChainA(), juce::dontSendNotification);
@@ -1647,35 +1549,55 @@ void FxPage::buildInstanceCard (int slot, int type, const FxPatchData::Patch& pa
     }
 }
 
-void FxPage::packControl (juce::Component* item, const DialGrid& grid)
+void FxPage::packControl (juce::Component* item)
 {
     if (auto* knob = dynamic_cast<KnobControl*> (item))
-    {
-        knob->setPackedDial (grid.dial);
-        knob->setPackedValueSize (grid.value);
-        knob->setPackedValueRoom (12);
-        knob->setPackedNameWrap (true);
-    }
+        PageLook::styleDial (*knob, 46); // off-grid
     else if (auto* combo = dynamic_cast<ComboControl*> (item))
-        combo->setPackedMenu (true);
+        PageLook::styleMenu (*combo, true, PageLook::menuSize);
     else if (auto* toggle = dynamic_cast<ToggleControl*> (item))
-        toggle->setPackedName (ToggleControl::NamePlace::right);
+    {
+        toggle->setPackedName (ToggleControl::NamePlace::leftFlush);
+        toggle->setFlushNameSize (PageLook::noteSize);
+    }
 }
 
-auto FxPage::packedPlanFor (int knobs, int sides, int room, int pitch)
-     -> PackedPlan
+FxPage::DialPlan FxPage::dialPlanFor (int knobs)
 {
-    PackedPlan plan;
-    plan.pitch = pitch;
-    plan.knobColumns = knobs;
-    plan.sideColumns = (sides + 2) / 3;
-    if (plan.width() <= room || knobs < 2)
-        return plan;
-    plan.knobRows = 2;
-    plan.knobColumns = (knobs + 1) / 2;
-    plan.sidePerColumn = 5;
-    plan.sideColumns = (sides + 4) / 5;
+    DialPlan plan;
+    plan.columns = knobs <= 3 ? knobs : knobs == 4 ? 2 : knobs <= 6 || knobs == 9 ? 3 : 4;
+    plan.rows = plan.columns > 0 ? (knobs + plan.columns - 1) / plan.columns : 0;
+    plan.dial = plan.columns == 4 ? 38 : plan.rows > 2 ? 40 : plan.rows > 1 ? 44 : plan.columns == 3 ? 49 : 55; // off-grid
+    plan.pitch = plan.dial + 34; // off-grid
     return plan;
+}
+
+int FxPage::sideWidthOf (juce::Component* item)
+{
+    if (auto* menu = dynamic_cast<ComboControl*> (item))
+        return PageLook::menuWidth (menu->getComboBox());
+    if (auto* box = dynamic_cast<juce::ComboBox*> (item))
+        return PageLook::menuWidth (*box);
+    if (auto* toggle = dynamic_cast<ToggleControl*> (item))
+        return juce::GlyphArrangement::getStringWidthInt (juce::Font (IlanaTheme::font (PageLook::noteSize)), toggle->getButton().getButtonText()) + 32; // off-grid
+    if (auto* words = dynamic_cast<WordButton*> (item))
+        return words->preferredWidth();
+    return 80; // off-grid
+}
+
+std::vector<std::vector<juce::Component*>> FxPage::sideRowsFor (const std::vector<juce::Component*>& sides, int room)
+{
+    // In the order the effect lists them: a menu on its own line, a switch beside a menu or another switch while both fit.
+    std::vector<std::vector<juce::Component*>> rows;
+    for (auto* item : sides)
+    {
+        if (! rows.empty() && rows.back().size() == 1 && (dynamic_cast<ToggleControl*> (item) != nullptr || dynamic_cast<ToggleControl*> (rows.back().front()) != nullptr)
+            && sideWidthOf (rows.back().front()) + Space::s16 + sideWidthOf (item) <= room)
+            rows.back().push_back (item);
+        else
+            rows.push_back ({ item });
+    }
+    return rows;
 }
 
 bool FxPage::filterFxHasSlope () const
@@ -1683,22 +1605,6 @@ bool FxPage::filterFxHasSlope () const
     const auto type = filterFxType();
     return ! filterFxMorphs() && type != FilterType::CombPlus && type != FilterType::CombMinus && type != FilterType::Formant
            && FilterType::usesSlope (type);
-}
-
-int FxPage::controlsRoom () const
-{
-    const auto width = stackView.getWidth() > 0 ? stackView.getWidth() : 990;
-    return width - (railWidth + railGap) - 20 - leftWidth - 10 - minDisplayWidth - 10;
-}
-
-auto FxPage::packedPlanFor (const StackPanel& panel) const
-     -> PackedPlan
-{
-    auto knobs = 0, sides = 0;
-    for (const auto* item : cardItems (panel))
-        (isSideItem (item) ? sides : knobs) += 1;
-    sides += (showsBand (panel.slot) ? 1 : 0) + (panel.type == 13 && ! panel.duplicate && ! panel.instance ? 1 : 0);
-    return packedPlanFor (knobs, sides, controlsRoom(), dialGrid().pitch);
 }
 
 std::vector<juce::Component*> FxPage::rowItems (int type, ToggleControl** power) const
@@ -1804,15 +1710,6 @@ juce::String FxPage::cardTitle (int type) const
     return getSlotName (base).toUpperCase();
 }
 
-int FxPage::naturalHeight (const StackPanel& panel) const
-{
-    if (panel.duplicate)
-        return duplicateHeight;
-
-    const auto rows = packedPlanFor (panel).knobRows;
-    return (rows == 1 ? rowHeightStandard : 2 * rowPad + rows * dialGrid().rowHeight) + (hasTapGrid (panel) ? tapGridHeight : 0);
-}
-
 void FxPage::layoutStack ()
 {
     stackPanels.clear();
@@ -1822,7 +1719,7 @@ void FxPage::layoutStack ()
         slotSwitch->setVisible (false);
     for (auto& header : cardHeaders)
         for (juce::Component* item : { (juce::Component*) &header.type, (juce::Component*) &header.solo, (juce::Component*) &header.band,
-                                       (juce::Component*) &header.remove, (juce::Component*) &header.edit, (juce::Component*) &header.chip,
+                                       (juce::Component*) &header.more, (juce::Component*) &header.remove, (juce::Component*) &header.edit,
                                        (juce::Component*) header.mix.get() })
             item->setVisible (false);
     for (auto& display : displays)
@@ -1857,111 +1754,86 @@ void FxPage::layoutStack ()
     }
     syncInstanceCards (cards);
 
-    // A run of cards with the same kind of band: plain, or one split group.
-    struct Run { size_t from, to; int kind; };
-    std::vector<Run> runs;
+    // Neighbours with the same kind of band stand under one heading with their crossovers.
+    size_t stripIndex = 0;
     for (size_t i = 0; i < cards.size();)
     {
         const auto kind = splitKind (getSlotBand (cards[i].slot));
         auto end = i + 1;
-        while (end < cards.size() && splitKind (getSlotBand (cards[end].slot)) == kind)
+        while (kind != 0 && end < cards.size() && splitKind (getSlotBand (cards[end].slot)) == kind)
             ++end;
-        runs.push_back ({ i, end, kind });
+        if (kind != 0)
+        {
+            SplitGroup group;
+            group.frequency = kind == 1;
+            group.bounds = columnBounds ((int) i, (int) (end - i)).withHeight (splitHeaderHeight);
+            splitGroups.push_back (group);
+            if (group.frequency && stripIndex < crossoverStrips.size())
+            {
+                std::array<bool, 3> used {};
+                for (auto k = i; k < end; ++k)
+                    if (const auto band = getSlotBand (cards[k].slot); band >= 1 && band <= 3)
+                        used[(size_t) band - 1] = true;
+                auto& strip = *crossoverStrips[stripIndex++];
+                strip.setBounds (group.bounds.withTrimmedLeft (end - i > 1 ? splitNameWidth : 0).reduced (end - i > 1 ? 0 : Space::s6, 7)); // off-grid
+                strip.setBandsUsed (used);
+                strip.setVisible (true);
+            }
+        }
+        for (auto k = i; k < end; ++k)
+            placeCard (cards[k], columnBounds ((int) k, 1).withTrimmedTop (kind != 0 ? splitHeaderHeight + Space::s4 : 0));
         i = end;
     }
 
-    const auto viewHeight = availableStackHeight;
-    auto overhead = stackTopMargin + stackTailMargin + juce::jmax (0, (int) cards.size() - 1) * rowGap;
-    for (const auto& run : runs)
-        overhead += run.kind != 0 ? splitHeaderHeight + splitInsetRight : 0;
-
-    // Every card keeps the size it has in a rack of five (ilana 2026-11-17: "have them all be
-    // one size", the size at four or five effects): the compact dials at the card's natural
-    // height, never grown into a short rack's spare height nor compressed in a long one (that scrolls).
-    std::vector<int> heights;
-    for (const auto& card : cards)
-        heights.push_back (naturalHeight (card));
-
-    auto contentHeight = overhead;
-    for (auto height : heights)
-        contentHeight += height;
-    // (A scroll bar takes its width from the rows, not the rail.)
-    const auto scrolls = contentHeight > viewHeight;
-    const auto width = juce::jmax (100, stackView.getWidth() - (scrolls ? stackView.getScrollBarThickness() + 2 : 0));
-    const auto cardX = railWidth + railGap;
-
-    auto y = stackTopMargin; // (room for the first card's glow)
-    rowsPlaced = 0;
-    size_t stripIndex = 0;
-
-    for (const auto& run : runs)
-    {
-        if (run.kind == 0)
-        {
-            for (auto k = run.from; k < run.to; ++k)
-            {
-                placeCard (cards[k], { cardX, y, width - cardX, heights[k] });
-                y += heights[k] + rowGap;
-                ++rowsPlaced;
-            }
-            continue;
-        }
-
-        SplitGroup group;
-        group.frequency = run.kind == 1;
-        const auto top = y;
-
-        if (group.frequency && stripIndex < crossoverStrips.size())
-        {
-            std::array<bool, 3> used {};
-            for (auto k = run.from; k < run.to; ++k)
-                if (const auto band = getSlotBand (cards[k].slot); band >= 1 && band <= 3)
-                    used[(size_t) band - 1] = true;
-            auto& strip = *crossoverStrips[stripIndex++];
-            strip.setBounds (juce::Rectangle<int> (cardX + splitInsetLeft + 150, top + 6, width - cardX - splitInsetLeft - 150 - 14, 20));
-            strip.setBandsUsed (used);
-            strip.setVisible (true);
-        }
-
-        y = top + splitHeaderHeight;
-        for (auto k = run.from; k < run.to; ++k)
-        {
-            placeCard (cards[k], { cardX + splitInsetLeft, y, width - cardX - splitInsetLeft - splitInsetRight, heights[k] });
-            y += heights[k] + rowGap;
-            ++rowsPlaced;
-        }
-        group.bounds = { cardX, top, width - cardX, y - rowGap + splitInsetRight - top };
-        y = group.bounds.getBottom() + rowGap;
-        splitGroups.push_back (group);
-    }
-
+    layoutAddColumn ((int) cards.size());
     updateModuleDimming();
 
-    stackNaturalHeight = y - rowGap + stackTailMargin;
-    stackRows = rowsPlaced;
-    stackContent.setSize (width, juce::jmax (stackNaturalHeight, stackView.getHeight()));
+    const auto columns = juce::jmax (columnsInView, columnCount());
+    stackContent.setSize (columnBounds (0, columns).getWidth(), stackView.getHeight());
     stackContent.repaint();
 }
 
-auto FxPage::leftBlockFor (juce::Rectangle<int> card)
-     -> LeftBlock
+void FxPage::layoutAddColumn (int column)
 {
-    auto block = card.withTrimmedLeft (10).withWidth (leftWidth).withSizeKeepingCentre (leftWidth, 48); // off-grid
-    block.setX (card.getX() + 10);
-    auto line1 = block.removeFromTop (22); // off-grid
-    block.removeFromTop (Space::s6);
-    auto line2 = block.removeFromTop (20); // off-grid
+    const auto free = firstEmptySlot() >= 0 && column > 0;
+    for (juce::Component* part : { (juce::Component*) &addTile, (juce::Component*) &allEffects })
+        part->setVisible (free);
+    for (auto& suggest : suggestTiles)
+        suggest->setVisible (false);
+    addColumn = {};
+    suggestCaption.clear();
+    if (! free)
+        return;
 
-    LeftBlock result;
-    result.number = line1.removeFromLeft (18).withSizeKeepingCentre (18, 18); // off-grid
-    line1.removeFromLeft (Space::s8); // (the tag's halo clear of the number)
-    result.name = line1;
-    result.solo = line2.removeFromLeft (Space::s24);
-    line2.removeFromLeft (Space::s6);
-    result.power = line2.removeFromLeft (36); // off-grid
-    line2.removeFromLeft (Space::s6);
-    result.chip = line2.withHeight (20); // off-grid
-    return result;
+    // It takes the room the effects leave: one column beside three of them, more beside fewer.
+    const auto span = juce::jmax (1, columnsInView - column);
+    addColumn = columnBounds (column, span);
+    const auto line = PageLook::titleLine (addColumn);
+    addTile.setBounds (line.withWidth (addTile.preferredWidth()));
+    allEffects.setBounds (line.withLeft (line.getRight() - allEffects.preferredWidth()));
+
+    const auto after = insertAfterSlot() >= 0 ? insertAfterSlot() : stackPanels.empty() ? -1 : stackPanels.back().slot;
+    const auto afterType = after >= 0 ? getSlotType (after) : 0;
+    suggestCaption = afterType > 0 ? "Goes well after " + cardTitle (afterType) : juce::String ("A good start");
+    std::vector<int> offered;
+    for (const auto type : FxSuggestTile::candidatesAfter (afterType))
+        if (slotHoldingType (type) < 0 && (fxTwinOf (type) < 0 || slotHoldingType (fxTwinOf (type)) < 0))
+            offered.push_back (type);
+
+    const auto tiles = addColumn.reduced (10, 0).withTrimmedTop (suggestTop).withTrimmedBottom (10); // off-grid
+    const auto rows = juce::jlimit (1, 7, (tiles.getHeight() + Space::s8) / 64); // off-grid
+    const auto pitch = (float) (tiles.getHeight() + Space::s8) / (float) rows;
+    const auto width = (tiles.getWidth() - (span - 1) * Space::s8) / span;
+    const auto count = juce::jmin ((int) offered.size(), rows * span);
+    for (int i = 0; i < count; ++i)
+        for (auto& suggest : suggestTiles)
+            if (suggest->getType() == offered[(size_t) i])
+            {
+                // (Read down the first column, then the next one.)
+                const auto top = juce::roundToInt ((float) (i % rows) * pitch), bottom = juce::roundToInt ((float) (i % rows + 1) * pitch) - Space::s8;
+                suggest->setBounds (tiles.getX() + (i / rows) * (width + Space::s8), tiles.getY() + top, width, bottom - top);
+                suggest->setVisible (true);
+            }
 }
 
 void FxPage::placeCard (StackPanel panel, juce::Rectangle<int> bounds)
@@ -1970,79 +1842,44 @@ void FxPage::placeCard (StackPanel panel, juce::Rectangle<int> bounds)
     const auto slot = panel.slot;
     const auto type = panel.type;
     auto& header = cardHeaders[(size_t) slot];
-    // A tall card (a short rack's) shows the slot's IN and OUT levels live
-    // under its left block, the two centred together (UI review 31: the
-    // block alone stood in a column of air). A row without a display has
-    // them in its picture's place already.
-    // On a card as tall as a lone effect's, the block goes to the top and
-    // the levels stand as two tall bars under it, the column's height.
-    panel.meters = {};
-    auto blockArea = bounds;
-    if (! panel.duplicate && bounds.getHeight() >= tallCardHeight && hasCardDisplay (type))
-    {
-        blockArea = bounds.withHeight (48 + 2 * 16);
-        const auto block = leftBlockFor (blockArea);
-        panel.meters = juce::Rectangle<int>::leftTopRightBottom (block.number.getX(), block.chip.getBottom() + 24,
-                                                                 block.number.getX() + leftWidth - 4, bounds.getBottom() - 16);
-    }
-    else if (! panel.duplicate && bounds.getHeight() >= 150 && hasCardDisplay (type))
-    {
-        blockArea = bounds.withTrimmedBottom (leftMetersHeight + 16);
-        const auto block = leftBlockFor (blockArea);
-        panel.meters = { block.number.getX(), block.chip.getBottom() + 16, leftWidth - 4, leftMetersHeight };
-    }
-    const auto left = leftBlockFor (blockArea);
-    panel.number = left.number;
-    panel.handle = bounds.withWidth (leftWidth + 20);
 
+    // The title line: the name as its menu, the level change, the dots and the switch.
+    panel.handle = bounds.withHeight (PageLook::header);
+    const auto centreY = bounds.getY() + PageLook::titleY;
+    const auto switchArea = PageLook::switchIn (bounds);
+    header.more.setBounds (juce::Rectangle<int> (22, 22).withCentre ({ bounds.getRight() - 49, centreY })); // off-grid
+    header.more.setVisible (true);
+    panel.level = juce::Rectangle<int> (56, 20).withCentre ({ bounds.getRight() - 94, centreY }); // off-grid
     header.type.setTitle (cardTitle (type), isModuleOff (slot) ? IlanaTheme::Ui::text3 : fxColour (type));
-    // (It starts early by its tag's halo, which the button's edge cut at the left.)
-    header.type.setBounds (left.name.withWidth (juce::jmin (left.name.getWidth(), header.type.preferredWidth())).withLeft (left.name.getX() - FxTypeButton::haloRoom));
+    header.type.setBounds (bounds.getX() + PageLook::inset, centreY - 11, // off-grid
+                           juce::jmin (panel.level.getX() - bounds.getX() - PageLook::inset, header.type.preferredWidth()), 22); // off-grid
     header.type.setVisible (true);
     header.type.setTooltip ("Slot " + juce::String (slot + 1) + ": " + getSlotName (type)
-                            + ". Click to change the effect, move or remove it; drag the number or name to reorder."
+                            + ". Click to change the effect; drag the column by its top line to reorder; right-click for the rest."
                             + (cardInfoText (type).isNotEmpty() ? "\n" + cardInfoText (type) : juce::String())
                             + (isAirwindowsType (type) ? "\n" + airwindowsBadgeTip (type) : juce::String()));
-    header.solo.setBounds (left.solo);
-    header.solo.setVisible (true);
+    // (Soloed: the word stands where the level does; a click ends it. The menu under the dots starts it.)
+    header.solo.setBounds (panel.level.withTrimmedLeft (Space::s8));
+    header.solo.setVisible (header.solo.getToggleState());
 
-    // The engine: BUILT-IN or AIRWINDOWS, and where there is a twin a click
-    // swaps the slot to it (each model keeps its own settings).
+    const auto body = bounds.withTrimmedTop (PageLook::header);
+    const auto placeSwitch = [&]
     {
-        const auto airwindows = isAirwindowsType (type);
-        const auto twin = hasModelSwitch (type) ? fxTwinOf (type) : -1;
-        const auto free = twin > 0 && slotHoldingType (twin, slot) < 0;
-        header.chip.setState (airwindows ? "AIRWINDOWS" : "BUILT-IN", fxColour (type), free);
-        header.chip.setBounds (left.chip.withWidth (juce::jmin (left.chip.getWidth(), 88)));
-        header.chip.setTooltip (twin > 0
-                                    ? "Model: " + getSlotName (airwindows ? twin : type) + " built in, or its Airwindows model, "
-                                          + getSlotName (airwindows ? type : twin) + ". Click the other to swap this slot's effect (each keeps its own settings)."
-                                          + (slotHoldingType (twin, slot) >= 0 ? "\nThe other model is in slot " + juce::String (slotHoldingType (twin, slot) + 1) + " already." : juce::String())
-                                          + "\n" + airwindowsBadgeTip (airwindows ? type : twin)
-                                    : (airwindows ? airwindowsBadgeTip (type) : "This effect is part of the synth (no Airwindows model)."));
-        header.chip.setVisible (true);
-    }
-
-    auto inner = bounds.reduced (10, rowPad).withTrimmedLeft (leftWidth + 10); // off-grid
+        slotSwitches[(size_t) slot]->setBare (true);
+        slotSwitches[(size_t) slot]->setVisible (true);
+        slotSwitches[(size_t) slot]->setBounds (switchArea);
+    };
 
     if (panel.duplicate)
     {
         // Duplicates share settings but bypass on their own.
-        slotSwitches[(size_t) slot]->setBare (true);
-        slotSwitches[(size_t) slot]->setColour (fxColour (panel.type));
-        slotSwitches[(size_t) slot]->setVisible (true);
-        slotSwitches[(size_t) slot]->setBounds (left.power.withHeight (20)); // off-grid
-        auto& remove = header.remove;
-        remove.setBounds (juce::Rectangle<int> (bounds.getRight() - 12 - 84, bounds.getCentreY() - 12, 84, 24));
-        remove.setVisible (true);
+        placeSwitch();
         // A duplicate that shares the first's settings (an older patch):
         // MAKE OWN. (An instance with its own settings has a full card.)
-        auto& edit = header.edit;
-        edit.setButtonText ("MAKE OWN");
-        edit.setTooltip ("Give this copy its own settings and engine, so it can sound different from the first");
-        edit.setBounds (remove.getBounds().translated (-100, 0).withWidth (90)); // off-grid
-        edit.setVisible (true);
-        panel.well = {};
+        header.edit.setBounds (body.getX() + PageLook::inset, body.getY() + 84, 96, Space::s24); // off-grid
+        header.edit.setVisible (true);
+        header.remove.setBounds (header.edit.getBounds().withX (header.edit.getRight() + Space::s8).withWidth (80)); // off-grid
+        header.remove.setVisible (true);
         stackPanels.push_back (panel);
         return;
     }
@@ -2056,130 +1893,79 @@ void FxPage::placeCard (StackPanel panel, juce::Rectangle<int> bounds)
 
     if (power != nullptr)
     {
+        PageLook::styleSwitch (*power);
         power->setInlineLabel (false);
-        power->setBareSwitch (true);
-        power->setSwitchColour (fxColour (panel.type));
-        power->setBounds (left.power.withHeight (20)); // off-grid
+        power->setBounds (switchArea);
     }
     else
-    {
-        slotSwitches[(size_t) slot]->setBare (true);
-        slotSwitches[(size_t) slot]->setColour (fxColour (panel.type));
-        slotSwitches[(size_t) slot]->setVisible (true);
-        slotSwitches[(size_t) slot]->setBounds (left.power.withHeight (20)); // off-grid
-    }
+        placeSwitch();
 
-    // The delay's tap grid under the row while TAPS is on.
-    if (hasTapGrid (panel))
-    {
-        tapGrid.setBounds (inner.removeFromBottom (tapGridHeight - 4).withTrimmedBottom (Space::s2).withTrimmedTop (Space::s2));
-        inner.removeFromBottom (Space::s6); // (the 32 px dials' names reach 4 px under their row: they keep clear of the grid)
-    }
-
-    // The controls at the right on PLAY's grid, the picture taking the rest.
+    // Menus and switches under the picture, the knobs at the foot (MIX the last of them).
     std::vector<juce::Component*> knobs, sides;
-    // FILTER in front: the categories and the picker in a block at the left of its knobs.
-    const auto filterFront = type == 42 && ! panel.instance;
-    const auto& grid = dialGrid();
     for (auto* item : items)
     {
-        packControl (item, grid);
-        if (filterFront && (item == &filterType || item == &filterSlope || (item == &filterMorph && ! filterFxMorphs())))
+        packControl (item);
+        if (type == 42 && ! panel.instance && ((item == &filterSlope && ! filterFxHasSlope()) || (item == &filterMorph && ! filterFxMorphs())))
         {
             item->setVisible (false);
             continue;
         }
-        (isSideItem (item) ? sides : knobs).push_back (item);
+        (dynamic_cast<KnobControl*> (item) != nullptr ? knobs : sides).push_back (item);
     }
-    if (filterFront && filterFxHasSlope())
-        knobs.insert (knobs.begin() + juce::jmin ((int) knobs.size(), 4), &filterSlopePills); // (where MORPH goes on a model that morphs)
-    auto plan = packedPlanFor ((int) knobs.size(), (int) sides.size(), inner.getWidth() - minDisplayWidth - 10 - (filterFront ? filterTypeBlockWidth + sideColumnGap : 0), grid.pitch);
-    // A row grown tall takes its knobs in as many rows as its height holds, so they fill it and
-    // the picture widens: four or more knobs in a grid of two columns or more, two or three one under the other
-    // (no row of one beside a row of two). The side columns hold as many as the rows' height.
+
+    const auto plan = dialPlanFor ((int) knobs.size());
+    const auto rows = sideRowsFor (sides, body.getWidth() - 2 * PageLook::inset);
+    const auto footCentre = plan.columns >= 4 ? 46 : 52; // off-grid
+    const auto dialsHeight = plan.rows == 0 ? Space::s8 : footCentre + (plan.rows - 1) * plan.pitch + plan.dial / 2 + (plan.rows > 1 || ! rows.empty() ? Space::s24 : 35); // off-grid
+    const auto sidesHeight = rows.empty() ? 0 : Space::s12 + (int) rows.size() * sideRow;
+    auto picture = body.withTrimmedBottom (dialsHeight + sidesHeight);
+
+    auto y = picture.getBottom() + Space::s12;
+    for (const auto& row : rows)
     {
-        const auto count = (int) knobs.size();
-        // (The last row's air under its name may overhang the card's padding, not the tap grid under it.)
-        const auto fit = juce::jmax (plan.knobRows, (inner.getHeight() + (hasTapGrid (panel) ? 0 : 8)) / grid.rowHeight);
-        auto rows = plan.knobRows;
-        if (count >= 4)
-            rows = juce::jmax (rows, juce::jmin (fit, (count + 1) / 2)); // (two columns at least: no tall single file)
-        else if (count >= 2 && fit >= count)
-            rows = count;
-        if (rows != plan.knobRows)
+        for (size_t i = 0; i < row.size(); ++i)
         {
-            plan.knobColumns = (count + rows - 1) / rows;
-            plan.knobRows = (count + plan.knobColumns - 1) / plan.knobColumns;
-            plan.sidePerColumn = juce::jmax (5, (plan.knobRows * grid.rowHeight + sideGap) / (sideRow + sideGap));
-            plan.sideColumns = ((int) sides.size() + plan.sidePerColumn - 1) / plan.sidePerColumn;
+            const auto width = juce::jmin (sideWidthOf (row[i]), body.getWidth() - 2 * PageLook::inset);
+            const auto x = i == 0 ? body.getX() + PageLook::inset : body.getRight() - PageLook::inset - width;
+            row[i]->setBounds (x, y, width, 22); // off-grid
         }
-    }
-    const auto blockWidth = filterFront ? filterTypeBlockWidth + sideColumnGap : 0;
-    auto knobsArea = plan.width() > 0 ? inner.removeFromRight (plan.width() + blockWidth) : juce::Rectangle<int>();
-    if (plan.width() > 0)
-        inner.removeFromRight (10); // off-grid
-
-    panel.well = {};
-    if (hasCardPicture (type))
-    {
-        const auto displayArea = inner;
-        // (The EQ curve and the gate's pattern edit the type's own
-        // parameters: an instance's card shows its sentence there.)
-        if (type == 29 && ! panel.instance)
-            eqCurve.setBounds (displayArea);
-        else if (type == 16 && ! panel.instance)
-            gateGrid->setBounds (displayArea);
-        else if (FxDisplay::hasDisplay (type))
-        {
-            auto& display = *displays[(size_t) slot];
-            display.setValueSource (panel.instance ? &instanceCards[(size_t) slot].shadow->getState() : nullptr);
-            display.setSlot (slot);
-            display.setType (type, fxColour (type));
-            display.setBounds (displayArea);
-            display.setVisible (true);
-        }
-        else
-            panel.well = displayArea;
+        y += sideRow;
     }
 
-    // Side columns: their items from the top of the knob rows' band, one under the other.
-    // (On a tall card the rows stand apart, up to twice the grid, so the
-    // knobs share the card's height rather than sitting in a band of air.)
-    const auto roomPerRow = knobsArea.getHeight() / juce::jmax (1, plan.knobRows);
-    const auto rowPitch = juce::jlimit (grid.rowHeight, juce::roundToInt ((float) grid.rowHeight * 1.3f), roomPerRow);
-    const auto band = knobsArea.withSizeKeepingCentre (knobsArea.getWidth(), plan.knobRows * rowPitch);
-    auto sideArea = band.withWidth (plan.sideColumns * (sideWidth + sideColumnGap));
-    const auto sideHeight = juce::jmin ((int) sides.size(), plan.sidePerColumn) * (sideRow + sideGap) - sideGap;
-    for (size_t i = 0; i < sides.size(); ++i)
-    {
-        const auto column = (int) i / plan.sidePerColumn, row = (int) i % plan.sidePerColumn;
-        const auto top = band.getCentreY() - sideHeight / 2;
-        const auto cell = juce::Rectangle<int> (sideArea.getX() + column * (sideWidth + sideColumnGap), top + row * (sideRow + sideGap), sideWidth, sideRow);
-        sides[i]->setBounds (sides[i] == &loadIrButton ? cell.withSizeKeepingCentre (sideWidth, sideRow + 2) : cell);
-    }
-
-    if (filterFront)
-    {
-        // The categories over the picker, centred on the knobs' band.
-        const auto block = juce::Rectangle<int> (sideArea.getRight(), band.getCentreY() - (sideRow + sideGap + 22) / 2, filterTypeBlockWidth, sideRow + sideGap + 22);
-        filterCategories.setBounds (block.withHeight (sideRow));
-        filterPicker.setBounds (block.withTrimmedTop (sideRow + sideGap));
-        for (juce::Component* part : { (juce::Component*) &filterCategories, (juce::Component*) &filterPicker })
-            part->setVisible (true);
-        filterSlopePills.setVisible (filterFxHasSlope());
-        sideArea = sideArea.withWidth (sideArea.getWidth() + blockWidth);
-    }
-
-    // Knobs: rows on the grid's pitch, the dial with its value inside, the name under.
-    const auto knobsX = sideArea.getRight();
     for (size_t i = 0; i < knobs.size(); ++i)
     {
-        const auto column = (int) i % juce::jmax (1, plan.knobColumns), row = (int) i / juce::jmax (1, plan.knobColumns);
-        // (Each row's dial and name centred on the row, as the menus beside them are.)
-        const auto rowCentre = band.getY() + rowPitch / 2 + row * rowPitch;
-        const auto cell = juce::Rectangle<int> (knobsX + column * grid.pitch, rowCentre - ((int) grid.dial + 10) / 2, grid.pitch, (int) grid.dial + 10 + 13);
-        knobs[i]->setBounds (KnobControl::packedBoundsFor (cell));
+        auto& knob = *dynamic_cast<KnobControl*> (knobs[i]);
+        const auto row = (int) i / plan.columns, column = (int) i % plan.columns;
+        // (A last row with fewer knobs stands in the middle, on the same step.)
+        const auto inRow = juce::jmin (plan.columns, (int) knobs.size() - row * plan.columns);
+        const auto shift = (float) (plan.columns - inRow) * 0.5f;
+        const auto width = (float) body.getWidth() / (float) plan.columns;
+        PageLook::styleDial (knob, plan.dial, plan.dial < 44 ? 15.0f : 17.8f, PageLook::nameSize, plan.rows > 1 ? 3 : 6); // off-grid
+        PageLook::placeDial (knob, body.getX() + juce::roundToInt (((float) column + 0.5f + shift) * width),
+                             body.getBottom() - footCentre - (plan.rows - 1 - row) * plan.pitch, plan.dial, (int) width);
     }
+
+    // The delay's tap grid under its picture while TAPS is on.
+    if (hasTapGrid (panel))
+        tapGrid.setBounds (picture.removeFromBottom (tapGridHeight));
+
+    // (The EQ curve and the gate's pattern edit the type's own
+    // parameters: an instance's card shows its sentence there.)
+    if (type == 29 && ! panel.instance)
+        eqCurve.setBounds (picture);
+    else if (type == 16 && ! panel.instance)
+        gateGrid->setBounds (picture);
+    else if (FxDisplay::hasDisplay (type))
+    {
+        auto& display = *displays[(size_t) slot];
+        display.setValueSource (panel.instance ? &instanceCards[(size_t) slot].shadow->getState() : nullptr);
+        display.setSlot (slot);
+        display.setType (type, fxColour (type));
+        display.setBounds (picture);
+        display.setVisible (true);
+    }
+    else
+        panel.well = picture;
 
     stackPanels.push_back (panel);
 }
@@ -2195,215 +1981,25 @@ int FxPage::firstEmptySlot () const
 
 void FxPage::paintSplitGroup (juce::Graphics& g, const SplitGroup& group)
 {
-    const auto bounds = group.bounds.toFloat();
-    g.setColour (IlanaTheme::Ui::panel.withAlpha (0.45f));
-    g.fillRoundedRectangle (bounds, 10.0f);
-    g.setColour (IlanaTheme::Ui::line.brighter (0.15f));
-    g.drawRoundedRectangle (bounds.reduced (0.5f), 10.0f, 1.0f);
-
-    // The bracket down the left edge, around the group's cards.
-    const auto x = bounds.getX() + 7.0f;
-    const auto top = bounds.getY() + (float) splitHeaderHeight;
-    const auto bottom = bounds.getBottom() - 10.0f;
-    juce::Path bracket;
-    bracket.startNewSubPath (x + 6.0f, top);
-    bracket.lineTo (x, top);
-    bracket.lineTo (x, bottom);
-    bracket.lineTo (x + 6.0f, bottom);
-    g.setColour (IlanaTheme::accent().withAlpha (0.75f));
-    g.strokePath (bracket, juce::PathStrokeType (2.0f, juce::PathStrokeType::mitered, juce::PathStrokeType::square));
-
-    const auto heading = group.bounds.withHeight (splitHeaderHeight).withTrimmedLeft (splitInsetLeft - 4);
-    IlanaTheme::paintCardTitle (g, heading.withWidth (150), group.frequency ? "SPLIT BANDS" : "MID / SIDE", IlanaTheme::accent()); // off-grid
-
+    PageLook::paintPanel (g, group.bounds);
+    const auto narrow = group.bounds.getWidth() < 2 * splitNameWidth + 100; // off-grid
+    if (narrow && group.frequency)
+        return; // (its crossovers alone)
+    PageLook::paintNote (g, group.frequency ? "Split bands" : "Mid / Side", group.bounds.withTrimmedLeft (PageLook::inset).withWidth (splitNameWidth - PageLook::inset),
+                         juce::Justification::centredLeft, IlanaTheme::Ui::text);
     if (! group.frequency)
-    {
-        g.setColour (IlanaTheme::Ui::text3);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label));
-        g.drawText ("These slots work on the middle or the sides of the stereo image; the rest passes around them",
-                    heading.withTrimmedLeft (150).withTrimmedRight (14), juce::Justification::centredLeft, true); // off-grid
-    }
-}
-
-juce::Colour FxPage::firstRailColour () const
-{
-    return stackPanels.empty() ? IlanaTheme::Ui::line : fxColour (stackPanels.front().type);
-}
-
-juce::Colour FxPage::lastRailColour () const
-{
-    return stackPanels.empty() ? IlanaTheme::Ui::line : fxColour (stackPanels.back().type);
-}
-
-void FxPage::paintRailPill (juce::Graphics& g, juce::Rectangle<int> column, const juce::String& text)
-{
-    const auto pill = juce::Rectangle<float> (36.0f, 22.0f).withCentre (column.toFloat().getCentre());
-    g.setColour (railGood().withAlpha (0.18f));
-    g.fillRoundedRectangle (pill, 11.0f);
-    g.setColour (railGood().withAlpha (0.7f));
-    g.drawRoundedRectangle (pill.reduced (0.5f), 11.0f, 1.0f);
-    g.setColour (IlanaTheme::Ui::text);
-    g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
-    g.drawText (text, pill, juce::Justification::centred);
-}
-
-void FxPage::paintRailLine (juce::Graphics& g, float x, float from, float to, juce::Colour colour, bool dashed)
-{
-    g.setColour (colour.withAlpha (dashed ? 0.45f : 0.8f));
-    if (dashed)
-    {
-        const float pattern[] { 4.0f, 3.0f };
-        g.drawDashedLine (juce::Line<float> (x, from, x, to), pattern, 2, 2.0f);
-    }
-    else
-        g.fillRect (x - 1.0f, from, 2.0f, to - from);
-}
-
-void FxPage::paintRailArrow (juce::Graphics& g, float x, float tipY, juce::Colour colour, bool dim)
-{
-    juce::Path arrow;
-    arrow.addTriangle (x - 4.0f, tipY - 6.0f, x + 4.0f, tipY - 6.0f, x, tipY);
-    g.setColour (colour.withAlpha (dim ? 0.45f : 0.9f));
-    g.fillPath (arrow);
-}
-
-void FxPage::paintRail (juce::Graphics& g)
-{
-    if (patcherOn)
-        return paintPatcherRail (g);
-    if (parallelRouting)
-        return paintParallelRail (g);
-
-    const auto x = (float) railWidth * 0.5f;
-
-    for (size_t i = 0; i < stackPanels.size(); ++i)
-    {
-        const auto& panel = stackPanels[i];
-        const auto colour = fxColour (panel.type);
-        const auto off = isModuleOff (panel.slot);
-        const auto top = (float) panel.bounds.getY();
-        const auto nextTop = i + 1 < stackPanels.size() ? (float) stackPanels[i + 1].bounds.getY() : (float) panel.bounds.getBottom() + (float) rowGap;
-        const auto centre = (float) panel.bounds.getCentreY();
-
-        paintRailLine (g, x, top - (i == 0 ? 6.0f : 0.0f), nextTop, colour, off);
-        paintRailArrow (g, x, nextTop, colour, off);
-        paintRailNode (g, x, centre, colour, off);
-        paintRailChip (g, panel, x);
-    }
-}
-
-void FxPage::paintPatcherRail (juce::Graphics& g)
-{
-    const auto x = (float) railWidth * 0.5f;
-    paintRailLine (g, x, 0.0f, (float) stackContent.getHeight(), IlanaTheme::Ui::text3.withAlpha (0.5f), true);
-    for (const auto& panel : stackPanels)
-        paintRailNode (g, x, (float) panel.bounds.getCentreY(), fxColour (panel.type), isModuleOff (panel.slot));
-}
-
-void FxPage::paintRailNode (juce::Graphics& g, float x, float centre, juce::Colour colour, bool off)
-{
-    const auto node = juce::Rectangle<float> (12.0f, 12.0f).withCentre ({ x, centre });
-    g.setColour (off ? IlanaTheme::Ui::raised : colour);
-    g.fillEllipse (node);
-    g.setColour (colour.withAlpha (off ? 0.6f : 1.0f));
-    g.drawEllipse (node.reduced (1.0f), 2.0f);
-}
-
-void FxPage::paintParallelRail (juce::Graphics& g)
-{
-    if (stackPanels.empty())
-        return;
-
-    const auto x = (float) railWidth * 0.5f;
-    const auto inX = (float) parallelInBusX, outX = (float) parallelOutBusX;
-    const auto firstCentre = (float) stackPanels.front().bounds.getCentreY();
-    const auto lastCentre = (float) stackPanels.back().bounds.getCentreY();
-
-    paintRailLine (g, inX, 0.0f, lastCentre + 1.0f, railGood(), false);
-    paintRailLine (g, outX, firstCentre - 1.0f, (float) stackContent.getHeight(), railGood(), false);
-
-    for (const auto& panel : stackPanels)
-    {
-        const auto colour = fxColour (panel.type);
-        const auto off = isModuleOff (panel.slot);
-        const auto centre = (float) panel.bounds.getCentreY();
-
-        paintRailRung (g, inX + 1.0f, x - 6.0f, centre, colour, off);
-        paintRailRung (g, x + 6.0f, outX - 1.0f, centre, colour, off);
-        paintRailNode (g, x, centre, colour, off);
-    }
-
-    for (const auto& panel : stackPanels)
-        paintRailChip (g, panel, x);
-}
-
-void FxPage::paintRailRung (juce::Graphics& g, float from, float to, float y, juce::Colour colour, bool dim)
-{
-    g.setColour (colour.withAlpha (dim ? 0.45f : 0.8f));
-    if (dim)
-    {
-        const float pattern[] { 3.0f, 2.0f };
-        g.drawDashedLine (juce::Line<float> (from, y, to - 4.0f, y), pattern, 2, 2.0f);
-    }
-    else
-        g.fillRect (from, y - 1.0f, to - 4.0f - from, 2.0f);
-
-    juce::Path arrow;
-    arrow.addTriangle (to - 5.0f, y - 3.5f, to - 5.0f, y + 3.5f, to, y);
-    g.setColour (colour.withAlpha (dim ? 0.45f : 0.9f));
-    g.fillPath (arrow);
-}
-
-void FxPage::paintRailChip (juce::Graphics& g, const StackPanel& panel, float x)
-{
-    {
-        const auto off = isModuleOff (panel.slot);
-        const auto chipCentre = juce::Point<float> (x, (float) panel.bounds.getBottom() + (float) rowGap * 0.5f);
-        const auto slot = panel.slot;
-        const auto text = off ? juce::String ("BYPASS") : railText (slot);
-        const auto font = IlanaTheme::font (IlanaTheme::TextSize::tiny, true);
-        const auto textWidth = (float) juce::GlyphArrangement::getStringWidthInt (juce::Font (font), text);
-        const auto chipWidth = (off ? 0.0f : 21.0f) + textWidth + 12.0f;
-        auto chip = juce::Rectangle<float> (chipWidth, 16.0f).withCentre (chipCentre.translated (0.0f, (float) -Space::s2));
-        // Keep the whole pill inside the rail column (it was cut by the window edge).
-        chip.setX (juce::jlimit (1.0f, juce::jmax (1.0f, (float) railWidth + (float) railGap * 0.5f - chip.getWidth()), chip.getX()));
-        g.setColour (IlanaTheme::Ui::well);
-        g.fillRoundedRectangle (chip, 8.0f);
-        g.setColour (IlanaTheme::Ui::line);
-        g.drawRoundedRectangle (chip.reduced (0.5f), 8.0f, 1.0f);
-
-        auto inside = chip.reduced (6.0f, 0.0f);
-        if (! off)
-        {
-            const auto bar = inside.removeFromLeft (16.0f).withSizeKeepingCentre (16.0f, 4.0f);
-            inside.removeFromLeft (5.0f);
-            g.setColour (IlanaTheme::Ui::track);
-            g.fillRoundedRectangle (bar, 2.0f);
-            const auto fill = railFill (slot);
-            g.setColour (fill > 0.97f ? juce::Colour (0xffff4f5e) : railGood());
-            g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * fill), 2.0f);
-        }
-        g.setColour (off ? IlanaTheme::Ui::text3 : IlanaTheme::Ui::text2);
-        g.setFont (font);
-        g.drawText (text, inside, juce::Justification::centred);
-    }
+        PageLook::paintNote (g, "the middle or the sides of the stereo image", group.bounds.withTrimmedLeft (splitNameWidth).withTrimmedRight (PageLook::inset));
 }
 
 juce::String FxPage::railText (int slot) const
 {
     const auto in = processorRef.getFxSlotInLevel (slot);
     if (in < 1.0e-4f)
-        return juce::String (juce::CharPointer_UTF8 ("\xe2\x80\x94 dB"));
+        return {};
     const auto db = juce::Decibels::gainToDecibels (processorRef.getFxSlotOutLevel (slot) / in, -60.0f);
     if (std::abs (db) < 0.05f)
         return "0.0 dB";
     return (db > 0.0f ? "+" : "") + juce::String (db, 1) + " dB";
-}
-
-float FxPage::railFill (int slot) const
-{
-    const auto db = juce::Decibels::gainToDecibels (processorRef.getFxSlotOutLevel (slot), -60.0f);
-    return juce::jlimit (0.0f, 1.0f, (db + 54.0f) / 54.0f);
 }
 
 void FxPage::paintStack (juce::Graphics& g)
@@ -2411,144 +2007,77 @@ void FxPage::paintStack (juce::Graphics& g)
     for (const auto& group : splitGroups)
         paintSplitGroup (g, group);
 
-    paintRail (g);
+    if (! addColumn.isEmpty())
+    {
+        g.setColour (IlanaTheme::Ui::panel.withMultipliedAlpha (0.55f));
+        g.fillRoundedRectangle (addColumn.toFloat(), PageLook::radius);
+        PageLook::paintNote (g, suggestCaption, { addColumn.getX() + PageLook::inset, addColumn.getY() + suggestTop - 26, addColumn.getWidth() - 2 * PageLook::inset, 20 }, // off-grid
+                             juce::Justification::centredLeft, IlanaTheme::Ui::text3, 13.7f); // off-grid
+    }
 
     for (const auto& panel : stackPanels)
     {
-        const auto colour = fxColour (panel.type);
         const auto bounds = panel.bounds.toFloat();
-        const auto selected = panel.slot == selectedSlot;
         const auto off = isModuleOff (panel.slot);
 
         if (panel.slot == dragSlot && dragActive)
         {
             // Where the dragged card came from: an empty outline.
             g.setColour (IlanaTheme::Ui::line);
-            g.drawRoundedRectangle (bounds.reduced (0.5f), 8.0f, 1.0f);
+            g.drawRoundedRectangle (bounds.reduced (0.5f), PageLook::radius, 1.0f);
             continue;
         }
 
-        if (selected && ! off)
-            IlanaTheme::paintGlow (g, bounds, 8.0f, colour, 1.0f);
-
-        IlanaTheme::paintCard (g, bounds, 8.0f, off ? IlanaTheme::Ui::line : colour);
-
-        if (selected)
-        {
-            g.setColour (colour.withAlpha (0.7f));
-            g.drawRoundedRectangle (bounds.reduced (0.5f), 8.0f, 1.2f);
-        }
-
-        // The slot's number, a small badge before the name.
-        const auto badge = panel.number.toFloat();
-        g.setColour (juce::Colours::white.withAlpha (0.07f));
-        g.fillRoundedRectangle (badge, 5.0f);
-        g.setColour (IlanaTheme::Ui::text2);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true, true));
-        g.drawText (juce::String (panel.slot + 1), badge, juce::Justification::centred);
+        PageLook::paintPanel (g, panel.bounds);
+        if (! cardHeaders[(size_t) panel.slot].solo.isVisible())
+            PageLook::paintNote (g, off ? juce::String ("off") : railText (panel.slot), panel.level, juce::Justification::centredRight, IlanaTheme::Ui::text3, 13.7f); // off-grid
 
         if (panel.duplicate)
         {
-            auto text = panel.bounds.withTrimmedLeft (leftWidth + 20).withTrimmedRight (210).reduced (Space::s4, Space::s6); // off-grid
+            auto text = panel.bounds.withTrimmedTop (PageLook::header + Space::s8).withHeight (72).reduced (PageLook::inset, 0); // off-grid
             const auto first = slotHoldingType (panel.type, panel.slot);
-            g.setColour (IlanaTheme::Ui::text);
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::body, true));
-            IlanaTheme::drawFitted (g, "Copy of " + getSlotName (panel.type) + ": it shares slot " + juce::String (first + 1) + "'s settings.",
-                                    text.removeFromTop (20), juce::Justification::centredLeft); // off-grid
             g.setColour (IlanaTheme::Ui::text2);
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label));
-            IlanaTheme::drawFitted (g, "MAKE OWN gives it its own settings, so the two can differ.",
-                                    text, juce::Justification::topLeft, 2);
+            g.setFont (IlanaTheme::font (PageLook::noteSize));
+            IlanaTheme::drawFitted (g, "A copy that shares slot " + juce::String (first + 1) + "'s settings. Make it its own and the two can differ.",
+                                    text, juce::Justification::topLeft, 3);
         }
 
-        if (! panel.meters.isEmpty())
-            paintLevelMeters (g, panel, panel.meters, off);
-
-        // The picture slot of a row without a display: what the effect
-        // does, and its level in and out beside it, live.
         if (! panel.well.isEmpty() && ! panel.duplicate)
             paintInfoWell (g, panel, off);
+    }
+}
+
+void FxPage::paintStackOver (juce::Graphics& g)
+{
+    for (const auto& panel : stackPanels)
+    {
+        const auto bounds = panel.bounds.toFloat();
+
+        // The card picked by a click (Delete removes it, a new effect goes after it).
+        if (cardChosen && panel.slot == selectedSlot && ! (panel.slot == dragSlot && dragActive))
+        {
+            g.setColour (IlanaTheme::Ui::text3.withAlpha (0.6f));
+            g.drawRoundedRectangle (bounds.reduced (0.5f), PageLook::radius, 1.0f);
+        }
 
         // A card that just arrived or moved flashes once.
         if ((panel.slot == dropSlot || dropSlot == -2) && dropFlash > 0.01f)
         {
             g.setColour (IlanaTheme::accent().withAlpha (dropFlash * 0.5f));
-            g.drawRoundedRectangle (bounds.expanded (dropFlash * 3.0f), 9.0f, 2.0f);
+            g.drawRoundedRectangle (bounds.reduced (1.0f), PageLook::radius, 2.0f);
         }
     }
-}
-
-void FxPage::paintLevelMeters (juce::Graphics& g, const StackPanel& panel, juce::Rectangle<int> meters, bool off)
-{
-    const auto slot = panel.slot;
-    const auto in = off ? 0.0f : processorRef.getFxSlotInLevel (slot), out = off ? 0.0f : processorRef.getFxSlotOutLevel (slot);
-    const auto draw = [&] (juce::Rectangle<int> row, const char* name, float level)
-    {
-        g.setColour (IlanaTheme::Ui::text3);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
-        g.drawText (name, row.removeFromLeft (30), juce::Justification::centredLeft); // off-grid
-        const auto bar = row.toFloat().withSizeKeepingCentre ((float) row.getWidth(), 6.0f);
-        g.setColour (IlanaTheme::Ui::track);
-        g.fillRoundedRectangle (bar, 3.0f);
-        const auto fill = juce::jlimit (0.0f, 1.0f, (juce::Decibels::gainToDecibels (level, -60.0f) + 48.0f) / 48.0f);
-        g.setColour (fxColour (panel.type).withAlpha (0.85f));
-        g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * fill), 3.0f);
-    };
-    if (meters.getHeight() <= meters.getWidth())
-    {
-        const auto half = meters.getHeight() / 2;
-        draw (meters.removeFromTop (half), "IN", in);
-        draw (meters, "OUT", out);
-        return;
-    }
-
-    // Standing: IN and OUT side by side, filled from the foot, with
-    // lines at -12, -24 and -36 dB and the names under them.
-    auto area = meters;
-    auto names = area.removeFromBottom (18); // off-grid
-    constexpr int gap = 14; // off-grid
-    const auto each = (area.getWidth() - gap) / 2;
-    for (int i = 0; i < 2; ++i)
-    {
-        const auto bar = area.withX (area.getX() + i * (each + gap)).withWidth (each).toFloat();
-        g.setColour (IlanaTheme::Ui::track);
-        g.fillRoundedRectangle (bar, 5.0f);
-        const auto fill = juce::jlimit (0.0f, 1.0f, (juce::Decibels::gainToDecibels (i == 0 ? in : out, -60.0f) + 48.0f) / 48.0f);
-        g.setColour (fxColour (panel.type).withAlpha (0.85f));
-        g.fillRoundedRectangle (bar.withTop (bar.getBottom() - bar.getHeight() * fill), 5.0f);
-        g.setColour (IlanaTheme::Ui::text3.withAlpha (0.35f));
-        for (const auto db : { 12.0f, 24.0f, 36.0f })
-            g.fillRect (bar.getX() + 4.0f, bar.getY() + bar.getHeight() * db / 48.0f, bar.getWidth() - 8.0f, 1.0f);
-        g.setColour (IlanaTheme::Ui::text3);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
-        g.drawText (i == 0 ? "IN" : "OUT", names.withX ((int) bar.getX()).withWidth (each), juce::Justification::centredBottom);
-    }
+    paintDragGhost (g);
 }
 
 void FxPage::paintInfoWell (juce::Graphics& g, const StackPanel& panel, bool off)
 {
-    const auto well = panel.well.toFloat();
-    IlanaTheme::paintWell (g, well, 6.0f);
-    auto inner = panel.well.reduced (Space::s8, 0);
-
-    // IN and OUT meters at the right, the live reading of what the
-    // effect does to the level.
-    if (inner.getWidth() > 230)
-    {
-        const auto meters = inner.removeFromRight (86).reduced (0, Space::s8); // off-grid
-        inner.removeFromRight (10); // off-grid
-        paintLevelMeters (g, panel, meters, off);
-    }
-
-    auto caption = inner.removeFromTop (19).withTrimmedTop (3); // off-grid
-    g.setColour (IlanaTheme::Ui::text3);
-    g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
-    const auto index = airwindowsIndexFor (panel.type);
-    IlanaTheme::drawFitted (g, index >= 0 ? airwindowsDisplayName (airwindows::registry()[(size_t) index].name).toUpperCase() : juce::String ("WHAT IT DOES"),
-                            caption, juce::Justification::centredLeft);
+    g.setColour (IlanaTheme::Ui::well);
+    g.fillRect (panel.well);
+    auto inner = panel.well.reduced (PageLook::inset);
     g.setColour (off ? IlanaTheme::Ui::text3 : IlanaTheme::Ui::text2);
-    g.setFont (IlanaTheme::font (IlanaTheme::TextSize::body));
-    IlanaTheme::drawFitted (g, cardInfoText (panel.type), inner.withTrimmedBottom (Space::s4), juce::Justification::topLeft, juce::jmax (2, inner.getHeight() / 13));
+    g.setFont (IlanaTheme::font (PageLook::noteSize));
+    IlanaTheme::drawFitted (g, cardInfoText (panel.type), inner, juce::Justification::topLeft, 8);
 }
 
 void FxPage::paintDragGhost (juce::Graphics& g)
@@ -2567,7 +2096,7 @@ void FxPage::paintDragGhost (juce::Graphics& g)
         if (panel.slot == dropTarget && dropTarget != dragSlot)
         {
             g.setColour (IlanaTheme::accent().withAlpha (0.9f));
-            g.drawRoundedRectangle (panel.bounds.toFloat().reduced (1.0f), 8.0f, 2.0f);
+            g.drawRoundedRectangle (panel.bounds.toFloat().reduced (1.0f), PageLook::radius, 2.0f);
         }
 
     if (dragImage.isValid())
@@ -2575,12 +2104,12 @@ void FxPage::paintDragGhost (juce::Graphics& g)
         const auto ghost = juce::Rectangle<float> ((float) dragImage.getWidth(), (float) dragImage.getHeight())
                                .withPosition ((float) (dragPosition.x - dragGrabOffset.x), (float) (dragPosition.y - dragGrabOffset.y));
         g.setColour (juce::Colours::black.withAlpha (0.3f));
-        g.fillRoundedRectangle (ghost.translated (4.0f, 4.0f), 8.0f);
+        g.fillRoundedRectangle (ghost.translated (4.0f, 4.0f), PageLook::radius);
         g.setOpacity (0.85f);
         g.drawImageAt (dragImage, (int) ghost.getX(), (int) ghost.getY());
         g.setOpacity (1.0f);
         g.setColour (IlanaTheme::accent().withAlpha (0.8f));
-        g.drawRoundedRectangle (ghost, 8.0f, 1.5f);
+        g.drawRoundedRectangle (ghost, PageLook::radius, 1.5f);
     }
 }
 
@@ -2710,11 +2239,11 @@ void FxPage::stackMouseMove (const juce::MouseEvent& event)
 void FxPage::scrollToSlot (int slot)
 {
     for (const auto& panel : stackPanels)
-        if (panel.slot == slot)
+        if (panel.slot == slot && ! stackView.getViewArea().contains (panel.bounds))
         {
-            const auto view = stackView.getViewArea();
-            if (! view.contains (panel.bounds))
-                stackView.setViewPosition (0, juce::jmax (0, panel.bounds.getY() - 4));
+            const auto left = stackView.getViewPositionX(), width = stackView.getWidth();
+            stackView.setViewPosition (panel.bounds.getX() < left ? panel.bounds.getX() : panel.bounds.getRight() - width, 0);
+            break;
         }
 }
 
@@ -2779,6 +2308,7 @@ void FxPage::timerCallback ()
         // (BLEND shows once it is below 100 % on a card with its own MIX.)
         const auto* blend = processorRef.apvts.getRawParameterValue ("fx_slot" + juce::String (slot + 1) + "_mix");
         signature << type << ":" << getSlotBand (slot) << (blend != nullptr && blend->load() < 0.995f ? "b" : "")
+                  << (processorRef.apvts.getRawParameterValue ("fx_slot" + juce::String (slot + 1) + "_solo")->load() > 0.5f ? "s" : "")
                   << (processorRef.isFxSlotInFront (slot) ? "" : "v") << (processorRef.isFxInstance (slot) ? "o" : "") << ",";
     }
     signature += processorRef.isFxPatcherOn() ? ",P" : ",-";
@@ -2804,8 +2334,7 @@ void FxPage::timerCallback ()
         updateVisibility();
     }
 
-    // Cards repaint for a flash, a module switched on or off, and now
-    // and then for their CPU readouts.
+    // Cards repaint for a flash and for a module switched on or off.
     auto dirty = flashing;
     if (changeGate.check (processorRef.getUiEpoch()))
     {
@@ -2819,33 +2348,21 @@ void FxPage::timerCallback ()
             resized();
         }
     }
-    // The rail's gain readouts and the info wells' meters follow the audio.
+    // The level changes on the title lines follow the audio.
     railTicks += ticks;
     if (railTicks > 4.0f)
     {
         railTicks = 0.0f;
+        updateChainLine();
         juce::String readings;
         for (const auto& panel : stackPanels)
-            readings << railText (panel.slot) << (int) (railFill (panel.slot) * 40.0f) << ",";
+            readings << railText (panel.slot) << ",";
         if (readings != lastReadings)
         {
             lastReadings = readings;
-            stackContent.repaint (0, 0, railWidth, stackContent.getHeight());
             for (const auto& panel : stackPanels)
-            {
-                if (! panel.well.isEmpty())
-                    stackContent.repaint (panel.well);
-                if (! panel.meters.isEmpty())
-                    stackContent.repaint (panel.meters);
-            }
+                stackContent.repaint (panel.level);
         }
-    }
-
-    cpuTicks += ticks;
-    if (cpuTicks > 30.0f)
-    {
-        cpuTicks = 0.0f;
-        dirty = true;
     }
 
     if (dirty)
@@ -2894,9 +2411,8 @@ bool FxPage::updateModuleDimming ()
 
         // The row's picture and tag dim with it.
         {
-            auto& header = cardHeaders[(size_t) panel.slot];
             for (juce::Component* part : { (juce::Component*) displays[(size_t) panel.slot].get(), (juce::Component*) &eqCurve,
-                                           (juce::Component*) gateGrid.get(), (juce::Component*) &tapGrid, (juce::Component*) &header.chip })
+                                           (juce::Component*) gateGrid.get(), (juce::Component*) &tapGrid })
             {
                 const auto isOwn = (part == &eqCurve && (panel.type != 29 || panel.instance)) || (part == gateGrid.get() && (panel.type != 16 || panel.instance))
                                    || (part == &tapGrid && (panel.type != 9 || panel.instance));
@@ -2907,14 +2423,6 @@ bool FxPage::updateModuleDimming ()
                 }
             }
         }
-
-        if (panel.type == 42 && ! panel.instance)
-            for (juce::Component* part : { (juce::Component*) &filterPicker, (juce::Component*) &filterCategories, (juce::Component*) &filterSlopePills })
-                if (part->getAlpha() != alpha)
-                {
-                    part->setAlpha (alpha);
-                    changed = true;
-                }
 
         ToggleControl* power = nullptr;
         const auto& group = groupFor (panel);

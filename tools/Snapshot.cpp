@@ -38,6 +38,8 @@
 #include "gui/WavetableEditor.h"
 #include "PluginEditor.h"
 #include "gui/pages/PlayPage.h"
+#include "gui/pages/FxColumnParts.h"
+#include "gui/pages/FxWidgets.h"
 #include "gui/SectionColourPicker.h"
 #include "gui/EnvelopeDisplay.h"
 #include "gui/FmWidgets.h"
@@ -1696,10 +1698,10 @@ int main (int argc, char** argv)
             }
             else
             {
-                std::vector<DashedAddButton*> tiles;
-                findAll<DashedAddButton> (*editor, tiles);
+                std::vector<FxAddButton*> tiles;
+                findAll<FxAddButton> (*editor, tiles);
                 for (auto* tile : tiles)
-                    if (visibleInTree (tile) && tile->getButtonText().contains ("ADD EFFECT"))
+                    if (visibleInTree (tile))
                     {
                         tile->triggerClick();
                         break;
@@ -2401,7 +2403,7 @@ int main (int argc, char** argv)
         std::vector<CardTabs*> engineTabs;
         findAll<CardTabs> (*editor, engineTabs);
         for (auto* tabs : engineTabs)
-            if (tabs->getNames().contains ("PROB SEQ") && visibleInTree (tabs))
+            if (tabs->getNames().contains ("Prob seq") && visibleInTree (tabs))
             {
                 tabs->setSelected (2, true);
                 settle (300);
@@ -2987,7 +2989,7 @@ int main (int argc, char** argv)
             processor.assignFxSlot (5, 20); // a second OTT
             settle (600);
             if (auto* viewport = findChild<juce::Viewport> (*pages->getCurrentPage()))
-                viewport->setViewPosition (0, 10000);
+                viewport->setViewPosition (10000, 0);
             settle (100);
             save (*editor, outDir.getChildFile ("fx-duplicate.png"));
             // A mid / side group, then the empty rack with its library.
@@ -3403,7 +3405,7 @@ int main (int argc, char** argv)
         findAll<CardTabs> (*editor, cardTabs);
         CardTabs* engineTabs = nullptr;
         for (auto* candidate : cardTabs)
-            if (candidate->getNames().contains ("EUCLID"))
+            if (candidate->getNames().contains ("Euclid"))
                 engineTabs = candidate;
 
         set ("euc_on", 1.0f);
@@ -3466,7 +3468,7 @@ int main (int argc, char** argv)
                 std::vector<juce::TextButton*> buttons;
                 findAll<juce::TextButton> (*editor, buttons);
                 for (auto* button : buttons)
-                    if (button->getButtonText() == "EXPAND" && visibleInTree (button))
+                    if (button->getButtonText() == "Expand" && visibleInTree (button))
                     {
                         button->triggerClick();
                         settle (300);
