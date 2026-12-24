@@ -169,7 +169,7 @@ void FxLfoControls::parameterGestureChanged (int, bool starting)
 void FxLfoDisplay::paint (juce::Graphics& g)
 {
     const auto bounds = getLocalBounds().toFloat();
-    IlanaTheme::paintDisplayWell (g, *this, bounds, 6.0f);
+    IlanaTheme::paintWell (g, *this, bounds, 6.0f);
     const auto detailed = bounds.getHeight() >= 100.0f;
     paintFxLfoWave (g, plotArea(), live.has_value() ? *live : controls.settings(), fxLfoColour (controls.id),
                     processorRef.getFxLfoPhase (controls.id), true, true, detailed);
@@ -279,9 +279,8 @@ FxLfoWindow::FxLfoWindow (IlanaSynthAudioProcessor& p, int lfoId)
         WindowLook::style (*item);
         addChildComponent (item);
     }
-    controls.onLayoutChanged = [safe = juce::Component::SafePointer<FxLfoWindow> (this)] { if (safe != nullptr) safe->resized(); };
-    // (SHAPE, SYNC, POLARITY and RETRIG, with SYNC on a division too: three lines at the most, and one of knobs.)
-    setSize (WindowLook::width, WindowLook::title + displayHeight + Space::s8 + 3 * WindowLook::line + Space::s8 + WindowLook::pitch + Space::s6);
+    controls.onLayoutChanged = [safe = juce::Component::SafePointer<FxLfoWindow> (this)] { if (safe != nullptr) safe->fitControls(); };
+    fitControls();
 }
 
 void FxLfoWindow::refresh ()
@@ -289,8 +288,19 @@ void FxLfoWindow::refresh ()
     const auto synced = controls.isSynced();
     controls.show();
     if (synced != controls.isSynced())
-        resized();
+        fitControls();
     display.repaint();
+}
+
+// As tall as its controls (SYNC adds a line: the division's menu for the RATE knob).
+void FxLfoWindow::fitControls ()
+{
+    const auto top = WindowLook::title + displayHeight + Space::s8;
+    const auto bounds = getBounds().withSize (WindowLook::width, top + WindowLook::layout (controls.windowItems(), top) + Space::s6);
+    if (bounds == getBounds())
+        resized();
+    else
+        setBounds (limits.isEmpty() ? bounds : bounds.constrainedWithin (limits));
 }
 
 void FxLfoWindow::paint (juce::Graphics& g)
@@ -308,7 +318,7 @@ void FxLfoWindow::resized ()
     for (auto* item : controls.allItems())
         item->setVisible (false);
     const auto items = controls.windowItems();
-    WindowLook::layout (items, area);
+    WindowLook::layout (items, area.getY());
     for (auto* item : items)
         item->setVisible (true);
 }

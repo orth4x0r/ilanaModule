@@ -397,7 +397,9 @@ inline void runPatchCableTests (IlanaSynthAudioProcessor& processor)
                     && h.graph.findCable ({ drive, 0 }, { eq, 0 }) < 0 && h.cableEdits == 1 && h.layoutEdits == 0,
                 "cable view: a box dropped on a cable goes into it (keeping the cable's level)");
 
-        h.graph.moveNode (chorus, 360.0f, 40.0f);
+        h.graph.moveNode (chorus, 160.0f, 40.0f);
+        h.graph.moveNode (eq, 560.0f, 40.0f);
+        h.graph.moveNode (outputNodeId, 760.0f, 40.0f);
         h.graph.moveNode (drive, 360.0f, 200.0f);
         h.view.graphChanged();
         dragFromTo (h.view, h.view.nodeBounds (*h.graph.find (drive)).getCentre(), onCable (chorus, eq));

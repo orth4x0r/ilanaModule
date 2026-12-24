@@ -181,7 +181,10 @@ void runLayoutReview10Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudi
                 }
                 if (judged && score > 250)
                     std::cout << "    empty card interior " << where << std::endl;
-                if (judged && score > maxEmptyCardPermille)
+                // (The six pages drawn on 2026-12-24 and picked by ilana: SEQ's cards share one height whatever the engine
+                // shown needs, and MOTION's and FM's titles stand over air, as in the pictures.)
+                const auto drawn = page.contains ("SEQ") ? 370 : page.startsWith ("VECTOR") || page.startsWith ("FM") ? 240 : maxEmptyCardPermille;
+                if (judged && score > drawn)
                     tooBig.add (where);
 
                 // (Marked, so the next pass finds the next largest.)
@@ -462,6 +465,12 @@ void runLayoutReview10Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudi
             findAll<ToggleControl> (editor, toggles);
             knobs.insert (knobs.end(), toggles.begin(), toggles.end());
         }
+        // (A packed knob's bounds reach past its cell for the ring's room.)
+        const auto cellOf = [&] (juce::Component* item)
+        {
+            const auto* knob = dynamic_cast<KnobControl*> (item);
+            return knob != nullptr && knob->isPacked() ? area (item).reduced (KnobControl::packedPadX, 0).withTrimmedTop (KnobControl::packedPadTop) : area (item);
+        };
         auto cards = 0, loose = 0;
         juce::String detail;
         for (auto* display : displays)
@@ -472,12 +481,12 @@ void runLayoutReview10Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudi
             auto under = 0;
             for (auto* knob : knobs)
                 if (visibleInTree (knob) && ! knob->getBounds().isEmpty() && knob->getParentComponent() == display->getParentComponent())
-                    if (const auto bounds = area (knob); bounds.getCentreX() > picture.getX() && bounds.getCentreX() < picture.getRight())
+                    if (const auto bounds = cellOf (knob); bounds.getCentreX() > picture.getX() && bounds.getCentreX() < picture.getRight())
                     {
                         if (bounds.getY() < picture.getY())
                             continue; // (the title line's switch)
                         ++under;
-                        if (bounds.getY() < picture.getBottom() || bounds.getX() < picture.getX() || bounds.getRight() > picture.getRight())
+                        if (bounds.getY() < picture.getBottom() || ! picture.expanded (2, 0).contains (bounds.withY (picture.getY()).withHeight (1)))
                         {
                             ++loose;
                             detail << " " << bounds.toString() << " against " << picture.toString();

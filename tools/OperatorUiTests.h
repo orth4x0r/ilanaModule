@@ -112,9 +112,15 @@ void runOperatorReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAud
                     problems.add ("squeezed " + knob->getLabelText());
             inside.push_back ({ component, bounds });
         }
+        // (A packed knob's bounds reach past its cell for the ring's room: neighbours are judged by their cells.)
+        const auto cellOf = [] (const std::pair<juce::Component*, juce::Rectangle<int>>& item)
+        {
+            const auto* knob = dynamic_cast<KnobControl*> (item.first);
+            return knob != nullptr && knob->isPacked() ? item.second.reduced (KnobControl::packedPadX, 0).withTrimmedTop (KnobControl::packedPadTop) : item.second;
+        };
         for (size_t a = 0; a < inside.size(); ++a)
             for (size_t b = a + 1; b < inside.size(); ++b)
-                if (inside[a].second.intersects (inside[b].second))
+                if (cellOf (inside[a]).intersects (cellOf (inside[b])))
                     problems.add ("overlap " + inside[a].second.toString() + " / " + inside[b].second.toString());
         return problems;
     };

@@ -133,7 +133,7 @@ FxMiniWindow::FxMiniWindow (IlanaSynthAudioProcessor& p, FxPage& rack, int slotI
         controls.push_back (std::move (mix));
     }
 
-    setSize (WindowLook::width, WindowLook::title + (display.isVisible() ? WindowLook::display : 0) + Space::s8 + layoutControls ({ 0, 0, WindowLook::width, 0 }) + Space::s6);
+    setSize (WindowLook::width, WindowLook::title + (display.isVisible() ? WindowLook::display : 0) + Space::s8 + layoutControls (0) + Space::s6);
     updateDimming();
 }
 
@@ -190,12 +190,12 @@ void FxMiniWindow::paint (juce::Graphics& g)
     WindowLook::paint (g, getLocalBounds(), name, colour);
 }
 
-int FxMiniWindow::layoutControls (juce::Rectangle<int> area)
+int FxMiniWindow::layoutControls (int top)
 {
     std::vector<juce::Component*> items;
     for (auto& control : controls)
         items.push_back (control.get());
-    return WindowLook::layout (items, area);
+    return WindowLook::layout (items, top);
 }
 
 void FxMiniWindow::resized ()
@@ -208,7 +208,7 @@ void FxMiniWindow::resized ()
     if (display.isVisible())
         display.setBounds (area.removeFromTop (WindowLook::display).reduced (1, 0));
     area.removeFromTop (Space::s8);
-    layoutControls (area);
+    layoutControls (area.getY());
 }
 
 void FxMiniWindow::mouseDown (const juce::MouseEvent& e)
@@ -373,7 +373,10 @@ PatchPage::PatchPage (IlanaSynthAudioProcessor& p, FxPage& rackPage)
     oscLink.setTooltip ("Add another oscillator");
     oscLink.onClick = [this] { showOscillatorMenu(); };
     for (auto* link : { &westLink, &bodyLink, &oscLink })
+    {
+        link->setGround (IlanaTheme::Ui::well.interpolatedWith (juce::Colours::white, 0.025f)); // (paintHalves' own)
         addChildComponent (link);
+    }
 
     // The row of effects under the canvas: a click adds one, a drag picks
     // it up onto the canvas (the box is added under the pointer and the
@@ -512,12 +515,12 @@ void PatchPage::resized ()
         item.setBounds (line.removeFromRight (width).withSizeKeepingCentre (width, 22).withY (titleY - 11)); // off-grid
         line.removeFromRight (gapAfter);
     };
-    place (fitButton, fitButton.preferredWidth(), 54); // off-grid
+    place (fitButton, fitButton.preferredWidth(), 44); // off-grid
     place (zoomInButton, 20, 0); // off-grid
-    place (zoomLabel, 38, 0); // off-grid
+    place (zoomLabel, 34, 0); // off-grid
     place (zoomOutButton, 20, Space::s8); // off-grid
     zoomRule = line.getRight();
-    line.removeFromRight (44); // off-grid
+    line.removeFromRight (36); // off-grid
     if (hasVoice)
         place (resetButton, resetButton.preferredWidth(), 18); // off-grid
     place (addButton, addButton.preferredWidth(), Space::s16);

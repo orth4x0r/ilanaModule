@@ -44,10 +44,10 @@ inline void style (juce::Component& item)
     }
 }
 
-// The menus and switches, then the knobs, from the area's top; returns the height they take.
-inline int layout (const std::vector<juce::Component*>& items, juce::Rectangle<int> area)
+// The menus and switches, then the knobs, across `width` from `top`; returns the height they take.
+inline int layout (const std::vector<juce::Component*>& items, int top)
 {
-    const auto top = area.getY();
+    juce::Rectangle<int> area (0, top, width, 10000); // off-grid
     std::vector<juce::Component*> sides, dials;
     for (auto* item : items)
         (isDial (item) ? dials : sides).push_back (item);

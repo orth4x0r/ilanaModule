@@ -1218,7 +1218,8 @@ void uiGroup_FX_CARDS (UiCtx& ctx)
             for (size_t i = 0; i < controls.size(); ++i)
             {
                 const auto bounds = controls[i]->getBounds();
-                if (! viewport->getViewedComponent()->getLocalBounds().contains (bounds) || (allInView && ! view.contains (bounds)))
+                // (By the cell too: the ring's room may reach past the first column's edge, the dial and its words never do.)
+                if (! viewport->getViewedComponent()->getLocalBounds().contains (cellOf (controls[i])) || (allInView && ! view.contains (cellOf (controls[i]))))
                     clipped << controls[i]->getName() << typeid (*controls[i]).name() << bounds.toString() << " ";
                 for (size_t j = i + 1; j < controls.size(); ++j)
                     if (cellOf (controls[i]).intersects (cellOf (controls[j])))

@@ -337,7 +337,7 @@ void runReview9T2Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProc
             auto* exportButton = buttonNamed ("Export MIDI");
             auto* importButton = buttonNamed ("Import MIDI");
             expect (exportButton != nullptr && importButton != nullptr && ! inEditor (exportButton).intersects (inEditor (importButton))
-                        && inEditor (exportButton).getWidth() >= 70,
+                        && inEditor (exportButton).getWidth() >= juce::GlyphArrangement::getStringWidthInt (juce::Font (IlanaTheme::font (IlanaTheme::TextSize::minInteractive)), "Export MIDI"),
                     "the clip row has an EXPORT MIDI button beside IMPORT MIDI");
             tabs->setSelected (0, true);
         }

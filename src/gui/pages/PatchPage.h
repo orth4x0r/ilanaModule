@@ -113,7 +113,7 @@ public:
     void setLimits (juce::Rectangle<int> area);
 
 private:
-    int layoutControls (juce::Rectangle<int> area); // (the height they take)
+    int layoutControls (int top); // (the height they take)
 
     // Dimmed as its RACK card is: everything while the effect is off, and a
     // control that does nothing in the present settings (FxPage::isIdleControl).

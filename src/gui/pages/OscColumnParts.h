@@ -28,12 +28,20 @@ public:
     // The one thing a card's title line offers ("+ Add modulation"): in the title's own white.
     void setBright() { bright = true; }
 
+    // Over something drawn (PATCH's cables): its words stay readable.
+    void setGround (juce::Colour colour) { ground = colour; }
+
     static juce::Font linkFont() { return juce::Font (IlanaTheme::font (IlanaTheme::TextSize::minInteractive)); }
     static constexpr int plusWidth = 11, height = 20;
     int preferredWidth() const { return (plain ? 0 : plusWidth) + juce::GlyphArrangement::getStringWidthInt (linkFont(), text) + 2; }
 
     void paint (juce::Graphics& g) override
     {
+        if (! ground.isTransparent())
+        {
+            g.setColour (ground);
+            g.fillRoundedRectangle (getLocalBounds().toFloat(), 4.0f);
+        }
         g.setColour ((isMouseOver() || bright ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2).withMultipliedAlpha (isEnabled() ? 1.0f : 0.5f));
         const auto y = (float) getHeight() * 0.5f;
         if (! plain)
@@ -55,6 +63,7 @@ public:
 
 private:
     juce::String text;
+    juce::Colour ground;
     bool plain = false, bright = false;
 };
 

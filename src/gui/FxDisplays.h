@@ -1244,7 +1244,7 @@ private:
             if (x > header.getX() + 56.0f) // (clear of the DECAY title)
                 for (const auto& [highs, text, width] : { std::tuple<bool, const char*, float> { false, "LOWS", lowsWidth }, { true, "HIGHS", highsWidth } })
             {
-                const auto sample = juce::Rectangle<float> (sampleWidth, header.getHeight()).withX (x);
+                const auto sample = juce::Rectangle<float> (sampleWidth, header.getHeight()).withPosition (x, header.getY());
                 g.setColour (highs ? colour.withAlpha (0.4f) : colour);
                 g.fillRect (sample.withSizeKeepingCentre (sampleWidth, highs ? 1.0f : 1.6f));
                 g.setColour (IlanaTheme::Ui::text3);

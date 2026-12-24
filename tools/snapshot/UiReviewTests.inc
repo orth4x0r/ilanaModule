@@ -868,14 +868,14 @@ void runSmallThingsTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioPr
 
         if (found)
         {
-            const auto row = topOf (count);
-            // (Menu-only boxes centre their row, S10-12, so a menu sits a few px lower than a knob.)
-            const auto sameRow = [&] (juce::Component* c) { return std::abs (topOf (c) - row) <= 24; };
-            expect (sameRow (scale) && sameRow (root) && sameRow (snap) && sameRow (strum)
-                        && sameRow (strumTime) && sameRow (pitch) && sameRow (spread),
-                    "GENERATE's controls are one row, every name on one line");
-            expect (xOf (root) < xOf (scale) && xOf (scale) < xOf (snap) && xOf (snap) < xOf (strum) && xOf (strum) < xOf (strumTime)
-                        && xOf (strumTime) < xOf (pitch) && xOf (pitch) < xOf (count) && xOf (spread) < xOf (velocity),
+            // (Side by side, 2026-12-24: each card's menus on one line under its title, its knobs on one line under them.)
+            const auto row = topOf (scale);
+            const auto sameLine = [&] (juce::Component* c, juce::Component* as) { return std::abs (topOf (c) - topOf (as)) <= 2; };
+            expect (sameLine (root, scale) && sameLine (strum, scale) && sameLine (pitch, scale) && sameLine (strumTime, count)
+                        && sameLine (spread, count) && sameLine (velocity, count) && topOf (count) > row && topOf (snap) > row,
+                    "the cards' menus are one line and their knobs another, on every card");
+            expect (xOf (root) < xOf (scale) && xOf (scale) < xOf (strum) && xOf (snap) < xOf (strum) && xOf (strum) < xOf (pitch)
+                        && xOf (strumTime) < xOf (pitch) && xOf (strumTime) < xOf (count) && xOf (count) < xOf (spread) && xOf (spread) < xOf (velocity),
                     "SNAP TO KEY's, STRUM's and SPRAY's controls sit together, in that order");
             expect (topOf (scaleSwitch) < row && topOf (strumSwitch) < row && topOf (sprayOn) < row
                         && xOf (scaleSwitch) > xOf (snap) - 60 && xOf (scaleSwitch) < xOf (strum)
