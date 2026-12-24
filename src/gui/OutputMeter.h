@@ -69,14 +69,16 @@ public:
             const auto bar = juce::Rectangle<float> (inner.getX(), barsTop + (float) channel * (barHeight + 3.0f),
                                                      inner.getWidth(), barHeight);
             // The empty track, so the scale reads at rest (A16-7).
-            g.setColour (juce::Colours::white.withAlpha (0.06f));
-            g.fillRoundedRectangle (bar, 3.0f);
+            g.setColour (juce::Colours::white.withAlpha (0.1f));
+            g.fillRoundedRectangle (bar, 2.5f);
             const auto level = proportion (levels[(size_t) channel]);
             const auto filled = bar.withWidth (bar.getWidth() * level);
 
-            juce::ColourGradient gradient (juce::Colour (0xff4fd1a5), bar.getX(), bar.getY(),
+            juce::ColourGradient gradient (IlanaTheme::Ui::text2, bar.getX(), bar.getY(),
                                            juce::Colour (0xffff4f5e), bar.getRight(), bar.getY(), false);
-            gradient.addColour (proportion (juce::Decibels::decibelsToGain (-6.0f)), juce::Colour (0xffffd447));
+            // (Quiet grey until it is close to too loud.)
+            gradient.addColour (proportion (juce::Decibels::decibelsToGain (-9.0f)), IlanaTheme::Ui::text2);
+            gradient.addColour (proportion (juce::Decibels::decibelsToGain (-3.0f)), juce::Colour (0xffffd447));
             g.setGradientFill (gradient);
             g.fillRoundedRectangle (filled, 3.0f);
 

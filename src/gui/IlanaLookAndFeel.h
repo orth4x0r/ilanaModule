@@ -1407,8 +1407,8 @@ public:
         const auto hover = animatedHover (&button, isMouseOver || isMouseDown, 14.0f);
         const auto lit = animatedHover (reinterpret_cast<const char*> (&button) + 1, active, 10.0f);
 
-        g.setColour (IlanaTheme::Ui::text3.interpolatedWith (IlanaTheme::Ui::text, juce::jmax (lit, hover * 0.7f)));
-        g.setFont (tabFont());
+        g.setColour (IlanaTheme::Ui::text2.interpolatedWith (IlanaTheme::Ui::text, juce::jmax (lit, hover * 0.7f)));
+        g.setFont (active ? tabFont() : IlanaTheme::font (15.4f).withKerningFactor (0.04f)); // (laid out at the bold width: nothing moves)
         g.drawText (button.getButtonText(), bounds.withTrimmedBottom (1.0f), juce::Justification::centred);
 
         // A hovered or pinned mod source's routes on this page: a badge in
@@ -1857,7 +1857,9 @@ public:
             const auto colour = accent();
             // On but doing nothing (NOISE at level 0): the switch is lit in a dim, greyed colour.
             const auto silent = (bool) button.getProperties().getWithDefault ("silentOn", false);
-            paintSwitch (g, bounds, amount, silent ? colour.interpolatedWith (Ui::text3, 0.6f) : colour, hover);
+            // ("switchHeight": drawn smaller than the area that takes the click, PLAY's.)
+            const auto drawn = bounds.withSizeKeepingCentre (bounds.getWidth(), juce::jmin (bounds.getHeight(), (float) button.getProperties().getWithDefault ("switchHeight", 18.0f)));
+            paintSwitch (g, drawn, amount, silent ? Ui::panel.interpolatedWith (colour, 0.55f) : colour, hover);
 
             if (button.hasKeyboardFocus (false))
             {

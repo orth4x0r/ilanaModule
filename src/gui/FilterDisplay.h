@@ -182,8 +182,10 @@ public:
 
         for (const auto db : { -36.0, -24.0, -12.0, 0.0, 12.0 })
         {
+            if (! big && db != 0.0) // (a small graph: the 0 dB line alone)
+                continue;
             const auto y = plot.getY() + (float) dbToY (db) * plot.getHeight();
-            g.setColour (juce::Colours::white.withAlpha (db == 0.0 && big ? 0.1f : 0.05f));
+            g.setColour (juce::Colours::white.withAlpha (db == 0.0 ? (big ? 0.1f : 0.07f) : 0.05f));
             g.fillRect (juce::Rectangle<float> (plot.getWidth(), 1.0f).withY (y));
         }
 
@@ -217,10 +219,11 @@ public:
         const auto showMarkers = onlyFilter < 0 || isMouseOver() || isMouseButtonDown();
 
         for (int filterIndex = 1; filterIndex >= 0; --filterIndex)
-            if (showMarkers && shows (filterIndex) && isModulated (filterIndex) && ! (filterIndex == 1 && filter2Replaced()))
+            if (big && showMarkers && shows (filterIndex) && isModulated (filterIndex) && ! (filterIndex == 1 && filter2Replaced()))
                 drawModMarker (g, plot, filterIndex, markers[(size_t) filterIndex], filterColour (filterIndex));
 
-        if (showMarkers && shows (1) && ! filter2Replaced())
+        // (A small graph: a Filter 2 that passes everything has no marker until the mouse is over it.)
+        if (showMarkers && shows (1) && ! filter2Replaced() && (big || isMouseOver() || isMouseButtonDown() || ! isPassThrough (processorRef, 1)))
             drawMarker (g, plot, markers[1], 1, filterColour (1));
         if (showMarkers && shows (0))
             drawMarker (g, plot, markers[0], 0, filterColour (0));
@@ -793,7 +796,16 @@ private:
 
         if (withMod)
         {
-            // The modulated shadow: the same round-capped trace, thinner and faint.
+            // The modulated shadow: the same round-capped trace, thinner and faint; dashed in a small graph.
+            if (isCompact())
+            {
+                juce::Path dashed;
+                const float dashes[] { 3.0f, 4.0f };
+                juce::PathStrokeType (1.3f).createDashedStroke (dashed, path, dashes, 2);
+                g.setColour (colour.withAlpha (parallel ? 0.35f : 0.5f));
+                g.fillPath (dashed);
+                return;
+            }
             IlanaTrace::paintTrace (g, path, colour.withAlpha (parallel ? 0.22f : 0.3f), 1.2f);
             return;
         }
@@ -851,6 +863,14 @@ private:
             for (int bin = binLow; bin <= binHigh; ++bin)
                 magnitude = juce::jmax (magnitude, std::abs (fftOutput[(size_t) bin]));
 
+            // (Low down a bin is many pixels wide: run between its neighbours, not in steps.)
+            if (binHigh <= binLow + 1)
+            {
+                const auto place = juce::jlimit (1.0, (double) (fftSize / 2 - 2), frequencyLow * (double) fftSize / sampleRate);
+                const auto part = (float) (place - std::floor (place));
+                magnitude = std::abs (fftOutput[(size_t) place]) * (1.0f - part) + std::abs (fftOutput[(size_t) place + 1]) * part;
+            }
+
             const auto normalized = magnitude / (float) fftSize * 4.0f;
             buckets[(size_t) x] = normalized;
             peakNormalized = juce::jmax (peakNormalized, normalized);
@@ -874,7 +894,7 @@ private:
         path.lineTo (plot.getRight(), plot.getBottom());
         path.closeSubPath();
 
-        g.setColour (juce::Colours::white.withAlpha (0.07f));
+        g.setColour (juce::Colours::white.withAlpha (0.09f));
         g.fillPath (path);
     }
 
@@ -971,8 +991,11 @@ private:
     // corner.
     void drawMarker (juce::Graphics& g, juce::Rectangle<float> plot, juce::Point<float> centre, int filterIndex, juce::Colour colour) const
     {
-        g.setColour (colour.withAlpha (0.25f));
-        g.fillRect (juce::Rectangle<float> (1.0f, plot.getHeight()).withX (centre.x - 0.5f).withY (plot.getY()));
+        if (! isCompact())
+        {
+            g.setColour (colour.withAlpha (0.25f));
+            g.fillRect (juce::Rectangle<float> (1.0f, plot.getHeight()).withX (centre.x - 0.5f).withY (plot.getY()));
+        }
 
         const auto dot = juce::Rectangle<float> (markerSize, markerSize).withCentre (centre);
         g.setColour (IlanaTheme::Ui::bg.withAlpha (0.8f));

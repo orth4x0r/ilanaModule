@@ -99,7 +99,7 @@ public:
                 g.fillRoundedRectangle (getLocalBounds().toFloat(), 6.0f);
             }
             g.setColour (on ? IlanaTheme::Ui::header : isMouseOver() ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
-            g.setFont (IlanaTheme::font (quietSize, true));
+            g.setFont (IlanaTheme::font (quietSize, on));
             IlanaTheme::drawFitted (g, label, getLocalBounds(), juce::Justification::centred, 1);
             return;
         }

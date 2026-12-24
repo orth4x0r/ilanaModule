@@ -1065,7 +1065,7 @@ void SourceTab::paintCompact (juce::Graphics& g) const
         g.fillRoundedRectangle (bounds, 6.0f);
     }
     g.setColour (selected ? IlanaTheme::Ui::header : isMouseOver() ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
-    g.setFont (compactTabFont());
+    g.setFont (selected ? compactTabFont() : juce::Font (IlanaTheme::font (14.5f)));
     IlanaTheme::drawFitted (g, compactLabel, getLocalBounds().reduced (3, 0), juce::Justification::centred, 1); // off-grid
 }
 

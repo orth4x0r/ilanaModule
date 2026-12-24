@@ -18,6 +18,7 @@ enum class Icon
     ChevronLeft,
     ChevronRight,
     Star,
+    StarOutline,
     More,
     Save,
     Scope,
@@ -79,15 +80,19 @@ inline juce::Path make (Icon icon, juce::Rectangle<float> r)
         }
 
         case Icon::ChevronLeft:
-            stroke (svg ("M8 4.5L5.5 7 8 9.5"), 1.3f); // (the sheet draws a small 13 px ‹)
+            stroke (svg ("M8.8 3L4.8 7l4 4"), 1.6f);
             break;
 
         case Icon::ChevronRight:
-            stroke (svg ("M6 4.5L8.5 7 6 9.5"), 1.3f);
+            stroke (svg ("M5.2 3l4 4-4 4"), 1.6f);
             break;
 
         case Icon::Star:
             filled = svg ("M7 1l1.8 3.9 4.2.5-3.1 2.9.8 4.2L7 10.4 3.3 12.5l.8-4.2L1 5.4l4.2-.5z");
+            break;
+
+        case Icon::StarOutline:
+            stroke (svg ("M7 1.4l1.7 3.7 3.9.5-2.9 2.7.8 3.9L7 10.2 3.5 12.2l.8-3.9L1.4 5.6l3.9-.5z"), 1.4f);
             break;
 
         case Icon::More:
@@ -149,6 +154,12 @@ public:
     void setFlat (bool shouldBeFlat)
     {
         flat = shouldBeFlat;
+        repaint();
+    }
+
+    void setIcon (IlanaIcons::Icon newIcon)
+    {
+        icon = newIcon;
         repaint();
     }
 

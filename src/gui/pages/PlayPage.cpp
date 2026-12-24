@@ -82,7 +82,7 @@ void ViewPills::paint (juce::Graphics& g)
             g.fillRoundedRectangle (cell, 6.0f);
         }
         g.setColour (on ? IlanaTheme::Ui::header : hovered ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
-        g.setFont (pillFont());
+        g.setFont (on ? pillFont() : juce::Font (IlanaTheme::font (14.5f)));
         const auto marked = ! on && isMarked != nullptr && isMarked (option);
         g.drawText (labels[option], marked ? cell.withTrimmedLeft (8.0f) : cell, juce::Justification::centred);
         if (marked)
@@ -438,8 +438,8 @@ void SourceCarouselCard::refreshSources ()
         const auto armed = armedModSource() == selected;
         auto text = armed ? juce::String ("Click a knob")
                   : slots.empty() ? juce::String ("Assign")
-                                  : destinationShortName (processorRef.readModSlot (slots.front()).destination)
-                                        + (slots.size() > 1 ? " +" + juce::String ((int) slots.size() - 1) : juce::String());
+                  : slots.size() > 1 ? juce::String ((int) slots.size()) + " targets"
+                                  : destinationShortName (processorRef.readModSlot (slots.front()).destination);
         if (text != chipText)
         {
             chipText = text;
@@ -489,7 +489,6 @@ void SourceCarouselCard::buildBody ()
         const auto prefix = SourceEditor::envelopePrefix (juce::jmax (0, env));
         auto display = std::make_unique<EnvelopeDisplay> (processorRef, prefix, colour, false);
         display->setSlim (true);
-        display->setHandlesOnHover (true);
         graph = std::move (display);
         for (const auto& [suffix, label] : { std::pair<const char*, const char*> { "_delay", "DELAY" }, { "_attack", "ATTACK" }, { "_hold", "HOLD" },
                                              { "_decay", "DECAY" }, { "_sustain", "SUSTAIN" }, { "_release", "RELEASE" } })
@@ -796,7 +795,7 @@ void SubWaveDisplay::paint (juce::Graphics& g)
     IlanaTheme::paintWell (g, *this, bounds, 4.0f);
     const auto plot = bounds.reduced (4.0f, 2.0f);
     const auto shape = juce::roundToInt (read ("sub_shape"));
-    const auto cycles = juce::roundToInt (read ("sub_octave")) == 1 ? 1.0 : 2.0;
+    const auto cycles = juce::roundToInt (read ("sub_octave")) == 1 ? 1.5 : 3.0; // (an octave lower is half as many)
     const auto colour = (double) juce::jlimit (0.0f, 1.0f, read ("sub_colour"));
     juce::Path path;
     const auto steps = juce::jmax (16, (int) plot.getWidth() * 2);
@@ -908,7 +907,7 @@ void NoiseColourDisplay::paint (juce::Graphics& g)
         peak = juce::jmax (peak, std::abs (sum));
     }
     juce::Path path;
-    const auto reach = (double) plot.getHeight() * 0.5 * (0.6 + 0.4 * level) / peak;
+    const auto reach = (double) plot.getHeight() * 0.5 * (0.85 + 0.15 * level) / peak;
     for (int i = 0; i <= steps; ++i)
     {
         const juce::Point<float> point (plot.getX() + plot.getWidth() * (float) i / (float) steps, plot.getCentreY() - (float) (wave[(size_t) i] * reach));
@@ -1489,6 +1488,7 @@ PlayPage::PlayPage (IlanaSynthAudioProcessor& p)
         {
             auto& row = bodyRows[(size_t) tab];
             row.setButtonText (rowNames[tab]);
+            row.setChevron (tab == keysTab);
             row.setTooltip (juce::String (rowNames[tab]) + "\nOpens its controls.");
             row.onClick = [this, tab] { openPhysical (tab); };
             bodyList.addAndMakeVisible (row);

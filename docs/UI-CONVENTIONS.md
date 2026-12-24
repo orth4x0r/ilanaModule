@@ -45,6 +45,7 @@ The rules every page follows, so a control looks and reads the same wherever it 
 - Cards are a plain panel with no outline; a picture runs edge to edge. Menus in a card are bare words with a chevron.
 - Only live things have colour: an oscillator's name, its picture and its rings; SUB, NOISE and the bottom bar are neutral.
 - What a control says stays in its tooltip; the live value line shows over the tabs while a knob moves.
+- The column pictures follow ilana's mockup in detail (2026-12-24, "the mockup had a bunch of stuff that looked better"): graph handles are hollow rings that always show, the playing spot is a white dot, the traces are thick over a stronger fill; no badge or "+N" beside a knob until the mouse is on it; "+" links are packed to the left, and when no column has a stage on, the wave pictures take the freed height; names that are not picked are regular weight.
 
 ## Vocabulary: one name for one thing (UI review 10, I10-3, I10-13)
 - **RANDOMISE** (the dice): scramble the parameters. The header's dice menu randomises the patch or a part of it; the FX page's dice (tooltip "Randomise FX") the chain. **RANDOM PRESET** (the browser) is a different action: it loads an existing preset from the list shown.

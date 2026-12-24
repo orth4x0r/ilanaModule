@@ -3332,6 +3332,7 @@ void OscPage::updateCardPictures ()
         aux[(size_t) index]->octDown.setEnabled (canStepOctave (index, -1));
         aux[(size_t) index]->octUp.setEnabled (canStepOctave (index, 1));
         updateStatus (index);
+        updateBodyNote (index);
         dimSampleButtons (index);
 
         const auto* sample = processorRef.getSampleForOsc (index);

@@ -161,17 +161,20 @@ public:
         const auto second = getSecondOutputBounds();
         g.setFont (IlanaTheme::font (IlanaTheme::TextSize::minInteractive, routes > 0));
         g.setColour (IlanaTheme::Ui::text2.interpolatedWith (IlanaTheme::Ui::text, routes > 0 ? 1.0f : lit));
-        IlanaTheme::drawFitted (g, name, getLocalBounds().withTrimmedLeft (juce::roundToInt (bounds.getX() + (routes > 0 ? 21.5f : 18.5f)))
-                                    .withTrimmedRight (second.isEmpty() ? 5 : (int) secondOutputRoom + 4),
+        IlanaTheme::drawFitted (g, name, getLocalBounds().withTrimmedLeft (juce::roundToInt (bounds.getX() + (routes > 0 ? 24.5f : 18.5f)))
+                                    .withTrimmedRight (second.isEmpty() ? 1 : (int) secondOutputRoom + 1),
                           juce::Justification::centredLeft, 1);
 
         if (! second.isEmpty())
         {
             const auto hot = highlightedModSource() == secondIndex;
-            g.setColour (colour.withAlpha (hot ? 0.35f : 0.15f));
-            g.fillRoundedRectangle (second, 3.0f);
-            g.setColour (colour.withAlpha (0.8f));
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
+            if (hot)
+            {
+                g.setColour (colour.withAlpha (0.35f));
+                g.fillRoundedRectangle (second, 3.0f);
+            }
+            g.setColour (hot ? IlanaTheme::Ui::text : IlanaTheme::Ui::text3);
+            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny));
             g.drawText ("OUT 2", second, juce::Justification::centred);
         }
     }

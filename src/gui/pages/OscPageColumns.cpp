@@ -10,10 +10,10 @@ using namespace IlanaTheme;
 namespace
 {
     // Every column's measures, in design pixels from its top (the picture's own numbers).
-    constexpr int pictureY = 32, pictureH = 118, stripH = 24, zoneY = 160, zoneH = 82, rowH = 24, linkRowY = 214;
+    constexpr int pictureY = 32, pictureH = 118, stripH = 24, zoneY = 160, zoneH = 82, rowH = 24, zoneRows = 3, linkRowY = 214;
     constexpr int knobRow1 = 260, knobRow2 = 324, smallKnobY = 177;
     constexpr float firstCentre = 36.0f, centreStep = 67.3f, smallFirst = 32.0f, smallStep = 52.6f;
-    constexpr int bigDial = 39, smallDial = 33, bigCell = 66, smallCell = 52;
+    constexpr int bigDial = 39, smallDial = 33, bigCell = 66, smallCell = 52, noteW = 110;
     constexpr float nameText = 12.9f, smallNameText = 12.6f, valueText = 16.7f, smallValueText = 15.0f, menuText = 15.3f, titleMenuText = 15.8f;
 
     void styleKnob (KnobControl& knob, bool small)
@@ -72,6 +72,7 @@ void OscPage::applyColumnStyle (int index)
     phys.hardness.setLabelText ("HARD");
     phys.excitePos.setLabelText ("POSITION");
 
+    osc.on.getButton().getProperties().set ("switchHeight", 12.0f);
     for (auto* amount : { &osc.warpAmt, &osc.spectralAmt, &osc.warp2Amt })
         amount->setLabelText ({});
 
@@ -118,6 +119,13 @@ void OscPage::layoutColumns()
 {
     cards.clear();
     const auto shown = shownList();
+    // Every column a wavetable with nothing added: two lines of links are enough, and the third is the pictures'.
+    pictureGrow = ! shown.empty() && std::all_of (shown.begin(), shown.end(), [this] (int osc)
+    {
+        const juce::String prefix (OscillatorIds::prefixes[(size_t) osc]);
+        const auto off = [&] (const char* suffix) { return readChoice (prefix + suffix) == 0; };
+        return kindOf (osc) == Kind::wavetable && off ("_warp") && off ("_spectral") && off ("_warp2") && off ("_scale") && off ("_chord");
+    }) ? rowH : 0;
     for (size_t i = 0; i < shown.size(); ++i)
     {
         CardGeometry card;
@@ -186,24 +194,22 @@ void OscPage::layoutColumn (CardGeometry& card)
     const auto natural = [] (ComboControl& menu) { return IlanaLookAndFeel::bareNaturalWidth (menu.getComboBox()); };
     const auto big = [&] (KnobControl& knob, int column, int centreY) { place (knob, dialCell ((float) x + firstCentre + centreStep * (float) column, centreY, false)); };
 
-    // The header: OSC n, its type, the FM chip, "..." and the switch.
+    // The header: OSC n, its type, "..." and the switch.
     card.header = card.bounds.withHeight (pictureY);
     const auto headY = y + 17;
     const auto nameW = juce::GlyphArrangement::getStringWidthInt (juce::Font (columnTitleFont()), "OSC " + juce::String (index + 1));
-    const auto typeX = left + nameW + Space::s8;
-    place (osc.on, juce::Rectangle<int> (26, 15).withCentre ({ x + w - 24, headY }));
+    const auto typeX = left + nameW + Space::s16;
+    place (osc.on, juce::Rectangle<int> (26, 15).withCentre ({ x + w - 22, headY }));
     place (pieces.moreButton, juce::Rectangle<int> (22, 20).withCentre ({ x + w - 49, headY }));
     place (osc.mode, { typeX, headY - 11, juce::jmin (natural (osc.mode), x + w - 84 - typeX), 22 });
-    const auto chipX = osc.mode.getRight() + Space::s4;
-    card.statusArea = { chipX, headY - 9, juce::jmax (0, x + w - 84 - chipX), 18 };
-    if (card.statusArea.getWidth() > 30)
-        place (pieces.status, card.statusArea);
+    card.statusArea = {}; // (its FM routes: the "..." menu, the type's tooltip and the FM page)
 
     // The picture, edge to edge; a type whose picture has no name of its own gets a line for it on top.
     // (An operator on its Operator Env has no unison: its picture takes that row's height and the rest stands lower.)
     const auto opEnv = card.kind == Kind::fm && OscRole::usesOperatorEg (processorRef, index);
     const auto lower = opEnv && ! unisonShown (index) ? knobRow2 - knobRow1 : 0;
-    card.well = { x, y + pictureY, w, pictureH + lower };
+    const auto taller = pictureGrow; // (what no column in the row needs under its picture is the pictures')
+    card.well = { x, y + pictureY, w, pictureH + lower + taller };
     const auto strip = card.well.withHeight (stripH);
     const auto under = card.well.withTrimmedTop (stripH);
     const auto titleMenu = [&] (juce::Component& menu, int width) { place (menu, { left, strip.getY() + 1, juce::jmin (width, right - left), 22 }); };
@@ -276,7 +282,7 @@ void OscPage::layoutColumn (CardGeometry& card)
         return at;
     };
 
-    const auto zone = y + zoneY + lower;
+    const auto zone = y + zoneY + lower + taller;
     switch (card.kind)
     {
         case Kind::wavetable:
@@ -294,8 +300,6 @@ void OscPage::layoutColumn (CardGeometry& card)
                 else
                     menuLink (s, *stages[s].menu, stages[s].text, stages[s].tip);
 
-            // (Nothing on: WARP and WARP 2, then SPECTRAL, so the three lines stand and turning one on moves nothing.)
-            const auto idle = active.empty() && ! scaleOn && ! chordOn;
             const auto stageLinks = links;
             links.clear();
             auto lastLinks = links;
@@ -307,8 +311,10 @@ void OscPage::layoutColumn (CardGeometry& card)
             }
             auto oneLine = stageLinks;
             oneLine.insert (oneLine.end(), lastLinks.begin(), lastLinks.end());
-            const auto fits = widthOf (oneLine) <= right - left;
-            const auto rows = (int) active.size() + (scaleOn || chordOn ? 1 : 0) + (oneLine.empty() ? 0 : fits || stageLinks.empty() || lastLinks.empty() ? 1 : 2);
+            // One line where it fits; two while there is room for them, so WARP stands level with the next column's.
+            const auto used = (int) active.size() + (scaleOn || chordOn ? 1 : 0), room = zoneRows - taller / rowH;
+            const auto fits = widthOf (oneLine) <= right - left && (used + 2 > room || stageLinks.empty() || lastLinks.empty());
+            const auto rows = used + (oneLine.empty() ? 0 : fits || stageLinks.empty() || lastLinks.empty() ? 1 : 2);
             const auto pitch = juce::jmin (rowH, zoneH / juce::jmax (1, rows));
             auto centreY = zone + 7;
 
@@ -329,13 +335,7 @@ void OscPage::layoutColumn (CardGeometry& card)
                 scaleChordLine (left, centreY, true);
                 centreY += pitch;
             }
-            if (idle && stageLinks.size() == 3)
-            {
-                lay ({ stageLinks[0], stageLinks[2] }, left, centreY);
-                lay ({ stageLinks[1] }, left, centreY + rowH);
-                lay (lastLinks, left, centreY + 2 * rowH);
-            }
-            else if (fits)
+            if (fits)
                 lay (oneLine, left, centreY);
             else
             {
@@ -369,13 +369,13 @@ void OscPage::layoutColumn (CardGeometry& card)
 
         case Kind::physical:
         {
-            titleMenu (osc.excite, natural (osc.excite));
             if (isModalEngine (index))
                 place (pieces.modal->modesPicture, under);
             else if (isElectric (index))
                 place (waveDisplay (index), under);
             else
                 place (pieces.stringView, under);
+            titleMenu (osc.excite, natural (osc.excite));
 
             // The five that change this instrument most, in the order they are reached for.
             const auto excite = readChoice (prefix + "_excite");
@@ -488,9 +488,34 @@ void OscPage::paintColumn (juce::Graphics& g, const CardGeometry& card) const
     g.fillRoundedRectangle (card.bounds.toFloat(), 11.0f);
     g.setColour (shade (Ui::well));
     g.fillRect (card.well);
+    if (const auto& note = aux[(size_t) index]->bodyNote; note.isNotEmpty())
+    {
+        g.setColour (shade (Ui::text2));
+        g.setFont (font (TextSize::label));
+        drawFitted (g, note, bodyNoteArea (card), juce::Justification::centredRight, 1);
+    }
     g.setColour (shade (oscColour (index)));
     g.setFont (columnTitleFont());
     drawFitted (g, "OSC " + juce::String (index + 1), juce::Rectangle<int> (card.bounds.getX() + Space::s12, card.bounds.getY() + 5, 60, 24), juce::Justification::centredLeft, 1);
+}
+
+// The body a Physical column's string rings in, at the right of the instrument's line.
+juce::Rectangle<int> OscPage::bodyNoteArea (const CardGeometry& card)
+{
+    return juce::Rectangle<int> (card.well.getX(), card.well.getY(), card.well.getWidth() - Space::s12, stripH).removeFromRight (noteW);
+}
+
+void OscPage::updateBodyNote (int index)
+{
+    auto& pieces = *aux[(size_t) index];
+    const auto string = isColumns() && kindOf (index) == Kind::physical && ! isModalEngine (index) && ! isElectric (index);
+    const auto note = string ? pieces.stringView.instrumentNote() : juce::String();
+    if (note == pieces.bodyNote)
+        return;
+    pieces.bodyNote = note;
+    for (const auto& card : cards)
+        if (card.osc == index)
+            repaint (bodyNoteArea (card));
 }
 
 juce::FontOptions OscPage::columnTitleFont() { return font (19.1f, true); }
@@ -538,6 +563,9 @@ void OscPage::addColumnItems (juce::PopupMenu& menu, int index)
     };
 
     item ("All controls...", [index] (OscPage& page) { page.openAllControls (index); });
+    // (What the FM routes make of it: an operator's OUT or MOD, or who bends whom. It opens the FM page.)
+    if (const auto role = OscRole::describeLong (processorRef, index); role.isNotEmpty() && FmOperatorInfo::hooks().openOperator != nullptr)
+        item (role, [index] (OscPage&) { FmOperatorInfo::hooks().openOperator (index); });
     menu.addSeparator();
 
     const auto choices = [&] (const juce::String& title, const juce::String& id, const juce::StringArray& names, const std::vector<int>& values)

@@ -1078,6 +1078,9 @@ private:
     void layoutPage();
     void layoutColumns();
     void layoutColumn (CardGeometry& card);
+    static juce::Rectangle<int> bodyNoteArea (const CardGeometry& card);
+    void updateBodyNote (int index);
+    int pictureGrow = 0; // (the columns' pictures: this much taller while nothing under them needs the room)
     void applyColumnStyle (int index);
     void paintColumn (juce::Graphics& g, const CardGeometry& card) const;
     static juce::FontOptions columnTitleFont();
@@ -1229,6 +1232,7 @@ private:
               spreadView (p, index), partials (p, index), status (p, index), outBar (p, index),
               xfadeBar (p.apvts, juce::String (OscillatorIds::prefixes[(size_t) index]) + "_sample_loop_xfade", "CROSSFADE") {}
 
+        juce::String bodyNote; // (a Physical column: the body its string rings in)
         std::array<QuietLink, 6> links; // (a column's: Warp, Spectral, Warp 2, Scale, Chord, "9 more")
         PhysicalView stringView;
         OperatorEnvDisplay opEnvGraph;

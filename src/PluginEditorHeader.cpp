@@ -238,6 +238,7 @@ void IlanaSynthAudioProcessorEditor::updateHeaderButtons()
 
     presetDisplay.setPreset (presetDisplayName, shownCategory, isFavourite (shownPresetName), isPatchEdited());
     favButton.setToggleState (isFavourite (shownPresetName), juce::dontSendNotification);
+    favButton.setIcon (isFavourite (shownPresetName) ? IlanaIcons::Icon::Star : IlanaIcons::Icon::StarOutline);
     favButton.setIconColour (isFavourite (shownPresetName) ? std::optional<juce::Colour> (juce::Colour (0xffffd447))
                                                            : std::nullopt);
     abButton.setButtonText (showingA ? "A" : "B");

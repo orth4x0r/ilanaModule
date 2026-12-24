@@ -4,6 +4,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include "../ParameterEchoGuard.h"
+#include "IlanaLookAndFeel.h"
 
 #include <cmath>
 #include <vector>
@@ -24,8 +25,8 @@
 //             gated by IlanaAnim::ChangeGate
 namespace IlanaTrace
 {
-inline constexpr float width = 2.0f;
-inline constexpr float areaTop = 0.26f, areaBottom = 0.05f; // (the fill under a trace fades to its base)
+inline constexpr float width = 2.4f;
+inline constexpr float areaTop = 0.32f, areaBottom = 0.03f; // (the fill under a trace fades to its base)
 
 inline juce::PathStrokeType stroke (float lineWidth = width)
 {
@@ -45,6 +46,31 @@ inline void fillFading (juce::Graphics& g, const juce::Path& shape, juce::Colour
     const auto farEdge = baseY - bounds.getY() >= bounds.getBottom() - baseY ? bounds.getY() : bounds.getBottom();
     g.setGradientFill (juce::ColourGradient (colour.withMultipliedAlpha (areaTop), 0.0f, farEdge, colour.withMultipliedAlpha (areaBottom), 0.0f, baseY, false));
     g.fillPath (shape);
+}
+
+// A point on a trace that can be dragged: a ring in the trace's colour, dark inside; lighter under the mouse.
+inline void paintHandle (juce::Graphics& g, juce::Point<float> centre, juce::Colour colour, bool hovered = false)
+{
+    const auto ring = juce::Rectangle<float> (8.0f, 8.0f).withCentre (centre);
+    if (hovered)
+    {
+        g.setColour (colour.withAlpha (0.35f));
+        g.fillEllipse (ring.expanded ((float) IlanaTheme::Space::s4));
+    }
+    // (Two fills: a stroked circle costs several times as much, and these are painted every frame.)
+    g.setColour (colour);
+    g.fillEllipse (juce::Rectangle<float> (10.0f, 10.0f).withCentre (centre));
+    g.setColour (hovered ? juce::Colours::white : IlanaTheme::Ui::well);
+    g.fillEllipse (juce::Rectangle<float> (6.0f, 6.0f).withCentre (centre));
+}
+
+// Where the sound is on a trace now: a white dot in a soft disc of the trace's colour.
+inline void paintPlace (juce::Graphics& g, juce::Point<float> centre, juce::Colour colour, float alpha = 1.0f)
+{
+    g.setColour (colour.withMultipliedAlpha (0.3f * alpha));
+    g.fillEllipse (juce::Rectangle<float> (18.0f, 18.0f).withCentre (centre));
+    g.setColour (juce::Colours::white.withAlpha (alpha));
+    g.fillEllipse (juce::Rectangle<float> (7.2f, 7.2f).withCentre (centre));
 }
 
 // The trace closed down to `baseY` between its first and last x, filled softly.

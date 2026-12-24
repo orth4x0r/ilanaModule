@@ -105,6 +105,15 @@ public:
 
         IlanaTrace::paintTrace (g, path, curveColour);
 
+        // PLAY's: a dashed line where the key's hold ends and RELEASE starts.
+        if (slim)
+        {
+            const juce::Point<float> end (geo.xS, geo.ySustain);
+            g.setColour (curveColour.withAlpha (0.45f));
+            for (auto y = end.y + 6.0f; y < geo.yBottom; y += 6.0f)
+                g.fillRect (juce::Rectangle<float> (end.x - 0.5f, y, 1.0f, juce::jmin (2.0f, geo.yBottom - y)));
+        }
+
         // Stage handles.
         const auto handles = stageHandles (geo);
         const auto showHandles = ! handlesOnHover || isMouseOver() || dragHandle >= 0;
@@ -112,6 +121,12 @@ public:
         for (int i = 0; i < 4 && showHandles; ++i)
         {
             const auto hovered = hoverHandle == i;
+
+            if (slim)
+            {
+                IlanaTrace::paintHandle (g, handles[i], curveColour, hovered);
+                continue;
+            }
 
             if (hovered)
             {
@@ -129,7 +144,7 @@ public:
         // hovered.
         const auto tensionPoints = tensionHandlePositions (geo);
 
-        for (int segment = 0; segment < 3 && showHandles; ++segment)
+        for (int segment = 0; segment < 3 && showHandles && (! slim || isMouseOver() || dragHandle >= 0); ++segment)
         {
             const auto& point = tensionPoints[(size_t) segment];
             const auto tensionActive = hoverHandle == firstCurveHandle + segment || dragHandle == firstCurveHandle + segment;
@@ -152,6 +167,10 @@ public:
             const auto fade = playhead.has_value() ? 1.0f : dotFade;
             const auto at = lastDot;
 
+            if (slim)
+                IlanaTrace::paintPlace (g, at, curveColour, fade);
+            else
+            {
             // A soft halo, a ring in the curve's colour with a white rim,
             // and one ripple when a note starts.
             juce::ColourGradient halo (curveColour.withAlpha (0.45f * fade), at.x, at.y,
@@ -162,6 +181,7 @@ public:
             g.fillEllipse (juce::Rectangle<float> (9.0f, 9.0f).withCentre (at));
             g.setColour (juce::Colours::white.withAlpha (0.9f * fade));
             g.drawEllipse (juce::Rectangle<float> (9.0f, 9.0f).withCentre (at), 1.4f);
+            }
 
             if (const auto age = (juce::Time::getMillisecondCounterHiRes() - pingMs) / 450.0; age >= 0.0 && age < 1.0)
             {
@@ -349,9 +369,11 @@ private:
 
     static std::array<juce::Point<float>, 4> stageHandles (const Geometry& geo)
     {
+        // (SUSTAIN's stands where the key is let go; mid-stage when RELEASE's would lie on top of it.)
+        const auto apart = juce::Point<float> (geo.xS, geo.ySustain).getDistanceFrom ({ geo.xR, geo.yBottom }) > 14.0f;
         return { juce::Point<float> { geo.xA, geo.yTop },
                  juce::Point<float> { geo.xD, geo.ySustain },
-                 juce::Point<float> { (geo.xD + geo.xS) * 0.5f, geo.ySustain },
+                 juce::Point<float> { apart ? geo.xS : (geo.xD + geo.xS) * 0.5f, geo.ySustain },
                  juce::Point<float> { geo.xR, geo.yBottom } };
     }
 
@@ -549,7 +571,8 @@ private:
         const auto headX = trailHead > 0.0f ? pointAt (geo, trailHead, from).x : 1.0e9f;
 
         // The area under the lit stretch brightens in one fill, its strength running along x: a fill per segment cost
-        // most of the picture's frame and left a seam at every joint.
+        // most of the picture's frame and left a seam at every joint. (Not in PLAY's: its fill is one even fade.)
+        if (! slim)
         {
             juce::Path wash;
             juce::ColourGradient light;

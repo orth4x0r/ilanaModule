@@ -59,6 +59,8 @@ void PlayPage::styleControls()
     }
     for (auto* menu : { subShape.get(), noiseType.get() })
         menu->setLabelText ({});
+    for (auto* toggle : { subOn.get(), noiseOn.get(), stringsOn.get(), bodyOn.get(), boardOn.get(), westOn.get() })
+        toggle->getButton().getProperties().set ("switchHeight", 12.0f);
 
     for (auto* display : std::initializer_list<juce::Component*> { &filterDisplay, westDisplay.get() })
         display->getProperties().set ("well", "flat");
@@ -121,15 +123,15 @@ void PlayPage::paint (juce::Graphics& g)
         g.setFont (font (titleSize, true));
         drawFitted (g, title, juce::Rectangle<int> (area.getX() + Space::s12, area.getY() + titleY - 11, 62, 22), juce::Justification::centredLeft, 1);
     };
-    card (subBounds, "SUB", Ui::text.withMultipliedAlpha (readInt ("subosc_on") != 0 ? 1.0f : cardOffAlpha));
-    card (noiseBounds, "NOISE", Ui::text.withMultipliedAlpha (readInt ("noise_on") != 0 ? 1.0f : cardOffAlpha));
+    card (subBounds, "SUB", Ui::text);
+    card (noiseBounds, "NOISE", Ui::text);
     card (bodyListBounds, {}, {});
     card (filterBounds, "FILTER", filterCardColour());
 }
 
 juce::Rectangle<int> PlayPage::switchIn (juce::Rectangle<int> card)
 {
-    return juce::Rectangle<int> (26, 15).withCentre ({ card.getRight() - 24, card.getY() + titleY });
+    return juce::Rectangle<int> (26, 15).withCentre ({ card.getRight() - 22, card.getY() + titleY });
 }
 
 void PlayPage::layoutSubNoise()
@@ -166,7 +168,7 @@ void PlayPage::layoutBodyList()
         const auto row = juce::Rectangle<int> (area.getX(), area.getY() + i * rowH, area.getWidth(), rowH);
         bodyRows[(size_t) i].setBounds (row);
         if (switches[i] != nullptr)
-            switches[i]->setBounds (juce::Rectangle<int> (26, 15).withCentre ({ row.getRight() - 24, row.getCentreY() }));
+            switches[i]->setBounds (juce::Rectangle<int> (26, 15).withCentre ({ row.getRight() - 22, row.getCentreY() }));
     }
 }
 
@@ -182,6 +184,15 @@ void BodyRow::paintButton (juce::Graphics& g, bool over, bool)
     g.setFont (font (rowSize));
     const auto textW = juce::GlyphArrangement::getStringWidthInt (juce::Font (font (rowSize)), getButtonText()) + 2;
     drawFitted (g, getButtonText(), getLocalBounds().withTrimmedLeft (Space::s12).withWidth (juce::jmin (textW, getWidth() - 60)), juce::Justification::centredLeft, 1); // off-grid
+    if (chevron)
+    {
+        const juce::Point<float> at ((float) getWidth() - 22.0f, (float) getHeight() * 0.5f);
+        juce::Path mark;
+        mark.startNewSubPath (at.x - 1.8f, at.y - 3.6f);
+        mark.lineTo (at.x + 1.8f, at.y);
+        mark.lineTo (at.x - 1.8f, at.y + 3.6f);
+        g.strokePath (mark, juce::PathStrokeType (1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
 }
 
 void PlayPage::layoutFilterCard()
@@ -365,12 +376,9 @@ void SourceCarouselCard::resized()
     const auto centre = titleY;
     edit.setBounds ({ getWidth() - Space::s8 - edit.idealWidth(), centre - 10, edit.idealWidth(), 20 });
     auto right = edit.getX() - Space::s4;
+    const auto shapeRight = right, shapeW = shape != nullptr ? juce::jmin (110, IlanaLookAndFeel::bareNaturalWidth (shape->getComboBox())) : 0;
     if (shape != nullptr)
-    {
-        const auto width = juce::jmin (110, IlanaLookAndFeel::bareNaturalWidth (shape->getComboBox()));
-        shape->setBounds ({ right - width, centre - 11, width, 22 });
-        right = shape->getX() - Space::s4;
-    }
+        right -= shapeW + Space::s4;
 
     // As many pills as fit before "+"; past that the row shows a window of them that always holds the selected one,
     // and the arrows step through the rest.
@@ -432,7 +440,11 @@ void SourceCarouselCard::resized()
         next.setBounds ({ x, centre - 8, 16, 16 });
         x += 18;
     }
-    add.setBounds ({ x + 2, centre - 9, 18, 18 });
+    x = juce::jmin (x + Space::s6, right - addRoom);
+    add.setBounds ({ x, centre - 9, 18, 18 });
+    // The shape follows the "+" (LFO 1, 2, 3, +, Triangle), or stands against Edit when the pills need the room.
+    if (shape != nullptr)
+        shape->setBounds ({ juce::jmin ((add.isVisible() ? add.getRight() : x) + Space::s12, shapeRight - shapeW), centre - 11, shapeW, 22 });
     layoutBody();
 }
 

@@ -458,10 +458,11 @@ class BodyRow : public juce::Button
 public:
     BodyRow() : juce::Button ({}) { setMouseCursor (juce::MouseCursor::PointingHandCursor); }
     void setOpen (bool shouldBeOpen) { open = shouldBeOpen; repaint(); }
+    void setChevron (bool shouldShow) { chevron = shouldShow; } // (a row without a switch, KEYS: a mark in its place)
     void paintButton (juce::Graphics& g, bool over, bool down) override;
 
 private:
-    bool open = false;
+    bool open = false, chevron = false;
 };
 
 // The panel such a name opens. A click elsewhere closes it (its own list and the tuning notes aside).

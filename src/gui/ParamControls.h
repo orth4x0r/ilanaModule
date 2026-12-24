@@ -2745,7 +2745,8 @@ private:
 
         // A packed knob's "+N" sat on its own rings (its cell has no room round them, UI review 26): it goes up into
         // the parent, just clear of the outer ring's top right, so it can stand outside the knob's box.
-        const auto wantsVisible = ! compact && ! isBar() && (roomBeside ? ! modRouting.routings.empty() : (int) modRouting.routings.size() > shownRings);
+        const auto wantsVisible = ! compact && ! isBar() && (calmGap <= 0 || badgesShown) // (PLAY's knobs: the rings alone until the mouse is on one)
+                                  && (roomBeside ? ! modRouting.routings.empty() : (int) modRouting.routings.size() > shownRings);
         auto* parent = getParentComponent();
         const auto lifted = packedD > 0.0f && ! roomBeside && parent != nullptr;
         auto* host = lifted ? parent : static_cast<juce::Component*> (this);

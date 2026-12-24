@@ -1606,13 +1606,13 @@ void IlanaSynthAudioProcessorEditor::layoutChips (juce::Rectangle<int> row)
     for (size_t g = 0; g < 3; ++g)
         groups += members[g].empty() ? 0 : 1;
     const auto usable = (float) row.getWidth() - (float) chipPickerWidth - chipGroupGap * (float) juce::jmax (0, groups - 1) - chipGroupGap;
-    // (Room to spare is shared out between the names, up to a little each: 2026-12-23.)
+    // (Room to spare is shared out between the names, so the row reaches the "+": 2026-12-23.)
     auto spare = 0.0f;
     if (naturalSum <= usable)
     {
         budget = natural;
         const auto count = members[0].size() + members[1].size() + members[2].size();
-        spare = juce::jmin (8.0f, (usable - naturalSum) / (float) juce::jmax ((size_t) 1, count));
+        spare = juce::jmin (26.0f, (usable - naturalSum) / (float) juce::jmax ((size_t) 1, count));
     }
     else
     {
