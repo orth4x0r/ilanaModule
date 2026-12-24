@@ -33,8 +33,9 @@ ilanaModule is a personal project, built for one person's music. It is not packa
 ## What it is
 
 - **More than 100 box kinds** in a right-click library with search: wavetable, FM / DX7, physical, modal, sample, granular and live-input oscillators; the 39 ilanaSynth filters; envelopes, LFOs, MSEG, the step and probability sequencers, arpeggiator, Euclid and note spray; all 42 effect types with their own live pictures; and a toolbox of small parts (VCA, mix, math, crossfade, slew, comparator, logic, delay line, sample and hold and more).
+- **Boxes snap together.** Boxes that touch are connected: sound runs to the right and down, and an envelope or LFO under a box moves the knob named on it. Cables are only drawn for the rest.
 - **Cables for everything.** Audio (stereo), notes and modulation each have their own colour. Drag from a port to cable, drop a box on a cable to insert it, right-click a knob to add modulation and drag it to a target or pick one from a menu. Signals move along the cables while you play.
-- **Per note or once.** Each box has a PER NOTE / ONCE switch: run it once per voice, or once for the whole patch.
+- **Per note or once.** Right-click a box to choose PER NOTE or ONCE: run it once per voice, or once for the whole patch.
 - **Split blocks.** The wavetable oscillator, FM / DX7, envelope, LFO, MSEG, sequencer, WEST (folder, vactrol, low-pass gate) and the Modal Engine (string, body, room) split open into their parts. Rewire them, chain three spectral warps, or put a filter between the string and its body. A split block sounds the same as the box it came from until you change it.
 - **A compiler inside.** Split blocks and CODE boxes are Faust programs. They play at once through Faust's interpreter, and a native LLVM build replaces it in the background a moment later without stopping held notes. Native builds are cached on disk.
 - **CODE box.** Write Faust in the box (`freq`, `gate`, `vel` and eight knobs are ready to use, and `stdfaust.lib` works). A mistake keeps the patch running and shows Faust's message on the card.
@@ -73,7 +74,7 @@ ilanaModule is a personal project, built for one person's music. It is not packa
 
 ## Claude in the plugin
 
-- **MCP server.** Turn on **MCP** in the header and ilanaModule serves its patch to Claude Code on `127.0.0.1:7737` (local only). Fifteen tools let Claude list and describe box kinds, read and write the patch, add and cable boxes, set knobs, shape cables, write CODE boxes, make and save groups, and render a preview to check the level. Each edit is one undo step.
+- **MCP server.** Turn on **MCP** in the ••• menu at the top right and ilanaModule serves its patch to Claude Code on `127.0.0.1:7737` (local only). Fifteen tools let Claude list and describe box kinds, read and write the patch, add and cable boxes, set knobs, shape cables, write CODE boxes, make and save groups, and render a preview to check the level. Each edit is one undo step.
 - **CLAUDE side tab.** A slim tab on the canvas's right edge (closed by default) opens a chat that edits the patch through Claude Code on your own computer and sign-in, with no API key. If Claude Code is not installed, the tab shows the one-line install.
 
 ---

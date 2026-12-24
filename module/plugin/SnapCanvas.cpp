@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <set>
 
 namespace ilm
@@ -387,6 +388,38 @@ void Canvas::separateGroups()
         }
         placed.push_back (frameOf (*g));
     }
+    // A loose card a frame grew over moves out at the frame's right, and what
+    // stands to its right moves along, so the chain keeps its order.
+    std::set<int> grouped;
+    for (auto& g : patch.groups) grouped.insert (g.members.begin(), g.members.end());
+    std::vector<std::vector<int>> families;
+    for (auto& [id, v] : views)
+    {
+        if (snaps.count (id) != 0) continue;
+        auto f = Snap::withFollowers (snaps, id);
+        if (std::none_of (f.begin(), f.end(), [&] (int b) { return grouped.count (b) != 0; })) families.push_back (std::move (f));
+    }
+    for (auto& frame : placed)
+    {
+        int shift = 0, from = std::numeric_limits<int>::max();
+        for (auto& f : families)
+            for (int b : f)
+            {
+                const auto c = card (findView (b));
+                if (c.getX() < frame.getX() || ! c.intersects (frame)) continue;
+                const int left = card (findView (f.front())).getX();
+                shift = juce::jmax (shift, frame.getRight() + 40 - left);
+                from = juce::jmin (from, left);
+            }
+        if (shift <= 0) continue;
+        for (auto& f : families)
+        {
+            const auto head = card (findView (f.front()));
+            if (head.getX() < from || head.getY() > frame.getBottom()) continue;
+            for (int b : f)
+                if (auto* v = findView (b)) v->setTopLeftPosition (v->getX() + shift, v->getY());
+        }
+    }
 }
 
 void Canvas::placeGroups()
@@ -664,7 +697,8 @@ juce::Path Canvas::cablePath (const Cable& c) const
             auto farOff = [&] (float y) { return std::abs (y - a.at.y) + std::abs (y - b.at.y); };
             // (an end on a card's top or bottom takes that side)
             const float lean = a.out.y + b.out.y;
-            const float y = lean < 0.0f || (lean == 0.0f && farOff (over) <= farOff (under)) ? over : under;
+            const bool fits = over > 6.0f; // (the world starts at 0)
+            const float y = fits && (lean < 0.0f || (lean == 0.0f && farOff (over) <= farOff (under))) ? over : under;
             const float in = juce::jmax (a.at.x + 14.0f, x0 - 6.0f), out = juce::jmin (b.at.x - 14.0f, x1 + 6.0f);
             const float k0 = (in - a.at.x) * 0.55f, k1 = (b.at.x - out) * 0.55f;
             juce::Path p;

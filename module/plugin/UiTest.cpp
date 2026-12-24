@@ -1087,6 +1087,15 @@ int main (int argc, char** argv)
             canvas.fitAll();
             juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
             snapshot (*editor, folder, "22-split-env-lfo-west");
+            {
+                bool clear = true;
+                for (auto* c : canvas.getWorld().getChildren())
+                    if (auto* frame = dynamic_cast<GroupView*> (c))
+                        for (auto* other : canvas.getWorld().getChildren())
+                            if (auto* v = dynamic_cast<BoxView*> (other); v != nullptr && (v->getId() == vca || v->getId() == out || v->getId() == wt))
+                                clear = clear && ! (v->cardArea().toNearestInt() + v->getPosition()).intersects (frame->getBounds());
+                check (clear, "no card outside a split block lies on its frame");
+            }
         }
         // The Sequencer split open: step clock, steps, chance, and CV to Notes.
         {
@@ -1738,6 +1747,33 @@ int main (int argc, char** argv)
         fv->hideUnused();
         check (hidden > 0 && all && fv->numHidden() == hidden, "SNAP: unused controls wait behind + (" + std::to_string (hidden) + "), and go back there");
         snapshot (*ed, folder, "34-snap-edited");
+
+        // Every 25th factory preset (all of them with ILM_ALL_PRESETS=1): arranged with no card on another.
+        {
+            const auto list = PresetLibrary::listOf (PresetEntry::Source::factory);
+            const size_t step = std::getenv ("ILM_ALL_PRESETS") != nullptr ? 1 : 25;
+            std::string over;
+            int tried = 0, bad = 0, joined = 0, drawn = 0;
+            double slowest = 0.0;
+            for (size_t i = 0; i < list.size(); i += step)
+            {
+                juce::StringArray report;
+                const auto t0 = juce::Time::getMillisecondCounterHiRes();
+                if (! ed->loadPreset (list[i], report)) { over += " (not loaded: " + list[i].name.toStdString() + ")"; continue; }
+                slowest = juce::jmax (slowest, juce::Time::getMillisecondCounterHiRes() - t0);
+                ++tried;
+                const auto& now = sp.getPatch();
+                joined += (int) canvas.getSnaps().size();
+                for (auto& c : now.cables) if (! Snap::shownBySnap (canvas.getSnaps(), c)) ++drawn;
+                bool clear = true;
+                for (auto& a : now.modules)
+                    for (auto& b : now.modules)
+                        if (a.id < b.id && boxView (a.id)->isVisible() && boxView (b.id)->isVisible() && card (a.id).reduced (1.0f).intersects (card (b.id).reduced (1.0f))) clear = false;
+                if (! clear && ++bad <= 5) over += " " + list[i].name.toStdString();
+            }
+            check (tried > 0 && bad == 0 && over.empty(), "SNAP: " + std::to_string (tried) + " factory presets open with no card on another (" + std::to_string (joined) + " boxes snapped, "
+                                                              + std::to_string (drawn) + " cables drawn, slowest load " + std::to_string ((int) slowest) + " ms)" + over);
+        }
 
         // The bar over it at every width: nothing on anything else.
         std::string crossed;
