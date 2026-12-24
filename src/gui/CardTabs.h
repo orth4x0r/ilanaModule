@@ -87,6 +87,16 @@ public:
         repaint();
     }
 
+    // The pages' choice of words (ilana's pictures of 2026-12-24): bare words, the chosen one on a light fill.
+    // `filled`: the chosen one stands on its own colour instead (SEQ's engines).
+    void setFlat (float size, bool shouldFill = false)
+    {
+        flat = true;
+        filled = shouldFill;
+        textSize = size;
+        repaint();
+    }
+
     // Width the pills need, so a card can right-align them.
     int getIdealWidth() const
     {
@@ -101,6 +111,34 @@ public:
         // 26 flair) instead of one pill fading out while another fades in.
         const auto glide = names.isEmpty() ? 0.0f : glidePosition();
         const auto chosenAt = [glide] (int i) { return juce::jmax (0.0f, 1.0f - std::abs (glide - (float) i)); };
+
+        if (flat)
+        {
+            for (int i = 0; i < names.size(); ++i)
+            {
+                const auto pill = pillBounds (i);
+                const auto chosen = i == selected;
+                const auto hovered = isMouseOver() && pill.contains (mouse);
+                if (chosen)
+                {
+                    g.setColour (filled ? colourFor (i) : IlanaTheme::Ui::hover);
+                    g.fillRoundedRectangle (pill, pill.getHeight() * 0.3f);
+                }
+                g.setColour (chosen && filled ? IlanaTheme::Ui::header : chosen || hovered ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
+                g.setFont (IlanaTheme::font (textSize, chosen));
+                g.drawText (names[i], hasDots() && onToggle != nullptr ? pill.withTrimmedLeft ((float) dotSpace() - 5.0f) : pill, juce::Justification::centred, false); // off-grid
+                if (hasDots() && onToggle != nullptr)
+                    IlanaTheme::paintSwitch (g, switchBounds (i), IlanaTheme::fade (*this, 2000 + i, isTabOn (i) ? 1.0f : 0.0f), IlanaTheme::accent(),
+                                             isMouseOver() && switchBounds (i).expanded (2.0f).contains (mouse) ? 1.0f : 0.0f);
+                else if (hasDots() && isTabOn (i))
+                {
+                    // (Its part is on: a dot before the word.)
+                    g.setColour (chosen && filled ? IlanaTheme::Ui::header : colourFor (i));
+                    g.fillEllipse (juce::Rectangle<float> (5.0f, 5.0f).withCentre ({ pill.getX() + 7.0f, pill.getCentreY() }));
+                }
+            }
+            return;
+        }
 
         for (int i = 0; i < names.size(); ++i)
             IlanaTheme::paintPill (g, pillBounds (i), {}, colourFor (i), 0.0f,
@@ -222,11 +260,11 @@ private:
     static constexpr int idealPadding = 16;
 
     // The dot, or the wider switch, left of the name.
-    int dotSpace() const { return onToggle != nullptr ? 22 : 10; }
+    int dotSpace() const { return onToggle != nullptr ? 22 : flat ? 0 : 10; }
 
     bool hasDots() const { return ! tabOn.empty(); }
 
-    juce::FontOptions textFont() const { return textSize > 0.0f ? IlanaTheme::font (textSize, true).withKerningFactor (0.06f) : IlanaTheme::pillFont(); }
+    juce::FontOptions textFont() const { return flat ? IlanaTheme::font (textSize, true) : textSize > 0.0f ? IlanaTheme::font (textSize, true).withKerningFactor (0.06f) : IlanaTheme::pillFont(); }
 
     int textWidth (int index) const
     {
@@ -278,7 +316,7 @@ private:
 
     juce::StringArray names;
     std::vector<juce::Colour> colours;
-    bool hasOpen = false;
+    bool hasOpen = false, flat = false, filled = false;
     float textSize = 0.0f;
     int selected = 0;
     // Where the chosen pill's fill is drawn while it glides (160 ms, eased).

@@ -438,7 +438,9 @@ IlanaSynthAudioProcessorEditor::IlanaSynthAudioProcessorEditor (IlanaSynthAudioP
     };
 
     addSection ("PLAY", { { "MAIN", "PLAY", playPage } });
-    addSection ("VECTOR", { { "VECTOR", "VECTOR", new VectorPage (p) } });
+    auto* vectorPage = new VectorPage (p);
+    vectorPage->onOpenPlay = [this] { showPage ("MAIN"); };
+    addSection ("VECTOR", { { "VECTOR", "VECTOR", vectorPage } });
     auto* matrixPage = new MatrixPage (p);
     // The matrix has its own tab (ilana, 2026-10-10).
     addSection ("MATRIX", { { "MATRIX", "MATRIX", matrixPage } });

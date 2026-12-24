@@ -238,7 +238,7 @@ void runLayoutReview10Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudi
                     std::vector<CardTabs*> cardTabs;
                     findAll<CardTabs> (*shown, cardTabs);
                     for (auto* tabs : cardTabs)
-                        if (page.contains ("SEQ") && tabs->getNames().size() == 4 && tabs->getNames()[1] == "EUCLID")
+                        if (page.contains ("SEQ") && tabs->getNames().size() == 4 && tabs->getNames()[1] == "Euclid")
                         {
                             for (int engine = 1; engine < 4; ++engine)
                             {

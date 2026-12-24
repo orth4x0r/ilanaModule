@@ -22,18 +22,27 @@ public:
     }
     const juce::String& getText() const { return text; }
 
+    // A link with no "+": it goes somewhere instead of adding something.
+    void setPlain() { plain = true; }
+
+    // The one thing a card's title line offers ("+ Add modulation"): in the title's own white.
+    void setBright() { bright = true; }
+
     static juce::Font linkFont() { return juce::Font (IlanaTheme::font (IlanaTheme::TextSize::minInteractive)); }
     static constexpr int plusWidth = 11, height = 20;
-    int preferredWidth() const { return plusWidth + juce::GlyphArrangement::getStringWidthInt (linkFont(), text) + 2; }
+    int preferredWidth() const { return (plain ? 0 : plusWidth) + juce::GlyphArrangement::getStringWidthInt (linkFont(), text) + 2; }
 
     void paint (juce::Graphics& g) override
     {
-        g.setColour ((isMouseOver() ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2).withMultipliedAlpha (isEnabled() ? 1.0f : 0.5f));
+        g.setColour ((isMouseOver() || bright ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2).withMultipliedAlpha (isEnabled() ? 1.0f : 0.5f));
         const auto y = (float) getHeight() * 0.5f;
-        g.fillRect (juce::Rectangle<float> (7.0f, 1.3f).withCentre ({ 3.5f, y }));
-        g.fillRect (juce::Rectangle<float> (1.3f, 7.0f).withCentre ({ 3.5f, y }));
+        if (! plain)
+        {
+            g.fillRect (juce::Rectangle<float> (7.0f, 1.3f).withCentre ({ 3.5f, y }));
+            g.fillRect (juce::Rectangle<float> (1.3f, 7.0f).withCentre ({ 3.5f, y }));
+        }
         g.setFont (linkFont());
-        IlanaTheme::drawFitted (g, text, getLocalBounds().withTrimmedLeft (plusWidth), juce::Justification::centredLeft, 1); // off-grid
+        IlanaTheme::drawFitted (g, text, getLocalBounds().withTrimmedLeft (plain ? 0 : plusWidth), juce::Justification::centredLeft, 1); // off-grid
     }
 
     void mouseEnter (const juce::MouseEvent&) override { repaint(); }
@@ -46,6 +55,41 @@ public:
 
 private:
     juce::String text;
+    bool plain = false, bright = false;
+};
+
+// A button as plain words (or, with no words to show, a small cross): "Switch to FM / DX7", "OP PITCH · OP LFO".
+class WordButton : public juce::TextButton
+{
+public:
+    explicit WordButton (bool crossOnly = false) : cross (crossOnly) {}
+
+    int preferredWidth() const { return juce::GlyphArrangement::getStringWidthInt (QuietLink::linkFont(), getButtonText()) + 2; }
+
+    void paintButton (juce::Graphics& g, bool over, bool) override
+    {
+        if (centred && getToggleState())
+        {
+            g.setColour (IlanaTheme::Ui::hover);
+            g.fillRoundedRectangle (getLocalBounds().toFloat(), 6.0f);
+        }
+        g.setColour ((over || getToggleState() || hasKeyboardFocus (false) ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2).withMultipliedAlpha (isEnabled() ? 1.0f : 0.45f));
+        if (cross)
+        {
+            const auto c = getLocalBounds().toFloat().getCentre();
+            g.drawLine ({ c.translated (-3.5f, -3.5f), c.translated (3.5f, 3.5f) }, 1.4f);
+            g.drawLine ({ c.translated (-3.5f, 3.5f), c.translated (3.5f, -3.5f) }, 1.4f);
+            return;
+        }
+        g.setFont (QuietLink::linkFont());
+        IlanaTheme::drawFitted (g, getButtonText(), getLocalBounds(), centred ? juce::Justification::centred : juce::Justification::centredRight, 1);
+    }
+
+    // Words in the middle of a button that can stay lit (a tool: "Draw").
+    void setCentred() { centred = true; }
+
+private:
+    bool cross = false, centred = false;
 };
 
 // A header's plain glyph button (the "+" that adds an oscillator): no box, brighter under the mouse.

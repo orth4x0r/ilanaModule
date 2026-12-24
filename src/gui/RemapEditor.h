@@ -135,7 +135,7 @@ public:
     {
         auto bounds = getLocalBounds().toFloat();
         g.setColour (IlanaTheme::Ui::panel);
-        g.fillRoundedRectangle (bounds, 6.0f);
+        g.fillRoundedRectangle (bounds, 11.0f);
         g.setColour (IlanaTheme::Ui::text2);
         g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label, true));
         IlanaTheme::drawFitted (g, "REMAP  " + titleText(), bounds.removeFromTop (22.0f).reduced (6.0f, 0.0f).toNearestInt(),

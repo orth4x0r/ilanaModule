@@ -1467,7 +1467,7 @@ void uiGroup_GENERATIVE (UiCtx& ctx)
         findAll<CardTabs> (*editor, cardTabs);
         CardTabs* engineTabs = nullptr;
         for (auto* candidate : cardTabs)
-            if (candidate->getNames().contains ("PROB SEQ"))
+            if (candidate->getNames().contains ("Prob seq"))
                 engineTabs = candidate;
 
         expect (engineTabs != nullptr, "the ARP/SEQ page has a Generative card with ARP, EUCLID and PROB SEQ");
@@ -1556,19 +1556,20 @@ void uiGroup_GENERATIVE (UiCtx& ctx)
             settle (300);
             expect (arpGate != nullptr && arpGate->getAlpha() > 0.99f && ! engineTabs->isTabOn (2), "and lights again once PROB SEQ is off");
 
-            // Review 7 (V7-11, I7-36): each engine's power is the switch in
-            // its tab; the engines' rows have no switch of their own. A click
-            // on a tab's switch toggles that engine (one undo step) without
-            // changing the tab shown; a click on its name shows it.
+            // Each engine's power is one switch, at the end of its own card's title (ilana's picture of 2026-12-24; it was
+            // in the tab, V7-11): the tab shows a dot while its engine is on, and a click on a tab only shows it.
             {
-                std::vector<ToggleControl*> toggles;
-                findAll<ToggleControl> (*editor, toggles);
-                juce::StringArray rowSwitches;
-                for (auto* toggle : toggles)
-                    for (const auto* id : { "arp_on", "euc_on", "pseq_on", "clip_on" })
-                        if (visibleInTree (toggle) && toggle->getButton().getTooltip().startsWith (processor.apvts.getParameter (id)->getName (64)))
-                            rowSwitches.add (id);
-                expect (rowSwitches.isEmpty(), "the PATTERN engines have no switch in their rows (" + rowSwitches.joinIntoString (" ") + ")");
+                const auto shownSwitches = [&editor]
+                {
+                    std::vector<ChoiceSwitch*> all, engines;
+                    findAll<ChoiceSwitch> (*editor, all);
+                    for (auto* candidate : all)
+                        for (const auto* name : { "ARP on", "EUCLID on", "PROB SEQ on", "CLIP on" })
+                            if (visibleInTree (candidate) && candidate->getTooltip().startsWith (name))
+                                engines.push_back (candidate);
+                    return engines;
+                };
+                expect (shownSwitches().size() == 1 && shownSwitches().front()->getTooltip().startsWith ("ARP"), "the shown engine's card has its one switch");
 
                 const auto click = [] (juce::Component& component, juce::Point<float> position)
                 {
@@ -1580,19 +1581,23 @@ void uiGroup_GENERATIVE (UiCtx& ctx)
                 };
                 engineTabs->setSelected (0, true);
                 processor.getUndoManager().clearUndoHistory();
-                click (*engineTabs, engineTabs->switchBounds (1).getCentre());
-                settle (100);
+                const auto tabCentre = [engineTabs] (int tab) { return juce::Point<float> (engineTabs->switchBounds (tab).getRight() + 14.0f, engineTabs->switchBounds (tab).getCentreY()); };
+                click (*engineTabs, tabCentre (1));
+                settle (200);
+                expect (engineTabs->getSelected() == 1 && processor.apvts.getRawParameterValue ("euc_on")->load() < 0.5f && shownSwitches().size() == 1,
+                        "a click on Euclid's tab shows it without switching it on");
+                if (shownSwitches().size() == 1)
+                    shownSwitches().front()->getButton().triggerClick();
+                settle (200);
                 const auto steps = processor.getUndoManager().getUndoDescriptions();
-                const auto euclidOn = processor.apvts.getRawParameterValue ("euc_on")->load() > 0.5f;
-                expect (euclidOn && engineTabs->isTabOn (1) && engineTabs->getSelected() == 0 && steps.size() == 1
-                            && steps[0] == "EUCLID on",
-                        "the switch in EUCLID's tab turns EUCLID on in one undo step and leaves ARP shown ('"
-                            + steps.joinIntoString ("', '") + "')");
-                click (*engineTabs, engineTabs->switchBounds (1).getCentre());
-                settle (100);
+                expect (processor.apvts.getRawParameterValue ("euc_on")->load() > 0.5f && engineTabs->isTabOn (1) && steps.size() == 1 && steps[0] == "EUCLID on",
+                        "the switch on EUCLID's card turns it on in one undo step, and its tab lights ('" + steps.joinIntoString ("', '") + "')");
+                if (shownSwitches().size() == 1)
+                    shownSwitches().front()->getButton().triggerClick();
+                settle (200);
                 expect (processor.apvts.getRawParameterValue ("euc_on")->load() < 0.5f && ! engineTabs->isTabOn (1),
                         "a second click on the switch turns EUCLID off");
-                click (*engineTabs, { engineTabs->switchBounds (2).getRight() + 20.0f, engineTabs->switchBounds (2).getCentreY() });
+                click (*engineTabs, tabCentre (2));
                 settle (100);
                 expect (engineTabs->getSelected() == 2 && processor.apvts.getRawParameterValue ("pseq_on")->load() < 0.5f,
                         "a click on PROB SEQ's name shows it without switching it on");
@@ -1715,7 +1720,7 @@ void uiGroup_GENERATIVE (UiCtx& ctx)
                     expect (juce::roundToInt (velocityOf (6)) == 100 && pitchOf (6) == 0, "Reset puts a lane back to its defaults");
 
                     // Shift-drag from step 1 at the top to step 4 at the foot: a straight line falling over 1-4.
-                    const auto bars = lane.withTrimmedBottom (14.0f);
+                    const auto bars = lane;
                     const auto top = bars.getY() + 1.0f, foot = bars.getBottom() - 1.0f;
                     const auto shift = juce::ModifierKeys (juce::ModifierKeys::shiftModifier | juce::ModifierKeys::leftButtonModifier);
                     lanes->mouseDown (withMods (*lanes, { lanes->cellCentre (0, 0).x, top }, shift, false));
@@ -1769,7 +1774,7 @@ void uiGroup_GENERATIVE (UiCtx& ctx)
                 std::vector<juce::TextButton*> buttons;
                 findAll<juce::TextButton> (*editor, buttons);
                 for (auto* button : buttons)
-                    if (button->getButtonText() == "EXPAND" && visibleInTree (button))
+                    if (button->getButtonText() == "Expand" && visibleInTree (button))
                         expandButton = button;
             }
             auto* roll = findChild<ClipEditor> (*editor);
@@ -1785,10 +1790,10 @@ void uiGroup_GENERATIVE (UiCtx& ctx)
                 const auto collapseText = expandButton->getButtonText();
                 expandButton->triggerClick();
                 settle (200);
-                expect (expanded > before + 80 && generateHidden && collapseText == "COLLAPSE",
+                expect (expanded > before + 80 && generateHidden && collapseText == "Collapse",
                         "EXPAND gives the clip roll the page (" + juce::String (before) + " -> " + juce::String (expanded)
                             + " px) and folds GENERATE away");
-                expect (roll->getHeight() == before && visibleWith ("spray_count") && expandButton->getButtonText() == "EXPAND",
+                expect (roll->getHeight() == before && visibleWith ("spray_count") && expandButton->getButtonText() == "Expand",
                         "COLLAPSE brings GENERATE back");
             }
 
@@ -2080,7 +2085,7 @@ void uiGroup_VECTOR_PAGE (UiCtx& ctx)
             if (page != nullptr)
                 findAll<juce::ComboBox> (*page, boxes);
             for (auto* box : boxes)
-                if (box->getProperties()["textPrefix"].toString() == "PATH")
+                if (box->getProperties()["menuName"].toString() == "PATH")
                     shapes = box;
             expect (shapes != nullptr, "VECTOR: POSITION AND MOTION has PATH's shape menu");
 

@@ -316,7 +316,7 @@ void runModulationTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioPro
         auto viaPlus = false;
         for (auto* button : buttons)
             viaPlus = viaPlus || (button->isVisible() && button->getButtonText() == "+" && button->getWidth() <= 60);
-        expect (viaPlus, "an unset VIA is a small dashed '+'");
+        expect (viaPlus, "an unset VIA is a small quiet '+'");
 
         expect (reverbRow != nullptr && reverbRow->getIdleReason().contains ("Reverb") && reverbRow->getSourceBox().getAlpha() < 0.9f
                     && cutoffRow != nullptr && cutoffRow->getIdleReason().isEmpty() && cutoffRow->getSourceBox().getAlpha() > 0.99f,
@@ -349,12 +349,12 @@ void runModulationTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioPro
         settle (100);
         editor.showPage ("MATRIX");
         settle (400);
-        juce::TextButton* merge = nullptr;
-        std::vector<juce::TextButton*> textButtons;
-        findAll<juce::TextButton> (editor, textButtons);
-        for (auto* button : textButtons)
-            if (visibleInTree (button) && button->getButtonText().startsWith ("MERGE REPEATS"))
-                merge = button;
+        QuietLink* merge = nullptr;
+        std::vector<QuietLink*> links;
+        findAll<QuietLink> (editor, links);
+        for (auto* link : links)
+            if (visibleInTree (link) && link->getText().startsWith ("Merge repeats"))
+                merge = link;
         auto* repeated = rowFor (4);
         expect (merge != nullptr && repeated != nullptr && repeated->isDuplicate() && merge->getTooltip().isNotEmpty(),
                 "two rows routing LFO 4 to RESO are marked as repeats and MERGE REPEATS is offered, with a tooltip ("
@@ -364,7 +364,7 @@ void runModulationTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioPro
         if (merge != nullptr)
         {
             clearHistory();
-            merge->triggerClick();
+            merge->onClick();
             settle (300);
             const auto merged = processor.readModSlot (3);
             const auto emptied = processor.readModSlot (4).source == Mod::Source::None;

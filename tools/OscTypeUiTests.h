@@ -188,36 +188,27 @@ void runOscTypeTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProces
     // FM: another type's card offers the switch; an operator's doesn't.
     editor.showOperatorEnvelope (0); // (the FM page on OSC 1)
     settle (500);
-    // Its menus stand on the knobs' columns: each is centred over the knobs it covers.
+    // Its menus stand on the title line, past the oscillators' numbers, none over another.
     {
         std::vector<ComboControl*> menus;
         findAll<ComboControl> (editor, menus);
-        std::vector<KnobControl*> knobs;
-        findAll<KnobControl> (editor, knobs);
-        auto checked = 0;
-        juce::String off;
+        std::vector<OscPicker*> pickers;
+        findAll<OscPicker> (editor, pickers);
+        juce::Rectangle<int> last;
+        for (auto* picker : pickers)
+            if (visibleInTree (picker) && picker->getWidth() > 0)
+                last = editor.getLocalArea (picker, picker->getLocalBounds());
+        auto checked = 0, apart = 0;
         for (auto* menu : menus)
         {
-            const auto name = menu->getLabelText();
-            if (! visibleInTree (menu) || menu->getWidth() == 0 || (name != "TUNING" && name != "SNAP" && name != "ENVELOPE" && name != "FEEDBACK"))
-                continue;
             const auto box = editor.getLocalArea (menu, menu->getLocalBounds());
-            auto total = 0, covered = 0;
-            for (auto* knob : knobs)
-                if (visibleInTree (knob) && knob->getParentComponent() == menu->getParentComponent())
-                {
-                    const auto dial = editor.getLocalPoint (knob, knob->getDialCentre()).toInt();
-                    if (dial.y > box.getBottom() && dial.y < box.getBottom() + 120 && dial.x > box.getX() && dial.x < box.getRight())
-                    {
-                        total += dial.x;
-                        ++covered;
-                    }
-                }
+            if (! visibleInTree (menu) || box.isEmpty() || last.isEmpty() || std::abs (box.getCentreY() - last.getCentreY()) > 4)
+                continue;
             ++checked;
-            if (covered == 0 || std::abs (total / covered - box.getCentreX()) > 2)
-                off << name << " ";
+            apart += box.getX() >= last.getRight() + 8 ? 1 : 0;
+            last = box;
         }
-        expect (checked == 3 && off.isEmpty(), "FM: the card's menus stand on its knobs' columns (" + juce::String (checked) + " menus, off: " + off + ")");
+        expect (checked == 2 && apart == 2, "FM: the card's tuning and envelope menus stand on its title line, apart (" + juce::String (checked) + ", " + juce::String (apart) + ")");
     }
     {
         const auto makeShown = [&editor]
@@ -225,19 +216,19 @@ void runOscTypeTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProces
             std::vector<juce::TextButton*> buttons;
             findAll<juce::TextButton> (editor, buttons);
             for (auto* button : buttons)
-                if (visibleInTree (button) && button->getWidth() > 0 && button->getButtonText() == "SWITCH TO FM / DX7")
+                if (visibleInTree (button) && button->getWidth() > 0 && button->getButtonText() == "Switch to FM / DX7")
                     return button;
             return (juce::TextButton*) nullptr;
         };
         auto* make = makeShown();
-        expect (make != nullptr, "FM: a Wavetable's card offers SWITCH TO FM / DX7");
+        expect (make != nullptr, "FM: a Wavetable's card offers Switch to FM / DX7");
         if (make != nullptr)
         {
             const auto before = read ("osc1_mode");
             make->triggerClick();
             settle (500);
             expect (before == 0 && read ("osc1_mode") == 5 && makeShown() == nullptr,
-                    "FM: SWITCH TO FM / DX7 makes OSC 1 an operator (and goes)");
+                    "FM: Switch to FM / DX7 makes OSC 1 an operator (and goes)");
         }
     }
 

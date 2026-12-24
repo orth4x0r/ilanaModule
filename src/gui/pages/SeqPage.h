@@ -12,11 +12,13 @@
 #include "../IlanaLookAndFeel.h"
 #include "../ParamControls.h"
 #include "../SequencerEditors.h"
+#include "OscColumnParts.h"
+#include "PageLook.h"
 
 // EXPORT MIDI drags the clip out as a .mid file (into a Live track, as
 // Serum 2's clips do) and saves one on a click; a .mid dropped on the page
 // imports into the chosen clip (ilana 2026-10-28).
-class ClipDragButton : public juce::TextButton
+class ClipDragButton : public WordButton
 {
 public:
     // Writes the file to drag (empty: nothing to drag).
@@ -54,20 +56,13 @@ public:
 
     void paint (juce::Graphics& g) override;
 
-    // GENERATE in one line, for its folded title.
-    juce::String generateSummary() const;
-
-    void mouseUp (const juce::MouseEvent& event) override;
-
     void resized() override;
 
     void layoutNotes (juce::Rectangle<int> right);
 
-    // GENERATE: three boxes side by side, SNAP TO KEY (ROOT, KEY, SNAP
-    // PLAYED), STRUM (DIRECTION, TIME) and SPRAY (DIRECTION and five knobs),
-    // each with its switch on its own title line and its controls inside.
-    // Every name in the row on one line; menus get a little more width.
-    void layoutGenerate();
+    // Under the pattern, four cards side by side: the shown engine's own settings, SNAP TO KEY, STRUM and SPRAY, each
+    // with its switch at the end of its title (ilana's picture of 2026-12-24; they stood in one GENERATE card).
+    void layoutCards (juce::Rectangle<int> row);
 
     void visibilityChanged() override;
 
@@ -100,14 +95,10 @@ private:
 
     void showEngineTab();
 
-    // The clip roll's EXPAND: GENERATE folds to its title line (a view
-    // setting, not saved).
+    // The clip roll's Expand: the cards under it make way (a view setting, not saved).
     void setClipExpanded (bool expanded);
 
     void updateEngineSwitches();
-
-    // A tab's switch: the engine's on parameter, one undo step.
-    void toggleEngine (int engine);
 
 public:
 
@@ -144,7 +135,6 @@ private:
     StepEditor step1, step2;
     IlanaSynthAudioProcessor& processorRef;
     ArpLanesEditor arpLanes;
-    static constexpr int engineMenuDrop = 7;
     ComboControl arpMode, arpDiv;
     KnobControl arpOctaves, arpGate, arpChance;
     ComboControl genScale, genRoot;
@@ -162,22 +152,22 @@ private:
     ComboControl clipIndex, clipMode;
     ClipBarsControl clipBars;
     ClipGridControl clipGrid;
-    juce::TextButton clipImport;
+    WordButton clipImport;
     ClipDragButton clipExport;
-    juce::TextButton clipPrint;
+    WordButton clipPrint;
     KnobControl arpSteps;
     NoteChainView noteChain;
     ChoiceSwitch scaleSwitch, strumSwitch;
+    std::array<std::unique_ptr<ChoiceSwitch>, 4> engineSwitches;
+    ScaleKeysView scaleKeys;
     ClipZoomControl clipZoom;
-    juce::TextButton clipQuantise, clipExpand { "EXPAND" }, clipDraw { "DRAW" };
+    WordButton clipQuantise, clipExpand, clipDraw;
     bool clipExpanded = false;
-    juce::Rectangle<int> clipDivider, clipDivider2;
     int boxSignature = -1;
-    static constexpr int boxHeaderHeight = 24, seqKnobWidth = 88, seqMenuWidth = 168;
-    juce::Rectangle<int> snapBox, strumBox, sprayBox, engineBox;
+    juce::Rectangle<int> engineCard, snapCard, strumCard, sprayCard, snapWords;
     std::unique_ptr<juce::FileChooser> clipChooser;
     std::array<std::array<juce::TextButton, IlanaSynthAudioProcessor::numLfos>, 2> lfoButtons;
     std::array<juce::TextButton, 2> useButtons;
-    juce::Rectangle<int> stepTitle1, stepTitle2, arpCard, generateCard;
+    juce::Rectangle<int> stepTitle1, stepTitle2, patternCard;
     EffectRules effectRules { processorRef };
 };

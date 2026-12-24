@@ -268,7 +268,7 @@ void runOperatorReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAud
         // I8-8, S8-3, V8-21: a link named OP PITCH and OP LFO, beside
         // the picker, not a seventh pill; I8-10: the operators on the
         // one picker.
-        const auto link = shownButtons (juce::String::fromUTF8 ("EDIT OP PITCH \xc2\xb7 OP LFO \xe2\x80\xba"));
+        const auto link = shownButtons (juce::String::fromUTF8 ("OP PITCH \xc2\xb7 OP LFO"));
         std::vector<juce::TextButton*> buttons;
         findAll<juce::TextButton> (editor, buttons);
         auto oldName = false;
@@ -294,7 +294,7 @@ void runOperatorReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAud
             settle (400);
             if (auto* shown = shownEditor())
             {
-                const auto card = area (shown).expanded (8, 34);
+                const auto card = area (shown).withLeft (0).expanded (8, 34); // (the knobs at its left too)
                 const auto problems = layoutProblems (card);
                 expect (problems.isEmpty(), "FM's operator card at " + juce::String (width) + " px: nothing overlaps, cut or squeezed ("
                                                 + problems.joinIntoString (", ") + ")");

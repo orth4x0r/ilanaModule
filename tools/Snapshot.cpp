@@ -2401,7 +2401,7 @@ int main (int argc, char** argv)
         std::vector<CardTabs*> engineTabs;
         findAll<CardTabs> (*editor, engineTabs);
         for (auto* tabs : engineTabs)
-            if (tabs->getNames().contains ("PROB SEQ") && visibleInTree (tabs))
+            if (tabs->getNames().contains ("Prob seq") && visibleInTree (tabs))
             {
                 tabs->setSelected (2, true);
                 settle (300);
@@ -3403,7 +3403,7 @@ int main (int argc, char** argv)
         findAll<CardTabs> (*editor, cardTabs);
         CardTabs* engineTabs = nullptr;
         for (auto* candidate : cardTabs)
-            if (candidate->getNames().contains ("EUCLID"))
+            if (candidate->getNames().contains ("Euclid"))
                 engineTabs = candidate;
 
         set ("euc_on", 1.0f);
@@ -3466,7 +3466,7 @@ int main (int argc, char** argv)
                 std::vector<juce::TextButton*> buttons;
                 findAll<juce::TextButton> (*editor, buttons);
                 for (auto* button : buttons)
-                    if (button->getButtonText() == "EXPAND" && visibleInTree (button))
+                    if (button->getButtonText() == "Expand" && visibleInTree (button))
                     {
                         button->triggerClick();
                         settle (300);

@@ -18,12 +18,13 @@
 #include "../OutputView.h"
 #include "../ParamControls.h"
 #include "OscPage.h"
+#include "OscColumnParts.h"
 #include "PageHelpers.h"
+#include "PageLook.h"
 
-// FM between six oscillators: the algorithms, the operator diagram and the
-// selected operator's settings on the left; the full matrix of amounts on the
-// right (rows = from, columns = to, plus the noise operator), with the FM
-// style and, under it, OSC 1 and OSC 2's ring mod and hard sync.
+// FM between six oscillators (ilana's picture of 2026-12-24, "Build all six"): the algorithms over the picture of who
+// modulates whom, the picked oscillator's envelope and knobs under it, and at the right the routes, the extras and the
+// sound that comes out.
 //
 // An oscillator on the Operator Env (a DX7 voice's operators) shows its
 // envelope as a graph you drag, in the synth's words and units: ATTACK to
@@ -113,15 +114,12 @@ private:
     float read (const juce::String& id) const;
 
 public:
-    // The ALGORITHMS heading's note: the DX7 algorithm a patch matches by its
-    // number, else a basic routing's name, else CUSTOM ROUTING (UI review 6,
+    // The FM title's note: the DX7 algorithm a patch matches by its
+    // number, else a basic routing's name, else "Custom routing" (UI review 6,
     // I6-6 and I6-41).
     juce::String getAlgorithmLabel() const;
 
 private:
-    // "x1.00 · Operator Env · OUT": the operator in a line (V6-33).
-    juce::String operatorText() const;
-
     bool usesOperatorEnv (int op) const { return FmOperatorInfo::usesOperatorEnv (processorRef, op); }
     bool isFmType (int op) const { return OscRole::isOperator (processorRef, op); }
 
@@ -139,31 +137,15 @@ private:
 
     KnobControl& cellKnob (int source, int target);
 
-    // An empty route is a dot that turns into its knob under the mouse, so
-    // the routes in use stand out from the grid (V6-15, S6-17); a dead one is
-    // a faint knob or nothing.
-    bool refreshCellKnobs (bool force = false);
-
     void updateOperatorVisibility();
 
-    // The operator card's two looks: the stacked row of the Operator Env's
-    // host area, or the plain card's grid of inline knobs (the design's
-    // 3 x 2 grid: the dial with its name and value beside it).
-    static void setOperatorCardStyle (OperatorControls& controls, bool grid);
-
-    // An operator on any envelope but the Operator Env: TUNING, SNAP and
-    // ENVELOPE in one row, two rows of three inline knobs, FB TYPE with the
-    // hint under them, and the envelope's graph filling the height at the
-    // right; no empty strip anywhere in the card.
-    void layoutPlainOperator (OperatorControls& controls);
-
+    // The picked oscillator's card: its name, the others' numbers, its tuning and envelope as menus on the title line,
+    // the envelope from edge to edge, its knobs in a row under it.
     void layoutOperatorCard();
 
-    // An operator on the Operator Env (ilana, 2026-11-03, "the op env is not well integrated", option A): the operator's
-    // own controls in a column at the left (TUNING and SNAP, then two rows of three: the dials and FEEDBACK's TYPE), and
-    // at the right the envelope as one panel: its tabs and the card's ENVELOPE menu on the first line, the graph, and the
-    // eight stage knobs under it.
-    void layoutOperatorEnvCard (OperatorControls& controls, juce::Rectangle<int> inner);
+    // An operator on the Operator Env has two rows of knobs at the left and, beside them, its envelope with the eight
+    // stage knobs (OperatorEnvEditor).
+    void layoutOperatorEnvCard (OperatorControls& controls, const std::vector<KnobControl*>& dials);
 
     // One route of the ROUTES list: an oscillator into another, into itself (feedback), or the noise (-1) into one.
     struct Route { int source = 0, target = 0; };
@@ -172,28 +154,19 @@ private:
 
     juce::String routesSignature() const;
 
-    juce::String routeName (const Route& route) const;
-
-    juce::TextButton& removeButtonFor (const Route& route);
+    WordButton& removeButtonFor (const Route& route);
 
     void showAddRouteMenu();
 
-    // ROUTES (a row per route: its colour, its name, its depth, a remove cross), + ADD ROUTE, FM MODE, then the
-    // extras on one grid: RING MOD, SYNC 2 TO 1, the noise's type and COLOUR.
+    // ROUTES (a row per route: its colour, its name, its depth, a remove cross, then the FM mode), EXTRAS (ring mod,
+    // sync, the noise's type and colour) and OUTPUT, one under the other.
     void layoutRoutes();
 
     void layoutCableKnobs();
 
     void paintRoutes (juce::Graphics& g);
 
-    // RING MOD, SYNC 2 TO 1 and the NOISE FM row mean nothing to a DX7
-    // voice: on a patch whose oscillators play the Operator Env they fold
-    // behind a MORE line unless one is in use (S8-21).
-    bool matrixExtrasInUse() const;
-
-    bool matrixExtrasShown() const { return extrasOpen || matrixExtrasInUse(); }
-
-    static constexpr int operatorCardHeight = 240, plainCardHeight = 168;
+    static constexpr int envelopeHeight = 124, operatorDial = 39, extrasDial = 34;
 
     IlanaSynthAudioProcessor& processorRef;
     std::array<bool, OscillatorIds::count> fmIn {}, playing {};
@@ -202,7 +175,7 @@ private:
     OutputView outputView;
     OperatorEnvEditor envelope;
     OscPicker picker;
-    juce::TextButton pitchLfoLink, makeOperator;
+    WordButton pitchLfoLink, makeOperator;
     CardTabs pageTabs;
     ComboControl mode;
     ToggleControl hardSync;
@@ -211,14 +184,13 @@ private:
     std::array<std::array<std::unique_ptr<KnobControl>, OscillatorIds::count>, OscillatorIds::count> knobs;
     std::array<std::unique_ptr<ToggleControl>, OscillatorIds::count> outs;
     std::array<std::unique_ptr<KnobControl>, OscillatorIds::count> noiseKnobs;
-    bool extrasOpen = false, lastExtrasShown = true;
-    juce::TextButton moreButton, addRouteButton;
+    QuietLink addRouteLink;
     std::array<std::array<std::unique_ptr<KnobControl>, OscillatorIds::count>, OscillatorIds::count> cableKnobs;
-    std::map<std::pair<int, int>, std::unique_ptr<juce::TextButton>> removeButtons;
+    std::map<std::pair<int, int>, std::unique_ptr<WordButton>> removeButtons;
     std::vector<std::pair<Route, juce::Rectangle<int>>> routeRows;
-    juce::Rectangle<int> extrasTitle, noiseTypeTitle, outputTitle;
+    int hiddenRoutes = 0;
     juce::String lastRoutesSignature;
-    static constexpr int cell = 35;
+    static constexpr int cell = 40;
     // An operator on another envelope shows that envelope where an Operator
     // Env operator shows its own (one card anatomy, I8-11, V8-6).
     std::unique_ptr<EnvelopeDisplay> ampGraph;
@@ -227,12 +199,11 @@ private:
     juce::ComboBox noiseTypeMenu;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> noiseTypeAttachment;
     std::array<std::unique_ptr<OperatorControls>, OscillatorIds::count> operators;
-    juce::Rectangle<int> matrixCard, operatorCard, algorithmsTitle, ampHint;
+    juce::Rectangle<int> algorithmCard, operatorCard, routesCard, extrasCard, outputCard, algorithmsTitle, feedbackTypeName;
     std::vector<std::atomic<float>*> tuneValues;
     std::array<int, OscillatorIds::count * 4> lastTune {};
     std::vector<int> shown;
-    int selectedOperator = 0, tabsLeft = 0, lastDiagramMinimum = 0, lastDiagramPreferred = 0;
-    bool lastAnyOperatorEnv = false;
+    int selectedOperator = 0;
     juce::String lastAlgorithmLabel, hoverAlgorithm;
 };
 

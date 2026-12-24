@@ -338,20 +338,16 @@ void runModulationReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthA
         editor.showPage ("MATRIX");
         settle (400);
         page = editor.getCurrentPage();
-        std::vector<juce::TextButton*> buttons;
-        findAll<juce::TextButton> (*page, buttons);
-        juce::TextButton* merge = nullptr;
-        for (auto* button : buttons)
-            if (button->isVisible() && button->getButtonText().startsWith ("MERGE"))
-                merge = button;
-        juce::StringArray texts;
-        for (auto* button : buttons)
-            if (button->isVisible())
-                texts.add (button->getButtonText());
-        expect (merge != nullptr && merge->getButtonText() == "MERGE REPEATS" && merge->getTooltip().contains ("1 routing is repeated (rows "),
+        std::vector<QuietLink*> links;
+        findAll<QuietLink> (*page, links);
+        QuietLink* merge = nullptr;
+        for (auto* link : links)
+            if (link->isVisible() && link->getText() == "Merge repeats")
+                merge = link;
+        expect (merge != nullptr && merge->getTooltip().contains ("1 routing is repeated (rows "),
                 "a repeated routing is counted once, by routing, with its rows (V8-20)"
                     + (merge != nullptr ? " (" + merge->getTooltip().upToFirstOccurrenceOf (".", false, false).fromFirstOccurrenceOf ("\n", false, false) + ")"
-                                        : " (slot " + juce::String (slot) + ", buttons: " + texts.joinIntoString (", ") + ")"));
+                                        : " (slot " + juce::String (slot) + ")"));
         processor.clearModSlot (slot);
         editor.showPage ("MAIN");
         settle (100);

@@ -6,6 +6,8 @@
 #include "IlanaLookAndFeel.h"
 #include "AnimationUtils.h"
 #include "GenerativeWidgets.h"
+#include "pages/OscColumnParts.h"
+#include "pages/PageLook.h"
 
 // The clip sequencer's piano roll (review 6, after Serum 2's): a keyboard
 // column (black and white keys, every C named; click a key to hear it, drag
@@ -178,7 +180,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         const auto bounds = getLocalBounds().toFloat();
-        IlanaTheme::paintWell (g, bounds, 6.0f);
+        IlanaTheme::paintWell (g, *this, bounds, 6.0f);
 
         const auto on = GenerativeWidgets::read (processorRef, "clip_on") > 0.5f;
         const auto grid = gridBounds();
@@ -1783,9 +1785,25 @@ public:
         combo.setTooltip (getTooltip());
     }
 
+    // Bare words and a chevron, its name before the value (SEQ's cards).
+    void setBare()
+    {
+        bare = true;
+        PageLook::styleMenu (combo);
+        combo.getProperties().set ("textPrefix", label.getText());
+        label.setVisible (false);
+        resized();
+    }
+    juce::ComboBox& getComboBox() { return combo; }
+
     void resized() override
     {
         auto area = getLocalBounds();
+        if (bare)
+        {
+            combo.setBounds (area);
+            return;
+        }
         label.setBounds (area.removeFromTop (13));
         combo.setBounds (area.removeFromTop (24));
     }
@@ -1794,6 +1812,7 @@ private:
     ClipEditor& editor;
     juce::ComboBox combo;
     juce::Label label;
+    bool bare = false;
 };
 
 // LENGTH: the clip's length in bars, a menu like the parameter combos (it is
@@ -1844,9 +1863,25 @@ public:
         }
     }
 
+    // Bare words and a chevron, its name before the value (SEQ's cards).
+    void setBare()
+    {
+        bare = true;
+        PageLook::styleMenu (combo);
+        combo.getProperties().set ("textPrefix", label.getText());
+        label.setVisible (false);
+        resized();
+    }
+    juce::ComboBox& getComboBox() { return combo; }
+
     void resized() override
     {
         auto area = getLocalBounds();
+        if (bare)
+        {
+            combo.setBounds (area);
+            return;
+        }
         label.setBounds (area.removeFromTop (13));
         combo.setBounds (area.removeFromTop (24));
     }
@@ -1860,7 +1895,7 @@ private:
     IlanaSynthAudioProcessor& processorRef;
     juce::ComboBox combo;
     juce::Label label;
-    bool updating = false;
+    bool updating = false, bare = false;
 };
 
 // ZOOM: the piano roll's zoom in time, out / fit / in, under a label like the
@@ -1892,9 +1927,27 @@ public:
         startTimerHz (8);
     }
 
+    // Without its name, on a card's title line.
+    void setBare()
+    {
+        bare = true;
+        label.setVisible (false);
+        fit.setButtonText ("Fit");
+        for (auto* button : { &out, &fit, &in })
+            button->setCentred();
+        resized();
+    }
+
     void resized() override
     {
         auto area = getLocalBounds();
+        if (bare)
+        {
+            out.setBounds (area.removeFromLeft (22));
+            in.setBounds (area.removeFromRight (22));
+            fit.setBounds (area);
+            return;
+        }
         label.setBounds (area.removeFromTop (13));
         auto row = area.removeFromTop (24);
         const auto sideWidth = juce::jmin (28, row.getWidth() / 4);
@@ -1918,5 +1971,6 @@ private:
 
     ClipEditor& editor;
     juce::Label label;
-    juce::TextButton out, fit, in;
+    WordButton out, fit, in;
+    bool bare = false;
 };

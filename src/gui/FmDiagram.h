@@ -15,6 +15,7 @@
 #include "AnimationUtils.h"
 #include "FmOperatorInfo.h"
 #include "ModRingConfig.h"
+#include "VectorPad.h"
 
 // The FM matrix as operators: the patch's oscillators, with an arrow for every
 // route (thicker = deeper) and a loop for feedback. Drag from one oscillator
@@ -40,7 +41,7 @@ public:
     static juce::String defaultTooltip()
     {
         return "Drag from one oscillator to another to add or remove an FM route; onto itself for feedback. "
-               "Click an oscillator to edit it in the card below; click its OUT / MOD word to switch whether it is heard (it still modulates).";
+               "Click an oscillator to edit it in the card below; click its Heard / Silent word to switch whether it is heard (it still modulates).";
     }
 
     // (UI review 31, 34) A click on a node picks that operator for the card below (the page's picker follows); the
@@ -120,7 +121,19 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        IlanaTheme::paintWell (g, getLocalBounds().toFloat(), 8.0f);
+        {
+            // (Edge to edge at the foot of its card: square at the top, the card's corners below.)
+            const auto area = getLocalBounds().toFloat();
+            juce::Path foot;
+            foot.addRoundedRectangle (area.getX(), area.getY(), area.getWidth(), area.getHeight(), 11.0f, 11.0f, false, false, true, true);
+            g.setColour (IlanaTheme::Ui::well);
+            g.fillPath (foot);
+        }
+        if (isSideBySide())
+        {
+            paintSideBySide (g);
+            return;
+        }
         const auto centres = operatorCentres();
         const auto radius = operatorRadius();
         const auto shown = shownOscillators();
@@ -233,7 +246,7 @@ public:
             g.fillPath (dashed);
             g.fillPath (head);
             g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
-            g.drawText (warp == Warp::Fm ? "WARP FM" : "WARP RING", bow.label,
+            g.drawText (warp == Warp::Fm ? "Warp FM" : "Warp Ring", bow.label,
                         bow.sideways ? juce::Justification::centredRight : juce::Justification::centred);
         }
 
@@ -323,33 +336,13 @@ public:
                 g.fillRoundedRectangle (circle.expanded (haloRoom * (0.6f + 0.4f * breath)), 10.0f);
             }
 
-            // PATCH's box (ilana, 2026-10-29): the panel, a tint of the oscillator's colour, its edge in that colour
-            // while it plays (dashed while off), the tag dot and the name, and OUT / MOD / OFF under it.
-            g.setColour (IlanaTheme::Ui::panel);
+            // A plain box, brighter under the mouse; the one the card below edits rimmed in its colour (2026-12-24).
+            g.setColour ((hoverOsc == osc ? IlanaTheme::Ui::raised : IlanaTheme::Ui::panel).withMultipliedAlpha (on ? 1.0f : 0.5f));
             g.fillRoundedRectangle (circle, 8.0f);
-            g.setColour (colour.withAlpha (on ? 0.14f : 0.05f));
-            g.fillRoundedRectangle (circle.reduced (1.0f), 7.0f);
-            if (on)
-            {
-                g.setColour (out ? colour : colour.withAlpha (0.55f));
-                g.drawRoundedRectangle (circle.reduced (0.5f), 8.0f, hoverOsc == osc ? 2.2f : out ? 1.5f : 1.0f);
-            }
-            else
-            {
-                // Switched off: dashed and dim (S7-14).
-                juce::Path ring, dashed;
-                ring.addRoundedRectangle (circle.reduced (0.5f), 8.0f);
-                const float dashes[] { 4.0f, 3.0f };
-                juce::PathStrokeType (hoverOsc == osc ? 2.2f : 1.5f).createDashedStroke (dashed, ring, dashes, 2);
-                g.setColour (colour.withAlpha (0.4f));
-                g.fillPath (dashed);
-            }
-
-            // The operator the card below edits: the picker's outline, just outside the box.
             if (osc == selectedOsc)
             {
-                g.setColour (IlanaTheme::Ui::text.withAlpha (0.85f));
-                g.drawRoundedRectangle (circle.expanded (3.5f), 10.5f, 1.5f);
+                g.setColour (colour);
+                g.drawRoundedRectangle (circle.expanded (0.5f), 8.5f, 2.0f);
             }
 
             // One style for every node (V7-13, I7-11): its name, and under
@@ -359,14 +352,13 @@ public:
                                                     : radius < 40.0f ? IlanaTheme::TextSize::body : IlanaTheme::TextSize::large, true);
             auto text = circle.reduced (juce::jmin (10.0f, radius * 0.3f), 2.0f);
             const auto nameRow = text.removeFromTop (text.getHeight() * 0.55f);
-            IlanaTheme::paintTag (g, { nameRow.getX() + 3.0f, nameRow.getBottom() - 7.0f }, colour.withMultipliedAlpha (on ? 1.0f : 0.4f));
-            g.setColour (on ? juce::Colours::white : IlanaTheme::Ui::text3);
+            g.setColour (colour.withMultipliedAlpha (on ? 1.0f : 0.45f));
             g.setFont (nameFont);
-            g.drawText ("OSC " + juce::String (osc + 1), nameRow.withTrimmedLeft (11.0f), juce::Justification::bottomLeft, false);
+            g.drawText ("OSC " + juce::String (osc + 1), nameRow, juce::Justification::bottomLeft, false);
 
-            g.setColour (! on ? IlanaTheme::Ui::text3 : out ? colour : IlanaTheme::Ui::text2);
-            g.setFont (IlanaTheme::font (radius < 40.0f ? IlanaTheme::TextSize::tiny : IlanaTheme::TextSize::label, true));
-            g.drawText (! on ? "OFF" : out ? "OUT" : "MOD", text.withTrimmedLeft (11.0f), juce::Justification::topLeft, false);
+            g.setColour (! on ? IlanaTheme::Ui::text3 : out ? IlanaTheme::Ui::text : IlanaTheme::Ui::text3);
+            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny));
+            g.drawText (roleWord (on, out), text, juce::Justification::topLeft, false);
             if (hoverWord && hoverOsc == osc)
             {
                 // (The word is the heard / not switch: underlined under the mouse, as a link.)
@@ -416,7 +408,7 @@ public:
             hoverOsc = osc;
             hoverWord = onWord;
             const auto note = osc >= 0 ? fmInputNote (processorRef, osc) : juce::String();
-            setTooltip (onWord ? juce::String ("OUT or MOD\nClick: whether OSC " + juce::String (osc + 1) + " is heard (OUT) or only modulates (MOD).")
+            setTooltip (onWord ? juce::String ("Heard or silent\nClick: whether OSC " + juce::String (osc + 1) + " is heard, or only modulates the others.")
                         : note.isNotEmpty() && ! receivesFm (processorRef, osc) ? note : defaultTooltip());
             repaint();
         }
@@ -486,6 +478,233 @@ private:
 
     static constexpr float hintHeight = 24.0f;
 
+    // Up to three oscillators stand side by side as cards, each with its wave, tuning and level (ilana's picture of
+    // 2026-12-24); more than three, or a low picture, stand in the DX7's stacks.
+    static constexpr float sideWidth = 178.0f, sideHeight = 138.0f;
+    static juce::String roleWord (bool on, bool out) { return ! on ? "Off" : out ? "Heard" : "Silent"; }
+
+public:
+    bool isSideBySide() const { return (float) getHeight() >= sideHeight + 60.0f && getWidth() >= 640 && shownOscillators().size() <= 3; }
+
+private:
+    juce::Rectangle<float> sideBox (int osc) const
+    {
+        const auto shown = shownOscillators();
+        const auto count = (float) juce::jmax (1, (int) shown.size());
+        const auto place = (float) std::distance (shown.begin(), std::find (shown.begin(), shown.end(), osc));
+        const auto step = juce::jmin (sideWidth + 83.0f + (3.0f - count) * 40.0f, ((float) getWidth() - 40.0f - sideWidth) / juce::jmax (1.0f, count - 1.0f));
+        const auto left = ((float) getWidth() - sideWidth - step * (count - 1.0f)) * 0.5f;
+        return { std::round (left + step * place), std::round (((float) getHeight() - sideHeight) * 0.5f), sideWidth, sideHeight };
+    }
+
+    // A route between two of those cards: its line, and where its depth knob sits. Neighbours are joined straight
+    // across (the two ways of a pair one over the other), the outer two under or over the middle one, a feedback over
+    // its own card.
+    struct SideRoute
+    {
+        juce::Path line;
+        juce::Point<float> tip, handle;
+        juce::Point<float> way; // (the direction it arrives in)
+    };
+
+    SideRoute sideRoute (int source, int target, float drop = 0.0f) const
+    {
+        const auto from = sideBox (source), to = sideBox (target);
+        SideRoute route;
+        if (source == target)
+        {
+            const auto y = from.getY() - 26.0f;
+            const auto right = from.getCentreX() + 46.0f, left = from.getCentreX() - 46.0f;
+            route.line.startNewSubPath (right, from.getY());
+            route.line.quadraticTo (right, y, right - 14.0f, y);
+            route.line.lineTo (left + 14.0f, y);
+            route.line.quadraticTo (left, y, left, from.getY() - 3.0f);
+            route.tip = { left, from.getY() - 2.0f };
+            route.way = { 0.0f, 1.0f };
+            route.handle = { from.getCentreX(), y };
+            return route;
+        }
+        const auto rightward = to.getX() > from.getX();
+        if (const auto gap = rightward ? to.getX() - from.getRight() : from.getX() - to.getRight(); gap < sideWidth)
+        {
+            const auto both = read (routeId (target, source)) > 0.001f;
+            const auto y = from.getCentreY() + (both ? (source < target ? 27.0f : -27.0f) : 0.0f) + drop;
+            const auto start = juce::Point<float> (rightward ? from.getRight() : from.getX(), y);
+            route.tip = { rightward ? to.getX() - 4.0f : to.getRight() + 4.0f, y };
+            route.line.startNewSubPath (start);
+            route.line.lineTo (route.tip);
+            route.way = { rightward ? 1.0f : -1.0f, 0.0f };
+            route.handle = { (start.x + route.tip.x) * 0.5f, y };
+            return route;
+        }
+        const auto side = rightward ? 1.0f : -1.0f; // (under the middle card going right, over it coming back)
+        const auto startY = rightward ? from.getBottom() : from.getY(), y = startY + side * (26.0f - juce::jmin (10.0f, drop));
+        const auto startX = from.getCentreX(), endX = to.getCentreX();
+        route.line.startNewSubPath (startX, startY);
+        route.line.quadraticTo (startX, y, startX + side * 16.0f, y);
+        route.line.lineTo (endX - side * 16.0f, y);
+        route.line.quadraticTo (endX, y, endX, startY + side * 3.0f);
+        route.tip = { endX, startY + side * 2.0f };
+        route.way = { 0.0f, -side };
+        // (Between two cards, clear of a feedback over the middle one.)
+        route.handle = { startX + (endX - startX) * 0.25f, y };
+        return route;
+    }
+
+    juce::Rectangle<float> sideWarpLabel (int source, int target) const
+    {
+        const auto route = sideRoute (source, target, 50.0f);
+        return juce::Rectangle<float> (72.0f, 13.0f).withCentre (route.handle.translated (0.0f, -9.0f));
+    }
+
+    void paintSideRoute (juce::Graphics& g, const SideRoute& route, juce::Colour colour, juce::Point<float> start) const
+    {
+        g.setColour (colour);
+        g.strokePath (route.line, juce::PathStrokeType (2.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        juce::Path head;
+        const auto across = juce::Point<float> (-route.way.y, route.way.x);
+        head.startNewSubPath (route.tip - route.way * 7.0f + across * 6.0f);
+        head.lineTo (route.tip);
+        head.lineTo (route.tip - route.way * 7.0f - across * 6.0f);
+        g.strokePath (head, juce::PathStrokeType (2.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.fillEllipse (juce::Rectangle<float> (9.0f, 9.0f).withCentre (start));
+    }
+
+    void paintSideBySide (juce::Graphics& g)
+    {
+        const auto shown = shownOscillators();
+        const auto playing = processorRef.getActiveVoiceCount() > 0;
+        auto below = false;
+
+        // The cards.
+        for (const auto osc : shown)
+        {
+            const auto box = sideBox (osc);
+            const auto prefix = juce::String (OscillatorIds::prefixes[(size_t) osc]);
+            const auto on = read (prefix + "_on") > 0.5f, out = read (prefix + "_out") > 0.5f;
+            const auto fade = on ? 1.0f : 0.45f;
+            const auto colour = oscColour (osc);
+            g.setColour ((hoverOsc == osc ? IlanaTheme::Ui::raised : IlanaTheme::Ui::panel.interpolatedWith (IlanaTheme::Ui::raised, 0.4f)).withMultipliedAlpha (on ? 1.0f : 0.6f));
+            g.fillRoundedRectangle (box, 11.0f);
+            if (osc == selectedOsc)
+            {
+                g.setColour (colour.withMultipliedAlpha (on ? 1.0f : 0.6f));
+                g.drawRoundedRectangle (box, 11.0f, 2.0f);
+            }
+
+            const auto title = box.reduced (12.0f, 0.0f).withHeight (34.0f);
+            g.setColour (colour.withMultipliedAlpha (fade));
+            g.setFont (IlanaTheme::font (17.8f, true));
+            g.drawText ("OSC " + juce::String (osc + 1), title, juce::Justification::centredLeft, false);
+            const auto overWord = hoverWord && hoverOsc == osc;
+            g.setColour ((overWord ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2).withMultipliedAlpha (fade));
+            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::body));
+            g.drawText (roleWord (on, out), title, juce::Justification::centredRight, false);
+
+            // Its wave: a wavetable's own, a plain cycle for what has none to draw.
+            std::array<float, 128> cycle {};
+            if (! vectorCornerCycle (processorRef, osc, cycle))
+                for (size_t i = 0; i < cycle.size(); ++i)
+                    cycle[i] = 0.8f * std::sin (juce::MathConstants<float>::twoPi * (float) i / (float) (cycle.size() - 1));
+            const auto plot = juce::Rectangle<float> (box.getX() + 12.0f, box.getY() + 34.0f, box.getWidth() - 24.0f, 64.0f);
+            const auto wave = vectorCyclePath (cycle, plot, 0.46f);
+            auto fill = wave;
+            fill.lineTo (plot.getRight(), plot.getCentreY());
+            fill.lineTo (plot.getX(), plot.getCentreY());
+            fill.closeSubPath();
+            g.setColour (colour.withAlpha (0.1f * fade));
+            g.fillPath (fill);
+            g.setColour (colour.withMultipliedAlpha (fade));
+            g.strokePath (wave, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+            const auto foot = box.reduced (12.0f, 0.0f).removeFromBottom (34.0f);
+            g.setFont (IlanaTheme::font (15.0f, true));
+            g.setColour (IlanaTheme::Ui::text.withMultipliedAlpha (fade));
+            g.drawText (FmOperatorInfo::tuningText (processorRef, osc), foot, juce::Justification::centredLeft, false);
+            g.drawText (FmOperatorInfo::levelText (processorRef, osc), foot, juce::Justification::centredRight, false);
+            if (on && ! receivesFm (processorRef, osc))
+            {
+                g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny));
+                g.setColour (IlanaTheme::Ui::text3);
+                g.drawText ("no FM in", foot, juce::Justification::centred, false);
+            }
+        }
+
+        // The routes, their knobs' dark discs over them.
+        for (const auto source : shown)
+            for (const auto target : shown)
+            {
+                const auto amount = read (routeId (source, target));
+                if (amount < 0.001f)
+                    continue;
+                const auto live = receivesFm (processorRef, target);
+                const auto route = sideRoute (source, target);
+                const auto colour = oscColour (source).withAlpha (live ? 1.0f : 0.35f);
+                paintSideRoute (g, route, colour, route.line.getPointAlongPath (0.0f));
+                below = below || std::abs (source - target) > 1;
+                if (live && playing)
+                {
+                    const auto length = route.line.getLength();
+                    for (int dot = 0; dot < 2; ++dot)
+                    {
+                        const auto t = (float) std::fmod (liveSeconds * 0.9 * (0.5 + amount) + dot * 0.5, 1.0);
+                        g.setColour (juce::Colours::white.withAlpha (std::sin (t * juce::MathConstants<float>::pi) * 0.9f));
+                        g.fillEllipse (juce::Rectangle<float> (4.0f, 4.0f).withCentre (route.line.getPointAlongPath (length * t)));
+                    }
+                }
+                g.setColour (IlanaTheme::Ui::well);
+                g.fillEllipse (juce::Rectangle<float> (50.0f, 50.0f).withCentre (route.handle));
+            }
+
+        // An oscillator's own WARP set to FM or Ring: dashed, named (I6-13).
+        for (const auto& bow : warpBows (operatorCentres(), operatorRadius()))
+        {
+            const auto route = sideRoute (bow.source, bow.target, 50.0f);
+            const float dashes[] { 4.0f, 4.0f };
+            juce::Path dashed;
+            juce::PathStrokeType (1.6f).createDashedStroke (dashed, route.line, dashes, 2);
+            g.setColour (oscColour (bow.source).withAlpha (0.8f));
+            g.fillPath (dashed);
+            g.fillEllipse (juce::Rectangle<float> (6.0f, 6.0f).withCentre (route.tip));
+            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny));
+            g.drawText (bow.warp == Warp::Fm ? "Warp FM" : "Warp Ring", sideWarpLabel (bow.source, bow.target), juce::Justification::centred, false);
+        }
+
+        // The noise into an oscillator: a line up into its foot.
+        for (const auto target : shown)
+            if (const auto amount = read ("fm_noise" + juce::String (target + 1)); amount >= 0.001f)
+            {
+                const auto box = sideBox (target);
+                SideRoute route;
+                const auto x = box.getX() + 34.0f;
+                route.tip = { x, box.getBottom() + 3.0f };
+                route.way = { 0.0f, -1.0f };
+                route.line.startNewSubPath (x, box.getBottom() + 17.0f); // (short: a route from OSC 1 to OSC 3 passes under it)
+                route.line.lineTo (route.tip);
+                paintSideRoute (g, route, IlanaTheme::Ui::text2.withAlpha (0.5f + 0.5f * amount), route.line.getPointAlongPath (0.0f));
+                g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny));
+                g.drawText ("Noise " + juce::String (juce::roundToInt (amount * 100.0f)) + "%", juce::Rectangle<float> (x + 10.0f, box.getBottom() + 4.0f, 80.0f, 16.0f),
+                            juce::Justification::centredLeft, false);
+                below = true;
+            }
+
+        if (! below)
+        {
+            g.setColour (IlanaTheme::Ui::text3);
+            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::minInteractive));
+            g.drawText (shown.size() > 1 ? "Drag from one oscillator to another to add a route" : "Add an oscillator on PLAY, or pick an algorithm above",
+                        getLocalBounds().removeFromBottom (32), juce::Justification::centred, false);
+        }
+
+        if (dragSource >= 0)
+        {
+            const auto blocked = hoverOsc >= 0 && ! receivesFm (processorRef, hoverOsc) && read (routeId (dragSource, hoverOsc)) < 0.001f;
+            g.setColour (blocked ? juce::Colours::white.withAlpha (0.2f) : oscColour (dragSource).withAlpha (0.8f));
+            g.drawLine ({ sideBox (dragSource).getCentre(), dragPosition }, 2.4f);
+        }
+    }
+
+
 public:
     // "×1.00  50%": an operator's tuning (ratio, fixed Hz or semitones) and
     // its level (on the Operator Env, its output in dB), as PLAY and OSC
@@ -525,9 +744,15 @@ public:
     // Where each shown operator is drawn, and how big (for the UI test).
     std::vector<juce::Rectangle<float>> getNodeBounds() const
     {
+        std::vector<juce::Rectangle<float>> nodes;
+        if (isSideBySide())
+        {
+            for (const auto osc : shownOscillators())
+                nodes.push_back (sideBox (osc));
+            return nodes;
+        }
         const auto centres = operatorCentres();
         const auto radius = operatorRadius();
-        std::vector<juce::Rectangle<float>> nodes;
         for (const auto osc : shownOscillators())
             nodes.push_back (nodeBox (centres[(size_t) osc], radius));
         return nodes;
@@ -535,9 +760,16 @@ public:
 
     std::vector<juce::Rectangle<float>> getCaptionBoundsList() const
     {
+        std::vector<juce::Rectangle<float>> captions;
+        if (isSideBySide())
+        {
+            // (Its tuning and level stand inside the box.)
+            for (const auto osc : shownOscillators())
+                captions.push_back (sideBox (osc).removeFromBottom (24.0f).reduced (12.0f, 0.0f));
+            return captions;
+        }
         const auto centres = operatorCentres();
         const auto radius = operatorRadius();
-        std::vector<juce::Rectangle<float>> captions;
         for (const auto osc : shownOscillators())
             captions.push_back (getCaptionBounds (osc, centres, radius));
         return captions;
@@ -557,6 +789,12 @@ public:
     std::vector<juce::Rectangle<float>> getWarpLabelBoundsList() const
     {
         std::vector<juce::Rectangle<float>> labels;
+        if (isSideBySide())
+        {
+            for (const auto& bow : warpBows (operatorCentres(), operatorRadius()))
+                labels.push_back (sideWarpLabel (bow.source, bow.target));
+            return labels;
+        }
         for (const auto& bow : warpBows (operatorCentres(), operatorRadius()))
             labels.push_back (bow.label);
         return labels;
@@ -574,6 +812,8 @@ public:
         const auto isShown = [&shown] (int osc) { return std::find (shown.begin(), shown.end(), osc) != shown.end(); };
         if (! isShown (source) || ! isShown (target) || read (routeId (source, target)) < 0.001f)
             return std::nullopt;
+        if (isSideBySide())
+            return sideRoute (source, target).handle;
         const auto centres = operatorCentres();
         const auto radius = operatorRadius();
         if (source == target)
@@ -1226,18 +1466,31 @@ private:
     // Where a node's OUT / MOD / OFF word is drawn, padded to a comfortable click target (paint's own sums).
     juce::Rectangle<float> roleWordBounds (int osc) const
     {
+        if (isSideBySide())
+        {
+            const auto box = sideBox (osc);
+            return juce::Rectangle<float> (58.0f, 22.0f).withPosition (box.getRight() - 64.0f, box.getY() + 6.0f);
+        }
         const auto centres = operatorCentres();
         const auto radius = operatorRadius();
         const auto circle = nodeBox (centres[(size_t) juce::jlimit (0, OscillatorIds::count - 1, osc)], radius);
         auto text = circle.reduced (juce::jmin (10.0f, radius * 0.3f), 2.0f);
         text.removeFromTop (text.getHeight() * 0.55f);
-        const auto font = juce::Font (IlanaTheme::font (radius < 40.0f ? IlanaTheme::TextSize::tiny : IlanaTheme::TextSize::label, true));
-        const auto wordW = juce::GlyphArrangement::getStringWidth (font, "MOD");
-        return juce::Rectangle<float> (text.getX() + 11.0f, text.getY(), wordW, font.getHeight()).expanded (5.0f, 3.0f).getIntersection (circle);
+        const auto font = juce::Font (IlanaTheme::font (IlanaTheme::TextSize::tiny));
+        const auto wordW = juce::GlyphArrangement::getStringWidth (font, "Heard");
+        return juce::Rectangle<float> (text.getX(), text.getY(), wordW, font.getHeight()).expanded (5.0f, 3.0f).getIntersection (circle);
     }
 
     int oscAt (juce::Point<float> position) const
     {
+        if (isSideBySide())
+        {
+            for (const auto osc : shownOscillators())
+                if (sideBox (osc).contains (position))
+                    return osc;
+            return -1;
+        }
+
         const auto centres = operatorCentres();
 
         for (const auto osc : shownOscillators())

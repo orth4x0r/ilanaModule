@@ -51,6 +51,14 @@ public:
         repaint();
     }
 
+    // The foot of a card (FM's OUTPUT, 2026-12-24): the wave and the spectrum in wells of their own from edge to edge,
+    // the lower one with the card's corners.
+    void setEdgeToEdge()
+    {
+        edgeToEdge = true;
+        repaint();
+    }
+
     bool isStrip() const { return strip; }
     std::function<void()> onStripClick;
 
@@ -90,6 +98,12 @@ public:
             // In the preset display (the shell mockup): the wave alone,
             // faint, with no well or rim of its own.
             drawWave (g, bounds.reduced (0.0f, 1.0f), IlanaTheme::accent().withMultipliedAlpha (0.55f), true);
+            return;
+        }
+
+        if (edgeToEdge)
+        {
+            paintEdgeToEdge (g, bounds);
             return;
         }
 
@@ -145,6 +159,54 @@ public:
     }
 
 private:
+    void paintEdgeToEdge (juce::Graphics& g, juce::Rectangle<float> bounds)
+    {
+        processorRef.copyScopeDataSmooth (scopeL.data(), scopeR.data(), fftSize);
+        const auto colour = IlanaTheme::accent();
+        auto waveArea = bounds, specArea = bounds;
+        if (viewMode == 0 && bounds.getHeight() > 110.0f)
+        {
+            waveArea = bounds.withHeight (std::floor ((bounds.getHeight() - 8.0f) * 0.475f));
+            specArea = bounds.withTop (waveArea.getBottom() + 8.0f);
+        }
+        else if (viewMode == 1)
+            specArea = {};
+        else
+            waveArea = {};
+
+        const auto footWell = [&g] (juce::Rectangle<float> area)
+        {
+            juce::Path foot;
+            foot.addRoundedRectangle (area.getX(), area.getY(), area.getWidth(), area.getHeight(), 11.0f, 11.0f, false, false, true, true);
+            g.setColour (IlanaTheme::Ui::well);
+            g.fillPath (foot);
+        };
+        if (specArea.isEmpty())
+            footWell (waveArea);
+        else
+        {
+            g.setColour (IlanaTheme::Ui::well);
+            g.fillRect (waveArea);
+            footWell (specArea);
+        }
+
+        auto loudest = 0.0f;
+        for (int i = 0; i < fftSize; ++i)
+            loudest = juce::jmax (loudest, std::abs (scopeL[(size_t) i]), std::abs (scopeR[(size_t) i]));
+        const auto silent = loudest < 1.0e-4f;
+        if (silent)
+        {
+            // (At rest: the wave's flat line, and where a note's picture will be.)
+            g.setColour (IlanaTheme::Ui::text3);
+            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::minInteractive));
+            IlanaTheme::drawFitted (g, "Play a note to see it here", (waveArea.isEmpty() ? specArea : waveArea).toNearestInt(), juce::Justification::centred, 1);
+        }
+        else if (! waveArea.isEmpty())
+            drawWave (g, waveArea.reduced (10.0f, 6.0f), colour);
+        if (! specArea.isEmpty())
+            drawSpectrum (g, specArea.withTrimmedTop (6.0f).withTrimmedBottom (3.0f), colour);
+    }
+
     void drawWave (juce::Graphics& g, juce::Rectangle<float> area, juce::Colour colour, bool thin = false)
     {
         if (! thin)
@@ -296,6 +358,6 @@ private:
     double lastPaintMs = 0.0;
     int viewMode = 0;
     bool firstPaint = true;
-    bool strip = false, plain = false;
+    bool strip = false, plain = false, edgeToEdge = false;
     bool wasLive = false;
 };
