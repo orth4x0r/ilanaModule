@@ -1,6 +1,6 @@
 # Review plan: state and what's next
 
-Updated 2026-12-04 (refreshed at the start of 1.1; the first eleven decisions are from 2026-09-30, the rest dated). Live state and open issues: [HANDOFF.md](../HANDOFF.md); what is left before RC 1.0: [RC-1.0-CHECKLIST.md](RC-1.0-CHECKLIST.md).
+Updated 2026-12-25 (the first eleven decisions are from 2026-09-30, the rest dated). Live state and open issues: [HANDOFF.md](../HANDOFF.md); what is left before RC 1.0: [RC-1.0-CHECKLIST.md](RC-1.0-CHECKLIST.md).
 Review: claude.ai/artifact/LAbrHT1KnLVEiv8Yd3SjHS. Projected "potential" review
 (what the synth should be once this plan ships): claude.ai/artifact/XecerytfKfBKdepvZLxKZt.
 
@@ -26,16 +26,6 @@ Review: claude.ai/artifact/LAbrHT1KnLVEiv8Yd3SjHS. Projected "potential" review
 - Modal Engine (2026-12-03): that name; its editor is an ADVANCED switch inside the Physical card, same style, no pop-up; copies of the fitted parts may be loaded; exciter morph in 1.1; unstable settings may howl (only an output safety limit).
 
 ## Next
-The old "Next, in order" list (steps 1-51) is done; its record is in [REVIEW-PLAN-HISTORY.md](REVIEW-PLAN-HISTORY.md). Live state and open issues: [HANDOFF.md](../HANDOFF.md).
+Nothing is queued: RC 1.0 is tagged (v1.0.0-rc1 on 5b85d0b, 2026-12-04) and the 1.1 roadmap is built (version 1.1, installed since 2026-12-10). New work comes from ilana's asks; live state and open issues are in [HANDOFF.md](../HANDOFF.md). Records: steps 1-51 in [REVIEW-PLAN-HISTORY.md](REVIEW-PLAN-HISTORY.md), the 1.1 items in [HANDOFF-HISTORY.md](HANDOFF-HISTORY.md).
 
-RC 1.0 ([RC-1.0-CHECKLIST.md](RC-1.0-CHECKLIST.md); its file still shows the gates, HIGH-bug and version/tag boxes open): as of 2026-12-03 only the unit-test rerun on her PC and the git tag on 5b85d0b are left (main has moved on since; the tag still goes there).
-
-1.1 roadmap, state on 2026-12-04:
-- Done: V Vital preset import (#312), Serum 2 preset import (format read; branch claude/project-thread-l7zu2h), 3a mid-note SIZE sweeps (#314), the leftovers (sample browser and SoundFont loads off the window's thread, the SOURCE race: #315), Modal Engine K1-K3 (#313). K3b (knobs on the piano and guitar measurements) is in review.
-- Open, in roadmap order:
-  - 2: a bug round from her play list, plus the Windows self-hosted runner ([SELF-HOSTED-RUNNER.md](SELF-HOSTED-RUNNER.md); needs about 15 minutes of her time on her PC).
-  - 3b: a second fitted anchor for guitar and piano. Needs reference renders from her.
-  - K4 (body from a dropped WAV), K6 (fitted piano and guitar parts, ends in a blind vote), K5 + 5 (preset pack in her taste, 20-30 presets).
-  - 4: strings round 2 on a close-mic reference, at most 2 rounds: round 1 done 2026-12-06 on her Spitfire Solo Strings renders (violin, viola, cello, double bass; long and pizzicato; HANDOFF.md). Round 2 (the last) done 2026-12-07 after her "we gonna need like 6 rounds more?" (my answer: one more, not 6): the note scalars and a room under the pluck (README round 17). Item 4 closed. 2026-12-07 ilana reopened it ("keep on fitting", "build the new engine parts"): round 3 = the pluck's own hall (README round 18); the cap is lifted, more rounds as she asks. Round 4: fits reported in plain dB per instant (her "lets measure in db"), `tools/db_error.py` (README round 19).
-  - Serum 2 import: a stretch goal only.
-- Settled by the modal engines: the old physical-modelling overhaul's Phases 2 (fits to real recordings) and 3 (real-instrument behaviour) were done as Modal Piano, Modal Guitar and Modal Bowed; the kit (K1-K6) replaces roadmap item 3c.
+Still open from 1.1, only if she asks: the Windows self-hosted runner ([SELF-HOSTED-RUNNER.md](SELF-HOSTED-RUNNER.md), about 15 minutes of her time on her PC); more fitting rounds for the strings, pianos and guitars (measured in dB per instant, `tools/db_error.py`; no round cap since 2026-12-07).
