@@ -961,9 +961,10 @@ void IlanaSynthAudioProcessor::updateExciterLevelMatch (int savedLevels)
     exciterLevels = usesUntrimmed ? levels : Voice::currentExciterLevels;
 }
 
-void IlanaSynthAudioProcessor::refreshExciterLevelMatch() noexcept
+void IlanaSynthAudioProcessor::refreshExciterLevelMatch (int numSamples) noexcept
 {
-    const auto levels = exciterLevels.load();
+    const auto waited = std::exchange (samplesWithoutUntrimmed, 0);
+    auto levels = exciterLevels.load();
     if (levels >= Voice::currentExciterLevels)
         return;
     for (size_t osc = 0; osc < oscModeRaw.size(); ++osc)
@@ -975,7 +976,10 @@ void IlanaSynthAudioProcessor::refreshExciterLevelMatch() noexcept
             && Voice::exciterTrimLevel (excite) > levels)
             return; // (an oscillator still plays an exciter from before its trim)
     }
-    exciterLevels = Voice::currentExciterLevels;
+    if ((double) waited < getSampleRate() * 0.25)
+        samplesWithoutUntrimmed = waited + numSamples;
+    else
+        exciterLevels.compare_exchange_strong (levels, Voice::currentExciterLevels); // (unless a load has just set it)
 }
 
 bool IlanaSynthAudioProcessor::loadTuningScale (const juce::String& sclText, juce::String& error)
@@ -1167,6 +1171,7 @@ IlanaSynthAudioProcessor::PatchData IlanaSynthAudioProcessor::capturePatchData()
     data.colours = getSectionColours();
     data.reverbIr = reverbIrFile;
     data.modal = modalStates;
+    data.exciterLevels = exciterLevels.load();
     return data;
 }
 
@@ -1208,7 +1213,7 @@ bool IlanaSynthAudioProcessor::samePatchData (const PatchData& a, const PatchDat
     if (a.tables != b.tables || a.embedded != b.embedded || a.samplePaths != b.samplePaths || a.sampleOptions != b.sampleOptions
         || a.macroNames != b.macroNames || a.macroCcs != b.macroCcs || a.reveal != b.reveal
         || a.tuningScale != b.tuningScale || a.tuningMapping != b.tuningMapping || a.colours != b.colours
-        || a.reverbIr != b.reverbIr)
+        || a.reverbIr != b.reverbIr || a.exciterLevels != b.exciterLevels)
         return false;
 
     for (size_t osc = 0; osc < a.modal.size(); ++osc)
@@ -1318,6 +1323,9 @@ void IlanaSynthAudioProcessor::restorePatchData (const PatchData& data, const Pa
         if (data.macroCcs[i] != reference.macroCcs[i])
             macroCc[macro].store (data.macroCcs[i]);
     }
+
+    if (data.exciterLevels != reference.exciterLevels)
+        exciterLevels = data.exciterLevels;
 
     if (data.reveal != reference.reveal)
     {

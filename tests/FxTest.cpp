@@ -554,6 +554,26 @@ int main()
             tabs->setCurrentTabIndex (index);
             juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
             paint();
+            // A LIVE button is one undo step of its own, the whole patch back (it joined the edit before; bug hunt 5).
+            juce::Button* live = nullptr;
+            std::function<void (juce::Component&)> findLive = [&] (juce::Component& parent)
+            {
+                for (auto* child : parent.getChildren())
+                {
+                    if (auto* match = dynamic_cast<juce::Button*> (child); match != nullptr && match->getButtonText() == "LIVE STRINGS")
+                        live = match;
+                    findLive (*child);
+                }
+            };
+            findLive (*editor);
+            processor.performEdit ("Name", [&processor] { processor.setMacroName (0, "MINE"); });
+            const auto steps = processor.getUndoManager().getUndoDescriptions().size();
+            if (live != nullptr)
+                live->triggerClick();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
+            const auto loaded = processor.getMacroName (0) != "MINE" && processor.getUndoManager().getUndoDescriptions().size() == steps + 1;
+            processor.getUndoManager().undo();
+            check (live != nullptr && loaded && processor.getMacroName (0) == "MINE", "INPUT: a LIVE button's patch is one undo step");
             tabs->setCurrentTabIndex (tabs->getTabNames().indexOf ("PLAY"));
             processor.loadFactoryPreset (processor.getFactoryPresetNames().indexOf ("Live Wah"));
             juce::MessageManager::getInstance()->runDispatchLoopUntil (400);

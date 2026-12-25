@@ -4055,6 +4055,10 @@ public:
 
     juce::TextButton& getButton() { return button; }
 
+    // A click or a key on the switch. (The button's own onClick also comes
+    // when the parameter moves it: a preset load, an undo, the host.)
+    void setOnFlippedByHand (std::function<void (bool nowOn)> callback) { button.onFlippedByHand = std::move (callback); }
+
     // The owner's colour (an oscillator's), kept on the button; a lit switch
     // draws in the accent regardless (IlanaLookAndFeel, 2026-12-01).
     void setSwitchColour (juce::Colour colour)
@@ -4322,6 +4326,15 @@ private:
     struct SwitchButton : public juce::TextButton
     {
         std::function<void()> onPopupMenu;
+        std::function<void (bool)> onFlippedByHand;
+
+        void internalClickCallback (const juce::ModifierKeys& mods) override
+        {
+            const juce::Component::SafePointer<SwitchButton> safeThis (this);
+            juce::TextButton::internalClickCallback (mods);
+            if (safeThis != nullptr && onFlippedByHand != nullptr)
+                onFlippedByHand (getToggleState());
+        }
 
         void mouseDown (const juce::MouseEvent& event) override
         {

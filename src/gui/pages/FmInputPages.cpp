@@ -797,8 +797,8 @@ InputPage::InputPage (IlanaSynthAudioProcessor& p)
         button.onClick = [this, name = juce::String (names[i])]
         {
             const auto index = processorRef.getFactoryPresetNames().indexOf (name);
-            if (index >= 0)
-                processorRef.loadFactoryPreset (index);
+            if (index >= 0) // (one undo step, as a load from the header)
+                processorRef.performEdit ("Load " + name, [this, index] { processorRef.loadFactoryPreset (index); });
         };
         addAndMakeVisible (button);
     }

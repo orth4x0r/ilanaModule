@@ -2,6 +2,7 @@
 // so the UI can be reviewed without a DAW or a display session.
 //   ilanaSnapshot <output dir> [factory preset index]
 //   ilanaSnapshot --uitest [--list | --only GROUP[,GROUP]]   (drives the editor and checks the wiring)
+//   ilanaSnapshot --monkey [actions] [seed]   (a random hand on the whole editor: crashes, undo, saving)
 //   ilanaSnapshot --idlecpu    (UI cost of each page while nothing moves)
 //   ilanaSnapshot --vulkanlive <dir>  (on screen through Vulkan: each page against software)
 
@@ -449,6 +450,13 @@ int runUiTests (const juce::StringArray& args)
         const auto checksBefore = uiChecks;
         const auto started = juce::Time::getMillisecondCounterHiRes();
         group.run (ctx);
+        // (Panels left open over PLAY's oscillators would cover them for the groups after this one.)
+        if (auto* play = ctx.editor != nullptr ? findChild<PlayPage> (*ctx.editor) : nullptr)
+        {
+            play->closeFullView();
+            play->closePhysical();
+            settle (300);
+        }
         std::cout << "GROUP " << group.id << ": " << (uiChecks - checksBefore) << " checks, "
                   << (uiFailures - failuresBefore) << " failed, "
                   << juce::String ((juce::Time::getMillisecondCounterHiRes() - started) / 1000.0, 1) << " s" << std::endl;
@@ -506,6 +514,7 @@ int runUiTests (const juce::StringArray& args)
 
 #include "snapshot/PerfTools.inc"
 #include "snapshot/MotionTools.inc"
+#include "snapshot/MonkeyTools.inc"
 int main (int argc, char** argv)
 {
    #if JUCE_LINUX
@@ -571,6 +580,9 @@ int main (int argc, char** argv)
     // (ILANA_MOTION_LESS=1: --idlecpu and --fps measured with Motion: Less, to weigh the flair.)
     if (std::getenv ("ILANA_MOTION_LESS") != nullptr)
         IlanaAnim::fullMotion() = false;
+
+    if (juce::String (argv[1]) == "--monkey")
+        return runMonkey (argc > 2 ? juce::String (argv[2]).getIntValue() : 1000, argc > 3 ? juce::String (argv[3]).getLargeIntValue() : 1);
 
     if (juce::String (argv[1]) == "--idlecpu")
         return runIdleCpu();

@@ -1134,6 +1134,7 @@ private:
         SectionColours::Table colours {}; // the sections' own colours (0: default)
         juce::String reverbIr;            // the IR reverb's file
         std::array<std::shared_ptr<const ModalParts::OscState>, (size_t) OscillatorIds::count> modal; // K3: the Modal Engine edits
+        int exciterLevels = 0;            // which exciter trims the patch plays with
     };
     struct PatchDataEdit;
     float readNormalised (const juce::String& id) const;
@@ -1406,8 +1407,10 @@ private:
     // oscillator still plays one of those exciters: once none does (an
     // exciter or mode changed after the load), the patch takes today's trims,
     // so a newly picked exciter plays at its normal level. Audio thread, each
-    // block; reads cached parameter pointers (filled in prepareToPlay).
-    void refreshExciterLevelMatch() noexcept;
+    // block; reads cached parameter pointers (filled in prepareToPlay). It
+    // waits a quarter second: an undo puts the levels back before the knobs.
+    void refreshExciterLevelMatch (int numSamples) noexcept;
+    int samplesWithoutUntrimmed = 0; // (audio thread)
 public:
     int getStateExciterLevelsForTest() const noexcept { return exciterLevels.load(); }
 private:

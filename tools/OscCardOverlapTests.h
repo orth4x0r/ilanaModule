@@ -70,6 +70,7 @@ void runOscCardOverlapTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudi
     }
 
     expect (cards >= 8 && checked > 150 && clashes.isEmpty(),
-            "OSC: no two controls, labels or pills in an OSC card overlap, on four patches (A16-1)"
+            "OSC: no two controls, labels or pills in an OSC card overlap, on four patches (A16-1), "
+                + juce::String (cards) + " cards, " + juce::String ((int) checked) + " items"
                 + (clashes.isEmpty() ? juce::String() : ": " + clashes.joinIntoString ("; ")));
 }
