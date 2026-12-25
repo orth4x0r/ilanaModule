@@ -145,7 +145,7 @@ public:
         engine->prepare (sr, maxChunk, maxChunk);
         warmAlgorithm (algorithm);
     }
-    void reset() override { engine->reset(); }
+    void reset() override { engine->reset(); sleep = {}; }
     void warm (const float* p) override
     {
         // (Never `values`: the audio thread is reading and writing those.)
@@ -181,8 +181,16 @@ public:
         for (int c = 0; c < 2; ++c)
             for (int i = 0; i < a.n; ++i) inPeak = std::max (inPeak, std::abs (out[c][i]));
         juce::AudioBuffer<float> buffer (out, 2, a.n);
+        if (sleep.skips (inPeak))
+        {
+            buffer.clear();
+            inMeter.store (0.0f, std::memory_order_relaxed);
+            outMeter.store (0.0f, std::memory_order_relaxed);
+            return;
+        }
         engine->processSlot (spec.type, buffer);
         const float outPeak = std::max (buffer.getMagnitude (0, 0, a.n), buffer.getMagnitude (1, 0, a.n));
+        sleep.ran (outPeak, a.n, sampleRate);
         inMeter.store (std::max (inMeter.load (std::memory_order_relaxed) * decay, inPeak), std::memory_order_relaxed);
         outMeter.store (std::max (outMeter.load (std::memory_order_relaxed) * decay, outPeak), std::memory_order_relaxed);
     }
@@ -272,6 +280,7 @@ private:
 
     // What the engine shares with a processor, the box's own.
     double sampleRate = 48000.0;
+    SilenceSleep sleep;
     std::atomic<double> bpm { 120.0 }, ppq { 0.0 };
     std::atomic<bool> playing { false };
     juce::Random random;

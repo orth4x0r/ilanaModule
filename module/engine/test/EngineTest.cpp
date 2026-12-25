@@ -2343,6 +2343,8 @@ void testGroupLibrary()
     tmp.deleteRecursively();
 }
 
+#include "QuietTests.h"
+
 void testMeters()
 {
     // A saw into a Compressor: the box's meters show the input, the output
@@ -2941,6 +2943,8 @@ int main (int argc, char** argv)
     testSamples();
     testGroupLibrary();
     testMeters();
+    testCeiling();
+    testSilenceSleep();
     testDx7();
     testVoiceSettings();
     testEnvAndFilterExtras();

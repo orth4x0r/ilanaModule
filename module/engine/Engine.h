@@ -136,6 +136,7 @@ private:
     std::array<std::atomic<float>, 16> macros {};
     float macroSnapshot[16] {};                // audio thread, per block
     int numOutChannels = 2;                    // audio thread, per block
+    std::array<float, 16> overshoot = [] { std::array<float, 16> a {}; a.fill (1.0f); return a; }(); // audio thread: how far each output pair is over 0 dBFS (1 = not)
     MidiEvent* midiOutBuf = nullptr;           // audio thread, per block
     int midiOutCount = 0, midiOutMax = 0;
     struct SlotBinding

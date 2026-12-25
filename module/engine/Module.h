@@ -144,6 +144,26 @@ public:
     virtual float meter (int /*index*/) const { return 0.0f; }
 };
 
+// An effect box sleeps through silence, as ilanaSynth's rack does: once its input and output have both been under
+// -110 dB for longer than any effect remembers (the delay line holds 8.5 s), it stops running until the input is
+// above that again. What sounds by itself (feedback, noise) keeps its output up, so it never sleeps.
+struct SilenceSleep
+{
+    static constexpr float silence = 3.0e-6f;
+    static constexpr double seconds = 9.0;
+    inline static bool disabled = false; // (tests)
+    // Before the effect: true = skip it, its output is silence.
+    bool skips (float inputPeak)
+    {
+        inputSilent = inputPeak < silence;
+        return ! disabled && inputSilent && silentFor >= seconds;
+    }
+    // After it ran.
+    void ran (float outputPeak, int n, double sampleRate) { silentFor = inputSilent && outputPeak < silence ? silentFor + (double) n / sampleRate : 0.0; }
+    bool inputSilent = false;
+    double silentFor = 0.0;
+};
+
 // What Module::meter and Engine::meter read.
 namespace Meter
 {

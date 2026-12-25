@@ -305,6 +305,18 @@ void arrange (Patch& patch, const Links& ls, const std::map<int, Size>& sizes, f
     };
     int lastRank = 0;
     for (auto& b : blocks) if (! b.loose) lastRank = std::max (lastRank, b.rank);
+    // A drawn modulation cable carries its words beside the card it ends on: room for them there.
+    constexpr float wordsGap = 92.0f;
+    std::vector<float> gapAfter ((size_t) lastRank + 1, gapX);
+    for (auto& c : patch.cables)
+    {
+        if (! c.toParam() || blockOf.count (c.fromId) == 0 || blockOf.count (c.toId) == 0) continue;
+        const auto& from = blocks[(size_t) blockOf[c.fromId]];
+        const auto& to = blocks[(size_t) blockOf[c.toId]];
+        if (&from == &to || to.loose) continue;
+        const int column = ! from.loose && from.rank > to.rank ? to.rank : to.rank - 1; // (it ends on the side it comes from)
+        if (column >= 0) gapAfter[(size_t) column] = wordsGap;
+    }
     float x = left, right = left;
     for (int rank = 0; rank <= lastRank; ++rank)
     {
@@ -319,7 +331,7 @@ void arrange (Patch& patch, const Links& ls, const std::map<int, Size>& sizes, f
             y += drop + b.size.h + gapY;
             width = std::max (width, b.size.w);
         }
-        if (width > 0.0f) { x += width + gapX; right = std::max (right, x - gapX); }
+        if (width > 0.0f) { right = std::max (right, x + width); x += width + gapAfter[(size_t) rank]; }
     }
     // Loose modulators in a row, each as high up as the boxes over it leave room.
     const float rowWidth = std::max (right, left + 1000.0f);
