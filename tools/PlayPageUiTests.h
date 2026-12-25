@@ -307,6 +307,25 @@ void runPlayPageTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProce
         }
     }
 
+    // The "+ n more" link counts what the column leaves out, and stands inside the column whatever the type.
+    for (const auto type : { 1, 2, 3 }) // Physical, Sample, Granular
+    {
+        auto* mode = processor.apvts.getParameter ("osc1_mode");
+        mode->setValueNotifyingHost (mode->convertTo0to1 ((float) type));
+        settle (500);
+        std::vector<QuietLink*> links;
+        findAll<QuietLink> (*page, links);
+        const QuietLink* more = nullptr;
+        for (auto* link : links)
+            if (visibleInTree (link) && link->getText().endsWith (" more"))
+                more = link;
+        const auto count = more != nullptr ? more->getText().getIntValue() : 0;
+        expect (count > 0 && count < 40 && more->getRight() <= OscPage::columnWidth && more->getWidth() >= more->preferredWidth(),
+                "PLAY: oscillator type " + juce::String (type) + " says how many controls wait on the wide card, inside its column (" + juce::String (count) + ")");
+    }
+    processor.loadFactoryPreset (0);
+    settle (300);
+
     // "All controls": the oscillator's wide card over the page; Escape closes it.
     if (auto* play = dynamic_cast<PlayPage*> (page))
     {
