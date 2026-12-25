@@ -19,8 +19,14 @@ juce::StringArray stateLines (IlanaSynthAudioProcessor& processor)
     return lines;
 }
 
-int compareStates (const juce::StringArray& a, const juce::StringArray& b, const juce::String& what, int step)
+int compareStates (juce::StringArray a, juce::StringArray b, const juce::String& what, int step)
 {
+    // (An effect box's label is written from its type by whoever stored it last, the PATCH page
+    // or the processor, and PATCH names the boxes itself when it draws them: not compared.)
+    for (auto* lines : { &a, &b })
+        for (auto& line : *lines)
+            if (line.contains (" label=\""))
+                line = line.upToFirstOccurrenceOf (" label=\"", false, false) + line.fromFirstOccurrenceOf (" label=\"", false, false).fromFirstOccurrenceOf ("\"", false, false);
     // (A value through its 0..1 form and back can round in the last digit.)
     const auto nearly = [] (const juce::String& x, const juce::String& y)
     {
@@ -51,6 +57,7 @@ int runMonkey (int actions, juce::int64 seed)
     // Drawn without OpenGL: JUCE's X11 code for it can deadlock or crash on its own render
     // thread when windows come and go this fast (seeds 22-24), which hides what this looks for.
     setenv ("ILANA_NO_GPU", "1", 1);
+    setenv ("ILANA_NO_VULKAN", "1", 1);
    #endif
     // A crash says where, and what the hand did just before.
     juce::SystemStats::setApplicationCrashHandler ([] (void*)
