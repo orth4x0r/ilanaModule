@@ -1056,13 +1056,8 @@ OscPage::OscPage (IlanaSynthAudioProcessor& p)
         styleHeaderButton (tuneButton);
         addChildComponent (tuneButton);
         // Switching Manual tuning on opens its notes.
-        symManual.getButton().onClick = [this]
-        {
-            if (symManual.getButton().getToggleState())
-                showTuning (true);
-            else
-                showTuning (false);
-        };
+        symManual.setOnFlippedByHand ([this] (bool nowOn) { showTuning (nowOn); });
+        symManual.getButton().onClick = [this] { if (! symManual.getButton().getToggleState()) showTuning (false); }; // (a preset without it closes them)
 
         // (Not drawn: the tests pick an oscillator by this list, as they did by the old tabs.)
         oscTabs.setName ("OSC tabs");

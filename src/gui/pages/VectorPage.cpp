@@ -82,7 +82,7 @@ VectorPage::VectorPage (IlanaSynthAudioProcessor& p)
 
     // Switched on with the pad still as it comes (a square on OSC 1-4), the shape follows the patch: one corner
     // for each oscillator it has, those oscillators at the corners (ilana's idea, UI review 29).
-    on.getButton().onClick = [this] { if (on.getButton().getToggleState()) fitShapeToPatch(); };
+    on.setOnFlippedByHand ([this] (bool nowOn) { if (nowOn) fitShapeToPatch(); });
     pad.onSwitchedOn = [this] { fitShapeToPatch(); };
 
     // Off, the whole block dims and says why, as every card's controls

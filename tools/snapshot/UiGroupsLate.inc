@@ -1178,6 +1178,16 @@ void uiGroup_VECTOR_FIT (UiCtx& ctx)
             expect (processor.getVectorShape() == VectorShape::triangle && processor.getVectorCorner (2) == 0,
                     "VECTOR off and on again keeps the shape and the corners");
         }
+        // Only a hand on the switch fits the shape: a preset, an undo or the host switching VECTOR on leaves the patch as
+        // it is (bug hunt 5).
+        {
+            processor.loadFactoryPreset (processor.getFactoryPresetNames().indexOf ("Neuro Wobble"));
+            settle (100);
+            if (auto* vector = processor.apvts.getParameter ("vec_on"))
+                vector->setValueNotifyingHost (1.0f);
+            settle (150);
+            expect (processor.getVectorShape() == VectorShape::square, "VECTOR switched on by a preset or the host keeps the patch's shape (got " + juce::String (processor.getVectorShape()) + ")");
+        }
         // The other counts: 2 gives the slider, 5 a pentagon, 6 a hexagon (corners in oscillator order); 4 keeps the square.
         if (onSwitch != nullptr)
         {
