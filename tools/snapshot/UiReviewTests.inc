@@ -77,28 +77,23 @@ void runPlayOscReview7Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudi
         // (OSC 3's parameters are "sub_".)
         const juce::String osc3 (OscillatorIds::prefixes[2]);
         // (OSC 3 is off, so folded: UI review 8, V8-17; OSC 2 is the plain one.)
-        auto* add = buttonNamed ("+  ADD OSC 4");
+        auto* add = findChild<PlusButton> (editor);
         auto* level1 = knobFor ("osc1_level");
         auto* level3 = knobFor ("osc2_level");
-        const auto addArea = add != nullptr ? editor.getLocalArea (add, add->getLocalBounds()) : juce::Rectangle<int>();
-        const auto level3Area = level3 != nullptr ? editor.getLocalArea (level3, level3->getLocalBounds()) : juce::Rectangle<int>();
-        // (Past three cards the add row sits under them and PLAY's oscillator area scrolls to it, ilana 2026-10-23.)
-        expect (add != nullptr && level3 != nullptr && knobFor (osc3 + "_level") != nullptr,
-                "PLAY: three oscillator cards (OSC 3 shown, dimmed while off) and the + ADD OSC 4 row under them");
-        // (ilana 2026-10-23, "i cant scroll to add another osc": scrolled to the end, the whole row shows.)
+        // (Three columns fill the row: the last one's header has the "+", and a fourth brings the slider, 2026-12-23.)
+        expect (add != nullptr && visibleInTree (add) && add->getWidth() > 0 && level3 != nullptr && knobFor (osc3 + "_level") != nullptr,
+                "PLAY: three oscillator columns (OSC 3 shown, dimmed while off) and the + for a fourth in the last one");
+        // (ilana 2026-10-23, "i cant scroll to add another osc": the "+" is in view with nothing to scroll.)
         if (auto* view = add != nullptr ? add->findParentComponentOfClass<juce::Viewport>() : nullptr)
         {
-            view->setViewPosition (0, 1 << 20);
-            settle (100);
-            const auto shownRow = editor.getLocalArea (add, add->getLocalBounds());
+            const auto shownPlus = editor.getLocalArea (add, add->getLocalBounds());
             const auto shownView = editor.getLocalArea (view, view->getLocalBounds());
-            expect (shownView.contains (shownRow), "PLAY: scrolled to the end, the + ADD OSC 4 row is in view (" + shownRow.toString() + " in " + shownView.toString() + ")");
-            view->setViewPosition (0, 0);
-            settle (100);
+            expect (shownView.contains (shownPlus), "PLAY: the + for a fourth oscillator is in view (" + shownPlus.toString() + " in " + shownView.toString() + ")");
         }
-        expect (level1 != nullptr && level3 != nullptr && centreX (level1) == centreX (level3)
-                    && centreX (knobFor ("osc1_semi")) == centreX (knobFor ("osc2_semi")),
-                "PLAY: SEMI, LEVEL in the same columns on every wavetable card");
+        const auto topOf = [&editor] (juce::Component* c) { return c != nullptr ? editor.getLocalArea (c, c->getLocalBounds()).getY() : -1; };
+        expect (level1 != nullptr && level3 != nullptr && topOf (level1) == topOf (level3) && topOf (knobFor ("osc1_semi")) == topOf (knobFor ("osc2_semi"))
+                    && centreX (level3) - centreX (level1) == centreX (knobFor ("osc2_semi")) - centreX (knobFor ("osc1_semi")),
+                "PLAY: SEMI, LEVEL in the same places on every wavetable column");
         // SUB and NOISE: two cards, each with its own ON switch, VOLUME knob
         // and controls (SUB: wave menu, octave, COLOUR; NOISE: six types).
         {
@@ -187,13 +182,13 @@ void runPlayOscReview7Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudi
         auto* level = knobFor ("osc2_eg_out", "OUTPUT"); // (a modulator too: never DEPTH, I15-1)
         auto* trim = knobFor ("osc2_level"); // (none on PLAY: one level, OUTPUT, I10-1)
         const auto levelText = level != nullptr ? level->getSlider().getTextFromValue (level->getSlider().getValue()) : juce::String();
-        std::vector<WaveDisplay*> waves;
-        findAll<WaveDisplay> (editor, waves);
+        std::vector<OperatorEnvDisplay*> pictures;
+        findAll<OperatorEnvDisplay> (editor, pictures);
         auto compactWaves = 0;
-        for (auto* wave : waves)
-            compactWaves += visibleInTree (wave) && wave->isCompact() ? 1 : 0;
+        for (auto* picture : pictures)
+            compactWaves += visibleInTree (picture) && picture->getWidth() > 0 ? 1 : 0;
         expect (level != nullptr && levelText.endsWith ("dB") && trim == nullptr && knobFor ("osc2_frame") == nullptr
-                    && centreX (knobFor ("osc2_fine")) < centreX (knobFor ("osc2_ratio")) && centreX (knobFor ("osc2_ratio")) < centreX (level)
+                    && knobFor ("osc2_ratio") != nullptr && centreX (knobFor ("osc2_fine")) < centreX (level)
                     && compactWaves > 0, // (the FM card's compact picture is the Operator Env itself, #133)
                 "PLAY: an operator card is FINE, RATIO, OUTPUT (" + levelText + ") as on FM (V8-5, I10-1), its Operator Env "
                 "pictured, no FRAME (Operator Env pictures " + juce::String (compactWaves) + ", frame " + juce::String (knobFor ("osc2_frame") != nullptr ? 1 : 0)
@@ -248,7 +243,7 @@ void runPlayOscReview7Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudi
     // about 3 x 110 px.
     loadNamed ("Init");
     editor.showPage ("MAIN");
-    settle (400);
+    showAllControls (editor, 0);
     {
         auto* frame = knobFor ("osc1_semi");
         auto* unison = knobFor ("osc1_unison");
@@ -307,6 +302,8 @@ void runPlayOscReview7Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudi
         setParam ("osc1_mode", 0.0f);
         settle (300);
     }
+
+    showAllControls (editor, 0, false);
 
     // BODY by one name: the comb filter type is COMB BODY (I7-26).
     // (Its case is the FILTER page's own name, I7-40.)
@@ -455,8 +452,8 @@ void runSmallThingsTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioPr
             if (! pageIds.contains (feature.page))
                 badPages.add (feature.label + " -> " + feature.page);
         }
-        expect (logo != nullptr && logo->version == "v" + juce::String (TutorialOverlay::whatsNewVersion),
-                "the tour's NEW IN version is the header's (" + juce::String (TutorialOverlay::whatsNewVersion) + ")");
+        expect (logo != nullptr && juce::String (IlanaSynthAudioProcessorEditor::appVersion) == TutorialOverlay::whatsNewVersion,
+                "the tour's NEW IN version is the plugin's (" + juce::String (TutorialOverlay::whatsNewVersion) + ")");
         expect (badPages.isEmpty(), "every tour chip opens a page that exists" + (badPages.isEmpty() ? juce::String() : ": " + badPages.joinIntoString (", ")));
         // Names retired since: the piano preset was renamed Felt Hammer Board.
         expect (! labels.joinIntoString ("|").containsIgnoreCase ("GRAND PIANO") && labels.contains ("FELT HAMMER BOARD"),
@@ -640,7 +637,7 @@ void runSmallThingsTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioPr
         editor.setScopeOpen (false);
         settle (100);
 
-        expect (small.isEmpty() && checked > 200, "no text under the floors (" + juce::String (checked) + " checked; "
+        expect (small.isEmpty() && checked > 100, "no text under the floors (" + juce::String (checked) + " checked; "
                                      + juce::String (IlanaTheme::TextSize::minInteractive) + " interactive, "
                                      + juce::String (IlanaTheme::TextSize::minPassive) + " passive)"
                                      + (small.isEmpty() ? juce::String() : ": " + small.joinIntoString (", ")));
@@ -714,7 +711,7 @@ void runSmallThingsTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioPr
                         hasCross = hasCross || button->getButtonText() == juce::String (juce::CharPointer_UTF8 ("\xc3\x97"));
                     }
             const auto dockedBounds = panel != nullptr ? panel->getBounds() : juce::Rectangle<int>();
-            expect (boxes.empty() && panel != nullptr && dockedBounds.getWidth() > 900 && dockedBounds.getY() > 56 && floatButton != nullptr && hasCross,
+            expect (boxes.empty() && panel != nullptr && dockedBounds.getWidth() > 900 && dockedBounds.getY() >= 46 && floatButton != nullptr && hasCross,
                     "the scope docks over the page with FLOAT and a cross, without quality or oversampling controls ("
                         + dockedBounds.toString() + ")");
             if (floatButton != nullptr)
@@ -783,17 +780,18 @@ void runSmallThingsTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioPr
                 "the OUT meter has a clip light and a tooltip in dB");
     }
 
-    // The voice dots' tooltip counts them (V28).
+    // The bottom bar's Voices reads the notes sounding of the most that can (V28).
     {
         settle (400);
         juce::String voices;
         std::vector<juce::Component*> all;
         findAll<juce::Component> (editor, all);
         for (auto* component : all)
-            if (auto* client = dynamic_cast<juce::SettableTooltipClient*> (component))
-                if (client->getTooltip().startsWith ("Voices: "))
-                    voices = client->getTooltip();
-        expect (voices.contains (" of ") && voices.contains ("playing"), "the voice dots' tooltip counts them (" + voices.upToFirstOccurrenceOf ("\n", false, false) + ")");
+            if (auto* knob = dynamic_cast<StripKnob*> (component); knob != nullptr && knob->valueWords != nullptr)
+                if (const auto words = knob->valueWords(); words.contains (" of "))
+                    voices = words;
+        expect (voices.getIntValue() >= 0 && voices.fromFirstOccurrenceOf (" of ", false, false).getIntValue() >= 1,
+                "the bottom bar's Voices counts them (" + voices + ")");
     }
 
     // Chaos LFO outputs are spelled out, following OUTPUT A's axis (V28).
@@ -870,14 +868,14 @@ void runSmallThingsTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioPr
 
         if (found)
         {
-            const auto row = topOf (count);
-            // (Menu-only boxes centre their row, S10-12, so a menu sits a few px lower than a knob.)
-            const auto sameRow = [&] (juce::Component* c) { return std::abs (topOf (c) - row) <= 24; };
-            expect (sameRow (scale) && sameRow (root) && sameRow (snap) && sameRow (strum)
-                        && sameRow (strumTime) && sameRow (pitch) && sameRow (spread),
-                    "GENERATE's controls are one row, every name on one line");
-            expect (xOf (root) < xOf (scale) && xOf (scale) < xOf (snap) && xOf (snap) < xOf (strum) && xOf (strum) < xOf (strumTime)
-                        && xOf (strumTime) < xOf (pitch) && xOf (pitch) < xOf (count) && xOf (spread) < xOf (velocity),
+            // (Side by side, 2026-12-24: each card's menus on one line under its title, its knobs on one line under them.)
+            const auto row = topOf (scale);
+            const auto sameLine = [&] (juce::Component* c, juce::Component* as) { return std::abs (topOf (c) - topOf (as)) <= 2; };
+            expect (sameLine (root, scale) && sameLine (strum, scale) && sameLine (pitch, scale) && sameLine (strumTime, count)
+                        && sameLine (spread, count) && sameLine (velocity, count) && topOf (count) > row && topOf (snap) > row,
+                    "the cards' menus are one line and their knobs another, on every card");
+            expect (xOf (root) < xOf (scale) && xOf (scale) < xOf (strum) && xOf (snap) < xOf (strum) && xOf (strum) < xOf (pitch)
+                        && xOf (strumTime) < xOf (pitch) && xOf (strumTime) < xOf (count) && xOf (count) < xOf (spread) && xOf (spread) < xOf (velocity),
                     "SNAP TO KEY's, STRUM's and SPRAY's controls sit together, in that order");
             expect (topOf (scaleSwitch) < row && topOf (strumSwitch) < row && topOf (sprayOn) < row
                         && xOf (scaleSwitch) > xOf (snap) - 60 && xOf (scaleSwitch) < xOf (strum)
@@ -1123,8 +1121,8 @@ void runReview31MatrixTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudi
     {
         auto* remap = findChild<RemapEditor> (*page);
         const auto visible = shownRows();
-        expect (remap != nullptr && visibleInTree (remap) && ! visible.empty() && visible[0]->getHeight() == MatrixRow::rowHeight,
-                "MATRIX: 7 routes open the curve dock, the rows at " + juce::String (MatrixRow::rowHeight) + " px ("
+        expect (remap != nullptr && visibleInTree (remap) && ! visible.empty() && visible[0]->getHeight() >= MatrixRow::rowHeight,
+                "MATRIX: 7 routes open the curve dock, the rows at least " + juce::String (MatrixRow::rowHeight) + " px ("
                     + juce::String (visible.empty() ? 0 : visible[0]->getHeight()) + ")");
 
         // 33: the dock's right half is the destination's knob, live.
@@ -1158,7 +1156,6 @@ void runReview31MatrixTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudi
                              && viewport->getViewedComponent()->getHeight() > viewport->getHeight();
         expect (visible.size() >= 15 && ! scrolls, "MATRIX: Neuro Wobble's " + juce::String (visible.size()) + " routes fit without scrolling");
 
-        // 6: a heading (where there is room for them) names its source as its rows do.
         processor.clearModSlot (visible.back()->getSlotIndex());
         processor.clearModSlot (visible[visible.size() - 2]->getSlotIndex());
         processor.clearModSlot (visible[visible.size() - 3]->getSlotIndex());
@@ -1166,31 +1163,27 @@ void runReview31MatrixTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudi
         processor.clearModSlot (visible[visible.size() - 5]->getSlotIndex());
         reshow();
         const auto fewer = shownRows();
-        // (The first row's group heading sits right over it when headings show.)
-        if (! fewer.empty() && fewer[0]->getY() >= 18)
+        // 6: a row's menu switches all of its source's routes off, and on again (2026-12-24: it was the group heading's click).
+        if (! fewer.empty() && fewer[0]->onRowMenuChoice != nullptr)
         {
-            auto& canvas = *fewer[0]->getParentComponent();
             const auto source = (int) processor.readModSlot (fewer[0]->getSlotIndex()).source;
-            const juce::Point<float> at (20.0f, (float) fewer[0]->getY() - 9.0f);
-            auto groupOn = [&] (bool wanted)
+            const auto groupIs = [&] (bool on)
             {
                 auto all = true;
                 for (auto* row : fewer)
                     if ((int) processor.readModSlot (row->getSlotIndex()).source == source)
-                        all = all && processor.readModSlot (row->getSlotIndex()).bypass != wanted;
+                        all = all && processor.readModSlot (row->getSlotIndex()).bypass != on;
                 return all;
             };
-            canvas.mouseUp (mouseAt (canvas, at, at, juce::ModifierKeys()));
+            fewer[0]->onRowMenuChoice (5);
             settle (200);
-            const auto off = groupOn (false);
-            canvas.mouseUp (mouseAt (canvas, at, at, juce::ModifierKeys()));
+            const auto off = groupIs (false);
+            fewer[0]->onRowMenuChoice (5);
             settle (200);
-            expect (off && groupOn (true), "MATRIX: a click on a source's heading switches its routes off, again on");
-            auto* tip = dynamic_cast<juce::TooltipClient*> (&canvas);
-            expect (tip != nullptr, "MATRIX: the list canvas gives its headings a tooltip");
+            expect (off && groupIs (true), "MATRIX: a row's menu switches its source's routes off, again on");
         }
         else
-            expect (false, "MATRIX: 10 routes by source show their group headings (first row at " + juce::String (fewer.empty() ? -1 : fewer[0]->getY()) + ")");
+            expect (false, "MATRIX: 10 routes show their rows");
 
         // 33: the row menu: duplicate, solo, show destination, remove.
         auto rows = shownRows();

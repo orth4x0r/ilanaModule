@@ -104,7 +104,7 @@ int runMotion (const juce::File& outDir)
     record ("stereo", 30, [&] (int f)
     {
         if (f == 3 || f == 18)
-            if (auto* button = findButtonWithText (*editor, "STEREO"))
+            if (auto* button = findButtonWithText (*editor, "Stereo"))
                 button->triggerClick();
     });
     record ("tabs", 36, [&] (int f) { if (f == 3) shell->showPage ("FX"); if (f == 15) shell->showPage ("MATRIX"); if (f == 27) shell->showPage ("MAIN"); });
@@ -253,14 +253,14 @@ int runFlair (const juce::File& outDir)
     settle (600);
 
     // 1 The keyboard, open, lighting up for the host's chord and fading.
-    if (auto* keys = findButtonWithText (*editor, "KEYBOARD"))
+    if (auto* keys = findButtonWithText (*editor, "keys"))
         keys->triggerClick();
     settle (800);
     record ("keyboard", boundsOf (findChild<KeyboardStrip> (*editor), 4), 24, [&] (int f) { if (f == 3) playing = true; if (f == 12) playing = false; });
 
     // 2 The logo breathing with the same chord.
     record ("logo", boundsOf (findChild<LogoComponent> (*editor), 6), 30, [&] (int f) { if (f == 3) playing = true; if (f == 20) playing = false; });
-    if (auto* keys = findButtonWithText (*editor, "KEYBOARD"))
+    if (auto* keys = findButtonWithText (*editor, "keys"))
         keys->triggerClick();
     settle (600);
 
@@ -309,7 +309,7 @@ int runFlair (const juce::File& outDir)
     processor.loadFactoryPreset (0);
     shell->showPage ("MAIN");
     settle (400);
-    if (auto* scope = findButtonWithText (*editor, "SCOPE"))
+    if (auto* scope = findButtonWithText (*editor, "scope"))
         scope->triggerClick();
     settle (600);
     single = true; // (one note: a chord's wave jitters at the trigger)
@@ -317,7 +317,7 @@ int runFlair (const juce::File& outDir)
     record ("scope", {}, 26, [&] (int f) { set ("f1_cutoff", 300.0f * std::pow (2.0f, (float) (f % 13) * 0.45f)); });
     playing = false;
     single = false;
-    if (auto* scope = findButtonWithText (*editor, "SCOPE"))
+    if (auto* scope = findButtonWithText (*editor, "scope"))
         scope->triggerClick();
     settle (600);
 

@@ -79,7 +79,7 @@ void runOscTypeTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProces
     // card has none of the operator's controls.
     loadNamed ("Neuro Wobble");
     editor.showPage ("MAIN");
-    settle (500);
+    showAllControls (editor, 0);
     {
         auto* mode = comboIn ("osc1_mode", 0);
         auto* tune = comboIn ("osc1_tune", 0);
@@ -130,8 +130,10 @@ void runOscTypeTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProces
     }
 
     // The add row: a Wavetable, or at its right end an FM / DX7 operator.
+    showAllControls (editor, 0, false);
     loadNamed ("Neuro Wobble");
     editor.showPage ("MAIN");
+    processor.performEdit ("Remove OSC 3", [&processor] { processor.removeOscillator (2); }); // (a free column holds the add buttons)
     settle (500);
     if (auto* add = addButton ("+  ADD FM / DX7"); add != nullptr)
     {
@@ -154,31 +156,79 @@ void runOscTypeTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProces
         expect (false, "OSC: the add row offers + ADD FM / DX7");
 
     editor.showPage ("MAIN");
-    settle (400);
-    // (PLAY's three cards leave no free slot: its add row is on the OSC page.)
+    showAllControls (editor, 0);
+
+    // The exciter's SLAP is never under the engine switch (BURST's four names reached its place in the title row).
+    if (auto* mode = processor.apvts.getParameter ("osc1_mode"))
+        if (auto* excite = processor.apvts.getParameter ("osc1_excite"))
+        {
+            const auto modeWas = mode->getValue(), exciteWas = excite->getValue();
+            mode->setValueNotifyingHost (mode->convertTo0to1 (1.0f));
+            excite->setValueNotifyingHost (excite->convertTo0to1 (0.0f)); // Burst
+            settle (500);
+            std::vector<ToggleControl*> toggles;
+            findAll<ToggleControl> (editor, toggles);
+            std::vector<PositionSwitch*> engineSwitches;
+            findAll<PositionSwitch> (editor, engineSwitches);
+            auto seen = 0, covered = 0;
+            for (auto* toggle : toggles)
+                if (visibleInTree (toggle) && toggle->getWidth() > 0 && toggle->getButton().getButtonText() == "SLAP")
+                {
+                    ++seen;
+                    for (auto* engines : engineSwitches)
+                        covered += visibleInTree (engines) && editor.getLocalArea (engines, engines->getLocalBounds()).intersects (editor.getLocalArea (toggle, toggle->getLocalBounds())) ? 1 : 0;
+                }
+            expect (seen == 1 && covered == 0, "PLAY: a Burst string's SLAP shows whole, clear of the engine switch (" + juce::String (seen) + " seen, " + juce::String (covered) + " covered)");
+            mode->setValueNotifyingHost (modeWas);
+            excite->setValueNotifyingHost (exciteWas);
+            settle (300);
+            showAllControls (editor, 0, false);
+        }
 
     // FM: another type's card offers the switch; an operator's doesn't.
     editor.showOperatorEnvelope (0); // (the FM page on OSC 1)
     settle (500);
+    // Its menus stand on the title line, past the oscillators' numbers, none over another.
+    {
+        std::vector<ComboControl*> menus;
+        findAll<ComboControl> (editor, menus);
+        std::vector<OscPicker*> pickers;
+        findAll<OscPicker> (editor, pickers);
+        juce::Rectangle<int> last;
+        for (auto* picker : pickers)
+            if (visibleInTree (picker) && picker->getWidth() > 0)
+                last = editor.getLocalArea (picker, picker->getLocalBounds());
+        auto checked = 0, apart = 0;
+        for (auto* menu : menus)
+        {
+            const auto box = editor.getLocalArea (menu, menu->getLocalBounds());
+            if (! visibleInTree (menu) || box.isEmpty() || last.isEmpty() || std::abs (box.getCentreY() - last.getCentreY()) > 4)
+                continue;
+            ++checked;
+            apart += box.getX() >= last.getRight() + 8 ? 1 : 0;
+            last = box;
+        }
+        expect (checked == 2 && apart == 2, "FM: the card's tuning and envelope menus stand on its title line, apart (" + juce::String (checked) + ", " + juce::String (apart) + ")");
+    }
     {
         const auto makeShown = [&editor]
         {
             std::vector<juce::TextButton*> buttons;
             findAll<juce::TextButton> (editor, buttons);
             for (auto* button : buttons)
-                if (visibleInTree (button) && button->getWidth() > 0 && button->getButtonText() == "SWITCH TO FM / DX7")
+                if (visibleInTree (button) && button->getWidth() > 0 && button->getButtonText() == "Switch to FM / DX7")
                     return button;
             return (juce::TextButton*) nullptr;
         };
         auto* make = makeShown();
-        expect (make != nullptr, "FM: a Wavetable's card offers SWITCH TO FM / DX7");
+        expect (make != nullptr, "FM: a Wavetable's card offers Switch to FM / DX7");
         if (make != nullptr)
         {
             const auto before = read ("osc1_mode");
             make->triggerClick();
             settle (500);
             expect (before == 0 && read ("osc1_mode") == 5 && makeShown() == nullptr,
-                    "FM: SWITCH TO FM / DX7 makes OSC 1 an operator (and goes)");
+                    "FM: Switch to FM / DX7 makes OSC 1 an operator (and goes)");
         }
     }
 

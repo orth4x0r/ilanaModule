@@ -70,7 +70,7 @@ public:
     // code to learn (V7-14; review 11, I11-12).
     static juce::String basicName (int index)
     {
-        return juce::String (FmAlgorithms::all()[(size_t) index].name).toUpperCase();
+        return FmAlgorithms::all()[(size_t) index].name;
     }
 
     // The BASIC tile nearest a routing no tile matches: the same routes
@@ -132,49 +132,31 @@ public:
         const auto shown = shownCount();
         for (int index = 0; index < getNumCells(); ++index)
         {
-            const auto cell = cellBounds (index).toFloat().reduced (2.0f);
-            const auto lit = isLit (index);
+            const auto cell = cellBounds (index).toFloat().withTrimmedRight (4.0f);
+            // (The routing no tile matches lights the nearest: the title says "edited".)
+            const auto lit = isLit (index) || (page == basic && index == nearTile);
             const auto hovered = index == hover;
             const auto& algorithm = algorithmAt (index);
 
-            g.setColour (juce::Colours::black.withAlpha (0.28f));
-            g.fillRoundedRectangle (cell, 5.0f);
-            g.setColour (lit ? accent().withAlpha (0.22f) : juce::Colours::white.withAlpha (hovered ? 0.07f : 0.03f));
-            g.fillRoundedRectangle (cell, 5.0f);
-            g.setColour (lit ? accent() : juce::Colours::white.withAlpha (hovered ? 0.35f : 0.12f));
-            g.drawRoundedRectangle (cell.reduced (0.5f), 5.0f, lit ? 1.6f : 1.0f);
-
-            // The routing no tile matches is near this one: a dashed outline
-            // (the heading says "near B1 ...").
-            if (page == basic && index == nearTile && ! lit)
+            if (lit || hovered)
             {
-                juce::Path outline;
-                outline.addRoundedRectangle (cell.reduced (0.5f), 5.0f);
-                juce::Path dashed;
-                const float dashes[] { 3.0f, 3.0f };
-                juce::PathStrokeType (1.2f).createDashedStroke (dashed, outline, dashes, 2);
-                g.setColour (accent().withAlpha (0.7f));
-                g.fillPath (dashed);
+                g.setColour (lit ? IlanaTheme::Ui::hover : IlanaTheme::Ui::raised);
+                g.fillRoundedRectangle (cell, 7.0f);
             }
 
-            // Its name in short: the DX7's own number, or 1-9 on BASIC
-            // (V7-14).
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
-            g.setColour (lit ? accent() : IlanaTheme::Ui::text2);
-            g.drawText (page == basic ? juce::String (index + 1) : juce::String (dx7NumberAt (index)),
-                        cell.reduced (3.0f, 1.0f).toNearestInt(), juce::Justification::topLeft);
-            // Picking it adds oscillators: say so (UI review 6, S6-45; the
-            // tooltip names them, V7-14).
-            if (algorithm.numOperators > shown)
-            {
-                const auto extra = algorithm.numOperators - shown;
-                g.setColour (IlanaTheme::Ui::text3);
-                g.drawText (page == basic ? "+" + juce::String (extra) + " OSC" : "+" + juce::String (extra),
-                            cell.reduced (3.0f, 1.0f).toNearestInt(), juce::Justification::topRight);
-            }
+            // Its number: the DX7's own, or 1-9 on BASIC (V7-14); under the mouse, how many oscillators picking it adds.
+            const auto extra = algorithm.numOperators - shown;
+            const auto number = page == basic ? juce::String (index + 1) : juce::String (dx7NumberAt (index));
+            g.setFont (IlanaTheme::font (12.9f, lit));
+            g.setColour (lit ? IlanaTheme::Ui::text : IlanaTheme::Ui::text3);
+            const auto wide = cell.getWidth() > 60.0f;
+            g.drawText (number, cell.withTrimmedLeft (wide ? 8.0f : 4.0f).withTrimmedTop (4.0f).withHeight (14.0f), juce::Justification::centredLeft, false);
+            if (hovered && extra > 0)
+                g.drawText ("+" + juce::String (extra), cell.withTrimmedRight (6.0f).withTrimmedTop (4.0f).withHeight (14.0f), juce::Justification::centredRight, false);
 
-            // (13 px: under the number and the "+1 OSC" note; at 11 the glyphs ran into the note, UI review 27.)
-            paintAlgorithm (g, algorithm, cell.withTrimmedTop (13.0f).reduced (3.0f, 3.0f), lit);
+            const auto picture = wide ? juce::Rectangle<float> (56.0f, 35.0f).withCentre (cell.getCentre().translated (6.0f, 0.0f))
+                                      : cell.withTrimmedTop (14.0f).withTrimmedBottom (2.0f).reduced (2.0f, 0.0f);
+            paintAlgorithm (g, algorithm, picture, lit);
         }
     }
 
@@ -224,12 +206,12 @@ public:
         }
 
         // Leave room on the right for the feedback loop.
-        const auto radius = juce::jlimit (1.8f, 4.2f, juce::jmin (rowHeight * 0.28f, area.getWidth() / ((float) widest * 3.0f + 1.5f)));
-        const auto colour = lit ? accent() : juce::Colours::white.withAlpha (0.6f);
+        const auto radius = juce::jlimit (1.8f, 3.4f, juce::jmin (rowHeight * 0.28f, area.getWidth() / ((float) widest * 3.0f + 1.5f)));
+        const auto colour = lit ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2;
 
         g.setColour (colour.withAlpha (0.7f));
         for (const auto& route : algorithm.routes)
-            g.drawLine ({ centres[(size_t) route.first], centres[(size_t) route.second] }, 1.0f);
+            g.drawLine ({ centres[(size_t) route.first], centres[(size_t) route.second] }, 1.2f);
 
         if (algorithm.feedbackOperator >= 0 && algorithm.feedbackOperator < count)
         {
@@ -251,7 +233,7 @@ public:
                 g.setColour (IlanaTheme::Ui::panel);
                 g.fillEllipse (node);
                 g.setColour (colour);
-                g.drawEllipse (node, 1.0f);
+                g.drawEllipse (node, 1.3f);
             }
         }
     }

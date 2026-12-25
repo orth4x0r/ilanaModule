@@ -43,6 +43,13 @@ public:
         setMouseCursor (juce::MouseCursor::PointingHandCursor);
     }
 
+    // A card's own oscillator, picked by its number (FM, 2026-12-24): the chosen one filled in its colour.
+    void setNumbersOnly()
+    {
+        numbersOnly = true;
+        repaint();
+    }
+
     void setItems (std::vector<Item> newItems)
     {
         if (newItems == items)
@@ -101,6 +108,19 @@ public:
             const auto hover = IlanaTheme::fade (*this, 1000 + i, isMouseOver() && tab.contains (mouse.toFloat()) ? 1.0f : 0.0f,
                                                  IlanaTheme::FadeRate::hover);
             const auto radius = tab.getHeight() * 0.5f;
+
+            if (numbersOnly)
+            {
+                if (active)
+                {
+                    g.setColour (item.colour);
+                    g.fillRoundedRectangle (tab, 5.4f);
+                }
+                g.setColour (active ? IlanaTheme::Ui::header : (hover > 0.5f ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2).withMultipliedAlpha (item.lit ? 1.0f : 0.6f));
+                g.setFont (IlanaTheme::font (IlanaTheme::TextSize::body, active));
+                g.drawText (item.name.fromLastOccurrenceOf (" ", false, false), tab, juce::Justification::centred, false);
+                continue;
+            }
 
             g.setColour (IlanaTheme::Ui::panel.interpolatedWith (juce::Colours::white, 0.05f * hover)
                              .interpolatedWith (IlanaTheme::Ui::raised.interpolatedWith (item.colour, 0.2f), chosen));
@@ -167,6 +187,8 @@ private:
     // The space after a tab: wider before a tab that starts a group.
     int gapAfter (int index) const
     {
+        if (numbersOnly)
+            return 2;
         return index + 1 < (int) items.size() && items[(size_t) index + 1].groupStart ? groupGap : gap;
     }
 
@@ -193,6 +215,8 @@ private:
 
     int tabWidth (int index, int level) const
     {
+        if (numbersOnly)
+            return 22;
         const auto& state = items[(size_t) index].state;
         const auto stateWidth = state.isEmpty() || ! showsState (index, level)
                                     ? 0
@@ -205,7 +229,7 @@ private:
         auto width = 0;
         for (int i = 0; i < (int) items.size(); ++i)
             width += tabWidth (i, level) + gapAfter (i);
-        return juce::jmax (0, width - gap);
+        return juce::jmax (0, width - (numbersOnly ? 2 : gap));
     }
 
     int stateLevel() const
@@ -219,4 +243,5 @@ private:
 
     std::vector<Item> items;
     int selected = 0;
+    bool numbersOnly = false;
 };

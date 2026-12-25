@@ -884,7 +884,7 @@ void uiGroup_REVIEW4E (UiCtx& ctx)
             // time, behind its tab (V19).
             auto adds = 0;
             for (auto* button : buttons)
-                adds += visibleInTree (button) && button->getButtonText().contains ("ADD OSC") ? 1 : 0;
+                adds += visibleInTree (button) && (button->getButtonText().contains ("ADD OSC") || (dynamic_cast<PlusButton*> (button) != nullptr && button->findParentComponentOfClass<OscPage>() != nullptr)) ? 1 : 0;
             auto switches = 0;
             for (const auto* prefix : OscillatorIds::prefixes)
                 switches += toggleFor (juce::String (prefix) + "_on") != nullptr ? 1 : 0;
@@ -942,6 +942,7 @@ void uiGroup_REVIEW4E (UiCtx& ctx)
         // One dimming rule (V26): a control that does nothing now dims, says
         // why on hover, and still takes edits.
         {
+            showAllControls (*editor, 0);
             auto* spectralOff = findKnob ("osc1_spectral_amt");
             const auto dimmed = spectralOff != nullptr && spectralOff->getAlpha() < 0.99f; // dim while Off (S13-2)
             setParam ("osc1_spectral", 1.0f);
@@ -953,6 +954,7 @@ void uiGroup_REVIEW4E (UiCtx& ctx)
             auto* detune = findKnob ("osc1_detune");
             expect (dimmed && lit && detune != nullptr && detune->getAlpha() < 0.99f,
                     "OSC: SPEC AMT is dim while SPECTRAL is Off, lights when it is on; DETUNE dims at UNISON 1");
+            showAllControls (*editor, 0, false);
 
             pages->showPage ("MAIN");
             settle (400);
@@ -1175,6 +1177,16 @@ void uiGroup_VECTOR_FIT (UiCtx& ctx)
             settle (150);
             expect (processor.getVectorShape() == VectorShape::triangle && processor.getVectorCorner (2) == 0,
                     "VECTOR off and on again keeps the shape and the corners");
+        }
+        // Only a hand on the switch fits the shape: a preset, an undo or the host switching VECTOR on leaves the patch as
+        // it is (bug hunt 5).
+        {
+            processor.loadFactoryPreset (processor.getFactoryPresetNames().indexOf ("Neuro Wobble"));
+            settle (100);
+            if (auto* vector = processor.apvts.getParameter ("vec_on"))
+                vector->setValueNotifyingHost (1.0f);
+            settle (150);
+            expect (processor.getVectorShape() == VectorShape::square, "VECTOR switched on by a preset or the host keeps the patch's shape (got " + juce::String (processor.getVectorShape()) + ")");
         }
         // The other counts: 2 gives the slider, 5 a pentagon, 6 a hexagon (corners in oscillator order); 4 keeps the square.
         if (onSwitch != nullptr)

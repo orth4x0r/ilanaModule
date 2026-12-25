@@ -198,6 +198,9 @@ set(ILANA_GUI_SOURCES
     src/PluginEditorHeader.cpp
     src/gui/pages/EnvLfoPages.cpp
     src/gui/ModalEngineCard.cpp
+    src/gui/pages/OscPageColumns.cpp
+    src/gui/pages/OscPageViewport.cpp
+    src/gui/pages/PlayPageLayout.cpp
     src/gui/pages/OscPagePhysical.cpp
     src/gui/pages/VectorPage.cpp
     src/gui/pages/FmInputPages.cpp
@@ -207,6 +210,7 @@ set(ILANA_GUI_SOURCES
     src/gui/pages/OscPage.cpp
     src/gui/pages/PatchLfo.cpp
     src/gui/pages/PatchPage.cpp
+    src/gui/pages/PatchPagePictures.cpp
     src/gui/pages/PlayPage.cpp
     src/gui/pages/SeqPage.cpp
 )

@@ -27,6 +27,7 @@ public:
     {
         static const std::vector<NewFeature> list {
             // (Newest first. UI review 30: the list had stopped at October's work.)
+            { "SIDE BY SIDE", "MAIN", "PLAY has a column for each oscillator, with a slider under them past three. All controls, in a column's ... menu, opens the rest." },
             { "VITAL + SERUM 2 IMPORT", "MAIN", "The preset menu imports .vital and .SerumPreset files (pick several at once), or drop one on the window." },
             { "MODAL ENGINE", "MAIN", "The Physical card's advanced switch: build an instrument from exciter, string and body parts, the fitted piano and guitar ones included." },
             { "MODAL STEEL + UPRIGHT", "MAIN", "A steel-string guitar and an upright piano, fitted to recordings, on the Physical card's exciter picker." },
@@ -37,12 +38,11 @@ public:
             { "VECTOR SHAPES", "VECTOR", "The pad takes the shape of the patch: a slider for two oscillators, a triangle for three, up to a hexagon for six." },
             { "WARP 2 FM + RING", "MAIN", "WARP 2 can be FM, Ring or FM from Noise, and the wave picture now draws both warps." },
             { "PATCH EDITING", "PATCH", "Drag over empty space to pick boxes; Ctrl+C, Ctrl+V and Ctrl+D copy them, Delete removes them in one undo step." },
-            { "PLAY FOLD", "MAIN", "The tab on the module block's top edge folds it away, so every oscillator shows at once." },
             { "VULKAN", "MAIN", "The editor draws on the graphics card. If anything looks wrong, untick Vulkan rendering in the gear menu." },
             { "ONE-TAB PLAY", "MAIN", "The oscillators, filters, strings, west coast, envelopes, LFOs and the body are all on PLAY. "
                                       "The OSC, FILTER and MOD tabs are gone." },
             { "EDIT POP-UPS", "MAIN", "EDIT on the ENVELOPE or LFO card (or a click on a dock chip) opens that source's whole editor, on any page." },
-            { "FRAME BLEND", "MAIN", "In a wavetable card's header: Crossfade between frames, Spectral (the harmonics glide) or Stepped." },
+            { "FRAME BLEND", "MAIN", "In a wavetable's ... menu on PLAY: Crossfade between frames, Spectral (the harmonics glide) or Stepped." },
             { "FULL-RANGE MODULATION", "MATRIX", "A route at 100 % now sweeps the knob's whole range. Old routes were rescaled and sound the same." },
             { "CLICK + LOOSE", "MAIN", "CLICK takes the slap out of a pluck (the EXCITER row); LOOSE, in the dock's STEREO pop-up, detunes every note a little." },
             { "447 WAVETABLES", "MAIN", "The Surge XT packs are factory tables now; LIBRARY in the table browser loads your own." },
@@ -226,7 +226,7 @@ public:
 
             g.setColour (IlanaTheme::Ui::text2);
             g.setFont (IlanaTheme::font (IlanaTheme::TextSize::body));
-            g.drawText ("A one-minute tour.  Reopen it any time with the ? at the top right.",
+            g.drawText ("A one-minute tour.  Reopen it any time from the gear at the top right.",
                         area.removeFromTop (18), juce::Justification::centredLeft);
 
             area.removeFromTop (14);
@@ -276,7 +276,7 @@ public:
                 struct Shortcut { juce::StringArray keys; juce::String what; };
                 const auto cmd = commandKey();
                 const std::vector<Shortcut> shortcuts_ {
-                    { { cmd, "1-8" }, "tabs" }, { { cmd, "Shift", "1-3" }, "pages" }, { { cmd, "Z" }, "undo" },
+                    { { cmd, "1-7" }, "tabs" }, { { cmd, "Z" }, "undo" },
                     { { cmd, "Shift", "Z" }, "redo" }, { { cmd, "S" }, "save" }, { {}, "gear: settings" } };
                 const auto capFont = IlanaTheme::font (IlanaTheme::TextSize::label, true);
                 const auto wordFont = IlanaTheme::font (IlanaTheme::TextSize::body);

@@ -201,6 +201,164 @@ inline juce::Colour strum()      { return swatch (7); }  // purple
 inline juce::Colour spray()      { return swatch (9); }  // rose
 } // namespace SeqColours
 
+// The step lanes' one look (ilana's picture of 2026-12-24): lanes from edge to edge of their card, filled bars under a
+// bright cap, the step that plays capped in white on a lit column, a quiet number over each step.
+namespace StepLook
+{
+inline constexpr float side = 8.0f, gutter = 50.0f, rulerTop = 4.0f, rulerHeight = 15.0f, lanesTop = 24.0f, lanesFoot = 10.0f, laneGap = 14.0f, barGap = 4.0f;
+
+inline juce::Rectangle<float> ruler (const juce::Component& c) { return { side, rulerTop, (float) c.getWidth() - 2.0f * side, rulerHeight }; }
+
+// The lanes' area shared out by height.
+template <size_t count>
+std::array<juce::Rectangle<float>, count> lanes (const juce::Component& c, const std::array<float, count>& shares)
+{
+    std::array<juce::Rectangle<float>, count> result;
+    const auto width = (float) c.getWidth() - 2.0f * side;
+    const auto room = juce::jmax (10.0f, (float) c.getHeight() - lanesTop - lanesFoot - laneGap * (float) (count - 1));
+    auto y = lanesTop;
+    for (size_t i = 0; i < count; ++i)
+    {
+        result[i] = { side, y, width, room * shares[i] };
+        y += result[i].getHeight() + laneGap;
+    }
+    return result;
+}
+
+inline juce::Rectangle<float> column (int step, juce::Rectangle<float> lane, int steps = 16)
+{
+    const auto width = (lane.getWidth() - gutter) / (float) steps;
+    return { lane.getX() + gutter + (float) step * width, lane.getY(), width, lane.getHeight() };
+}
+
+inline void paintNumber (juce::Graphics& g, int step, juce::Rectangle<float> cell, juce::Colour playingColour, bool playing, float alpha)
+{
+    const auto strong = playing || step % 4 == 0;
+    g.setColour ((playing ? playingColour : step % 4 == 0 ? IlanaTheme::Ui::text : IlanaTheme::Ui::text3).withMultipliedAlpha (alpha));
+    g.setFont (IlanaTheme::font (13.4f, strong));
+    g.drawText (juce::String (step + 1), cell, juce::Justification::centred, false);
+}
+
+// The lit column under the step that plays, and a line at every fourth step.
+inline void paintColumn (juce::Graphics& g, juce::Rectangle<float> full)
+{
+    g.setColour (juce::Colours::white.withAlpha (0.05f));
+    g.fillRect (full);
+}
+
+inline void paintName (juce::Graphics& g, juce::Rectangle<float> lane, const juce::String& name, juce::Colour colour, const juce::String& top, const juce::String& foot)
+{
+    g.setColour (colour);
+    g.setFont (IlanaTheme::font (IlanaTheme::TextSize::minInteractive, true));
+    g.drawText (name, lane.withWidth (gutter + 8.0f), juce::Justification::centredLeft, false);
+    g.setColour (IlanaTheme::Ui::text3);
+    g.setFont (IlanaTheme::font (12.4f));
+    const auto marks = lane.withWidth (gutter - 8.0f);
+    g.drawText (top, marks.withHeight (10.0f), juce::Justification::centredRight, false);
+    g.drawText (foot, marks.withTop (lane.getBottom() - 9.0f), juce::Justification::centredRight, false);
+}
+
+// A bar from the foot of its cell, `unit` of its height.
+inline void paintBar (juce::Graphics& g, juce::Rectangle<float> cell, float unit, juce::Colour colour, bool playing, float alpha)
+{
+    const auto bar = cell.withTop (cell.getBottom() - juce::jmax (3.0f, cell.getHeight() * unit));
+    g.setGradientFill (juce::ColourGradient (colour.withAlpha (0.5f * alpha), 0.0f, bar.getY(), colour.withAlpha (0.14f * alpha), 0.0f, bar.getBottom(), false));
+    g.fillRoundedRectangle (bar, 4.0f);
+    g.setColour ((playing ? juce::Colours::white : colour).withMultipliedAlpha (alpha));
+    g.fillRoundedRectangle (bar.withHeight (3.0f), 1.5f);
+}
+
+// What a step holds, read over its bar while the pointer is on it.
+inline void paintReadout (juce::Graphics& g, juce::Rectangle<float> cell, float barTop, const juce::String& text)
+{
+    const auto y = barTop - 16.0f >= cell.getY() - 4.0f ? barTop - 16.0f : barTop + 5.0f;
+    g.setColour (IlanaTheme::Ui::text);
+    g.setFont (IlanaTheme::font (13.4f, true));
+    g.drawText (text, juce::Rectangle<float> (cell.getX() - 6.0f, y, cell.getWidth() + 12.0f, 14.0f), juce::Justification::centred, false);
+}
+} // namespace StepLook
+
+// The octave SNAP TO KEY keeps: the notes in the key lit. A click makes that note the root.
+class ScaleKeysView : public juce::Component,
+                      public juce::SettableTooltipClient,
+                      private IlanaAnim::FrameTimer
+{
+public:
+    explicit ScaleKeysView (IlanaSynthAudioProcessor& processor) : processorRef (processor)
+    {
+        setTooltip ("Key\nThe notes in the key are lit. Click a note to make it the root.");
+        startTimerHz (8);
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto scale = juce::roundToInt (GenerativeWidgets::read (processorRef, "gen_scale"));
+        const auto root = juce::roundToInt (GenerativeWidgets::read (processorRef, "gen_root"));
+        const auto on = scale > 0;
+        for (const auto black : { false, true })
+            for (int note = 0; note < 12; ++note)
+            {
+                if (juce::MidiMessage::isMidiNoteBlack (note) != black)
+                    continue;
+                const auto lit = on && Scales::contains (note, scale, root);
+                const auto key = keyBounds (note);
+                if (black)
+                {
+                    g.setColour (IlanaTheme::Ui::panel);
+                    g.fillRoundedRectangle (key.expanded (1.5f), 3.5f);
+                }
+                g.setColour (lit ? (black ? SeqColours::snap().brighter (0.45f) : SeqColours::snap()) : black ? IlanaTheme::Ui::well : IlanaTheme::Ui::raised.brighter (0.06f));
+                g.fillRoundedRectangle (key, black ? 2.5f : 3.0f);
+                if (note == hovered)
+                {
+                    g.setColour (juce::Colours::white.withAlpha (0.18f));
+                    g.fillRoundedRectangle (key, 3.0f);
+                }
+            }
+    }
+
+    void mouseMove (const juce::MouseEvent& event) override { setHovered (noteAt (event.position)); }
+    void mouseExit (const juce::MouseEvent&) override { setHovered (-1); }
+    void mouseUp (const juce::MouseEvent& event) override
+    {
+        if (const auto note = noteAt (event.position); note >= 0 && ! event.mods.isPopupMenu())
+            processorRef.performEdit ("Snap to key root", [this, note] { GenerativeWidgets::write (processorRef, "gen_root", (float) note); });
+    }
+
+    juce::Rectangle<float> keyBounds (int note) const
+    {
+        static constexpr int whiteBefore[] { 0, 1, 1, 2, 2, 3, 4, 4, 5, 5, 6, 6 };
+        const auto width = (float) getWidth() / 7.0f, height = (float) getHeight();
+        if (juce::MidiMessage::isMidiNoteBlack (note))
+            return juce::Rectangle<float> (width * 0.52f, height * 0.59f).withPosition ((float) whiteBefore[note] * width - width * 0.26f, 0.0f);
+        return juce::Rectangle<float> ((float) whiteBefore[note] * width, 0.0f, width, height).reduced (1.0f, 0.0f);
+    }
+
+private:
+    int noteAt (juce::Point<float> position) const
+    {
+        for (const auto black : { true, false })
+            for (int note = 0; note < 12; ++note)
+                if (juce::MidiMessage::isMidiNoteBlack (note) == black && keyBounds (note).contains (position))
+                    return note;
+        return -1;
+    }
+    void setHovered (int note)
+    {
+        if (std::exchange (hovered, note) != note)
+            repaint();
+    }
+    void timerCallback() override
+    {
+        const auto now = juce::roundToInt (GenerativeWidgets::read (processorRef, "gen_scale")) * 12 + juce::roundToInt (GenerativeWidgets::read (processorRef, "gen_root"));
+        if (std::exchange (shown, now) != now)
+            repaint();
+    }
+
+    IlanaSynthAudioProcessor& processorRef;
+    int hovered = -1, shown = -1;
+};
+
 // An on switch for a part whose off is a choice (review 6, I6-30):
 // GENERATE's SNAP TO KEY (SCALE Off) and STRUM (DIRECTION Off). Off sets
 // the choice to its first entry; on brings back the last other entry (or
@@ -240,11 +398,24 @@ public:
         sync();
     }
 
+    // Just the pill, filling its bounds (a card's own switch: PageLook::switchIn).
+    void setBare()
+    {
+        bare = true;
+        button.getProperties().set ("switchHeight", 12.0f);
+        resized();
+    }
+
     // Laid out like a ToggleControl's bare switch: 13 px of label space,
     // then the pill.
     void resized() override
     {
         auto area = getLocalBounds();
+        if (bare)
+        {
+            button.setBounds (area);
+            return;
+        }
         area.removeFromTop (13);
         button.setBounds (area.removeFromTop (juce::jmin (24, juce::jmax (16, area.getHeight()))));
     }
@@ -275,6 +446,7 @@ private:
     int remembered = 1;
     juce::String name;
     juce::TextButton button;
+    bool bare = false;
 };
 
 // The Euclidean rhythm as a ring: one dot per step, hits lit, the step
@@ -296,7 +468,7 @@ public:
     {
         using GenerativeWidgets::read;
         const auto bounds = getLocalBounds().toFloat();
-        IlanaTheme::paintWell (g, bounds, 6.0f);
+        IlanaTheme::paintWell (g, *this, bounds, 6.0f);
 
         const auto on = read (processorRef, "euc_on") > 0.5f;
         const auto steps = juce::jlimit (2, 32, juce::roundToInt (read (processorRef, "euc_steps")));
@@ -305,28 +477,18 @@ public:
         const auto current = processorRef.getEuclidDisplayStep();
 
         // The ring on the left, a flat strip of the same steps on the right.
-        auto area = bounds.reduced (8.0f, 6.0f);
+        auto area = bounds.reduced (18.0f, 12.0f);
         const auto ringArea = area.removeFromLeft (juce::jmin (area.getHeight(), area.getWidth() * 0.42f));
-        area.removeFromLeft (12.0f);
+        area.removeFromLeft (28.0f);
 
         const auto centre = ringArea.getCentre();
         const auto radius = ringArea.getHeight() * 0.5f - 7.0f;
         const auto dot = juce::jlimit (3.0f, 7.0f, radius * 6.0f / (float) steps);
 
-        // A plate under the ring (the corners of its square are not left
-        // bare, N16-8 leftover): a soft radial wash, and a short
-        // tick inside every step.
-        {
-            const auto plate = ringArea.reduced (0.0f, 0.0f);
-            g.setGradientFill (juce::ColourGradient (colour.withAlpha (on ? 0.10f : 0.04f), centre,
-                                                     juce::Colours::white.withAlpha (0.02f), centre.translated (plate.getWidth() * 0.72f, 0.0f), true));
-            g.fillRoundedRectangle (plate, 8.0f);
-            g.setColour (juce::Colours::white.withAlpha (0.05f));
-            g.drawRoundedRectangle (plate.reduced (0.5f), 8.0f, 1.0f);
-
-            for (int step = 0; step < steps; ++step)
-                g.drawLine (juce::Line<float> (pointOnRing (centre, radius * 0.8f, step, steps), pointOnRing (centre, radius, step, steps)), 0.8f);
-        }
+        // A short tick inside every step.
+        g.setColour (juce::Colours::white.withAlpha (0.07f));
+        for (int step = 0; step < steps; ++step)
+            g.drawLine (juce::Line<float> (pointOnRing (centre, radius * 0.8f, step, steps), pointOnRing (centre, radius, step, steps)), 0.8f);
 
         g.setColour (juce::Colours::white.withAlpha (0.06f));
         g.drawEllipse (juce::Rectangle<float> (radius * 2.0f, radius * 2.0f).withCentre (centre), 1.0f);
@@ -417,25 +579,26 @@ public:
 
             for (int step = 0; step < steps; step += every)
             {
-                g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, step % 4 == 0));
-                g.setColour (step == current && on ? colour : juce::Colours::white.withAlpha (step % 4 == 0 ? 0.6f : 0.32f));
-                g.drawText (juce::String (step + 1),
-                            juce::Rectangle<float> (strip.getX() + (float) step * width, strip.getY() - 17.0f, width, 15.0f).toNearestInt(),
-                            every == 1 ? juce::Justification::centred : juce::Justification::centredLeft, false);
+                StepLook::paintNumber (g, step, juce::Rectangle<float> (strip.getX() + (float) step * width, strip.getY() - 19.0f, juce::jmax (width, 16.0f), 15.0f),
+                                       colour, on && step == current, on ? 1.0f : 0.6f);
             }
         }
 
         for (int step = 0; step < steps; ++step)
         {
             const auto cell = juce::Rectangle<float> (strip.getX() + (float) step * width, strip.getY(), width, strip.getHeight())
-                                  .reduced (juce::jmin (1.5f, width * 0.15f), 0.0f);
+                                  .reduced (juce::jmin (StepLook::barGap, width * 0.12f), 0.0f);
             const auto hit = euclidHit (step, hits, steps, rotate);
             const auto playing = on && step == current;
-            const auto bar = hit ? cell : cell.withTrimmedTop (cell.getHeight() * 0.8f);
-
-            g.setColour (hit ? colour.withAlpha ((on ? 0.75f : 0.35f) + (playing ? 0.25f : 0.0f))
-                             : juce::Colours::white.withAlpha (playing ? 0.3f : 0.1f));
-            g.fillRoundedRectangle (bar, juce::jmin (2.0f, width * 0.3f));
+            if (playing)
+                StepLook::paintColumn (g, juce::Rectangle<float> (strip.getX() + (float) step * width, 0.0f, width, (float) getHeight()));
+            if (hit)
+                StepLook::paintBar (g, cell, 1.0f, colour, playing, on ? 1.0f : 0.5f);
+            else
+            {
+                g.setColour (juce::Colours::white.withAlpha (playing ? 0.5f : 0.12f));
+                g.fillRoundedRectangle (cell.withTop (cell.getBottom() - 3.0f), 1.5f);
+            }
         }
 
         // The rhythm as its gaps (N16-8): under the strip, a bracket from each
@@ -456,7 +619,7 @@ public:
                 const auto labelFont = IlanaTheme::font (IlanaTheme::TextSize::tiny, true);
                 g.setFont (labelFont);
                 g.setColour (IlanaTheme::Ui::text3);
-                g.drawText ("GAP BETWEEN HITS, IN STEPS", juce::Rectangle<float> (strip.getX(), top - 2.0f, strip.getWidth(), 14.0f).toNearestInt(),
+                g.drawText ("Steps between hits", juce::Rectangle<float> (strip.getX(), top - 2.0f, strip.getWidth(), 14.0f).toNearestInt(),
                             juce::Justification::centredLeft, false);
                 const auto y = top + 28.0f;
 
@@ -566,7 +729,7 @@ public:
     {
         using GenerativeWidgets::read;
         const auto bounds = getLocalBounds().toFloat();
-        IlanaTheme::paintWell (g, bounds, 6.0f);
+        IlanaTheme::paintWell (g, *this, bounds, 6.0f);
 
         const auto on = read (processorRef, "pseq_on") > 0.5f;
         const auto length = loopLength();
@@ -577,113 +740,63 @@ public:
         const auto hoverStep = hoverLane >= 0 ? stepAt (mouse.x) : -1;
 
         const auto lanes = laneBounds();
-        // RANGE's numbers are semitones above the held note.
-        const char* const names[] { "CHANCE", "RANGE  +st", "RATCHET" };
-
+        // (RANGE's numbers are semitones above the held note.)
+        const struct { const char *name, *top, *foot; } labels[] { { "CHANCE", "100", "0" }, { "RANGE", "+24", "0" }, { "RATCHET", "", "" } };
         for (int lane = 0; lane < numLanes; ++lane)
-        {
-            g.setColour (laneColour (lane).withAlpha (on ? 0.9f : 0.6f));
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label, true));
-            g.drawText (names[lane], labelArea (lanes[(size_t) lane]), juce::Justification::centredLeft);
-        }
-
-        // A value off its default, under the pointer or being drawn reads out in
-        // the strip under its bars, as the ARP's lanes do (never on a bar: UI
-        // review 31, item 3).
-        const auto readout = [&] (juce::Rectangle<float> full, juce::Rectangle<float> bars, const juce::String& text,
-                                  bool lit, float alpha)
-        {
-            const auto strip = bars.getHeight() < full.getHeight() ? full.withTrimmedTop (bars.getHeight())
-                                                                   : full.withTrimmedTop (full.getHeight() - 15.0f);
-            g.setColour (juce::Colours::white.withAlpha ((lit ? 1.0f : 0.85f) * juce::jmax (alpha, 0.5f)));
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
-            g.drawText (text, strip.toNearestInt(), juce::Justification::centred, false);
-        };
+            StepLook::paintName (g, lanes[(size_t) lane], labels[lane].name, laneColour (lane).withAlpha (on ? 1.0f : 0.6f), labels[lane].top, labels[lane].foot);
 
         for (int step = 0; step < 16; ++step)
         {
             const auto active = step < length;
-            const auto alpha = (active ? 1.0f : 0.25f) * (on ? 1.0f : 0.55f);
+            const auto alpha = (active ? 1.0f : 0.25f) * (on ? 1.0f : 0.5f);
             const auto playing = step == playingStep;
+            const auto whole = columnFor (step, rulerBounds()).withY (0.0f).withHeight ((float) getHeight());
 
             if (playing)
+                StepLook::paintColumn (g, whole);
+            StepLook::paintNumber (g, step, columnFor (step, rulerBounds()), colour, playing, active ? 1.0f : 0.45f);
+
+            for (int lane = 0; lane < numLanes; ++lane)
             {
-                g.setColour (colour.withAlpha (0.12f));
-                g.fillRect (columnFor (step, lanes[0].getUnion (lanes[2])));
-            }
-
-            // Chance: a bar from the bottom of its lane.
-            {
-                const auto full = columnFor (step, lanes[chance]).reduced (1.5f, 0.0f);
-                const auto cell = barsOf (full);
-                const auto value = juce::jlimit (0.0f, 1.0f, read (processorRef, idFor (chance, step)));
-                const auto hovered = hoverLane == chance && hoverStep == step;
-                const auto dragging = dragLane == chance && dragStep == step;
-                g.setColour (juce::Colours::white.withAlpha ((hovered ? 0.1f : 0.05f) * alpha));
-                g.fillRoundedRectangle (full, 2.0f);
-                g.setColour (laneColour (chance).withAlpha ((playing ? 1.0f : 0.8f) * alpha));
-                g.fillRoundedRectangle (cell.withTrimmedTop (cell.getHeight() * (1.0f - value)), 2.0f);
-
-                if (value < 0.995f || hovered || dragging)
-                    readout (full, cell, juce::String (juce::roundToInt (value * 100.0f)) + "%", hovered || dragging, alpha);
-            }
-
-            // Range: a bar, its semitones in the strip under it.
-            {
-                const auto full = columnFor (step, lanes[range]).reduced (1.5f, 0.0f);
-                const auto cell = barsOf (full);
-                const auto value = juce::jlimit (0, 24, juce::roundToInt (read (processorRef, idFor (range, step))));
-                const auto hovered = hoverLane == range && hoverStep == step;
-                const auto dragging = dragLane == range && dragStep == step;
-                g.setColour (juce::Colours::white.withAlpha ((hovered ? 0.1f : 0.05f) * alpha));
-                g.fillRoundedRectangle (full, 2.0f);
-
-                if (value > 0)
+                const auto cell = columnFor (step, lanes[(size_t) lane]).reduced (StepLook::barGap, 0.0f);
+                const auto value = read (processorRef, idFor (lane, step));
+                const auto held = (hoverLane == lane && hoverStep == step) || (dragLane == lane && dragStep == step);
+                if (held)
                 {
-                    g.setColour (laneColour (range).withAlpha ((playing ? 1.0f : 0.8f) * alpha));
-                    g.fillRoundedRectangle (cell.withTrimmedTop (cell.getHeight() * (1.0f - (float) value / 24.0f)), 2.0f);
+                    g.setColour (juce::Colours::white.withAlpha (0.05f));
+                    g.fillRoundedRectangle (cell, 4.0f);
                 }
 
-                if (value > 0 || hovered || dragging)
-                    readout (full, cell, value > 0 ? "+" + juce::String (value) : juce::String ("0"), hovered || dragging, alpha);
-            }
-
-            // Ratchet: 1-4 ticks stacked from the lane's foot (more ticks, more repeats).
-            {
-                const auto full = columnFor (step, lanes[ratchet]).reduced (cellInset, 0.0f);
-                const auto value = juce::jlimit (1, 4, juce::roundToInt (read (processorRef, idFor (ratchet, step))));
-                const auto hovered = hoverLane == ratchet && hoverStep == step;
-                g.setColour (juce::Colours::white.withAlpha ((hovered ? 0.1f : 0.05f) * alpha));
-                g.fillRoundedRectangle (full, 2.0f);
-
-                const auto tickHeight = 4.0f, tickGap = 2.0f;
-                const auto tickArea = full.reduced (full.getWidth() * 0.18f, tickInset);
-
-                for (int r = 0; r < value; ++r)
+                if (lane == ratchet)
                 {
-                    g.setColour (laneColour (ratchet).withAlpha ((value > 1 ? 0.9f : 0.45f) * (playing ? 1.0f : 0.85f) * alpha));
-                    g.fillRoundedRectangle ({ tickArea.getX(), tickArea.getBottom() - (float) (r + 1) * tickHeight - (float) r * tickGap,
-                                              tickArea.getWidth(), tickHeight }, 1.5f);
+                    // 1-4 blocks stacked from the lane's foot (more blocks, more repeats).
+                    const auto repeats = juce::jlimit (1, 4, juce::roundToInt (value));
+                    const auto height = (cell.getHeight() - 9.0f) / 4.0f;
+                    for (int r = 0; r < repeats; ++r)
+                    {
+                        g.setColour ((playing ? juce::Colours::white : laneColour (ratchet)).withMultipliedAlpha ((repeats > 1 ? 0.8f : 0.4f) * alpha));
+                        g.fillRoundedRectangle (cell.withTop (cell.getBottom() - (float) (r + 1) * height - (float) r * 3.0f).withHeight (height), 2.0f);
+                    }
+                    continue;
                 }
+
+                const auto unit = lane == chance ? juce::jlimit (0.0f, 1.0f, value) : juce::jlimit (0.0f, 1.0f, value / 24.0f);
+                StepLook::paintBar (g, cell, unit, laneColour (lane), playing, alpha);
+                if (held)
+                    StepLook::paintReadout (g, cell, cell.getBottom() - cell.getHeight() * unit,
+                                            lane == chance ? juce::String (juce::roundToInt (value * 100.0f)) + "%" : "+" + juce::String (juce::roundToInt (value)) + " st");
             }
-        }
 
-        // The step ruler, as the arp's (review 7, I7-29): every fourth
-        // number stronger, the last step played in the colour. While off the
-        // lanes only dim (the PATTERN header says why).
-        {
-            const auto ruler = rulerBounds();
-            g.setColour (IlanaTheme::Ui::text3);
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
-            g.drawText ("STEP", labelArea (ruler).toNearestInt(), juce::Justification::centredLeft);
-
-            for (int step = 0; step < 16; ++step)
+            if (step == length - 1 && step < 15)
             {
-                const auto active = step < length;
-                g.setColour (step == length - 1 ? colour.withAlpha (on ? 1.0f : 0.5f)
-                                                : juce::Colours::white.withAlpha ((step % 4 == 0 ? 0.6f : 0.32f) * (active ? 1.0f : 0.5f)));
-                g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, step % 4 == 0 || step == length - 1));
-                g.drawText (juce::String (step + 1), columnFor (step, ruler).toNearestInt(), juce::Justification::centred);
+                // (Where the loop ends.)
+                g.setColour (colour.withAlpha (on ? 0.8f : 0.4f));
+                g.fillRect (whole.withLeft (whole.getRight() - 1.0f).withTrimmedTop (StepLook::rulerTop).withTrimmedBottom (StepLook::lanesFoot));
+            }
+            else if (step % 4 == 0 && step > 0)
+            {
+                g.setColour (juce::Colours::white.withAlpha (0.07f));
+                g.fillRect (whole.withWidth (1.0f).withTrimmedTop (22.0f).withTrimmedBottom (6.0f));
             }
         }
     }
@@ -798,9 +911,7 @@ public:
     juce::Rectangle<float> barsArea (int lane) const { return barsOf (laneArea (lane)); }
 
 private:
-    static constexpr float labelWidth = 66.0f;
-    static constexpr float rulerHeight = 15.0f, readoutHeight = 14.0f, ratchetHeight = 28.0f,
-                                cellInset = 1.5f, tickInset = 3.0f;
+    static constexpr float labelWidth = StepLook::gutter;
 
     static juce::String laneName (int lane) { return lane == chance ? "CHANCE" : lane == range ? "RANGE" : "RATCHET"; }
 
@@ -811,38 +922,13 @@ private:
         GenerativeWidgets::showLaneMenu (processorRef, *this, [lane] (int step) { return idFor (lane, step); }, loopLength(), laneName (lane));
     }
 
-    juce::Rectangle<float> rulerBounds() const
-    {
-        return getLocalBounds().toFloat().reduced (6.0f, 4.0f).removeFromTop (rulerHeight);
-    }
+    juce::Rectangle<float> rulerBounds() const { return StepLook::ruler (*this); }
 
-    std::array<juce::Rectangle<float>, 3> laneBounds() const
-    {
-        auto area = getLocalBounds().toFloat().reduced (6.0f, 4.0f);
-        area.removeFromTop (rulerHeight + 2.0f);
-        std::array<juce::Rectangle<float>, 3> lanes;
-        // RATCHET is a compact lane of stacked ticks; the height it leaves goes to CHANCE and RANGE (5 : 3).
-        lanes[2] = area.removeFromBottom (ratchetHeight);
-        const auto rest = area.getHeight();
-        lanes[0] = area.removeFromTop (rest * 0.625f).withTrimmedBottom (3.0f);
-        lanes[1] = area.withTrimmedBottom (3.0f);
-        return lanes;
-    }
+    std::array<juce::Rectangle<float>, 3> laneBounds() const { return StepLook::lanes<3> (*this, { 0.5f, 0.32f, 0.18f }); }
 
-    // The bars' part of CHANCE and RANGE: the readout strip at their foot, as the arp's lanes have.
-    static juce::Rectangle<float> barsOf (juce::Rectangle<float> lane)
-    {
-        return lane.getHeight() >= 36.0f ? lane.withTrimmedBottom (readoutHeight) : lane;
-    }
+    static juce::Rectangle<float> barsOf (juce::Rectangle<float> lane) { return lane; }
 
-    static juce::Rectangle<float> labelArea (juce::Rectangle<float> lane) { return lane.withWidth (labelWidth); }
-
-    juce::Rectangle<float> columnFor (int step, juce::Rectangle<float> lane) const
-    {
-        const auto grid = lane.withTrimmedLeft (labelWidth);
-        const auto width = grid.getWidth() / 16.0f;
-        return { grid.getX() + (float) step * width, lane.getY(), width, lane.getHeight() };
-    }
+    juce::Rectangle<float> columnFor (int step, juce::Rectangle<float> lane) const { return StepLook::column (step, lane); }
 
     int stepAt (float x) const
     {
@@ -862,7 +948,7 @@ private:
             return -1; // the ruler only reads
 
         for (int lane = 0; lane < 3; ++lane)
-            if (position.y <= lanes[(size_t) lane].getBottom() + 1.5f)
+            if (position.y <= lanes[(size_t) lane].getBottom() + StepLook::laneGap * 0.5f)
                 return lane;
 
         return 2;
@@ -942,7 +1028,7 @@ public:
     ArpLanesEditor (IlanaSynthAudioProcessor& processor, juce::Colour colourIn)
         : processorRef (processor), colour (colourIn)
     {
-        setTooltip (juce::String::fromUTF8 ("Arp step lanes. Drag in VEL (velocity), STEP LEN (times the GATE knob's length; 0 rests the step) and PITCH to draw "
+        setTooltip (juce::String::fromUTF8 ("Arp step lanes. Drag in VEL (velocity), LENGTH (times the GATE knob's length; 0 rests the step) and PITCH to draw "
                                             "(Shift-drag for a straight line); drawing switches the arp on. Double-click a step to reset it. Click a step number "
                                             "to set how many steps loop. Right-click a lane for Reset, Randomise, Shift, Ramp, Copy and Paste."));
         startTimerHz (30);
@@ -976,7 +1062,7 @@ public:
         if (lane == velocity)
             return juce::String (juce::roundToInt (value));
 
-        // STEP LEN scales the GATE knob's length (review 9, I9-13: the lane is
+        // LENGTH scales the GATE knob's length (review 9, I9-13: the lane is
         // not a second GATE), in the ratio style.
         if (lane == gate)
             return value < 0.005f ? juce::String ("rest") : juce::String (juce::CharPointer_UTF8 ("\xc3\x97")) + juce::String (value, 2);
@@ -989,159 +1075,66 @@ public:
     {
         using GenerativeWidgets::read;
         const auto bounds = getLocalBounds().toFloat();
-        IlanaTheme::paintWell (g, bounds, 6.0f);
+        IlanaTheme::paintWell (g, *this, bounds, 6.0f);
 
         const auto on = read (processorRef, "arp_on") > 0.5f;
         const auto replaced = read (processorRef, "pseq_on") > 0.5f;
         const auto steps = numSteps();
         const auto engineStep = processorRef.getEngineDisplayStep();
         const auto playingStep = on && ! replaced && engineStep >= 0 ? engineStep % steps : -1;
-        // Off (or played over by PROB SEQ): the lanes step back, with no
-        // plate over them (review 7, S7-19), still readable, and an OFF
-        // badge in the ruler's corner (review 8, I8-24, S8-32); the PATTERN
-        // header says why.
+        // Off (or played over by PROB SEQ) the lanes step back, and off they lose their colour, so a stored pattern
+        // never reads as a playing one (S7-19, S10-13).
         const auto alpha = on && ! replaced ? 1.0f : 0.45f;
         const auto ruler = rulerBounds();
         const auto lanes = laneBounds();
-        // The lane names as the clip roll's (VEL) and GENERATE's (VEL RND):
-        // one word for one thing (review 8, I8-23).
-        const juce::String names[] { "VEL", "STEP LEN", "PITCH (st)" };
         const auto mouse = getMouseXYRelative().toFloat();
         const auto hoverLane = isMouseOver() && dragLane < 0 ? laneAt (mouse) : -1;
         const auto hoverStep = hoverLane >= 0 ? stepAt (mouse.x) : -1;
 
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
-
-        for (int lane = 0; lane < numLanes; ++lane)
-        {
-            // The name in the lane's colour, its scale at the right of the
-            // label column: top, centre (GATE's 100 %, PITCH's 0) and foot.
-            const auto area = lanes[(size_t) lane];
-            g.setColour (laneColour (lane).withAlpha (0.55f + 0.35f * alpha));
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label, true));
-            // (The name rides in the upper half, between the scale's top and middle marks, which the name's width would touch.)
-            const auto nameRow = barsOf (area).getHeight() >= 44.0f
-                                     ? juce::Rectangle<float> (area.getX(), area.getY(), (float) labelWidth, barsOf (area).getHeight() * 0.5f)
-                                     : area.withWidth (labelWidth);
-            g.drawText (names[lane], nameRow.toNearestInt(), juce::Justification::centredLeft);
-
-            const auto ticks = area.withX (area.getX() + labelWidth - 30.0f).withWidth (26.0f);
-            const auto tick = [&g, &ticks] (const juce::String& text, float y)
-            {
-                g.drawText (text, juce::Rectangle<float> (ticks.getX(), y - 6.0f, ticks.getWidth(), 12.0f).toNearestInt(),
-                            juce::Justification::centredRight, false);
-            };
-            g.setColour (IlanaTheme::Ui::text3);
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny));
-
-            if (area.getHeight() >= 30.0f)
-            {
-                const auto bars = barsOf (area);
-                const auto top = bars.getY() + 5.0f, bottom = bars.getBottom() - 5.0f;
-                if (lane == velocity)
-                {
-                    tick ("127", top);
-                    tick ("1", bottom);
-                }
-                else if (lane == gate)
-                {
-                    tick (juce::String (juce::CharPointer_UTF8 ("\xc3\x97")) + "2", top);
-                    if (area.getHeight() >= 44.0f)
-                        tick (juce::String (juce::CharPointer_UTF8 ("\xc3\x97")) + "1", bars.getCentreY());
-                    tick ("0", bottom);
-                }
-                else
-                {
-                    tick ("+12", top);
-                    if (area.getHeight() >= 44.0f)
-                        tick ("0", bars.getCentreY());
-                    tick (juce::String (juce::CharPointer_UTF8 ("\xe2\x88\x92")) + "12", bottom);
-                }
-            }
-
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
-        }
-
-        // PITCH's 0 st line runs the whole lane, over the cells' gaps.
-        {
-            const auto lane = barsOf (lanes[(size_t) pitch]).withTrimmedLeft (labelWidth);
-            g.setColour (juce::Colours::white.withAlpha (0.2f));
-            g.fillRect (lane.getX(), lane.getCentreY() - 0.5f, lane.getWidth(), 1.0f);
-        }
-
-        // (While off, the corner says so instead: "ARP OFF", not a bare OFF
-        // beside STEP; drawing in the lanes switches it on. Review 9, S9-16.)
-        if (on)
-        {
-            g.setColour (IlanaTheme::Ui::text3);
-            g.drawText ("STEP", ruler.withWidth (labelWidth).toNearestInt(), juce::Justification::centredLeft);
-        }
+        const auto times = juce::String (juce::CharPointer_UTF8 ("\xc3\x97")), minus = juce::String (juce::CharPointer_UTF8 ("\xe2\x88\x92"));
+        StepLook::paintName (g, lanes[velocity], "VEL", laneColour (velocity).withAlpha (0.55f + 0.45f * alpha), "127", "1");
+        StepLook::paintName (g, lanes[gate], "LENGTH", laneColour (gate).withAlpha (0.55f + 0.45f * alpha), times + "2", "0");
+        StepLook::paintName (g, lanes[pitch], "PITCH", laneColour (pitch).withAlpha (0.55f + 0.45f * alpha), "+12", minus + "12");
 
         for (int step = 0; step < 16; ++step)
         {
             const auto active = step < steps;
             const auto cellAlpha = alpha * (active ? 1.0f : 0.3f);
             const auto playing = step == playingStep;
-            const auto column = columnFor (step, ruler.getUnion (lanes[2]));
+            const auto whole = columnFor (step, ruler).withY (0.0f).withHeight ((float) getHeight());
 
             if (playing)
-            {
-                g.setColour (colour.withAlpha (0.14f));
-                g.fillRect (column);
-            }
-
-            // The step ruler: numbers in their own strip (never behind the
-            // bars), every fourth stronger, the loop's end marked.
-            {
-                const auto cell = columnFor (step, ruler);
-                g.setColour (step == steps - 1 ? colour.withAlpha (alpha) : juce::Colours::white.withAlpha ((step % 4 == 0 ? 0.6f : 0.32f) * (active ? 1.0f : 0.5f)));
-                g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, step % 4 == 0 || step == steps - 1));
-                g.drawText (juce::String (step + 1), cell.toNearestInt(), juce::Justification::centred);
-
-                if (step == steps - 1)
-                {
-                    g.setColour (colour.withAlpha (0.8f * alpha));
-                    g.fillRect (cell.getRight() - 1.0f, cell.getY() + 2.0f, 2.0f, lanes[2].getBottom() - cell.getY() - 2.0f);
-                }
-            }
+                StepLook::paintColumn (g, whole);
+            StepLook::paintNumber (g, step, columnFor (step, ruler), colour, playing, active ? 1.0f : 0.45f);
 
             for (int lane = 0; lane < numLanes; ++lane)
             {
-                const auto full = columnFor (step, lanes[(size_t) lane]).reduced (1.5f, 0.0f);
-                const auto cell = barsOf (full);
+                const auto cell = columnFor (step, lanes[(size_t) lane]).reduced (StepLook::barGap, 0.0f);
                 const auto value = read (processorRef, idFor (lane, step));
                 const auto unit = juce::jlimit (0.0f, 1.0f, toUnit (lane, value));
-                const auto edited = std::abs (value - defaultFor (lane)) > 1.0e-3f;
+                const auto held = (lane == hoverLane && step == hoverStep) || (lane == dragLane && step == dragStep);
+                const auto fill = on ? laneColour (lane) : IlanaTheme::Ui::text2;
+                auto top = cell.getBottom() - unit * cell.getHeight();
 
-                const auto hovered = lane == hoverLane && step == hoverStep;
-                g.setColour (juce::Colours::white.withAlpha ((hovered ? 0.1f : on ? 0.045f : 0.02f) * (active ? 1.0f : 0.6f)));
-                g.fillRoundedRectangle (full, 2.0f);
-                // Off, the bars also lose most of their colour, so they read
-                // as stored, not playing (I8-24), while the values stay clear.
-                // (A lane's bars are the engine's own look: while it is off they
-                // are plain grey, not the lane's colour, so a stored pattern
-                // never reads as a playing one: S10-13.)
-                const auto fill = (on ? laneColour (lane) : IlanaTheme::Ui::text3.withAlpha (0.8f))
-                                      .withAlpha ((playing || hovered ? 1.0f : 0.78f) * cellAlpha);
+                if (held)
+                {
+                    g.setColour (juce::Colours::white.withAlpha (0.05f));
+                    g.fillRoundedRectangle (cell, 4.0f);
+                }
 
                 if (lane == pitch)
                 {
-                    // From the centre line, up or down.
-                    const auto mid = cell.getCentreY();
-                    const auto y = cell.getBottom() - unit * cell.getHeight();
-                    g.setColour (juce::Colours::white.withAlpha (0.12f * cellAlpha));
-                    g.fillRect (cell.getX(), mid - 0.5f, cell.getWidth(), 1.0f);
-                    if (edited)
+                    // From the middle line, up or down, to a cap at its semitone.
+                    const auto middle = cell.getCentreY();
+                    const auto moved = std::abs (value) > 0.5f;
+                    if (moved)
                     {
-                        g.setColour (fill);
-                        g.fillRoundedRectangle (juce::Rectangle<float> (cell.getX(), juce::jmin (mid, y), cell.getWidth(),
-                                                                        juce::jmax (2.0f, std::abs (y - mid))), 2.0f);
-                    }                    else if (! on)
-                    {
-                        // The pattern the arp would play, dimmed: no transpose.
-                        g.setColour (IlanaTheme::Ui::text3.withAlpha (0.6f * cellAlpha));
-                        g.fillRoundedRectangle (juce::Rectangle<float> (cell.getX() + 2.0f, mid - 2.0f, cell.getWidth() - 4.0f, 4.0f), 2.0f);
+                        g.setColour (fill.withMultipliedAlpha (0.2f * cellAlpha));
+                        g.fillRoundedRectangle (cell.withTop (juce::jmin (middle, top)).withBottom (juce::jmax (middle, top)), 2.0f);
                     }
+                    g.setColour ((playing ? juce::Colours::white : fill).withMultipliedAlpha ((moved ? 1.0f : 0.55f) * cellAlpha));
+                    g.fillRoundedRectangle (cell.withTop (top - 2.5f).withHeight (5.0f), 2.5f);
+                    top -= 3.0f;
                 }
                 else if (lane == gate && value < 0.005f)
                 {
@@ -1151,69 +1144,45 @@ public:
                     g.drawLine ({ mark.getTopLeft(), mark.getBottomRight() }, 1.3f);
                     g.drawLine ({ mark.getBottomLeft(), mark.getTopRight() }, 1.3f);
                 }
-                else if (! on && ! edited)
-                {
-                    // Off and never drawn in: the pattern the arp would play
-                    // (every step at its default), as a thin tick at the bar's
-                    // height rather than a filled bar, so the lane shows the
-                    // pattern but never reads as in use or as a grey wall
-                    // (V11-16, V15-1, review 18).
-                    g.setColour (IlanaTheme::Ui::text3.withAlpha (0.55f * cellAlpha));
-                    g.fillRoundedRectangle (juce::Rectangle<float> (cell.getX() + 3.0f, cell.getBottom() - unit * cell.getHeight() - 1.5f,
-                                                                    cell.getWidth() - 6.0f, 3.0f), 1.5f);
-
-                    if (lane == gate)
-                    {
-                        g.setColour (juce::Colours::white.withAlpha (0.18f * cellAlpha));
-                        g.fillRect (cell.getX(), cell.getCentreY() - 0.5f, cell.getWidth(), 1.0f);
-                    }
-                }
                 else
                 {
-                    g.setColour (on ? fill : fill.withMultipliedAlpha (0.35f));
-                    g.fillRoundedRectangle (cell.withTrimmedTop (cell.getHeight() * (1.0f - unit)), 2.0f);
-
-                    // GATE's 100 % line: where the GATE knob's length is.
-                    if (lane == gate)
-                    {
-                        g.setColour (juce::Colours::white.withAlpha (0.22f * cellAlpha));
-                        g.fillRect (cell.getX(), cell.getCentreY() - 0.5f, cell.getWidth(), 1.0f);
-                    }
+                    StepLook::paintBar (g, cell, unit, fill, playing, cellAlpha);
                 }
 
-                // A value moved off its default, under the pointer, or being
-                // drawn, reads out, in every lane the same way (review 8,
-                // S8-15; review 9, S9-13): in the readout row at the foot of
-                // its lane, never over a bar. (A lane too short for the row
-                // prints at its foot, as before.)
-                const auto dragging = lane == dragLane && step == dragStep;
-
-                if (edited || dragging || hovered)
-                {
-                    const auto strip = cell.getHeight() < full.getHeight() ? full.withTrimmedTop (cell.getHeight())
-                                                                           : full.withTrimmedTop (full.getHeight() - 15.0f);
-                    g.setColour (juce::Colours::white.withAlpha ((dragging || hovered ? 1.0f : 0.85f) * (active ? 1.0f : 0.5f)
-                                                                 * juce::jmax (alpha, 0.7f)));
-                    g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
-                    g.drawText (textFor (lane, value), strip.toNearestInt(), juce::Justification::centred, false);
-                }
+                if (held)
+                    StepLook::paintReadout (g, cell, top, textFor (lane, value));
             }
+
+            if (step == steps - 1 && step < 15)
+            {
+                // (Where the loop ends.)
+                g.setColour (colour.withAlpha (0.8f * alpha));
+                g.fillRect (whole.withLeft (whole.getRight() - 1.0f).withTrimmedTop (StepLook::rulerTop).withTrimmedBottom (StepLook::lanesFoot));
+            }
+            else if (step % 4 == 0 && step > 0)
+            {
+                g.setColour (juce::Colours::white.withAlpha (0.07f));
+                g.fillRect (whole.withWidth (1.0f).withTrimmedTop (22.0f).withTrimmedBottom (6.0f));
+            }
+        }
+
+        // LENGTH's x1 (the GATE knob's own length) and PITCH's 0, over the bars.
+        for (const auto lane : { gate, pitch })
+        {
+            const auto grid = lanes[(size_t) lane].withTrimmedLeft (labelWidth);
+            g.setColour (juce::Colours::white.withAlpha (lane == gate ? 0.08f : 0.12f));
+            g.fillRect (grid.getX(), grid.getCentreY() - 0.5f, grid.getWidth(), 1.0f);
         }
 
         if (! on)
         {
-            // (The centre pill says it; a corner badge and a header note
-            // said the same a second and third time, review 21.)
-            // The way on, where the eye is: drawing a step switches the ARP on
-            // (UI review 13, S13-11), as the VECTOR pad says what switches it.
-            const auto font = juce::Font (IlanaTheme::font (IlanaTheme::TextSize::body, true));
-            const juce::String text ("DRAW A STEP TO TURN THE ARP ON");
-            const auto width = juce::GlyphArrangement::getStringWidth (font, text) + 36.0f;
-            const auto pill = juce::Rectangle<float> (width, 30.0f).withCentre (getLocalBounds().toFloat().getCentre());
-            g.setColour (IlanaTheme::Ui::panel.withAlpha (0.92f));
-            g.fillRoundedRectangle (pill, 15.0f);
-            g.setColour (IlanaTheme::accent().withAlpha (0.6f));
-            g.drawRoundedRectangle (pill.reduced (0.5f), 15.0f, 1.0f);
+            // The way on, where the eye is: drawing a step switches the ARP on (S13-11).
+            const auto font = juce::Font (IlanaTheme::font (IlanaTheme::TextSize::body));
+            const juce::String text ("Draw a step to turn the arp on");
+            const auto width = juce::GlyphArrangement::getStringWidth (font, text) + 28.0f;
+            const auto pill = juce::Rectangle<float> (width, 28.0f).withCentre ({ bounds.getCentreX(), lanes[gate].getY() - StepLook::laneGap * 0.5f });
+            g.setColour (IlanaTheme::Ui::raised);
+            g.fillRoundedRectangle (pill, 8.0f);
             g.setColour (IlanaTheme::Ui::text);
             g.setFont (font);
             g.drawText (text, pill, juce::Justification::centred, false);
@@ -1337,12 +1306,11 @@ public:
     juce::Rectangle<float> laneArea (int lane) const { return laneBounds()[(size_t) juce::jlimit (0, 2, lane)]; }
 
 private:
-    static constexpr float labelWidth = 66.0f; // the name, then the scale (PROB SEQ's gutter: step 1 stays put)
-    static constexpr float rulerHeight = 15.0f, readoutHeight = 14.0f;
+    static constexpr float labelWidth = StepLook::gutter;
 
     int numSteps() const { return juce::jlimit (1, 16, juce::roundToInt (GenerativeWidgets::read (processorRef, "arp_steps"))); }
 
-    static juce::String laneName (int lane) { return lane == velocity ? "VEL" : lane == gate ? "STEP LEN" : "PITCH"; }
+    static juce::String laneName (int lane) { return lane == velocity ? "VEL" : lane == gate ? "LENGTH" : "PITCH"; }
 
     // The lane at `y`, its name column included (-1 on the ruler).
     int laneAtY (float y) const
@@ -1352,42 +1320,17 @@ private:
 
         const auto lanes = laneBounds();
         for (int lane = 0; lane < numLanes; ++lane)
-            if (y <= lanes[(size_t) lane].getBottom() + 2.0f)
+            if (y <= lanes[(size_t) lane].getBottom() + StepLook::laneGap * 0.5f)
                 return lane;
 
         return pitch;
     }
 
-    juce::Rectangle<float> rulerBounds() const
-    {
-        return getLocalBounds().toFloat().reduced (6.0f, 4.0f).removeFromTop (rulerHeight);
-    }
+    juce::Rectangle<float> rulerBounds() const { return StepLook::ruler (*this); }
 
-    std::array<juce::Rectangle<float>, numLanes> laneBounds() const
-    {
-        auto area = getLocalBounds().toFloat().reduced (6.0f, 4.0f);
-        area.removeFromTop (rulerHeight + 2.0f);
-        const auto height = area.getHeight();
-        std::array<juce::Rectangle<float>, numLanes> lanes;
-        lanes[0] = area.removeFromTop (height * 0.4f).withTrimmedBottom (4.0f);
-        lanes[1] = area.removeFromTop (height * 0.3f).withTrimmedBottom (4.0f);
-        lanes[2] = area;
-        return lanes;
-    }
+    std::array<juce::Rectangle<float>, numLanes> laneBounds() const { return StepLook::lanes<numLanes> (*this, { 0.465f, 0.242f, 0.293f }); }
 
-    // The bars' part of a lane: a readout row at its foot, the same place in
-    // every lane (review 9, S9-13), when the lane is tall enough for both.
-    static juce::Rectangle<float> barsOf (juce::Rectangle<float> lane)
-    {
-        return lane.getHeight() >= 36.0f ? lane.withTrimmedBottom (readoutHeight) : lane;
-    }
-
-    static juce::Rectangle<float> columnFor (int step, juce::Rectangle<float> lane)
-    {
-        const auto grid = lane.withTrimmedLeft (labelWidth);
-        const auto width = grid.getWidth() / 16.0f;
-        return { grid.getX() + (float) step * width, lane.getY(), width, lane.getHeight() };
-    }
+    static juce::Rectangle<float> columnFor (int step, juce::Rectangle<float> lane) { return StepLook::column (step, lane); }
 
     int stepAt (float x) const
     {
@@ -1408,7 +1351,7 @@ private:
         const auto lanes = laneBounds();
 
         for (int lane = 0; lane < numLanes; ++lane)
-            if (position.y <= lanes[(size_t) lane].getBottom() + 2.0f)
+            if (position.y <= lanes[(size_t) lane].getBottom() + StepLook::laneGap * 0.5f)
                 return lane;
 
         return pitch;
@@ -1422,7 +1365,6 @@ private:
             return;
 
         const auto lane = laneBounds()[(size_t) dragLane];
-        const auto bars = barsOf (lane);
         const auto first = stepAt (juce::jlimit (lane.getX() + labelWidth, lane.getRight(), juce::jmin (from.x, to.x)));
         const auto last = stepAt (juce::jlimit (lane.getX() + labelWidth, lane.getRight(), juce::jmax (from.x, to.x)));
 
@@ -1431,7 +1373,7 @@ private:
             const auto centreX = columnFor (step, lane).getCentreX();
             const auto t = std::abs (to.x - from.x) < 1.0f ? 1.0f : juce::jlimit (0.0f, 1.0f, (centreX - from.x) / (to.x - from.x));
             const auto y = from.y + (to.y - from.y) * t;
-            const auto unit = (bars.getBottom() - y) / juce::jmax (1.0f, bars.getHeight());
+            const auto unit = (lane.getBottom() - y) / juce::jmax (1.0f, lane.getHeight());
             GenerativeWidgets::write (processorRef, idFor (dragLane, step), fromUnit (dragLane, unit));
         }
 
@@ -1579,68 +1521,38 @@ public:
         juce::String note;
         const auto list = stages (note);
         chips.clear();
-        const auto font = IlanaTheme::pillFont();
-        const auto height = juce::jmin (18.0f, (float) getHeight() - 4.0f);
-        auto x = 0.0f;
-        const auto centreY = (float) getHeight() * 0.5f;
+        // The path as a quiet sentence at the right of its line ("Keys to arp to voices"); an engine's word opens its
+        // tab, one that waits for another is struck through. What to do comes first while the shown engine is off.
+        const auto f = juce::Font (IlanaTheme::font (IlanaTheme::TextSize::minInteractive));
+        g.setFont (f);
+        struct Word { juce::String text; int engine; bool waiting; };
+        std::vector<Word> words;
+        if (note.contains (" is off"))
+            words.push_back ({ note, -1, false });
+        else
+            for (size_t i = 0; i < list.size(); ++i)
+            {
+                if (i > 0)
+                    words.push_back ({ list[i].name.startsWith ("EUCLID:") ? " and " : " to ", -1, false });
+                words.push_back ({ i == 0 ? "Keys" : list[i].name.toLowerCase(), list[i].engine, list[i].waiting });
+            }
+        auto total = 0.0f;
+        for (const auto& word : words)
+            total += juce::GlyphArrangement::getStringWidth (f, word.text);
         const auto mouse = getMouseXYRelative().toFloat();
-
-        for (size_t i = 0; i < list.size(); ++i)
+        auto x = juce::jmax (0.0f, (float) getWidth() - total);
+        for (const auto& word : words)
         {
-            const auto& stage = list[i];
-
-            // The arrow before every stage after the first; an engine
-            // switched to Strings / Gate hangs off VOICES with a plus.
-            if (i > 0)
-            {
-                const auto side = stage.name.startsWith ("EUCLID:");
-                const auto arrow = side ? juce::String ("+") : juce::String (juce::CharPointer_UTF8 ("\xe2\x80\xba"));
-                g.setColour (IlanaTheme::Ui::text3);
-                g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label, true));
-                g.drawText (arrow, juce::Rectangle<float> (x, 0.0f, 14.0f, (float) getHeight()).toNearestInt(), juce::Justification::centred);
-                x += 14.0f;
-            }
-
-            const auto width = (float) juce::GlyphArrangement::getStringWidthInt (font, stage.name) + 4.0f;
-
-            if (x + width > (float) getWidth())
-                break;
-
-            const auto chip = juce::Rectangle<float> (x, centreY - height * 0.5f, width, height);
-            g.setFont (font);
-
-            if (stage.quiet)
-            {
-                g.setColour (IlanaTheme::Ui::text2);
-                g.drawText (stage.name, chip.toNearestInt(), juce::Justification::centred);
-            }
-            else
-            {
-                // A stage reads as a word in the accent (the tabs are the
-                // pills): bold, underlined while the pointer is on one that
-                // opens a tab; one waiting for another is grey, struck through.
-                const auto hovered = stage.engine >= 0 && isMouseOver() && chip.contains (mouse);
-                g.setColour (stage.waiting ? IlanaTheme::Ui::text3 : colour.interpolatedWith (juce::Colours::white, hovered ? 0.45f : 0.2f));
-                g.drawText (stage.name, chip.toNearestInt(), juce::Justification::centred);
-                const auto textWidth = (float) juce::GlyphArrangement::getStringWidthInt (font, stage.name);
-                const auto line = juce::Rectangle<float> (textWidth, 1.0f).withCentre ({ chip.getCentreX(), centreY });
-
-                if (stage.waiting)
-                    g.fillRect (line);
-                else if (hovered)
-                    g.fillRect (line.withY (centreY + 7.0f));
-            }
-
-            chips.push_back ({ chip, stage.engine });
+            const auto width = juce::GlyphArrangement::getStringWidth (f, word.text);
+            const auto area = juce::Rectangle<float> (x, 0.0f, width, (float) getHeight());
+            const auto hovered = word.engine >= 0 && isMouseOver() && area.contains (mouse);
+            g.setColour (hovered ? IlanaTheme::Ui::text : word.engine >= 0 && ! word.waiting ? IlanaTheme::Ui::text2 : IlanaTheme::Ui::text3);
+            g.drawText (word.text, area.withWidth (width + 2.0f), juce::Justification::centredLeft, false);
+            if (word.waiting)
+                g.fillRect (area.withHeight (1.0f).withY (area.getCentreY()));
+            if (word.engine >= 0)
+                chips.push_back ({ area, word.engine });
             x += width;
-        }
-
-        if (note.isNotEmpty() && x + 40.0f < (float) getWidth())
-        {
-            g.setColour (IlanaTheme::Ui::text3);
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label));
-            g.drawText (note, juce::Rectangle<float> (x + 10.0f, 0.0f, (float) getWidth() - x - 10.0f, (float) getHeight()).toNearestInt(),
-                        juce::Justification::centredLeft, true);
         }
 
         // The whole path in words, for the tooltip.

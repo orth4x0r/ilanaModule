@@ -5,7 +5,7 @@
 
 void ClipDragButton::mouseDrag (const juce::MouseEvent& event)
 {
-    juce::TextButton::mouseDrag (event);
+    WordButton::mouseDrag (event);
 
     if (dragging || event.getDistanceFromDragStart() < 6 || makeFile == nullptr)
         return;
@@ -20,14 +20,21 @@ void ClipDragButton::mouseDrag (const juce::MouseEvent& event)
 void ClipDragButton::mouseDown (const juce::MouseEvent& event)
 {
     dragging = justDragged = false;
-    juce::TextButton::mouseDown (event);
+    WordButton::mouseDown (event);
 }
 
 void ClipDragButton::mouseEnter (const juce::MouseEvent& event)
 {
     setMouseCursor (juce::MouseCursor::DraggingHandCursor);
-    juce::TextButton::mouseEnter (event);
+    WordButton::mouseEnter (event);
 }
+
+namespace
+{
+constexpr std::array<const char*, 4> engineIds { "arp_on", "euc_on", "pseq_on", "clip_on" };
+constexpr std::array<const char*, 4> engineNames { "ARP", "EUCLID", "PROB SEQ", "CLIP" };
+constexpr int cardDial = 38;
+} // namespace
 
 SeqPage::SeqPage (IlanaSynthAudioProcessor& p, Part partIn)
     : part (partIn),
@@ -38,7 +45,7 @@ SeqPage::SeqPage (IlanaSynthAudioProcessor& p, Part partIn)
       arpMode (p.apvts, "arp_mode", "MODE"),
       arpDiv (p.apvts, "arp_div", "RATE"),
       arpOctaves (p.apvts, "arp_octaves", "OCTAVES", arpColour(), false),
-      arpGate (p.apvts, "arp_gate", "GATE", SeqColours::stepLength(), false),
+      arpGate (p.apvts, "arp_gate", "GATE", arpColour(), false),
       arpChance (p.apvts, "arp_chance", "CHANCE", arpColour(), false),
       // GENERATE's scale is SNAP TO KEY's KEY (review 6, I6-30): not the
       // tuning's Scala scale.
@@ -50,7 +57,7 @@ SeqPage::SeqPage (IlanaSynthAudioProcessor& p, Part partIn)
       // strum's order, the spray's side of the played note.
       sprayDirection (p.apvts, "spray_direction", "DIRECTION"),
       sprayStrum (p.apvts, "spray_strum", "DIRECTION"),
-      engineTabs ({ "ARP", "EUCLID", "PROB SEQ", "CLIP" }, { arpColour(), euclidColour(), pseqColour(), clipColour() }, false),
+      engineTabs ({ "Arp", "Euclid", "Prob seq", "Clip" }, { arpColour(), euclidColour(), pseqColour(), clipColour() }, false),
       euclidDisplay (p, euclidColour()),
       eucTarget (p.apvts, "euc_target", "TARGET"),
       eucDiv (p.apvts, "euc_div", "RATE"),
@@ -72,6 +79,7 @@ SeqPage::SeqPage (IlanaSynthAudioProcessor& p, Part partIn)
       noteChain (p, IlanaTheme::accent()),
       scaleSwitch (p, "gen_scale", 1, "SNAP TO KEY"),
       strumSwitch (p, "spray_strum", 1, "STRUM"),
+      scaleKeys (p),
       clipZoom (clipEditor, "ZOOM")
 {
     setOpaque (true); // paint() covers every pixel (paintPageBackground first); the editor skips its ground under it
@@ -83,13 +91,30 @@ SeqPage::SeqPage (IlanaSynthAudioProcessor& p, Part partIn)
     // Not a second bare CHANCE on the page (the arp has one).
     sprayChance = std::make_unique<KnobControl> (p.apvts, "spray_chance", "CHANCE", SeqColours::spray(), false);
     sprayVelocity = std::make_unique<KnobControl> (p.apvts, "spray_velocity", "VELOCITY", SeqColours::spray(), false);
-    // The boxes' switches lit in their colours, as an FX row's.
-    scaleSwitch.getButton().getProperties().set ("switchColour", (int) SeqColours::snap().getARGB());
-    strumSwitch.getButton().getProperties().set ("switchColour", (int) SeqColours::strum().getARGB());
-    sprayOn.setSwitchColour (SeqColours::spray());
-    // (NOTES and RANGE take no ring: they keep the ring knobs' spacing, so the SPRAY row shares one line.)
-    for (auto* knob : { sprayCount.get(), sprayRange.get(), spraySpread.get(), sprayChance.get(), sprayVelocity.get(), strumTime.get() })
-        knob->setMatchRingSpacing (true);
+    // One look: rings with their names below, menus as words, small switches that light in the accent.
+    for (auto* knob : { sprayCount.get(), sprayRange.get(), spraySpread.get(), sprayChance.get(), sprayVelocity.get(), strumTime.get(),
+                        &arpSteps, &arpGate, &arpOctaves, &arpChance, &eucSteps, &eucGate, &eucHits, &eucRotate, &pseqLength, &pseqGate })
+        PageLook::styleDial (*knob, cardDial);
+    for (auto* menu : { &arpDiv, &arpMode, &eucDiv, &eucTarget, &pseqDiv, &genRoot, &genScale, &sprayStrum, &sprayDirection, &clipIndex, &clipMode })
+        PageLook::styleMenu (*menu, true, 15.3f);
+    sprayStrum.setLabelText ({}); // (its card's one menu)
+    PageLook::styleSwitch (genSnap);
+    PageLook::styleSwitch (sprayOn);
+    scaleSwitch.setBare();
+    strumSwitch.setBare();
+    for (size_t engine = 0; engine < engineSwitches.size(); ++engine)
+    {
+        engineSwitches[engine] = std::make_unique<ChoiceSwitch> (p, engineIds[engine], 1, engineNames[engine]);
+        engineSwitches[engine]->setBare();
+        addAndMakeVisible (*engineSwitches[engine]);
+    }
+    addAndMakeVisible (scaleKeys);
+    engineTabs.setFlat (PageLook::noteSize, true);
+    for (auto* display : std::initializer_list<juce::Component*> { &arpLanes, &euclidDisplay, &pseqEditor, &clipEditor })
+        display->getProperties().set ("well", "foot");
+    clipBars.setBare();
+    clipGrid.setBare();
+    clipZoom.setBare();
     addAll (*this, arpChance, genScale, genRoot, genSnap, sprayOn, sprayDirection,
             *sprayCount, *sprayRange, *spraySpread, *sprayChance, *sprayVelocity, sprayStrum, *strumTime);
 
@@ -118,11 +143,11 @@ SeqPage::SeqPage (IlanaSynthAudioProcessor& p, Part partIn)
                                 });
         });
     }
-    clipImport.setButtonText ("IMPORT MIDI");
+    clipImport.setButtonText ("Import MIDI");
     clipImport.setTooltip ("Import MIDI\nReads the first track with notes of a .mid file into the chosen clip, "
                            "replacing its notes. The clip's length becomes the file's, in whole bars.");
     clipImport.onClick = [this] { importMidiFile(); };
-    clipExport.setButtonText ("EXPORT MIDI");
+    clipExport.setButtonText ("Export MIDI");
     clipExport.setTooltip ("Export MIDI\nDrag this onto a MIDI track in your DAW to drop the chosen clip there, or click to save "
                            "it as a .mid file (the clip's own length and notes, 120 BPM). A .mid dropped on this page imports.");
     clipExport.onClick = [this]
@@ -131,19 +156,18 @@ SeqPage::SeqPage (IlanaSynthAudioProcessor& p, Part partIn)
             exportMidiFile();
     };
     clipExport.makeFile = [this] { return writeClipForDrag(); };
-    clipPrint.setButtonText ("PRINT TO CLIP");
+    clipPrint.setButtonText ("Print to clip");
     clipPrint.setTooltip (printTooltip (true));
     clipPrint.onClick = [this] { printToClip(); };
-    clipQuantise.setButtonText ("QUANTISE");
+    clipQuantise.setButtonText ("Quantise");
     clipQuantise.setTooltip ("Quantise\nMoves the selected notes' starts (every note's, with none selected) to the nearest "
                              "GRID line, in one undo step. Q in the roll does the same.");
     clipQuantise.onClick = [this] { clipEditor.quantise(); };
-    clipExpand.setTooltip ("Expand\nGives the piano roll the page: GENERATE folds to its title line until you collapse "
-                           "the roll again (or click GENERATE's title).");
+    clipExpand.setButtonText ("Expand");
+    clipExpand.setTooltip ("Expand\nGives the piano roll the page: the cards under it make way until you collapse it again.");
     clipExpand.onClick = [this] { setClipExpanded (! clipExpanded); };
-    clipExpand.getProperties().remove ("pill"); // a link in the title, not a mode (S12-3)
-    clipExpand.setColour (juce::TextButton::buttonColourId, IlanaTheme::Ui::raised);
-    clipExpand.setColour (juce::TextButton::textColourOffId, IlanaTheme::Ui::text);
+    clipDraw.setButtonText ("Draw");
+    clipDraw.setCentred();
     clipDraw.setTooltip ("Draw (D)\nA click on empty space places a note (at the last length used); a drag paints a run "
                          "of them along the GRID, at the pointer's pitch. Alt+drag stretches the placed note instead. "
                          "Off: double-click places a note and a drag selects.");
@@ -154,11 +178,6 @@ SeqPage::SeqPage (IlanaSynthAudioProcessor& p, Part partIn)
     addAll (*this, arpSteps, noteChain, scaleSwitch, strumSwitch, clipZoom, clipQuantise, clipExpand);
     noteChain.onOpenEngine = [this] (int engine) { engineTabs.setSelected (engine, true); };
     engineTabs.onSelect = [this] (int) { showEngineTab(); };
-    // Each engine's power is the switch in its tab (review 7, V7-11 and
-    // I7-36): the tab's fill says which engine is shown, the switch
-    // whether it plays. No second switch in the engine's row.
-    engineTabs.onToggle = [this] (int engine) { toggleEngine (engine); };
-
     addAndMakeVisible (step1);
     addAndMakeVisible (step2);
 
@@ -194,7 +213,6 @@ SeqPage::SeqPage (IlanaSynthAudioProcessor& p, Part partIn)
     showLfo (0, 0);
     showLfo (1, 1);
 
-    genSnap.showAsSwitch();
     addAll (*this, arpLanes, arpMode, arpDiv, arpOctaves, arpGate);
 
     // Open on whichever part of the card is switched on.
@@ -219,8 +237,10 @@ SeqPage::SeqPage (IlanaSynthAudioProcessor& p, Part partIn)
                  &clipGrid, &clipImport, &clipExport, &clipPrint, &clipDraw, &arpLanes, &arpMode, &arpDiv,
                  &arpOctaves, &arpGate, &arpChance, &genScale, &genRoot, &genSnap, &sprayOn, &sprayDirection, &sprayStrum,
                  sprayCount.get(), sprayRange.get(), spraySpread.get(), sprayChance.get(), sprayVelocity.get(), strumTime.get(),
-                 &arpSteps, &noteChain, &scaleSwitch, &strumSwitch, &clipZoom, &clipQuantise, &clipExpand })
+                 &arpSteps, &noteChain, &scaleSwitch, &strumSwitch, &clipZoom, &clipQuantise, &clipExpand, &scaleKeys })
             control->setVisible (false);
+        for (auto& engineSwitch : engineSwitches)
+            engineSwitch->setVisible (false);
     }
 
     // What doesn't act right now dims (one rule for every page: UI review
@@ -250,6 +270,7 @@ SeqPage::SeqPage (IlanaSynthAudioProcessor& p, Part partIn)
         effectRules.add (*control, effectRules.isOn ("spray_on"), "SPRAY is off");
     const auto hasScale = effectRules.choiceIsNot ("gen_scale", 0);
     const auto tunesStrings = [this] { return readOn ("sym_on") && ! readOn ("sym_manual"); };
+    effectRules.add (scaleKeys, hasScale, "SNAP TO KEY is off");
     effectRules.add (genSnap, hasScale, "SNAP TO KEY is off");
     effectRules.add (genScale, [hasScale, tunesStrings] { return hasScale() || tunesStrings(); }, "SNAP TO KEY is off");
     effectRules.add (sprayStrum, effectRules.choiceIsNot ("spray_strum", 0), "STRUM is off");
@@ -261,21 +282,6 @@ SeqPage::SeqPage (IlanaSynthAudioProcessor& p, Part partIn)
 void SeqPage::paint (juce::Graphics& g)
 {
     IlanaTheme::paintPageBackground (g, getLocalBounds());
-
-    if (clipEditor.isVisible() && ! clipDivider.isEmpty())
-    {
-        g.setColour (juce::Colours::white.withAlpha (0.12f));
-        g.fillRect (clipDivider);
-        g.fillRect (clipDivider2);
-    }
-
-    const auto title = [&g] (juce::Rectangle<int> area, const juce::String& text, juce::Colour colour)
-    {
-        IlanaTheme::paintTag (g, { (float) area.getX() + 3.0f, (float) area.getCentreY() }, colour);
-        g.setColour (IlanaTheme::Ui::text);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::body, true));
-        g.drawText (text, area.withTrimmedLeft (14), juce::Justification::centredLeft);
-    };
 
     if (part == Part::modulators)
     {
@@ -304,87 +310,32 @@ void SeqPage::paint (juce::Graphics& g)
         return;
     }
 
-    const auto tab = engineTabs.getSelected();
-    const auto tabColour = tab == 1 ? euclidColour() : tab == 2 ? pseqColour() : tab == 3 ? clipColour() : arpColour();
-    IlanaTheme::paintCard (g, arpCard.toFloat(), 7.0f, tabColour.withAlpha (0.35f));
-    IlanaTheme::paintCard (g, generateCard.toFloat(), 7.0f, generateColour().withAlpha (0.35f));
-
-    // PATTERN's header: the title, then the note path (NoteChainView),
-    // then the engines' tabs, each with its engine's switch.
-    IlanaTheme::paintCardTitle (g, arpCard.reduced (12, 0).removeFromTop (26), "PATTERN", tabColour);
-
-    const auto summary = generateSummary();
-
-    if (generateFolded())
-    {
-        IlanaTheme::paintCardHeader (g, generateCard.reduced (12, 0).removeFromTop (generateCard.getHeight()), "GENERATE",
-                                     summary + "   (folded while the roll is expanded: click to show)", generateColour(), 12);
+    using namespace PageLook;
+    paintPanel (g, patternCard, "PATTERN");
+    if (engineCard.isEmpty())
         return;
-    }
 
-    IlanaTheme::paintCardHeader (g, generateCard.reduced (12, 0).removeFromTop (26), "GENERATE",
-                                 "the pattern, then what shapes the keys you play", generateColour(), 12);
-
-    // Three boxes, each a part with its own switch: its title, a quiet
-    // note on what it does now, the switch at the right.
-    const auto tuningOn = readOn ("tuning_on");
-    const auto engineColour = tab == 1 ? euclidColour() : tab == 2 ? pseqColour() : arpColour();
-    const struct { juce::Rectangle<int> box; const char* title; bool on; juce::String note; juce::Colour colour; } boxes[] {
-        { snapBox, "SNAP TO KEY", scaleSwitch.isOn(),
-          ! scaleSwitch.isOn() ? "off" : tuningOn ? "snaps in 12-TET steps" : readOn ("gen_snap") ? "snaps every note" : "snaps generated notes",
-          SeqColours::snap() },
-        // (No note while on: the switch says so, and "spreads chords" never fitted the box: UI review 31, item 2.)
-        { strumBox, "STRUM", strumSwitch.isOn(), strumSwitch.isOn() ? juce::String() : juce::String ("off"),
-          SeqColours::strum() },
-        { sprayBox, "SPRAY", readOn ("spray_on"), readOn ("spray_on") ? "throws extra notes" : "off", SeqColours::spray() },
-        { engineBox, engineTabs.getSelected() == 1 ? "EUCLID" : engineTabs.getSelected() == 2 ? "PROB SEQ" : "ARP", true, "the pattern",
-          engineColour }
-    };
-
-    for (const auto& part : boxes)
+    // Each card's name in its colour while its part is on.
+    const auto tab = juce::jlimit (0, 3, engineTabs.getSelected());
+    const auto name = [&g] (juce::Rectangle<int> card, const juce::String& title, juce::Colour colour, bool on)
     {
-        if (part.box.isEmpty())
-            continue;
-
-        IlanaTheme::paintRecessedPanel (g, part.box.toFloat(), 5.0f);
-        // The box's colour as a 2 px edge along its top, as the osc cards wear theirs (dim while it is off).
-        g.setColour (part.colour.withAlpha (part.on ? 0.9f : 0.35f));
-        g.fillRoundedRectangle (part.box.toFloat().reduced (5.0f, 0.0f).withHeight (2.0f), 1.0f);
-        auto header = part.box.reduced (10, 0).removeFromTop (boxHeaderHeight);
-        paintSubBoxTitle (g, header, part.title, part.note, part.on, 44); // (44: the switch)
-    }
-}
-
-juce::String SeqPage::generateSummary () const
-{
-    const auto choiceText = [this] (const char* id)
-    {
-        if (auto* parameter = processorRef.apvts.getParameter (id))
-            return parameter->getCurrentValueAsText();
-        return juce::String();
+        paintPanel (g, card, title, on ? colour : IlanaTheme::Ui::text2);
     };
-    // Only the parts that are on: no "off" in text away from a switch
-    // (review 8, I8-20).
-    juce::StringArray parts;
-    if (scaleSwitch.isOn())
-        parts.add ("SNAP TO KEY " + choiceText ("gen_root") + " " + choiceText ("gen_scale"));
-    if (strumSwitch.isOn())
-        parts.add ("STRUM " + choiceText ("spray_strum"));
-    if (readOn ("spray_on"))
-        parts.add ("SPRAY");
-    return parts.isEmpty() ? juce::String ("nothing shapes the keys")
-                           : parts.joinIntoString (juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  ")));
-}
-
-void SeqPage::mouseUp (const juce::MouseEvent& event)
-{
-    // A folded GENERATE opens again from its title line.
-    if (generateFolded() && generateCard.contains (event.getPosition()))
-        setClipExpanded (false);
+    name (engineCard, engineNames[(size_t) tab], tab == 1 ? euclidColour() : tab == 2 ? pseqColour() : tab == 3 ? clipColour() : arpColour(), readOn (engineIds[(size_t) tab]));
+    name (snapCard, "SNAP TO KEY", SeqColours::snap(), scaleSwitch.isOn());
+    name (strumCard, "STRUM", SeqColours::strum(), strumSwitch.isOn());
+    name (sprayCard, "SPRAY", SeqColours::spray(), readOn ("spray_on"));
+    paintNote (g, "Snap played keys", snapWords, juce::Justification::centredLeft, scaleSwitch.isOn() ? IlanaTheme::Ui::text2 : IlanaTheme::Ui::text3);
 }
 
 void SeqPage::resized ()
 {
+    if (part == Part::notes)
+    {
+        layoutNotes (PageLook::cards (getLocalBounds()));
+        return;
+    }
+
     auto area = getLocalBounds().reduced (12);
 
     // Each row's LFO buttons at the right of its header, like a card's tabs.
@@ -410,14 +361,6 @@ void SeqPage::resized ()
         use.setBounds (header.removeFromRight (useWidth).reduced (0, 3));
     };
 
-    // MOD: the two step rows. SEQ: arp and generate side
-    // by side.
-    if (part == Part::notes)
-    {
-        layoutNotes (area);
-        return;
-    }
-
     // (The patch's MSEG is edited with the LFOs, where it shows while used.)
     const auto stepHeight = (area.getHeight() - 8) / 2;
 
@@ -433,346 +376,123 @@ void SeqPage::resized ()
     step2.setBounds (row);
 }
 
-void SeqPage::layoutNotes (juce::Rectangle<int> right)
+void SeqPage::layoutNotes (juce::Rectangle<int> area)
 {
-    // PATTERN (the note engines) above GENERATE, both full width.
-    // GENERATE takes one row of full-size knobs in its three boxes;
-    // PATTERN the rest, and while the clip roll is expanded GENERATE
-    // folds to its title line and the roll takes the page.
-    constexpr int knobRowHeight = 13 + 58 + 6; // (no bare band under the rings: Impeccable re-score toward 35)
-    const auto folded = generateFolded();
-    const auto generateHeight = folded ? 34 : 26 + boxHeaderHeight + 66 + 10; // (a row of 40 px rings, their names under them)
-    generateCard = right.removeFromBottom (generateHeight);
-    right.removeFromBottom (8);
-    arpCard = right;
+    using namespace PageLook;
+    const auto tab = engineTabs.getSelected();
+    const auto expanded = generateFolded();
+    auto cardsRow = expanded ? juce::Rectangle<int>() : area.removeFromBottom (165);
+    if (! expanded)
+        area.removeFromBottom (gap);
+    patternCard = area;
 
-    auto arpArea = arpCard.reduced (10, 0);
-    auto header = arpArea.removeFromTop (26);
-    // The tabs at the header's right (the switches are in the engines'
-    // rows), the note path between them and the title.
-    header.removeFromRight (2);
-    engineTabs.setBounds (header.removeFromRight (engineTabs.getIdealWidth()).reduced (0, 4));
-    // The roll's EXPAND / COLLAPSE, a link at the title (S12-3), not a button in the row.
-    if (engineTabs.getSelected() == 3)
+    // The title line: the engines, then the note path or the clip's tools.
+    const auto line = titleLine (patternCard);
+    engineTabs.setBounds (line.getX() + titleWidth ("PATTERN") + Space::s8, line.getCentreY() - 10, engineTabs.getIdealWidth(), 20);
+    noteChain.setVisible (tab != 3 && part == Part::notes);
+    noteChain.setBounds (line.withLeft (engineTabs.getRight() + Space::s16));
+    auto right = line.getRight();
+    const auto tool = [&] (juce::Component& control, int width, int space)
     {
-        const auto width = juce::GlyphArrangement::getStringWidthInt (juce::Font (IlanaTheme::font (IlanaTheme::TextSize::minInteractive)), clipExpand.getButtonText()) + 24;
-        header.removeFromRight (8);
-        clipExpand.setBounds (header.removeFromRight (width).withSizeKeepingCentre (width, 22));
-        header.removeFromRight (6);
-    }
-    noteChain.setBounds (header.withTrimmedLeft (IlanaTheme::cardTitleWidth ("PATTERN") - 4).withTrimmedRight (12).reduced (0, 3));
-
-    arpArea.removeFromBottom (6);
-    // The note engines' controls stand in one row under the lanes, which take
-    // the card's width (ilana 2026-10-28, Impeccable re-score: the old column of
-    // two beside them stood 73 % empty below its four knobs).
-    const auto controls = arpArea.removeFromBottom (knobRowHeight);
-    arpArea.removeFromBottom (12); // (the row's gap above it as wide as the one under its names)
-    // (ilana, 2026-10-29: the engine's controls stand in the GENERATE row, the lanes take their height; the clip's
-    // row stays here.)
-    if (engineTabs.getSelected() != 3)
-        arpArea.setBottom (controls.getBottom());
-    const auto rowDisplay = arpArea.reduced (0, 2);
-    arpLanes.setBounds (rowDisplay);
-    euclidDisplay.setBounds (rowDisplay);
-    pseqEditor.setBounds (rowDisplay);
-
-    // Every engine's controls on one grid of fixed cells: the shared ones
-    // first, in one order (RATE, STEPS, GATE), then the engine's own;
-    // menus and knobs on one label line (review 8, I8-23, S8-33, V8-22).
-    // (A knob sits at its cell's left edge, so its label and a menu's start
-    // on the same grid line: V11-5.)
-    const auto leftAligned = [] (juce::Rectangle<int> row, const std::vector<juce::Component*>& items)
-    {
-        layoutRow (row, items, true);
-        for (auto* item : items)
-            if (auto* knob = dynamic_cast<KnobControl*> (item))
-                knob->placeAsRing (row.withX (item->getX()).withWidth (juce::jmin (item->getWidth(), seqKnobWidth)));
+        right -= width;
+        control.setBounds (right, line.getY(), width, line.getHeight());
+        right -= space;
     };
-    // One row, the cells sharing the card's width (at least a cell each), every
-    // control on one label line; a menu keeps its own width at its cell's left
-    // edge, never stretched across a wide cell (PROB SEQ's lone RATE was).
-    const auto engineRow = [&] (const std::vector<juce::Component*>& items)
-    {
-        leftAligned (controls, items);
-        for (auto* item : items)
-            if (dynamic_cast<ComboControl*> (item) != nullptr)
-            {
-                if (item->getWidth() > seqMenuWidth)
-                    item->setBounds (item->getBounds().withWidth (seqMenuWidth));
-                // (ilana's layout, 2026-10-29: the menus 7 px lower, their boxes level with the rings.)
-                item->setBounds (item->getBounds().withTrimmedTop (engineMenuDrop));
-            }
-    };
-    engineRow ({ &arpDiv, &arpMode, &arpSteps, &arpGate, &arpOctaves, &arpChance });
-    engineRow ({ &eucDiv, &eucTarget, &eucSteps, &eucGate, &eucHits, &eucRotate });
-    engineRow ({ &pseqDiv, &pseqLength, &pseqGate });
+    tool (clipExpand, clipExpand.preferredWidth(), Space::s16);
+    tool (clipQuantise, clipQuantise.preferredWidth(), Space::s12);
+    tool (clipDraw, clipDraw.preferredWidth() + 14, Space::s12);
+    tool (clipZoom, 76, Space::s16);
+    tool (clipGrid, menuWidth (clipGrid.getComboBox()), 0);
 
-    // The clip's row is menus and buttons only (ten columns): the
-    // piano roll takes the height the other engines' knobs need.
-    {
-        constexpr int menuHeight = 13 + 24;
-        const auto clipRow = controls.withTrimmedTop (controls.getHeight() - menuHeight - 6);
-        clipEditor.setBounds (rowDisplay.withBottom (clipRow.getY() - 6));
-        // Three groups with a gap between them (review 12, S12-3): what
-        // plays (SLOT, MODE, LENGTH), how you edit (GRID, ZOOM, DRAW,
-        // QUANTISE), the files (IMPORT, EXPORT, PRINT). COLLAPSE is in the title.
-        constexpr int groupGap = 22;
-        const auto column = (clipRow.getWidth() - 2 * groupGap) / 10;
-        auto rest = clipRow;
-        const auto playsRow = rest.removeFromLeft (column * 3);
-        rest.removeFromLeft (groupGap);
-        const auto editRow = rest.removeFromLeft (column * 4);
-        rest.removeFromLeft (groupGap);
-        const auto filesRow = rest.removeFromLeft (column * 3);
-        layoutRow (playsRow, { &clipIndex, &clipMode, &clipBars });
-        // (SLOT's one digit gives MODE the width "Key transpose" needs at the menus' text size.)
-        constexpr int modeExtra = Space::s16;
-        clipIndex.setBounds (clipIndex.getBounds().withTrimmedRight (modeExtra));
-        clipMode.setBounds (clipMode.getBounds().withLeft (clipMode.getX() - modeExtra));
-        layoutRow (editRow, { &clipGrid, &clipZoom, nullptr, nullptr });
+    const auto picture = patternCard.withTrimmedTop (header);
+    for (auto* display : std::initializer_list<juce::Component*> { &arpLanes, &euclidDisplay, &pseqEditor, &clipEditor })
+        display->setBounds (picture);
 
-        // The buttons line up with the menus' boxes.
-        auto cell = clipZoom.getBounds().translated (column, 0).withTrimmedTop (13).withHeight (24);
-        clipDraw.setBounds (cell);
-        clipQuantise.setBounds (cell.translated (column, 0));
-        // (An 8 px gap between the buttons, as the toolbar's others have: S13-8, flush with filesRow.)
-        const auto fileGap = Space::s8;
-        // (Each as wide as its words plus the same room at both sides: PRINT TO CLIP was squeezed in an equal third.)
-        const juce::Font fileFont (IlanaTheme::pillFont());
-        auto words = 0;
-        for (auto* button : std::initializer_list<juce::TextButton*> { &clipImport, &clipExport, &clipPrint })
-            words += juce::GlyphArrangement::getStringWidthInt (fileFont, button->getButtonText());
-        const auto room = (filesRow.getWidth() - fileGap * 2 - words) / 3;
-        auto fileX = filesRow.getX();
-        for (auto* button : std::initializer_list<juce::TextButton*> { &clipImport, &clipExport, &clipPrint })
-        {
-            const auto width = button == &clipPrint ? filesRow.getRight() - fileX : juce::GlyphArrangement::getStringWidthInt (fileFont, button->getButtonText()) + room;
-            button->setBounds (cell.withX (fileX).withWidth (width));
-            fileX += width + fileGap;
-        }
-        clipDivider = juce::Rectangle<int> (editRow.getX() - groupGap / 2, playsRow.getY() + 8, 1, playsRow.getHeight() - 8);
-        clipDivider2 = juce::Rectangle<int> (filesRow.getX() - groupGap / 2, playsRow.getY() + 8, 1, playsRow.getHeight() - 8);
-    }
-
-    layoutGenerate();
+    layoutCards (cardsRow);
 }
 
-void SeqPage::layoutGenerate ()
+void SeqPage::layoutCards (juce::Rectangle<int> row)
 {
-    const auto folded = generateFolded();
-
+    using namespace PageLook;
+    const auto shown = ! row.isEmpty() && part == Part::notes;
+    const auto tab = juce::jlimit (0, 3, engineTabs.getSelected());
     for (auto* control : generateControls())
-        control->setVisible (! folded && part == Part::notes);
-
-    if (folded)
+        control->setVisible (shown);
+    for (int engine = 0; engine < 4; ++engine)
+        engineSwitches[(size_t) engine]->setVisible (shown && engine == tab);
+    for (auto* control : std::initializer_list<juce::Component*> { &clipIndex, &clipMode, &clipBars, &clipImport, &clipExport, &clipPrint })
+        control->setVisible (shown && tab == 3);
+    if (! shown)
     {
-        snapBox = strumBox = sprayBox = {};
+        engineCard = snapCard = strumCard = sprayCard = {};
         return;
     }
 
-    auto area = generateCard.reduced (10, 0);
-    area.removeFromTop (26);
-    area.removeFromBottom (8);
-
-    struct Item { juce::Component* control; float weight; float pixels = 0.0f; };
-    // EUCLID's TARGET needs the width of "Trance Gate" (it read "Not..."): EUCLID's own rings take the ARP's
-    // ring pitch and SPRAY's rings a little less, so the boxes keep their sizes (UI review 31, item 2; SNAP TO
-    // KEY, STRUM and the DIRECTION menus have no slack: their names and values fill them).
-    const auto euclidShown = engineTabs.getSelected() == 1;
-    const auto sprayKnob = euclidShown ? 0.82f : 0.85f;
-    std::vector<std::vector<Item>> groups {
-        { { &genRoot, 0.8f }, { &genScale, 1.2f }, { &genSnap, 1.35f } },
-        { { &sprayStrum, 1.0f }, { strumTime.get(), 1.0f } },
-        { { &sprayDirection, 1.05f }, { sprayCount.get(), sprayKnob }, { sprayRange.get(), sprayKnob },
-          { spraySpread.get(), sprayKnob }, { sprayChance.get(), sprayKnob }, { sprayVelocity.get(), sprayKnob } }
+    // Four cards as wide as what they hold: 330, 196, 150 and 323 of the page's 999.
+    const auto room = row.getWidth() - 3 * gap;
+    const auto take = [&] (int width)
+    {
+        const auto card = row.removeFromLeft (width);
+        row.removeFromLeft (gap);
+        return card;
     };
-    // (MODE is wider, so "UpDown", "Converge" and "Scale Random" read whole; SPRAY's five rings give the width
-    // back: UI review 29, B1. The rings' cells get the width their ring needs, below.)
-    const std::vector<Item> arpItems { { &arpDiv, 0.9f }, { &arpMode, 1.6f }, { &arpSteps, 0.84f }, { &arpGate, 0.84f },
-                                       { &arpOctaves, 0.84f }, { &arpChance, 0.84f } };
-    engineBox = {};
-    if (engineTabs.getSelected() != 3)
-    {
-        const auto engine = engineTabs.getSelected();
-        std::vector<Item> items;
-        if (engine == 0)
-            items = arpItems;
-        else if (engine == 1)
-            items = { { &eucDiv, 1.0f }, { &eucTarget, 1.55f }, { &eucSteps, 0.7f }, { &eucGate, 0.7f }, { &eucHits, 0.7f }, { &eucRotate, 0.7f } };
-        else
-            items = { { &pseqDiv, 1.0f }, { &pseqLength, 0.8f }, { &pseqGate, 0.8f } };
-        groups.insert (groups.begin(), items);
-    }
-    const auto merged = groups.size() == 4;
-    constexpr int gap = 6, padding = 4;
+    engineCard = take (room * 330 / 999);
+    snapCard = take (room * 196 / 999);
+    strumCard = take (room * 150 / 999);
+    sprayCard = row;
 
-    // Every menu's value reads at one size (polish pass 3): a menu's text area is its width less the arrow, and a
-    // value wider than that is shrunk to fit, so RATE, ROOT and the DIRECTION menus (narrow cells) read small beside
-    // KEY and MODE. Each menu gets the width its longest value needs at the select text size (a very long list is
-    // judged by its first 52 px), taken from the knobs' share.
-    // (Names sit under the controls at the rings' name size since UI polish 2026-11-25.)
-    const auto nameFont = juce::Font (IlanaTheme::font (12.5f, true));
-    // A ring's cell: the ring, the cell's 3 px a side and a hair, so no ring is cut (UI audit 9).
-    constexpr float ringCell = 50.0f; // (the ring 40, 2 px of stroke a side and its cell's 3 px a side: at 44 the ARP rings were cut, ilana 2026-11-26)
-    const auto fit = [&] (Item& item)
+    const auto dials = [] (juce::Rectangle<int> card, std::initializer_list<KnobControl*> knobs)
     {
-        if (auto* menu = dynamic_cast<ComboControl*> (item.control))
+        const auto pitch = (card.getWidth() - 8) / (int) knobs.size();
+        auto x = card.getX() + 4 + pitch / 2; // off-grid
+        for (auto* knob : knobs)
         {
-            const juce::Font font (IlanaTheme::font (IlanaLookAndFeel::selectText));
-            auto widest = 0.0f;
-            const auto& box = menu->getComboBox();
-            for (int i = 0; i < box.getNumItems(); ++i)
-                widest = juce::jmax (widest, (float) juce::GlyphArrangement::getStringWidth (font, box.getItemText (i)));
-            item.pixels = juce::jmin (widest, 52.0f) + 16.0f + 3.0f + 6.0f; // (the well's chevron 16 px, the label's borders, the cell's 3 px a side)
-            // The name reads whole at its own size (a label squeezes its text to fit: DIRECTION did).
-            item.pixels = juce::jmax (item.pixels, (float) juce::GlyphArrangement::getStringWidthInt (nameFont, menu->getLabelText()) + 5.0f + 6.0f);
+            placeDial (*knob, x, card.getY() + 104, cardDial, juce::jmin (pitch, 90));
+            x += pitch;
         }
-        // (OCTAVES' and SNAP PLAYED's names keep their room too.)
-        else if (item.control == &arpOctaves)
-            item.pixels = 47.0f;
-        else if (item.control == &genSnap)
-            item.pixels = (float) juce::GlyphArrangement::getStringWidthInt (nameFont, "SNAP PLAYED") + 6.0f + 4.0f;
-
-        for (juce::Component* ring : std::initializer_list<juce::Component*> { &arpSteps, &arpGate, &arpOctaves, &arpChance, &eucSteps, &eucHits, &eucRotate, &eucGate, &pseqLength, &pseqGate,
-                           sprayCount.get(), sprayRange.get(), spraySpread.get(), sprayChance.get(), sprayVelocity.get(), strumTime.get() })
-            if (item.control == ring)
-                item.pixels = juce::jmax (item.pixels, ringCell);
     };
-    for (auto& group : groups)
-        for (auto& item : group)
-            fit (item);
-    // (STRUM's title and its switch need 130 px: its TIME knob takes up what DIRECTION leaves.)
-    const auto padStrum = [] (std::vector<std::vector<Item>>& gs)
+    const auto menus = [] (juce::Rectangle<int> card, std::initializer_list<ComboControl*> boxes)
     {
-        auto& strum = gs[gs.size() == 4 ? 2 : 1];
-        strum.back().pixels = juce::jmax (strum.back().pixels, 130.0f - (float) padding * 2.0f - strum.front().pixels);
+        auto x = card.getX() + inset;
+        for (auto* box : boxes)
+        {
+            const auto width = juce::jmin (card.getRight() - Space::s8 - x, menuWidth (box->getComboBox()));
+            box->setBounds (x, card.getY() + 33, width, 22);
+            x += width + Space::s12;
+        }
     };
-    padStrum (groups);
-    // (The engine's box keeps its title's room: PROB SEQ's two rings left "the pattern" cut.)
-    if (merged)
-    {
-        auto total = 0.0f;
-        for (const auto& item : groups[0])
-            total += item.pixels > 0.0f ? item.pixels : item.weight * 50.0f;
-        groups[0].back().pixels = juce::jmax (groups[0].back().pixels, groups[0].back().pixels + 190.0f - (float) padding * 2.0f - total);
-    }
-    // A menu keeps its weight's share unless its values need more: those are pinned to their width, the rest share what is left.
-    const auto solve = [&] (std::vector<std::vector<Item>>& gs, std::vector<bool>& pinned)
-    {
-        const auto count = (int) gs.size();
-        const auto available = (float) (area.getWidth() - gap * (count - 1) - padding * 2 * count);
-        std::vector<Item*> flat;
-        for (auto& group : gs)
-            for (auto& item : group)
-                flat.push_back (&item);
-        pinned.assign (flat.size(), false);
-        auto result = 0.0f;
-        for (auto pass = 0; pass < 8; ++pass)
-        {
-            auto weights = 0.0f, fixed = 0.0f;
-            for (size_t i = 0; i < flat.size(); ++i)
-                (pinned[i] ? fixed : weights) += pinned[i] ? flat[i]->pixels : flat[i]->weight;
-            result = (available - fixed) / juce::jmax (0.1f, weights);
-            auto changed = false;
-            for (size_t i = 0; i < flat.size(); ++i)
-                if (! pinned[i] && flat[i]->pixels > flat[i]->weight * result)
-                    pinned[i] = true, changed = true;
-            if (! changed)
-                break;
-        }
-        return result;
-    };
-    std::vector<bool> pinned;
-    auto unit = solve (groups, pinned);
-    // (UI audit 17's natural widths were tried and dropped: ilana, 2026-11-17, liked the cards sharing the row.)
-    // (Capped, so the boxes stay a group at the left rather than spreading over the card.)
-    unit = juce::jmin (118.0f, unit);
-    // (What a menu or ring needs stays whole at this unit.)
-    for (auto& group : groups)
-        for (auto& item : group)
-            if (item.pixels > item.weight * unit)
-                item.weight = item.pixels / unit;
-    std::vector<juce::Rectangle<int>*> boxes { &snapBox, &strumBox, &sprayBox };
-    std::vector<juce::Component*> switches { &scaleSwitch, &strumSwitch, &sprayOn };
-    if (merged)
-    {
-        boxes.insert (boxes.begin(), &engineBox);
-        switches.insert (switches.begin(), nullptr);
-    }
-    auto x = (float) area.getX();
-    const auto extra = 0.0f;
-    std::vector<std::pair<juce::Component*, juce::Rectangle<int>>> placed;
-    for (size_t g = 0; g < groups.size(); ++g)
-    {
-        auto weight = 0.0f;
-        for (const auto& item : groups[g])
-            weight += item.weight;
 
-        const auto width = weight * unit + (float) padding * 2.0f + extra;
-        auto& box = *boxes[g];
-        box = juce::Rectangle<int> (juce::roundToInt (x), area.getY(), juce::roundToInt (width), area.getHeight());
-        x += width + (float) gap;
-
-        // The switch closes the box's title line (a bare switch: the
-        // title names it).
-        const auto title = box.withHeight (boxHeaderHeight);
-        if (switches[g] != nullptr)
-            switches[g]->setBounds (juce::Rectangle<int> (title.getRight() - 8 - 40, title.getCentreY() - 23, 40, 13 + 20));
-
-        // The controls: every one a thing on the rings' middle line with its name under it on the rings' name
-        // line (UI polish 2026-11-25: menus had their names above while the rings had theirs below).
-        auto row = box.reduced (padding, 0).withTrimmedTop (boxHeaderHeight).withTrimmedBottom (4);
-        auto left = (float) row.getX();
-        for (const auto& item : groups[g])
-        {
-            const auto cell = juce::Rectangle<int> (juce::roundToInt (left), row.getY(), juce::roundToInt (item.weight * unit),
-                                                    row.getHeight()).reduced (3, 0);
-            left += item.weight * unit;
-            placed.push_back ({ item.control, cell });
-        }
+    for (auto& engineSwitch : engineSwitches)
+        engineSwitch->setBounds (switchIn (engineCard));
+    menus (engineCard, { &arpDiv, &arpMode });
+    dials (engineCard, { &arpSteps, &arpGate, &arpOctaves, &arpChance });
+    menus (engineCard, { &eucDiv, &eucTarget });
+    dials (engineCard, { &eucSteps, &eucGate, &eucHits, &eucRotate });
+    menus (engineCard, { &pseqDiv });
+    dials (engineCard, { &pseqLength, &pseqGate });
+    // The clip: which one, how it plays and how long it is, then its files.
+    menus (engineCard, { &clipIndex, &clipMode });
+    clipBars.setBounds (engineCard.getX() + inset, engineCard.getY() + 69, menuWidth (clipBars.getComboBox()), 22);
+    auto x = engineCard.getX() + inset;
+    for (auto* button : std::initializer_list<WordButton*> { &clipImport, &clipExport, &clipPrint })
+    {
+        button->setBounds (x, engineCard.getY() + 121, button->preferredWidth(), 22);
+        x = button->getRight() + Space::s16;
     }
 
-    // Rings first: they set the middle line and the name line the menus and switches follow.
-    int middle = -1, nameTop = -1;
-    float nameUnits = 0.0f;
-    for (const auto& [control, cell] : placed)
-        if (auto* knob = dynamic_cast<KnobControl*> (control))
-        {
-            knob->placeAsRing (cell, 40);
-            if (middle < 0)
-            {
-                middle = knob->getY() + juce::roundToInt (knob->getDialCentre().y);
-                nameTop = knob->getY() + knob->getPackedNameArea().getY();
-                nameUnits = knob->packedNameUnits();
-            }
-        }
-    for (const auto& [control, cell] : placed)
-    {
-        if (dynamic_cast<KnobControl*> (control) != nullptr)
-            continue;
-        if (middle < 0)
-        {
-            control->setBounds (cell);
-            continue;
-        }
-        constexpr int well = 21; // (under 22 px a select's value takes the body size, no bigger than the rings' numbers)
-        if (auto* menu = dynamic_cast<ComboControl*> (control))
-        {
-            const auto top = middle - well / 2;
-            menu->setNameBelow (nameUnits, juce::jmax (0, nameTop - (top + well) - 1), well);
-            menu->setBounds (cell.withTop (top).withBottom (juce::jmax (top + well, nameTop + 14)));
-        }
-        else if (auto* toggle = dynamic_cast<ToggleControl*> (control))
-        {
-            toggle->setPackedName (ToggleControl::NamePlace::below);
-            toggle->setBelowNameSize (nameUnits);
-            toggle->setBounds (cell.withTop (middle - 7).withBottom (juce::jmax (middle + 9, nameTop + 14)));
-            toggle->setNameDrop (juce::jmax (0, nameTop - (middle - 7 + 15 + 1)));
-        }
-        else
-            control->setBounds (cell);
-    }
+    scaleSwitch.setBounds (switchIn (snapCard));
+    menus (snapCard, { &genRoot, &genScale });
+    scaleKeys.setBounds (snapCard.reduced (inset, 0).withY (snapCard.getY() + 63).withHeight (57)); // off-grid
+    snapWords = snapCard.reduced (inset, 0).withY (snapCard.getY() + 134).withHeight (20);
+    genSnap.setBounds (switchIn (snapCard).withY (snapWords.getCentreY() - 7));
+
+    strumSwitch.setBounds (switchIn (strumCard));
+    menus (strumCard, { &sprayStrum });
+    dials (strumCard, { strumTime.get() });
+
+    sprayOn.setBounds (switchIn (sprayCard));
+    menus (sprayCard, { &sprayDirection });
+    dials (sprayCard, { sprayCount.get(), sprayRange.get(), spraySpread.get(), sprayChance.get(), sprayVelocity.get() });
 }
 
 void SeqPage::visibilityChanged ()
@@ -943,13 +663,13 @@ void SeqPage::timerCallback ()
         }
 
         // The boxes' titles and notes follow their switches.
-        const auto signature = (scaleSwitch.isOn() ? 1 : 0) | (strumSwitch.isOn() ? 2 : 0) | (readOn ("spray_on") ? 4 : 0)
+        const auto signature = (readOn (engineIds[(size_t) juce::jlimit (0, 3, engineTabs.getSelected())]) ? 1 << 21 : 0) | (scaleSwitch.isOn() ? 1 : 0) | (strumSwitch.isOn() ? 2 : 0) | (readOn ("spray_on") ? 4 : 0)
                              | (readOn ("tuning_on") ? 8 : 0) | (readOn ("gen_snap") ? 1 << 20 : 0) | (juce::roundToInt (readValue ("gen_scale")) << 4)
                              | (juce::roundToInt (readValue ("gen_root")) << 9) | (juce::roundToInt (readValue ("spray_strum")) << 14);
         if (signature != boxSignature)
         {
             boxSignature = signature;
-            repaint (generateCard);
+            repaint (engineCard.getUnion (sprayCard));
         }
     }
 
@@ -989,7 +709,7 @@ void SeqPage::showEngineTab ()
                                                                     &clipGrid, &clipImport, &clipExport, &clipPrint, &clipZoom, &clipDraw, &clipQuantise, &clipExpand })
         control->setVisible (tab == 3);
 
-    // An expanded roll folds GENERATE only while CLIP is shown.
+    // (An expanded roll takes the cards' place only while CLIP is shown.)
     if (! getLocalBounds().isEmpty())
         resized();
 
@@ -999,46 +719,21 @@ void SeqPage::showEngineTab ()
 void SeqPage::setClipExpanded (bool expanded)
 {
     clipExpanded = expanded;
-    clipExpand.setButtonText (expanded ? "COLLAPSE" : "EXPAND");
+    clipExpand.setButtonText (expanded ? "Collapse" : "Expand");
     resized();
     repaint();
 }
 
 void SeqPage::updateEngineSwitches ()
 {
-    const char* const engineSwitches[] { "arp_on", "euc_on", "pseq_on", "clip_on" };
     for (int engine = 0; engine < 4; ++engine)
-        engineTabs.setTabOn (engine, readOn (engineSwitches[engine]));
-}
-
-void SeqPage::toggleEngine (int engine)
-{
-    const char* const ids[] { "arp_on", "euc_on", "pseq_on", "clip_on" };
-    const char* const names[] { "ARP", "EUCLID", "PROB SEQ", "CLIP" };
-
-    if (! juce::isPositiveAndBelow (engine, 4))
-        return;
-
-    if (auto* parameter = processorRef.apvts.getParameter (ids[engine]))
-    {
-        const auto on = parameter->getValue() < 0.5f;
-        processorRef.performEdit (juce::String (names[engine]) + (on ? " on" : " off"), [parameter, on]
-        {
-            parameter->beginChangeGesture();
-            HandEdit::set (*parameter, on ? 1.0f : 0.0f);
-            parameter->endChangeGesture();
-        });
-    }
-
-    updateEngineSwitches();
-    effectRules.apply();
-    repaint();
+        engineTabs.setTabOn (engine, readOn (engineIds[(size_t) engine]));
 }
 
 std::vector<juce::Component*> SeqPage::generateControls ()
 {
     return { &genScale, &genRoot, &genSnap, &sprayOn, &sprayDirection, &sprayStrum, sprayCount.get(), sprayRange.get(),
-             spraySpread.get(), sprayChance.get(), sprayVelocity.get(), strumTime.get(), &scaleSwitch, &strumSwitch };
+             spraySpread.get(), sprayChance.get(), sprayVelocity.get(), strumTime.get(), &scaleSwitch, &strumSwitch, &scaleKeys };
 }
 
 void SeqPage::importMidiFile ()
@@ -1084,7 +779,7 @@ juce::String SeqPage::printTooltip (bool hasChord)
         return "Print to clip\nPlay a chord first: this prints what the generators would play for the chord you hold (or played last).";
 
     return "Print to clip\nWrites what KEYS > STRUM > EUCLID > PROB SEQ > ARP play for the chord you hold (the last one you played, "
-           "if none) into the chosen clip, over its length, replacing its notes, in one undo step. Then drag it out with EXPORT MIDI.";
+           "if none) into the chosen clip, over its length, replacing its notes, in one undo step. Then drag it out with Export MIDI.";
 }
 
 // PRINT TO CLIP: the generators' notes for the chord, offline, into the chosen clip.

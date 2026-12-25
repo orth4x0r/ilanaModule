@@ -192,7 +192,7 @@ void IlanaSynthAudioProcessorEditor::showHistoryMenu()
         }
     }
 
-    menu.showMenuAsync (IlanaTheme::menuOptions (&historyButton),
+    menu.showMenuAsync (IlanaTheme::menuOptions (&moreButton),
                         [safeThis = juce::Component::SafePointer<IlanaSynthAudioProcessorEditor> (this)] (int result)
                         {
                             if (safeThis == nullptr || result < 1000)
@@ -238,6 +238,7 @@ void IlanaSynthAudioProcessorEditor::updateHeaderButtons()
 
     presetDisplay.setPreset (presetDisplayName, shownCategory, isFavourite (shownPresetName), isPatchEdited());
     favButton.setToggleState (isFavourite (shownPresetName), juce::dontSendNotification);
+    favButton.setIcon (isFavourite (shownPresetName) ? IlanaIcons::Icon::Star : IlanaIcons::Icon::StarOutline);
     favButton.setIconColour (isFavourite (shownPresetName) ? std::optional<juce::Colour> (juce::Colour (0xffffd447))
                                                            : std::nullopt);
     abButton.setButtonText (showingA ? "A" : "B");
@@ -252,7 +253,6 @@ void IlanaSynthAudioProcessorEditor::updateUndoButtons()
     auto& undoManager = processorRef.getUndoManager();
     undoButton.setEnabled (undoManager.canUndo());
     redoButton.setEnabled (undoManager.canRedo());
-    historyButton.setEnabled (undoManager.canUndo() || undoManager.canRedo());
 }
 
 bool IlanaSynthAudioProcessorEditor::isFavourite (const juce::String& presetName) const
@@ -390,7 +390,9 @@ void IlanaSynthAudioProcessorEditor::updateMasterTooltip()
             slider->setTooltip (tooltip);
 }
 
-void IlanaSynthAudioProcessorEditor::showPresetMenu()
+// The header's "...": the preset's file, then what used to stand in the second bar: the history, the effects on now
+// (a tick each: pick one to bypass it or bring it back), the CPU and the tempo.
+juce::PopupMenu IlanaSynthAudioProcessorEditor::buildMoreMenu()
 {
     juce::PopupMenu menu;
     menu.addItem (1, "New patch");
@@ -405,15 +407,57 @@ void IlanaSynthAudioProcessorEditor::showPresetMenu()
     menu.addSeparator();
     menu.addItem (6, "Import DX7 / Dexed bank (.syx)...");
     menu.addItem (9, "Import Vital / Serum 2 presets (.vital, .SerumPreset)...");
+    menu.addSeparator();
+    auto& undoManager = processorRef.getUndoManager();
+    menu.addItem (10, "History...", undoManager.canUndo() || undoManager.canRedo());
 
-    menu.showMenuAsync (IlanaTheme::menuOptions (&moreButton),
+    juce::PopupMenu effects;
+    for (int slot = 0; slot < IlanaSynthAudioProcessor::numFxSlots; ++slot)
+    {
+        const auto id = "fx_slot" + juce::String (slot + 1);
+        if (const auto type = juce::roundToInt (processorRef.apvts.getRawParameterValue (id)->load()); type > 0)
+            effects.addItem (firstEffectItem + slot, fxTypeName (type), true, processorRef.apvts.getRawParameterValue (id + "_bypass")->load() < 0.5f);
+    }
+    menu.addSubMenu ("Effects on", effects, effects.getNumItems() > 0);
+    menu.addSeparator();
+    menu.addItem (12, "CPU " + juce::String (juce::roundToInt (processorRef.getCpuUsage() * 100.0f)) + "%" + juce::String::fromUTF8 ("  \xc2\xb7  ")
+                          + juce::String (processorRef.getCurrentBpm(), 1) + " BPM", false); // (information only)
+    return menu;
+}
+
+void IlanaSynthAudioProcessorEditor::toggleFxBypass (int slot)
+{
+    const auto id = "fx_slot" + juce::String (slot + 1);
+    auto* bypass = processorRef.apvts.getParameter (id + "_bypass");
+    if (bypass == nullptr)
+        return;
+    const auto wasBypassed = bypass->getValue() > 0.5f;
+    const auto type = juce::roundToInt (processorRef.apvts.getRawParameterValue (id)->load());
+    processorRef.performEdit ((wasBypassed ? "Turn on " : "Bypass ") + fxTypeName (type), [bypass, wasBypassed]
+    {
+        bypass->beginChangeGesture();
+        HandEdit::set (*bypass, wasBypassed ? 0.0f : 1.0f);
+        bypass->endChangeGesture();
+    });
+}
+
+void IlanaSynthAudioProcessorEditor::showMoreMenu()
+{
+    buildMoreMenu().showMenuAsync (IlanaTheme::menuOptions (&moreButton),
                         [safeThis = juce::Component::SafePointer<IlanaSynthAudioProcessorEditor> (this)] (int result)
                         {
                             if (safeThis == nullptr)
                                 return;
 
+                            if (result >= firstEffectItem)
+                            {
+                                safeThis->toggleFxBypass (result - firstEffectItem);
+                                return;
+                            }
+
                             switch (result)
                             {
+                                case 10: safeThis->showHistoryMenu(); break;
                                 case 1: safeThis->loadPresetIndex (0); break;
                                 case 2: safeThis->savePreset(); break;
                                 case 7: safeThis->savePresetAs(); break;
@@ -573,9 +617,6 @@ void IlanaSynthAudioProcessorEditor::showSettingsMenu (bool tuningOnly)
     menu.addSubMenu ("Oversampling", oversampling);
     menu.addSubMenu (tuningOn ? "Tuning: " + tuningState.getDescription() : juce::String ("Tuning"), tuning, true, nullptr, tuningOn);
     menu.addItem (300, "Show keyboard", true, keyboardVisible);
-    // The live waveform under the preset name moves all the time beside
-    // the most-read text: it can be turned off (review 8, S8-41).
-    menu.addItem (320, "Waveform under the preset name", true, headerScope.isVisible());
     // Motion: Full or Less (review 26). Less keeps the meters and the live
     // dots and drops the fades, glides, morphs, trails and pop-up growth.
     menu.addItem (330, "Full motion (animations)", true, IlanaAnim::fullMotion());
@@ -630,13 +671,6 @@ void IlanaSynthAudioProcessorEditor::showSettingsMenu (bool tuningOnly)
                                 safeThis->settings->setValue ("fullMotion", IlanaAnim::fullMotion());
                                 safeThis->settings->saveIfNeeded();
                                 safeThis->repaint();
-                            }
-                            else if (result == 320)
-                            {
-                                const auto show = ! safeThis->headerScope.isVisible();
-                                safeThis->headerScope.setVisible (show);
-                                safeThis->settings->setValue ("headerWaveform", show);
-                                safeThis->settings->saveIfNeeded();
                             }
                            #if ILANA_GPU_UI
                             else if (result == 310)
@@ -850,7 +884,7 @@ void IlanaSynthAudioProcessorEditor::createPresetPanel()
     content.addChildComponent (*presetPanel);
 }
 
-// Docked, the browser covers the page area (the tab row, the chips, the
+// Docked, the browser covers the page area (under the top bar; the chips, the
 // macros and the keyboard stay): the window keeps its size (review 6; it
 // used to grow by a column).
 void IlanaSynthAudioProcessorEditor::setPresetDockShown (bool shown)

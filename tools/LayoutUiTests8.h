@@ -74,9 +74,9 @@ void runLayoutReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudio
         // (The approved PLAY keeps every oscillator's whole card, dimmed while it is off.)
         const auto folded = knobFor (osc3 + "_level") != nullptr && toggleFor (osc3 + "_on") != nullptr;
         expect (folded, "PLAY: switched-off OSC 3 keeps its whole card (knobs shown, dimmed) and its switch");
-        auto* add = buttonNamed ("+  ADD OSC 4");
-        // (Three cards fill the stack; the add row sits under them and the area scrolls to it, ilana 2026-10-23.)
-        expect (add != nullptr, "PLAY: a + ADD OSC 4 row under three oscillator cards");
+        auto* add = findChild<PlusButton> (editor);
+        // (Three columns fill the row; the "+" for a fourth is in the last one's header, 2026-12-23.)
+        expect (add != nullptr && visibleInTree (add) && ! area (add).isEmpty(), "PLAY: a + for a fourth oscillator in the last of three columns");
         expect (level1 != nullptr && level1->getHeight() >= 40,
                 "PLAY: a strip's knobs keep their full height, rings clear of the value (" + juce::String (level1 != nullptr ? level1->getHeight() : 0) + " px)");
         (void) pitch;
@@ -166,9 +166,8 @@ void runLayoutReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudio
         loadNamed ("Init");
     }
 
-    // FILTER (V8-9): Init's two open filters, both at 20 kHz: on FILTER
-    // their markers stack on their own cutoff line, clearly apart; on PLAY's
-    // short graph they stand side by side with a gap. V8-39: a filter that
+    // FILTER (V8-9): Init's two open filters, both at 20 kHz: on
+    // PLAY's graph their markers stand one above the other, apart. V8-39: a filter that
     // passes everything dims its card, all but CUTOFF.
     loadNamed ("Init");
     editor.showPage ("MAIN");
@@ -183,8 +182,8 @@ void runLayoutReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudio
         if (display != nullptr)
         {
             const auto m = display->getMarkerCentres();
-            expect (std::abs (m[0].x - m[1].x) < 1.0f && std::abs (m[0].y - m[1].y) >= 18.0f,
-                    "FILTER: Init's markers stack on the 20 kHz line, apart (" + m[0].toString() + " / " + m[1].toString() + ")");
+            expect (std::hypot (m[0].x - m[1].x, m[0].y - m[1].y) >= 16.0f,
+                    "FILTER: Init's markers stand clear of each other on PLAY's graph (" + m[0].toString() + " / " + m[1].toString() + ")");
         }
         else
             expect (false, "FILTER shows the response graph");
@@ -312,7 +311,7 @@ void runLayoutReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudio
             std::vector<juce::TextButton*> buttons;
             findAll<juce::TextButton> (editor, buttons);
             for (auto* button : buttons)
-                if (visibleInTree (button) && ! button->getBounds().isEmpty() && button->getButtonText() == "S")
+                if (visibleInTree (button) && ! button->getBounds().isEmpty() && button->getTooltip().startsWith ("More\nSolo"))
                     rights.push_back (area (button).getRight());
             std::sort (rights.begin(), rights.end());
             return rights;
@@ -345,8 +344,8 @@ void runLayoutReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudio
 
         // The toolbar: the two chains, one CHAIN menu beside them (copy, save,
         // load; V12-21) and the dice at the right.
-        auto* chainTwo = buttonNamed ("CHAIN 2");
-        auto* file = buttonNamed (juce::String::fromUTF8 ("CHAIN \xe2\x96\xbe"));
+        auto* chainTwo = buttonNamed ("Chain 2");
+        auto* file = buttonNamed ("Chain");
         expect (chainTwo != nullptr && file != nullptr
                     && std::abs (area (file).getCentreY() - area (chainTwo).getCentreY()) < 6
                     && buttonNamed ("COPY TO 2") == nullptr && buttonNamed ("SAVE / LOAD CHAIN") == nullptr,
@@ -354,7 +353,7 @@ void runLayoutReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudio
 
         // The all-in-one Airwindows module isn't offered to a new rack.
         loadFx ({ 2 });
-        if (auto* add = buttonNamed ("+ ADD EFFECT"); add != nullptr)
+        if (auto* add = findChild<FxAddButton> (editor); add != nullptr && visibleInTree (add))
         {
             add->triggerClick();
             settle (80); // (a call-out closes itself soon under xvfb)

@@ -307,7 +307,7 @@ inline void runWorkflowUiTests (IlanaSynthAudioProcessor& processor, IlanaSynthA
         findAll<juce::TextButton> (editor, buttons);
         auto dragHandle = false;
         for (auto* button : buttons)
-            if (button->getButtonText() == "EXPORT MIDI" && button->getTooltip().contains ("Drag this"))
+            if (button->getButtonText() == "Export MIDI" && button->getTooltip().contains ("Drag this"))
                 dragHandle = true;
         expect (dragHandle, "EXPORT MIDI says it drags the clip into a track");
         file.deleteFile();

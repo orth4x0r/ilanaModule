@@ -1,6 +1,7 @@
 #include "MatrixPage.h"
 
 #include "PageHelpers.h"
+#include "PageLook.h"
 
 namespace
 {
@@ -155,36 +156,32 @@ MatrixPage::MatrixPage (IlanaSynthAudioProcessor& p)
         rows.push_back (std::move (row));
     }
 
-    // In the header while the matrix is empty; once it has routings,
-    // the row after the last one adds the next (S7-35).
-    addButton.setButtonText ("+  ADD MODULATION");
-    addButton.setTooltip ("Add a routing.  You can also drag any source chip, macro name or LFO card onto a knob.");
-    addButton.onClick = [this] { addRouting(); };
-    addAndMakeVisible (addButton);
-    addRow.setTooltip (addButton.getTooltip());
-    addRow.onClick = [this] { addRouting(); };
-    list.addChildComponent (addRow);
+    addLink.setText ("Add modulation");
+    addLink.setBright();
+    addLink.setTooltip ("Add a routing.  You can also drag any source chip, macro name or LFO card onto a knob.");
+    addLink.onClick = [this] { addRouting(); };
+    addAndMakeVisible (addLink);
 
     // A long matrix: type part of a source or destination name to show
     // only those rows (review 10, S10-8). Shown from a few routes up.
-    filterField.setTextToShowWhenEmpty ("Filter by source or destination", IlanaTheme::Ui::text3.withAlpha (0.7f));
+    filterField.setTextToShowWhenEmpty ("Find a source or a target", IlanaTheme::Ui::text3);
     filterField.setFont (IlanaTheme::font (IlanaTheme::TextSize::body));
     filterField.setColour (juce::TextEditor::backgroundColourId, IlanaTheme::Ui::well);
-    filterField.setColour (juce::TextEditor::outlineColourId, IlanaTheme::Ui::line);
+    filterField.setColour (juce::TextEditor::outlineColourId, juce::Colours::transparentBlack);
     filterField.setColour (juce::TextEditor::textColourId, IlanaTheme::Ui::text);
-    filterField.setIndents (8, 4);
+    filterField.setIndents (12, 3);
     filterField.setTooltip ("Filter\nShows only the routings whose source or destination name contains this text.");
     filterField.onTextChange = [this] { updateRows (true); };
     filterField.onEscapeKey = [this] { filterField.clear(); };
     addChildComponent (filterField);
 
     // Shown while rows repeat a routing: folds each pair into one row.
-    mergeButton.setTooltip ("Merge repeated routings\nRows with the same source and destination add up; each pair becomes "
-                            "one row with the two depths added (the sound stays the same).");
-    mergeButton.onClick = [this] { mergeAll(); };
-    addChildComponent (mergeButton);
+    mergeLink.setPlain();
+    mergeLink.setText ("Merge repeats");
+    mergeLink.onClick = [this] { mergeAll(); };
+    addChildComponent (mergeLink);
 
-    setTooltip ("Rows are grouped by source.  Click SOURCE, AMOUNT or DESTINATION to sort the rows (again to reverse, a "
+    setTooltip ("Rows are grouped by source.  Click SOURCE, AMOUNT or TARGET to sort the rows (again to reverse, a "
                 "third time for slot order).");
 
     // One-click starting points for an empty matrix.
@@ -214,8 +211,6 @@ MatrixPage::MatrixPage (IlanaSynthAudioProcessor& p)
         shapeTiles.push_back (std::move (tile));
     }
 
-    // A click on a source's heading switches its routes off or on.
-    list.onHeadingClick = [this] (int source) { toggleSourceRoutes (source); };
     dockTarget.onPickRow = [this] (int slot) { toggleRemap (slot); };
     addChildComponent (dockTarget);
 
@@ -233,29 +228,26 @@ void MatrixPage::paint (juce::Graphics& g)
     IlanaTheme::paintPageBackground (g, getLocalBounds());
 
     const auto used = (int) visibleRows.size();
+    const auto dot = juce::String::fromUTF8 (" \xc2\xb7 ");
+    auto note = (totalUsed > used ? juce::String (used) + " of " + juce::String (totalUsed) + " shown"
+                                  : juce::String (used) + " of " + juce::String (Mod::maxSlots));
+    if (soloSlot >= 0)
+        note << dot << "one soloed";
+    if (numDuplicates > 0)
+        note << dot << repeatText;
+    if (numIdle > 0)
+        note << dot << juce::String (numIdle) << " into a module that is off";
+    const auto noteEnd = filterField.isVisible() ? filterField.getX() : mergeLink.isVisible() ? mergeLink.getX() : addLink.getX();
+    PageLook::paintPanel (g, listCard, "MODULATION", IlanaTheme::Ui::text, note, juce::jmax (0, listCard.getRight() - PageLook::inset - noteEnd + Space::s12));
 
-    const auto titleRight = (filterField.isVisible() ? filterField.getX() : mergeButton.isVisible() ? mergeButton.getX() : addButton.isVisible() ? addButton.getX() : getWidth() - 12) - 12;
-    paintSectionTitle (g, "MODULATION", juce::Rectangle<int> (headingX, 12, juce::jmax (100, titleRight - headingX), headingHeight),
-                       // A fragment caption (I9-9): the how-to is a hint
-                       // line in the dock below.
-                       (totalUsed > used ? juce::String (used) + " of " + juce::String (totalUsed) + " routes shown"
-                                            : juce::String (used) + " of " + juce::String (Mod::maxSlots) + " routes")
-                       + (numDuplicates > 0 ? juce::String::fromUTF8 (" \xc2\xb7 ") + repeatText : juce::String())
-                       + (numIdle > 0 ? juce::String::fromUTF8 (" \xc2\xb7 ") + juce::String (numIdle) + " into a module that is off (dimmed)"
-                                      : juce::String())
-                       + (soloSlot >= 0 ? juce::String::fromUTF8 (" \xc2\xb7 row ") + juce::String (rows[(size_t) soloSlot]->getDisplayNumber())
-                                              + " soloed" : juce::String()));
-
-    // The hint, at the right of the title line while the matrix is new to
-    // the user (a few routes; the filter field takes the place after that),
-    // there is nothing else to report and the whole sentence fits: never cut
-    // short (V11-8).
-    if (! visibleRows.empty() && totalUsed < 5 && numDuplicates == 0 && numIdle == 0 && dockArea.isEmpty())
+    // The hint, before the add link while the matrix is new to the user (a few routes; the find box takes the place
+    // after that) and there is nothing else to report: never cut short (V11-8).
+    if (! visibleRows.empty() && totalUsed < 5 && numDuplicates == 0 && numIdle == 0)
     {
         const juce::String hint ("Drag a source onto any knob, then drag its ring on the knob to set the depth.");
-        const auto font = IlanaTheme::font (IlanaTheme::TextSize::label);
-        const auto room = juce::Rectangle<int> (headingX, 12, titleRight - headingX, headingHeight).withTrimmedLeft (280);
-        if (juce::GlyphArrangement::getStringWidthInt (juce::Font (font), hint) + 4 <= room.getWidth())
+        const auto font = juce::Font (IlanaTheme::font (IlanaTheme::TextSize::minInteractive));
+        const auto room = PageLook::titleLine (listCard).withTrimmedLeft (220).withRight (addLink.getX() - Space::s24);
+        if (juce::GlyphArrangement::getStringWidthInt (font, hint) + 4 <= room.getWidth())
         {
             g.setColour (IlanaTheme::Ui::text3);
             g.setFont (font);
@@ -274,41 +266,31 @@ void MatrixPage::paint (juce::Graphics& g)
     {
         g.setColour (IlanaTheme::Ui::text3);
         g.setFont (IlanaTheme::font (IlanaTheme::TextSize::body));
-        g.drawText ("No routing matches the filter.", getLocalBounds().withTrimmedTop (80), juce::Justification::centredTop);
+        g.drawText ("No routing matches the filter.", listCard.withTrimmedTop (80), juce::Justification::centredTop);
         return;
     }
 
-    // Column headings, aligned with MatrixRow's layout. #, SOURCE,
-    // AMOUNT and DESTINATION sort the rows (click again to reverse,
-    // a third time for slot order).
-    g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
+    // Column headings over MatrixRow's columns. SOURCE, AMOUNT and TARGET sort the rows (click again to reverse, a
+    // third time for slot order); the one that sorts them carries the mark.
+    const auto headingFont = juce::Font (IlanaTheme::font (PageLook::nameSize));
+    g.setFont (headingFont);
 
     for (const auto& heading : headings())
     {
-        const auto sortable = heading.sort != Sort::none && heading.sort != Sort::slot;
-        const auto sorted = sortable && heading.sort == sort;
         const auto hot = heading.sort != Sort::none && heading.area.contains (getMouseXYRelative()) && isMouseOver (true);
-        g.setColour (sorted || hot ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
-        // ("#" over the numbers, past the row's colour mark; its click area keeps the whole column.)
-        g.drawText (heading.text, heading.area.withTrimmedLeft (heading.sort == Sort::slot ? Space::s12 : 0), juce::Justification::centredLeft);
+        const auto sorted = heading.sort != Sort::none && heading.sort == sort;
+        const auto byHand = sorted && (sort != Sort::source || descending); // (by source is how the page opens)
+        g.setColour (byHand || hot ? IlanaTheme::Ui::text : IlanaTheme::Ui::text3);
+        g.drawText (heading.text, heading.area, juce::Justification::centredLeft, false);
 
-        // A sortable heading carries a faint up-down mark, solid once
-        // it sorts (UI review 6, S6-29).
-        if (sortable)
+        if (byHand || hot)
         {
-            const auto textWidth = juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), heading.text);
-            const auto mark = juce::Rectangle<float> (8.0f, 10.0f).withCentre ({ (float) (heading.area.getX() + textWidth + 9),
-                                                                                (float) heading.area.getCentreY() });
-            juce::Path up, down;
-            up.addTriangle (mark.getCentreX() - 3.0f, mark.getCentreY() - 1.0f, mark.getCentreX() + 3.0f, mark.getCentreY() - 1.0f,
-                            mark.getCentreX(), mark.getY());
-            down.addTriangle (mark.getCentreX() - 3.0f, mark.getCentreY() + 1.0f, mark.getCentreX() + 3.0f, mark.getCentreY() + 1.0f,
-                              mark.getCentreX(), mark.getBottom());
-            const auto colour = IlanaTheme::Ui::text2;
-            g.setColour (colour.withAlpha (sorted ? (descending ? 0.25f : 1.0f) : (hot ? 0.7f : 0.35f)));
-            g.fillPath (up);
-            g.setColour (colour.withAlpha (sorted ? (descending ? 1.0f : 0.25f) : (hot ? 0.7f : 0.35f)));
-            g.fillPath (down);
+            const auto x = (float) (heading.area.getX() + juce::GlyphArrangement::getStringWidthInt (headingFont, heading.text)) + 8.0f;
+            const auto y = (float) heading.area.getCentreY();
+            const auto way = sorted && descending ? 1.0f : -1.0f;
+            juce::Path mark;
+            mark.addTriangle (x - 3.0f, y - 1.5f * way, x + 3.0f, y - 1.5f * way, x, y + 2.5f * way);
+            g.fillPath (mark);
         }
     }
 
@@ -328,14 +310,13 @@ void MatrixPage::paintDock (juce::Graphics& g)
     const auto slot = processorRef.readModSlot (remapEditor->getSlotIndex());
     // (A card like the curve's beside it, both on one top and one foot.)
     g.setColour (IlanaTheme::Ui::panel);
-    g.fillRoundedRectangle (dockInfoCard().toFloat(), 6.0f);
+    g.fillRoundedRectangle (dockInfoCard().toFloat(), PageLook::radius);
     auto info = dockInfoCard().reduced (Space::s12, 0);
     const auto colour = modSourceColour ((int) slot.source);
 
     g.setColour (IlanaTheme::Ui::text2);
-    g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
-    g.drawText ("ROW " + juce::String (rows[(size_t) remapEditor->getSlotIndex()]->getDisplayNumber()) + juce::String::fromUTF8 (" \xc2\xb7 LIVE"),
-                info.removeFromTop (22), juce::Justification::centredLeft); // (the curve's title line)
+    g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label, true));
+    g.drawText ("LIVE", info.removeFromTop (22), juce::Justification::centredLeft); // (the curve's title line)
 
     // The title strip over the curve names the route; here the numbers that
     // curve is sending right now (V15-13): the input along it, what it
@@ -545,6 +526,13 @@ void MatrixPage::showRowMenu (int slot)
                            + (routing.destination != 0 ? ModNames::destination (routing.destination, processorRef) : juce::String ("no destination")));
     menu.addItem (1, "Duplicate (same source, pick a new destination)", freeSlot() >= 0 && routing.source != Mod::Source::None);
     menu.addItem (2, "Show destination", routing.destination != 0 && onShowDestination != nullptr);
+    if (routing.source != Mod::Source::None)
+    {
+        auto anyOn = false;
+        for (const auto index : visibleRows)
+            anyOn = anyOn || (sourceOfSlot (index) == (int) routing.source && ! processorRef.readModSlot (index).bypass);
+        menu.addItem (5, juce::String (anyOn ? "Switch off" : "Switch on") + " all " + ModNames::source ((int) routing.source, &processorRef) + " routes");
+    }
     menu.addItem (3, soloSlot == slot ? "End solo (the other routes back on)" : "Solo this route", routing.source != Mod::Source::None || soloSlot == slot);
     menu.addSeparator();
     menu.addItem (4, "Remove");
@@ -567,6 +555,8 @@ void MatrixPage::rowMenuChoice (int slot, int choice)
     }
     else if (choice == 3)
         soloRow (slot);
+    else if (choice == 5)
+        toggleSourceRoutes (sourceOfSlot (slot));
     else if (choice == 4)
     {
         if (soloSlot == slot)
@@ -688,7 +678,6 @@ void MatrixPage::toggleSourceRoutes (int source)
             processorRef.setModSlotValue (index, "byp", anyOn ? 1.0f : 0.0f);
     });
     updateRows (true);
-    list.repaint();
 }
 
 void MatrixPage::mergeAll ()
@@ -714,9 +703,9 @@ void MatrixPage::showMergeMenu (int slot)
         juce::String why;
         const auto into = juce::jmin (slot, other), from = juce::jmax (slot, other);
         const auto canMerge = processorRef.canMergeModSlots (into, from, &why);
-        const auto sum = juce::roundToInt ((routing.depth + twin.depth) * 100.0f);
-        menu.addItem (1 + other, "Merge with row " + juce::String (rows[(size_t) other]->getDisplayNumber())
-                                     + (canMerge ? "  (" + juce::String (sum >= 0 ? "+" : "") + juce::String (sum) + "%)"
+        const auto percentOf = [&twin] (float depth) { const auto shown = Mod::shownPercent (depth, Mod::isBipolarRoute (twin)); return (shown > 0 ? "+" : "") + juce::String (shown) + "%"; };
+        menu.addItem (1 + other, "Merge with the " + percentOf (twin.depth) + " one"
+                                     + (canMerge ? "  (" + percentOf (routing.depth + twin.depth) + " in all)"
                                                  : "  (can't: " + why + ")"),
                       canMerge);
     }
@@ -749,61 +738,32 @@ void MatrixPage::showMergeMenu (int slot)
 
 void MatrixPage::paintGhostRows (juce::Graphics& g) const
 {
-    const auto heads = headings();
-    if (heads.size() < 9)
-        return;
+    using C = MatrixRow::Columns;
+    const auto stride = MatrixRow::fullRowHeight;
+    const auto ink = IlanaTheme::Ui::track;
+    const auto left = (float) viewport.getX();
 
-    const auto bottom = viewport.getBottom();
-    const auto stride = MatrixRow::rowHeight + 7;
-    const auto ink = IlanaTheme::Ui::text3;
-    const auto rim = IlanaTheme::Ui::line;
-
-    g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
-    g.setColour (ink.withAlpha (0.5f));
-    for (const auto& heading : heads)
-        // ("#" over the numbers, past the row's colour mark; its click area keeps the whole column.)
-        g.drawText (heading.text, heading.area.withTrimmedLeft (heading.sort == Sort::slot ? Space::s12 : 0), juce::Justification::centredLeft);
-
-    auto y = headerArea.getBottom() + 3;
-    const auto right = (float) viewport.getRight(); // (a real row's right edge, its x button and its DESTINATION before it)
-    for (int row = 0; y + stride - 4 <= bottom - 4; ++row, y += stride)
+    for (int row = 0; (row + 1) * stride <= viewport.getHeight(); ++row)
     {
-        // (Behind the starters they step back further, so those read clearly.)
-        const auto behindStarters = y + stride > starterArea().getY() - 26 && y < starterArea().getBottom();
-        const auto fade = juce::jmax (0.14f, 0.7f - 0.05f * (float) row) * (behindStarters ? 0.45f : 1.0f);
-        const auto box = [&] (int column, int inset = 0) { return heads[(size_t) column].area.withY (y).withHeight (MatrixRow::rowHeight).reduced (0, inset).toFloat(); };
-        g.setColour (IlanaTheme::Ui::raised.withAlpha (0.35f * fade));
-        g.fillRoundedRectangle (juce::Rectangle<float> ((float) headerArea.getX(), (float) y - 3.0f, right - (float) headerArea.getX(),
-                                                        (float) MatrixRow::rowHeight + 6.0f), 6.0f);
-        g.setColour (ink.withAlpha (fade));
-        g.drawText (juce::String (row + 1), box (0).toNearestInt().withTrimmedLeft (Space::s12), juce::Justification::centredLeft);
-        // ON switch, SOURCE and DESTINATION boxes, VIA tile.
-        g.setColour (rim.withAlpha (fade * 1.6f));
-        g.drawRoundedRectangle (box (1, 5).withSizeKeepingCentre (30.0f, 16.0f).reduced (0.5f), 8.0f, 1.0f);
-        g.drawRoundedRectangle (box (2, 2).reduced (0.5f), 5.0f, 1.0f);
-        g.drawRoundedRectangle (box (8, 2).withRight (right - 35.0f).reduced (0.5f), 5.0f, 1.0f);
-        g.drawRoundedRectangle (box (8, 4).withX (right - 27.0f).withWidth (23.0f).reduced (0.5f), 5.0f, 1.0f);
-        g.drawRoundedRectangle (box (3, 4).reduced (0.5f), 5.0f, 1.0f);
-        g.drawRoundedRectangle (box (7, 4).withSizeKeepingCentre (26.0f, box (7, 4).getHeight()).reduced (0.5f), 5.0f, 1.0f);
-        g.drawRoundedRectangle (box (6, 3).reduced (0.5f), 5.0f, 1.0f);
-        g.drawRoundedRectangle (box (5, 2).reduced (0.5f), 5.0f, 1.0f);
-        // The AMOUNT slider: a track with its thumb at the middle; the CURVE's line.
-        const auto amount = box (4);
-        g.setColour (rim.withAlpha (fade * 2.0f));
-        g.fillRect (juce::Rectangle<float> (amount.getWidth() - 56.0f, 2.0f).withCentre ({ amount.getX() + (amount.getWidth() - 56.0f) * 0.5f, amount.getCentreY() }));
-        g.setColour (ink.withAlpha (fade * 1.4f));
-        g.fillEllipse (juce::Rectangle<float> (10.0f, 10.0f).withCentre ({ amount.getX() + (amount.getWidth() - 56.0f) * 0.5f, amount.getCentreY() }));
-        g.drawText ("0%", amount.toNearestInt().withTrimmedLeft (amount.getWidth() - 44), juce::Justification::centredRight);
-        const auto curveBox = box (5, 6);
-        g.setColour (ink.withAlpha (fade * 1.2f));
-        g.drawLine (curveBox.getX() + 6.0f, curveBox.getBottom() - 2.0f, curveBox.getRight() - 6.0f, curveBox.getY() + 2.0f, 1.0f);
-        g.drawText ("+", box (6).toNearestInt().withTrimmedRight (box (6).getWidth() * 0.5f), juce::Justification::centred);
+        const auto y = (float) (viewport.getY() + row * stride) + (float) stride * 0.5f;
+        const auto pill = [&] (int x, float width, float height, float radius)
+        {
+            g.fillRoundedRectangle (left + (float) x, y - height * 0.5f, width, height, radius);
+        };
+        g.setColour (ink.withAlpha (juce::jmax (0.18f, 0.7f - 0.05f * (float) row)));
+        pill (C::bypass, 21.0f, 12.0f, 6.0f);
+        pill (C::source, 58.0f, 7.0f, 3.5f);
+        pill (C::amount, (float) C::track, 4.0f, 2.0f);
+        g.fillEllipse (juce::Rectangle<float> (10.8f, 10.8f).withCentre ({ left + (float) C::amount + (float) C::track * 0.5f, y }));
+        pill (C::curve, (float) C::curveWidth, 20.0f, 4.0f);
+        pill (C::polarity, 24.0f, 18.0f, 5.4f);
+        pill (C::destination, 104.0f, 7.0f, 3.5f);
     }
 }
 
 juce::Rectangle<float> MatrixPage::emptyStateCard () const
 {
-    const auto area = viewport.getBounds().withTrimmedTop (56);
+    const auto area = viewport.getBounds().withTrimmedTop (30);
     // (The dialog holds the starters and the chevron too: P-5. 346 = the 250 px of
     // text and cable, the caption line, the 74 px of starters and the chevron.)
     return juce::Rectangle<float> (640.0f, 346.0f).withCentre (area.toFloat().getCentre()).withY ((float) area.getY() + 20.0f);
@@ -812,10 +772,11 @@ juce::Rectangle<float> MatrixPage::emptyStateCard () const
 void MatrixPage::paintEmptyState (juce::Graphics& g)
 {
     const auto now = emptyClock;
-    const auto area = viewport.getBounds().withTrimmedTop (56);
+    const auto area = viewport.getBounds().withTrimmedTop (30);
     const auto card = emptyStateCard();
     paintGhostRows (g);
-    IlanaTheme::paintCard (g, card, 10.0f, IlanaTheme::accent().withAlpha (0.3f));
+    g.setColour (IlanaTheme::Ui::raised);
+    g.fillRoundedRectangle (card, PageLook::radius);
 
     // Source dot -> animated cable -> knob.
     const auto sourceCentre = juce::Point<float> (card.getX() + 150.0f, card.getY() + 62.0f);
@@ -857,7 +818,7 @@ void MatrixPage::paintEmptyState (juce::Graphics& g)
     // (Review 22: two plain lines, not three starting with "or".)
     const char* const tips[] {
         "Drag a source chip from the bar below onto any knob,",
-        "right-click a knob for quick modulation, or press  + ADD MODULATION  above"
+        "right-click a knob for quick modulation, or press  + Add modulation  above"
     };
 
     for (int i = 0; i < 2; ++i)
@@ -884,73 +845,47 @@ void MatrixPage::paintEmptyState (juce::Graphics& g)
 
 void MatrixPage::resized ()
 {
-    auto area = getLocalBounds().reduced (12, 6);
-    auto top = area.removeFromTop (32);
-    addButton.setBounds (top.removeFromRight (190).withTrimmedTop (6).withTrimmedBottom (2));
-    top.removeFromRight (8);
-    mergeButton.setBounds (top.removeFromRight (210).withTrimmedTop (6).withTrimmedBottom (2));
-    top.removeFromRight (8);
-    filterField.setBounds (top.removeFromRight (210).withTrimmedTop (5).withTrimmedBottom (1));
-    headerArea = area.removeFromTop (18);
+    static constexpr int rowsTop = 53, rowsFoot = 6, minDock = dockHeight - Space::s8;
+    const auto cards = PageLook::cards (getLocalBounds());
+    const auto listRoom = cards.getHeight() - rowsTop - rowsFoot;
 
-    // The dock is decided first, with the rows at their base height
-    // (UI review 31, item 11: growing the rows first ate the room it
-    // needed, so 6 to 9 routes got neither). The dock always holds a curve
-    // (V14-4): a matrix that leaves it room opens its first row's by itself;
-    // once the rows need the room that automatic one goes again (a curve the
-    // user opened stays). The rows never move for it, the list just scrolls
-    // above it (V6-22).
-    const auto baseRowsHeight = listContentHeight (MatrixRow::rowHeight, 0);
-    const auto spareAtBase = area.getHeight() - baseRowsHeight;
+    // The dock is decided first, with the rows at their base height (UI review 31, item 11: growing the rows first ate
+    // the room it needed, so 6 to 9 routes got neither). The dock always holds a curve (V14-4): a matrix that leaves it
+    // room opens its first row's by itself; once the rows need the room that automatic one goes again (a curve the user
+    // opened stays). The rows never move for it, the list just scrolls above it (V6-22).
+    const auto spareAtBase = listRoom - listContentHeight (MatrixRow::rowHeight);
+    const auto dockFits = spareAtBase >= minDock + PageLook::gap;
 
-    if (! visibleRows.empty() && remapEditor == nullptr && ! dockDismissed && spareAtBase >= dockHeight + 8)
+    if (! visibleRows.empty() && remapEditor == nullptr && ! dockDismissed && dockFits)
         openRemapQuietly (visibleRows.front(), true);
-    else if (remapEditor != nullptr && dockAutomatic && spareAtBase < dockHeight + 8)
+    else if (remapEditor != nullptr && dockAutomatic && ! dockFits)
         closeRemapQuietly();
 
-    // (A dock the user opens where none fits leaves the rows as they were:
-    // the list keeps the height and headings it had without it, V6-22.)
-    const auto heightWithoutDock = area.getHeight();
-    const auto dockFits = spareAtBase >= dockHeight + 8;
+    // The rows are as tall as they were drawn when they all fit, a little less when that saves a scroll. (Laid out for
+    // the dock whenever one fits, open or not, so opening or closing a curve never moves a row.)
+    const auto rowsRoom = dockFits ? listRoom - minDock - PageLook::gap : listRoom;
+    rowHeight = MatrixRow::fullRowHeight;
+    while (rowHeight > MatrixRow::rowHeight && listContentHeight (rowHeight) > rowsRoom)
+        --rowHeight;
+
+    // An open dock takes what the rows leave; when they leave too little the list ends at a whole row over it (V11-9).
+    listCard = cards;
+    dockArea = {};
     if (! visibleRows.empty() && remapEditor != nullptr)
-        dockArea = area.removeFromBottom (juce::jlimit ((int) dockHeight, 400, spareAtBase)).withTrimmedTop (8);
-    else
-        dockArea = {};
-    dockTarget.setVisible (! dockArea.isEmpty() && remapEditor != nullptr);
-
-    // Source headings only while every row still fits with them (a long
-    // matrix scrolled only for its headings: UI review 31, item 11).
-    // (Laid out for the dock whenever one fits, open or not, so opening or
-    // closing a curve never moves a row.)
-    const auto listHeight = dockFits ? heightWithoutDock - juce::jlimit ((int) dockHeight, 400, spareAtBase) : heightWithoutDock;
-    headingsShown = wantsGroupHeadings() && baseRowsHeight + numGroups() * groupHeadingHeight <= listHeight;
-    const auto headingsHeight = headingsShown ? numGroups() * groupHeadingHeight : 0;
-
-    // Then the rows grow a little taller into what is left (V7-20), never
-    // past 34 px: Serum's rows are about this tall and a long matrix should
-    // not scroll more than it has to (review 9, S9-7).
-    rowHeight = MatrixRow::rowHeight;
-    while (rowHeight < 34 && listContentHeight (rowHeight + 1, headingsHeight) <= listHeight)
-        ++rowHeight;
-    const auto rowsHeight = listContentHeight (rowHeight, headingsHeight);
-
-    // Over an open dock the list ends at a whole row, not half-way through
-    // one (V11-9, S14-10): the last row that fits, with the headings the
-    // list has, and the dock takes what that leaves.
-    if (remapEditor != nullptr && ! dockArea.isEmpty() && area.getHeight() < rowsHeight)
     {
-        viewport.setBounds (area);
-        layoutList();
-        auto fit = 0;
-        for (const auto index : visibleRows)
-            if (const auto bottom = rows[(size_t) index]->getBottom() + 2; bottom <= area.getHeight())
-                fit = juce::jmax (fit, bottom);
-        if (fit >= rowHeight + 1 && fit < area.getHeight())
-        {
-            dockArea = dockArea.withTop (dockArea.getY() + (fit - area.getHeight()));
-            area = area.withHeight (fit);
-        }
+        const auto most = listRoom - minDock - PageLook::gap;
+        const auto shown = juce::jmin (listContentHeight (rowHeight), most / rowHeight * rowHeight);
+        const auto height = listRoom - shown - PageLook::gap;
+        dockArea = cards.withTop (cards.getBottom() - height);
+        listCard = cards.withBottom (dockArea.getY() - PageLook::gap);
     }
+    dockTarget.setVisible (! dockArea.isEmpty());
+
+    addLink.setBounds (juce::Rectangle<int> (addLink.preferredWidth(), QuietLink::height)
+                           .withRightX (listCard.getRight() - PageLook::inset).withY (listCard.getY() + PageLook::titleY - QuietLink::height / 2));
+    mergeLink.setBounds (addLink.getBounds().withWidth (mergeLink.preferredWidth()).withRightX (addLink.getX() - Space::s24));
+    filterField.setBounds (juce::Rectangle<int> (300, 22).withPosition (listCard.getX() + 366, listCard.getY() + 6)); // off-grid
+    headerArea = listCard.withHeight (18).translated (0, 32).reduced (Space::s6, 0); // off-grid
 
     if (remapEditor != nullptr)
         remapEditor->setBounds (dockArea.withWidth (juce::jmin (dockArea.getWidth() * 3 / 5, juce::jmax (560, dockArea.getHeight() * 2))));
@@ -980,14 +915,14 @@ void MatrixPage::resized ()
         }
     }
 
-    viewport.setBounds (area);
+    viewport.setBounds (listCard.withTrimmedTop (rowsTop).withTrimmedBottom (rowsFoot).reduced (Space::s6, 0));
     layoutList();
     layoutStarters();
 }
 
 juce::Rectangle<int> MatrixPage::dockInfoCard () const
 {
-    return remapEditor == nullptr ? juce::Rectangle<int>() : dockArea.withTrimmedLeft (remapEditor->getRight() - dockArea.getX() + Space::s8);
+    return remapEditor == nullptr ? juce::Rectangle<int>() : dockArea.withTrimmedLeft (remapEditor->getRight() - dockArea.getX() + PageLook::gap);
 }
 
 void MatrixPage::visibilityChanged ()
@@ -1003,24 +938,17 @@ auto MatrixPage::headings () const
      -> std::vector<Heading>
 {
     using C = MatrixRow::Columns;
-    std::vector<Heading> result;
-    auto x = headerArea.getX();
-    const auto add = [&] (const char* text, int width, int gapAfter, Sort sortBy)
+    const auto at = [this] (const char* text, int x, int width, Sort sortBy)
     {
-        result.push_back ({ text, { x, headerArea.getY(), width, headerArea.getHeight() }, sortBy });
-        x += width + gapAfter;
+        return Heading { text, { headerArea.getX() + x, headerArea.getY(), width, headerArea.getHeight() }, sortBy };
     };
-
-    add ("#", C::number, 0, Sort::slot);
-    add ("ON", C::bypass, C::gap * 2, Sort::none);
-    add ("SOURCE", C::source, C::gap, Sort::source);
-    add ("VIA", C::via (viaExpanded), C::gap * 2, Sort::none);
-    add ("AMOUNT", C::amount (viaExpanded), C::gap, Sort::amount);
-    add ("CURVE", C::curve, C::gap, Sort::none);
-    add ("POLARITY", C::polarity, C::gap, Sort::none);
-    add ("STEREO", C::stereo, C::gap * 2, Sort::none);
-    add ("DESTINATION", C::destination, C::gap, Sort::destination);
-    return result;
+    return { at ("SOURCE", C::dot - 4, C::via - C::dot - Space::s8, Sort::source),
+             at ("VIA", C::via, C::amount - C::via - Space::s8, Sort::none),
+             at ("AMOUNT", C::amount, C::track, Sort::amount),
+             at ("CURVE", C::curve, C::polarity - C::curve - Space::s8, Sort::none),
+             at ("POLARITY", C::polarity, C::polarityWidth, Sort::none),
+             at ("STEREO", C::stereo, C::stereoWidth, Sort::none),
+             at ("TARGET", C::destination, C::polarityWidth, Sort::destination) };
 }
 
 auto MatrixPage::starterRoutings ()
@@ -1042,7 +970,7 @@ auto MatrixPage::starterRoutings ()
 
 juce::Rectangle<int> MatrixPage::starterArea () const
 {
-    const auto area = viewport.getBounds().withTrimmedTop (56);
+    const auto area = viewport.getBounds().withTrimmedTop (30);
     return juce::Rectangle<int> (600, 74).withCentre (area.getCentre()).withY (area.getY() + 20 + 234);
 }
 
@@ -1197,12 +1125,10 @@ void MatrixPage::updateRows (bool force)
     // Number the rows as shown, and mark repeated source / destination
     // pairs (older patches can have them; both rows still play).
     std::map<std::tuple<int, int, int>, std::vector<int>> pairs; // source, destination, via
-    auto anyVia = false;
 
     for (size_t i = 0; i < used.size(); ++i)
     {
         const auto slot = processorRef.readModSlot (used[i]);
-        anyVia = anyVia || slot.aux != Mod::Source::None;
 
         if (slot.source != Mod::Source::None && slot.destination != 0)
             pairs[{ (int) slot.source, slot.destination, (int) slot.aux }].push_back ((int) i + 1);
@@ -1238,24 +1164,13 @@ void MatrixPage::updateRows (bool force)
                       : repeated.size() == 1 ? "1 routing is repeated (rows " + repeated[0] + ")"
                                              : juce::String (repeated.size()) + " routings are repeated (rows " + repeated.joinIntoString ("; ") + ")";
 
-    if (duplicates != numDuplicates || text != repeatText)
+    if (duplicates != numDuplicates || text != mergeLink.getTooltip().fromFirstOccurrenceOf ("\n", false, false).upToFirstOccurrenceOf (".  ", false, false))
     {
         numDuplicates = duplicates;
-        repeatText = text;
-        mergeButton.setButtonText ("MERGE REPEATS");
-        mergeButton.setTooltip ("Merge repeated routings\n" + text + ".  Rows with the same source and destination add up; "
-                                "each pair becomes one row with the two depths added (the sound stays the same).");
-        mergeButton.setVisible (duplicates > 0);
-        repaint();
-    }
-
-    if (anyVia != viaExpanded)
-    {
-        viaExpanded = anyVia;
-
-        for (auto& row : rows)
-            row->setViaExpanded (anyVia);
-
+        repeatText = juce::String (duplicates) + " repeated";
+        mergeLink.setTooltip ("Merge repeated routings\n" + text + ".  Rows with the same source and destination add up; "
+                              "each pair becomes one row with the two depths added (the sound stays the same).");
+        mergeLink.setVisible (duplicates > 0);
         repaint();
     }
 
@@ -1267,22 +1182,26 @@ void MatrixPage::updateRows (bool force)
         for (auto& row : rows)
             row->setVisible (std::find (used.begin(), used.end(), row->getSlotIndex()) != used.end());
 
-        addButton.setEnabled (used.size() < (size_t) Mod::maxSlots);
-        addButton.setVisible (totalUsed == 0);
+        addLink.setEnabled (used.size() < (size_t) Mod::maxSlots);
         resized();
         repaint();
     }
 
-    // A source changed under the group headings: lay them out again.
+    // Where each row stands in its source's group.
     {
-        juce::String key (wantsGroupHeadings() ? "g" : "n");
-        if (wantsGroupHeadings())
-            for (const auto index : visibleRows)
-                key << sourceOfSlot (index) << (processorRef.readModSlot (index).bypass ? "b," : ",");
-        if (key != headingKey)
+        juce::String key (isGrouped() ? "g" : "n");
+        for (const auto index : visibleRows)
+            key << sourceOfSlot (index) << ",";
+        if (key != groupKey)
         {
-            headingKey = key;
-            resized();
+            groupKey = key;
+            auto last = -1;
+            for (const auto index : visibleRows)
+            {
+                const auto source = sourceOfSlot (index);
+                rows[(size_t) index]->setGroupPlace (! isGrouped() || source != last, isGrouped() && last >= 0 && source != last);
+                last = source;
+            }
         }
     }
 
@@ -1320,30 +1239,6 @@ void MatrixPage::updateRows (bool force)
         dockTarget.refresh(); // (a load keeps the dock's slot but not its destination)
 }
 
-bool MatrixPage::wantsGroupHeadings () const
-{
-    return sort == Sort::source && visibleRows.size() >= (size_t) groupHeadingsFrom;
-}
-
-int MatrixPage::listContentHeight (int height, int headingsHeight) const
-{
-    const auto count = (int) visibleRows.size();
-    const auto addRowHeight = count > 0 && count < Mod::maxSlots ? DashedAddButton::standardHeight + 2 : 0;
-    return count * height + headingsHeight + addRowHeight + 8;
-}
-
-int MatrixPage::numGroups () const
-{
-    auto groups = 0, last = -1;
-    for (const auto slot : visibleRows)
-        if (const auto source = sourceOfSlot (slot); source != last)
-        {
-            groups += source != 0 ? 1 : 0;
-            last = source;
-        }
-    return groups;
-}
-
 int MatrixPage::freeSlot () const
 {
     for (int i = 0; i < Mod::maxSlots; ++i)
@@ -1354,10 +1249,9 @@ int MatrixPage::freeSlot () const
 
 void MatrixPage::layoutList ()
 {
-    // (The bar's 10 px only while the list scrolls: at rest the rows end where the button over them and the dock under them do.)
-    const auto scrolls = listContentHeight (rowHeight, headingsShown ? numGroups() * groupHeadingHeight : 0) > viewport.getHeight();
+    // (The bar's 10 px only while the list scrolls.)
+    const auto scrolls = listContentHeight (rowHeight) > viewport.getHeight();
     const auto width = juce::jmax (100, viewport.getWidth() - (scrolls ? viewport.getScrollBarThickness() + 2 : 0));
-    auto y = 0;
 
     // A routing removed while its remap editor was open takes the editor with it.
     if (remapEditor != nullptr
@@ -1374,48 +1268,13 @@ void MatrixPage::layoutList ()
         });
     }
 
-    list.headings.clear();
-    const auto headed = headingsShown;
-    auto lastSource = -1;
+    auto y = 0;
     for (const auto index : visibleRows)
     {
-        auto& row = *rows[(size_t) index];
-        if (const auto source = sourceOfSlot (index); headed && source != lastSource && source != 0)
-        {
-            auto count = 0, off = 0;
-            for (const auto other : visibleRows)
-                if (sourceOfSlot (other) == source)
-                {
-                    ++count;
-                    off += processorRef.readModSlot (other).bypass ? 1 : 0;
-                }
-            // The row's own name for the source (UI review 31, item 6: the
-            // headings said FILTER ENV over FILT ENV rows, MACRO 1 over TONE).
-            list.headings.push_back ({ { 0, y, width, groupHeadingHeight }, modSourceColour (source),
-                                       ModNames::source (source, &processorRef).toUpperCase()
-                                           + (count == 1 ? "   1 route" : "   " + juce::String (count) + " routes")
-                                           + (off == count ? juce::String::fromUTF8 (" \xc2\xb7 off") : juce::String()),
-                                       source, off == count });
-            y += groupHeadingHeight;
-            lastSource = source;
-        }
-        else if (source != lastSource)
-            lastSource = source;
-        row.setBounds (0, y, width, rowHeight);
+        rows[(size_t) index]->setBounds (0, y, width, rowHeight);
         y += rowHeight;
     }
-    list.repaint();
-
-    // "+ ADD MODULATION" as the row after the last routing (S7-35).
-    addRow.setVisible (! visibleRows.empty() && visibleRows.size() < (size_t) Mod::maxSlots);
-    if (addRow.isVisible())
-    {
-        // (The one add tile's height, as on every page: V14-19.)
-        addRow.setBounds (0, y + 1, width, DashedAddButton::standardHeight);
-        y += DashedAddButton::standardHeight + 2;
-    }
-
-    list.setSize (width, y + 8);
+    list.setSize (width, y);
 }
 
 void MatrixPage::timerCallback ()

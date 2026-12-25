@@ -125,7 +125,7 @@ public:
         g.setOpacity (juce::jlimit (0.0f, 1.0f, appear));
         g.addTransform (juce::AffineTransform::translation (0.0f, (1.0f - juce::jlimit (0.0f, 1.0f, appear)) * 10.0f));
 
-        IlanaTheme::paintWell (g, bounds, 6.0f);
+        IlanaTheme::paintWell (g, *this, bounds, 6.0f);
 
         const auto plot = plotBounds();
 
@@ -170,11 +170,11 @@ public:
             g.drawText ("Hz", juce::Rectangle<float> (plot.getRight() - 26.0f, bounds.getBottom() - 13.0f, 26.0f, 11.0f), juce::Justification::centredRight);
         else if (onlyFilter < 0)
         {
-            // PLAY's graph names the chain in its corner (mockup v4): F1 alone, F1 -> F2 in series, F1 + F2 in parallel.
-            const auto both = ! isPassThrough (processorRef, 1) && ! filter2Replaced();
-            const auto chain = ! both ? juce::String ("F1") : readParam ("filters_parallel") > 0.5f ? juce::String ("F1 + F2")
-                                                                                                    : juce::String::fromUTF8 ("F1 \xe2\x86\x92 F2");
-            g.drawText (chain, juce::Rectangle<float> (plot.getX() + 5.0f, plot.getY() + 2.0f, 60.0f, 11.0f), juce::Justification::centredLeft);
+            // PLAY's graph names the chain in its corner (mockup v4): F1 -> F2 in series, F1 + F2 in parallel.
+            // (F1 alone has no chain to name: its tab is lit right above, 2026-12-23.)
+            if (namesChain())
+                g.drawText (readParam ("filters_parallel") > 0.5f ? juce::String ("F1 + F2") : juce::String::fromUTF8 ("F1 \xe2\x86\x92 F2"),
+                            juce::Rectangle<float> (plot.getX() + 5.0f, plot.getY() + 2.0f, chainNameWidth, 11.0f), juce::Justification::centredLeft);
         }
         g.setColour (juce::Colours::white.withAlpha (0.07f));
 
@@ -182,8 +182,10 @@ public:
 
         for (const auto db : { -36.0, -24.0, -12.0, 0.0, 12.0 })
         {
+            if (! big && db != 0.0) // (a small graph: the 0 dB line alone)
+                continue;
             const auto y = plot.getY() + (float) dbToY (db) * plot.getHeight();
-            g.setColour (juce::Colours::white.withAlpha (db == 0.0 && big ? 0.1f : 0.05f));
+            g.setColour (juce::Colours::white.withAlpha (db == 0.0 ? (big ? 0.1f : 0.07f) : 0.05f));
             g.fillRect (juce::Rectangle<float> (plot.getWidth(), 1.0f).withY (y));
         }
 
@@ -217,10 +219,11 @@ public:
         const auto showMarkers = onlyFilter < 0 || isMouseOver() || isMouseButtonDown();
 
         for (int filterIndex = 1; filterIndex >= 0; --filterIndex)
-            if (showMarkers && shows (filterIndex) && isModulated (filterIndex) && ! (filterIndex == 1 && filter2Replaced()))
+            if (big && showMarkers && shows (filterIndex) && isModulated (filterIndex) && ! (filterIndex == 1 && filter2Replaced()))
                 drawModMarker (g, plot, filterIndex, markers[(size_t) filterIndex], filterColour (filterIndex));
 
-        if (showMarkers && shows (1) && ! filter2Replaced())
+        // (A small graph: a Filter 2 that passes everything has no marker until the mouse is over it.)
+        if (showMarkers && shows (1) && ! filter2Replaced() && (big || isMouseOver() || isMouseButtonDown() || ! isPassThrough (processorRef, 1)))
             drawMarker (g, plot, markers[1], 1, filterColour (1));
         if (showMarkers && shows (0))
             drawMarker (g, plot, markers[0], 0, filterColour (0));
@@ -406,7 +409,7 @@ private:
 
     // A small graph (PLAY's) plots edge to edge, its frequency names faint inside the plot.
     bool isCompact() const { return getHeight() < 150 || getWidth() < 400; }
-    juce::Rectangle<float> plotBounds() const { return getLocalBounds().toFloat().reduced (isCompact() ? 3.0f : 10.0f, isCompact() ? 3.0f : 12.0f); }
+    juce::Rectangle<float> plotBounds() const { return getLocalBounds().toFloat().reduced (isCompact() ? 0.0f : 10.0f, isCompact() ? 3.0f : 12.0f); } // (PLAY's runs to the card's edges)
 
     // A filter's own level at its cutoff: the response's peak within a
     // quarter octave of it (a notch's or a comb's dip at the exact cutoff
@@ -747,9 +750,15 @@ private:
         // Named at its knee.
         const auto kneeX = plot.getX() + (float) frequencyToX (juce::jlimit (40.0, 12000.0, cutoff)) * plot.getWidth();
         g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
-        g.drawText ("WEST", juce::Rectangle<float> (kneeX - 44.0f, plot.getY() + (float) dbToY (0.0) * plot.getHeight() - 15.0f, 40.0f, 12.0f),
-                    juce::Justification::centredRight);
+        // (Left of the knee, or right of it where it would stand on the chain's name in the corner.)
+        const auto toRight = kneeX - 44.0f < plot.getX() + (namesChain() ? 5.0f + chainNameWidth : 2.0f);
+        g.drawText ("WEST", juce::Rectangle<float> (toRight ? kneeX + 6.0f : kneeX - 44.0f, plot.getY() + (float) dbToY (0.0) * plot.getHeight() - 15.0f, 40.0f, 12.0f),
+                    toRight ? juce::Justification::centredLeft : juce::Justification::centredRight);
     }
+
+    // Both filters play: PLAY's graph names how they are wired.
+    bool namesChain() const { return onlyFilter < 0 && isCompact() && ! isPassThrough (processorRef, 1) && ! filter2Replaced(); }
+    static constexpr float chainNameWidth = 44.0f;
 
     // The response as set (solid, glowing), or with the modulation (faint).
     void drawCurve (juce::Graphics& g, juce::Rectangle<float> plot, int filterIndex, juce::Colour colour, bool withMod)
@@ -787,7 +796,16 @@ private:
 
         if (withMod)
         {
-            // The modulated shadow: the same round-capped trace, thinner and faint.
+            // The modulated shadow: the same round-capped trace, thinner and faint; dashed in a small graph.
+            if (isCompact())
+            {
+                juce::Path dashed;
+                const float dashes[] { 3.0f, 4.0f };
+                juce::PathStrokeType (1.3f).createDashedStroke (dashed, path, dashes, 2);
+                g.setColour (colour.withAlpha (parallel ? 0.35f : 0.5f));
+                g.fillPath (dashed);
+                return;
+            }
             IlanaTrace::paintTrace (g, path, colour.withAlpha (parallel ? 0.22f : 0.3f), 1.2f);
             return;
         }
@@ -845,6 +863,14 @@ private:
             for (int bin = binLow; bin <= binHigh; ++bin)
                 magnitude = juce::jmax (magnitude, std::abs (fftOutput[(size_t) bin]));
 
+            // (Low down a bin is many pixels wide: run between its neighbours, not in steps.)
+            if (binHigh <= binLow + 1)
+            {
+                const auto place = juce::jlimit (1.0, (double) (fftSize / 2 - 2), frequencyLow * (double) fftSize / sampleRate);
+                const auto part = (float) (place - std::floor (place));
+                magnitude = std::abs (fftOutput[(size_t) place]) * (1.0f - part) + std::abs (fftOutput[(size_t) place + 1]) * part;
+            }
+
             const auto normalized = magnitude / (float) fftSize * 4.0f;
             buckets[(size_t) x] = normalized;
             peakNormalized = juce::jmax (peakNormalized, normalized);
@@ -868,7 +894,7 @@ private:
         path.lineTo (plot.getRight(), plot.getBottom());
         path.closeSubPath();
 
-        g.setColour (juce::Colours::white.withAlpha (0.07f));
+        g.setColour (juce::Colours::white.withAlpha (0.09f));
         g.fillPath (path);
     }
 
@@ -965,8 +991,11 @@ private:
     // corner.
     void drawMarker (juce::Graphics& g, juce::Rectangle<float> plot, juce::Point<float> centre, int filterIndex, juce::Colour colour) const
     {
-        g.setColour (colour.withAlpha (0.25f));
-        g.fillRect (juce::Rectangle<float> (1.0f, plot.getHeight()).withX (centre.x - 0.5f).withY (plot.getY()));
+        if (! isCompact())
+        {
+            g.setColour (colour.withAlpha (0.25f));
+            g.fillRect (juce::Rectangle<float> (1.0f, plot.getHeight()).withX (centre.x - 0.5f).withY (plot.getY()));
+        }
 
         const auto dot = juce::Rectangle<float> (markerSize, markerSize).withCentre (centre);
         g.setColour (IlanaTheme::Ui::bg.withAlpha (0.8f));
