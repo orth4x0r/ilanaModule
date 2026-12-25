@@ -394,8 +394,11 @@ void BoxView::filesDropped (const juce::StringArray& files, int, int)
 
 juce::String BoxView::fileName() const
 {
-    const auto name = kind->id == "dx7" ? dx7BankName (data) : boxSampleName (data);
-    return juce::String (name) + juce::String (juce::CharPointer_UTF8 ("  \xe2\x96\xbe"));
+    auto name = juce::String (kind->id == "dx7" ? dx7BankName (data) : boxSampleName (data));
+    // One voice on its own (an imported patch): VOICE names it already.
+    if (kind->id == "dx7")
+        if (const auto bank = loadDx7Bank (data); bank != nullptr && bank->names.size() == 1) name = "LOAD A BANK";
+    return name + juce::String (juce::CharPointer_UTF8 ("  \xe2\x96\xbe"));
 }
 
 // The VOICE menu names the bank's voices (a one-voice file: just that one).
@@ -538,7 +541,7 @@ void BoxView::paintDx7 (juce::Graphics& g, juce::Rectangle<float> r)
     const auto& voice = bank->voices[(size_t) v];
     const auto routes = Dx7::routing (voice[134]);
     g.setColour (Ui::text3);
-    g.drawText (juce::String (bank->names[(size_t) v]), r.withHeight (11.0f).withTrimmedRight (90.0f), juce::Justification::topLeft, true);
+    // (the voice's name is in the VOICE menu)
     g.drawText ("ALGORITHM " + juce::String ((int) voice[134] + 1), r.withHeight (11.0f), juce::Justification::topRight, false);
 
     // Rows: a carrier sits on the bottom row; each modulator one row above

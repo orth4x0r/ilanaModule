@@ -62,7 +62,14 @@ public:
     void setZoom (float z, juce::Point<float> anchorInCanvas);
     // readable: never below the zoom card text stays legible at (opening a
     // patch); the view then starts at the patch's top left.
-    void fitAll (bool readable = false);
+    void fitAll (bool readable = false) { fitTo (readable ? readableZoom : minZoom, readable); }
+    // The Fit button and F: the whole patch, but no smaller than its words
+    // can be read; pressed again there, the whole patch however small.
+    void fitStep();
+    // The words on the drawn cables and where they stand (world coordinates; for tests).
+    std::vector<std::pair<juce::String, juce::Rectangle<float>>> cableWords() const;
+    static constexpr float minZoom = 0.3f, maxZoom = 2.0f, wordsZoom = 0.46f;
+    static constexpr float readableZoom = 0.8f; // (names 9.2 px -> 7.4: still read at 175 %)
     std::function<void()> onViewChanged;
 
     // Gestures, also used by tests (all in world coordinates).
@@ -208,6 +215,7 @@ private:
     bool edgeBlocked (int id, bool right, float y) const;
     bool cableShown (const Cable& c) const; // drawn as a line
     juce::String cableLabel (const Cable& c) const;
+    void fitTo (float smallest, bool fromTheStart);
     bool pressOverlay (juce::Point<float> world, const juce::MouseEvent& e);
     int insertOnCable (Patch& next, int id, int cable) const; // 0 = it doesn't fit there
     // Where a dragged box would snap: under or beside another, or another to it.
