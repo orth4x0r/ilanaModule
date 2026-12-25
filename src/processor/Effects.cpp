@@ -235,7 +235,7 @@ void IlanaSynthAudioProcessor::processEffectsFixed (juce::AudioBuffer<float>& bu
 }
 
 // The rack sleeps through silence: once its input and output have both been
-// under -110 dB for 2 s (every tail rung out, nothing the effects make on
+// under -110 dB for 9 s (longer than the delay line: every echo out, every tail rung out, nothing the effects make on
 // their own), the effects stop running and the output is silence, until the
 // input is above -110 dB again. Effects that sound without input (feedback,
 // self-oscillation) keep their output up, so they never sleep.
@@ -268,7 +268,7 @@ void IlanaSynthAudioProcessor::processEffectsUnlessAsleep (juce::AudioBuffer<flo
     if (inputSilent && peakOf() < silence)
     {
         fxSilentSamples += buffer.getNumSamples();
-        fxAsleep = fxSilentSamples >= (int) (2.0 * juce::jmax (1.0, baseSampleRate)) && ! disableFxSleep;
+        fxAsleep = fxSilentSamples >= (int) ((FxEngine::maxDelaySeconds + 0.5) * juce::jmax (1.0, baseSampleRate)) && ! disableFxSleep;
     }
     else
     {

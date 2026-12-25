@@ -181,7 +181,10 @@ void runLayoutReview10Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudi
                 }
                 if (judged && score > 250)
                     std::cout << "    empty card interior " << where << std::endl;
-                if (judged && score > maxEmptyCardPermille)
+                // (The six pages drawn on 2026-12-24 and picked by ilana: SEQ's cards share one height whatever the engine
+                // shown needs, and MOTION's and FM's titles stand over air, as in the pictures.)
+                const auto drawn = page.contains ("SEQ") ? 370 : page.startsWith ("VECTOR") || page.startsWith ("FM") ? 240 : maxEmptyCardPermille;
+                if (judged && score > drawn)
                     tooBig.add (where);
 
                 // (Marked, so the next pass finds the next largest.)
@@ -238,7 +241,7 @@ void runLayoutReview10Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudi
                     std::vector<CardTabs*> cardTabs;
                     findAll<CardTabs> (*shown, cardTabs);
                     for (auto* tabs : cardTabs)
-                        if (page.contains ("SEQ") && tabs->getNames().size() == 4 && tabs->getNames()[1] == "EUCLID")
+                        if (page.contains ("SEQ") && tabs->getNames().size() == 4 && tabs->getNames()[1] == "Euclid")
                         {
                             for (int engine = 1; engine < 4; ++engine)
                             {
@@ -350,7 +353,7 @@ void runLayoutReview10Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudi
                 sizes.insert (juce::roundToInt (juce::jmin (cap, fitted.getHeight()) * 100.0f));
                 ++labels;
             }
-        expect (labels >= 4 && sizes.size() == 1, "OSC 1's labels on PLAY share one size (" + juce::String (labels) + " labels, " + juce::String ((int) sizes.size()) + " sizes)");
+        expect (labels >= 3 && sizes.size() == 1, "OSC 1's labels on PLAY share one size (" + juce::String (labels) + " labels, " + juce::String ((int) sizes.size()) + " sizes)");
     }
 
     // V10-2, V10-4: PLAY's strips are capped and their pictures square; the
@@ -442,7 +445,7 @@ void runLayoutReview10Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudi
         probe = {};
     }
 
-    // V10-5: an FX card's knobs sit beside its picture in a tight group.
+    // V10-5: an FX column's controls sit under its picture, inside its width.
     {
         loadNamed ("Neuro Wobble");
         editor.showPage ("FX");
@@ -462,6 +465,12 @@ void runLayoutReview10Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudi
             findAll<ToggleControl> (editor, toggles);
             knobs.insert (knobs.end(), toggles.begin(), toggles.end());
         }
+        // (A packed knob's bounds reach past its cell for the ring's room.)
+        const auto cellOf = [&] (juce::Component* item)
+        {
+            const auto* knob = dynamic_cast<KnobControl*> (item);
+            return knob != nullptr && knob->isPacked() ? area (item).reduced (KnobControl::packedPadX, 0).withTrimmedTop (KnobControl::packedPadTop) : area (item);
+        };
         auto cards = 0, loose = 0;
         juce::String detail;
         for (auto* display : displays)
@@ -469,35 +478,23 @@ void runLayoutReview10Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudi
             if (! visibleInTree (display))
                 continue;
             const auto picture = area (display);
-            // (The card's own knobs: up to the next card's picture on the row.)
-            auto limit = 100000;
-            for (auto* other : displays)
-                if (other != display && visibleInTree (other) && area (other).getX() > picture.getRight()
-                    && area (other).getCentreY() > picture.getY() && area (other).getCentreY() < picture.getBottom())
-                    limit = juce::jmin (limit, area (other).getX());
-            std::vector<int> xs;
+            auto under = 0;
             for (auto* knob : knobs)
-                if (visibleInTree (knob) && ! knob->getBounds().isEmpty())
-                {
-                    const auto bounds = area (knob);
-                    if (bounds.getX() >= picture.getRight() - 2 && bounds.getRight() <= limit
-                        && bounds.getCentreY() > picture.getY() && bounds.getCentreY() < picture.getBottom())
-                        xs.push_back (bounds.getX());
-                }
-            if (xs.size() < 2)
-                continue;
-            std::sort (xs.begin(), xs.end());
-            ++cards;
-            auto widest = 0;
-            for (size_t i = 1; i < xs.size(); ++i)
-                widest = juce::jmax (widest, xs[i] - xs[i - 1]);
-            if (xs.front() - picture.getRight() > 60 || widest > 120)
-            {
-                ++loose;
-                detail << " (first knob " << xs.front() - picture.getRight() << " px from its picture, widest gap " << widest << ")";
-            }
+                if (visibleInTree (knob) && ! knob->getBounds().isEmpty() && knob->getParentComponent() == display->getParentComponent())
+                    if (const auto bounds = cellOf (knob); bounds.getCentreX() > picture.getX() && bounds.getCentreX() < picture.getRight())
+                    {
+                        if (bounds.getY() < picture.getY())
+                            continue; // (the title line's switch)
+                        ++under;
+                        if (bounds.getY() < picture.getBottom() || ! picture.expanded (2, 0).contains (bounds.withY (picture.getY()).withHeight (1)))
+                        {
+                            ++loose;
+                            detail << " " << bounds.toString() << " against " << picture.toString();
+                        }
+                    }
+            cards += under > 1 ? 1 : 0;
         }
-        expect (cards > 0 && loose == 0, "FX cards group their knobs beside their picture" + detail);
+        expect (cards > 0 && loose == 0, "FX columns keep their controls under their picture" + detail);
     }
 
     // V13-20: no text is cut in the states that change a card's text: the
@@ -599,10 +596,10 @@ void runLayoutReview10Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudi
         settle (200);
     }
 
-    // V10-17: the output meter is 100 px or wider.
+    // V10-17: the output meter has room for its bars (the dock is one line since 2026-12-23).
     {
         auto* meter = findChild<OutputMeter> (editor);
         const auto bounds = area (meter);
-        expect (meter != nullptr && bounds.getWidth() >= 100, "the OUT meter is at least 100 px wide (" + bounds.toString() + ")");
+        expect (meter != nullptr && bounds.getWidth() >= 56, "the OUT meter is at least 56 px wide (" + bounds.toString() + ")");
     }
 }

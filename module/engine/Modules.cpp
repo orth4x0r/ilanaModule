@@ -301,21 +301,37 @@ class AirwindowsBox : public Module
 public:
     void prepare (double sr) override
     {
+        sampleRate = sr;
         fx.prepare (sr, maxChunk);
         fx.preload (0);
     }
     void warm (const float* params) override { fx.preload ((int) params[0]); }
-    void reset() override { fx.reset(); }
+    void reset() override { fx.reset(); sleep = {}; }
     void process (const ProcessArgs& a) override
     {
+        const auto peakOf = [&a] (const float* l, const float* r)
+        {
+            float peak = 0.0f;
+            for (int i = 0; i < a.n; ++i) peak = std::max ({ peak, std::abs (l[i]), std::abs (r[i]) });
+            return peak;
+        };
         float* L = a.audioOut[0][0];
         float* R = a.audioOut[0][1];
         std::copy_n (a.audioIn[0][0], a.n, L);
         std::copy_n (a.audioIn[0][1], a.n, R);
         const std::array<float, 5> knobs { a.param (1), a.param (2), a.param (3), a.param (4), a.param (5) };
+        if (sleep.skips (peakOf (L, R)))
+        {
+            std::fill_n (L, a.n, 0.0f);
+            std::fill_n (R, a.n, 0.0f);
+            return;
+        }
         fx.process (L, R, a.n, (int) a.param (0), knobs, a.param (6));
+        sleep.ran (peakOf (L, R), a.n, sampleRate);
     }
 private:
+    SilenceSleep sleep;
+    double sampleRate = 48000.0;
     airwindows::Module fx;
 };
 

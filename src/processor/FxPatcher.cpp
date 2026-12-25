@@ -549,7 +549,7 @@ void IlanaSynthAudioProcessor::reconcileFxPatch()
             if (feeders.empty())
                 graph.connect ({ PatchGraph::inputNodeId, 0 }, { id, 0 });
             graph.connect ({ id, 0 }, { PatchGraph::outputNodeId, 0 });
-            graph.moveNode (PatchGraph::outputNodeId, x + 180.0f, y);
+            graph.moveNode (PatchGraph::outputNodeId, x + 130.0f, y);
         }
 
         for (const auto& node : std::vector<PatchGraph::Node> (graph.nodes()))

@@ -7,6 +7,7 @@
 
 #include "AnimationUtils.h"
 #include "IlanaLookAndFeel.h"
+#include "pages/PageLook.h"
 #include "../processor/PatchGraph.h"
 
 // The cable view (roadmap step A): a patch graph (processor/PatchGraph.h)
@@ -70,9 +71,11 @@ public:
     };
 
     // Design sizes, on the 10 px grid.
-    static constexpr float nodeWidth = 130.0f;
-    static constexpr float nodeHeight = 50.0f;
-    static constexpr float fixedWidth = 90.0f;
+    // (Boxes with a small picture inside, 2026-12-24: 110 x 80; the owner may give some more width, widthOf.)
+    static constexpr float nodeWidth = 110.0f;
+    static constexpr float nodeHeight = 80.0f;
+    static constexpr float fixedWidth = 60.0f, fixedHeight = 52.0f;
+    static constexpr float nameHeight = 26.0f, footHeight = 9.0f; // over and under a box's picture
     static constexpr float portRadius = 5.0f;
     static constexpr float grid = 10.0f;
 
@@ -139,11 +142,12 @@ public:
     // for which isModSource is true is a modulation cable: it lands on the
     // top edge of the box it goes to (not on its audio input), is drawn thin
     // with a tag (modTagOf) by its end, and is dropped anywhere on a box.
-    // decorateNode paints into a node's box after its name (e.g. a wave).
+    // decorateNode paints a box's picture (the area inside its well).
     std::function<bool (const PatchGraph::Node&)> isModSource;
     std::function<juce::String (const PatchGraph::Cable&)> modTagOf;
     std::function<void (juce::Graphics&, const PatchGraph::Node&, juce::Rectangle<float>)> decorateNode;
     std::function<bool (const PatchGraph::Node&)> bypassable;
+    std::function<float (const PatchGraph::Node&)> widthOf; // optional: a box's own width
 
     // How menus open. The tests swap it for one that picks an item.
     std::function<void (juce::PopupMenu&, std::function<void (int)>)> openMenu = [this] (juce::PopupMenu& menu, std::function<void (int)> done)
@@ -164,6 +168,8 @@ public:
         origin = { std::round (origin.x / grid) * grid, std::round (origin.y / grid) * grid };
         repaint();
     }
+
+    float boxWidth (const PatchGraph::Node& node) const { return node.isFixed() ? fixedWidth : widthOf ? widthOf (node) : nodeWidth; }
 
     // The graph point under a point of this view (view pixels).
     juce::Point<float> graphPointAt (juce::Point<float> viewPosition) const { return viewPosition / zoom - origin; }
@@ -323,9 +329,10 @@ public:
     // Geometry (public for the tests).
     juce::Rectangle<float> nodeBounds (const PatchGraph::Node& node) const
     {
-        const auto width = node.isFixed() ? fixedWidth : nodeWidth;
         const auto slide = slideOf (node.id);
-        return { origin.x + node.x + slide.x, origin.y + node.y + slide.y, width, nodeHeight };
+        const auto box = juce::Rectangle<float> (origin.x + node.x + slide.x, origin.y + node.y + slide.y, boxWidth (node), nodeHeight);
+        // (VOICES and OUT are smaller, in the middle of the same row.)
+        return node.isFixed() ? box.withSizeKeepingCentre (fixedWidth, fixedHeight) : box;
     }
 
     juce::Point<float> portPosition (PatchGraph::Port port, bool input) const
@@ -428,7 +435,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         using namespace IlanaTheme;
-        paintWell (g, getLocalBounds().toFloat(), 8.0f);
+        PageLook::paintFootWell (g, getLocalBounds());
         g.addTransform (juce::AffineTransform::scale (zoom));
 
         // A quiet dot grid every 20 px, so the 10 px snapping has something to sit on.
@@ -1208,7 +1215,7 @@ private:
 
     // A forward cable that is not routed round the boxes hangs: the sag
     // grows with its length up to 14 px.
-    float sagFor (juce::Point<float> from, juce::Point<float> to) const { return motion ? juce::jmin (14.0f, from.getDistanceFrom (to) * 0.06f) : 0.0f; }
+    float sagFor (juce::Point<float> from, juce::Point<float> to) const { return motion ? juce::jmin (14.0f, juce::jmax (0.0f, from.getDistanceFrom (to) - 60.0f) * 0.06f) : 0.0f; }
 
     juce::Point<float> cableEnd (const PatchGraph::Cable& cable) const
     {
@@ -1309,7 +1316,7 @@ private:
         for (const auto& node : graph.nodes())
             if (isShown (node))
             {
-                const auto box = toMap ({ node.x, node.y, node.isFixed() ? fixedWidth : nodeWidth, nodeHeight });
+                const auto box = toMap ({ node.x, node.y, boxWidth (node), nodeHeight });
                 g.setColour (colourFor (node).withAlpha (node.bypassed ? 0.3f : 0.75f));
                 g.fillRoundedRectangle (box, juce::jmin (2.0f, box.getHeight() * 0.5f));
             }
@@ -1431,8 +1438,8 @@ private:
     // it now feeds onwards moves right as far as it takes (10 px grid).
     void makeRoomFor (PatchGraph::Graph& g, PatchGraph::NodeId id, PatchGraph::NodeId from, PatchGraph::NodeId to, juce::Point<float> was) const
     {
-        constexpr float gap = 30.0f;
-        const auto width = [] (const PatchGraph::Node& node) { return node.isFixed() ? fixedWidth : nodeWidth; };
+        constexpr float gap = 20.0f;
+        const auto width = [this] (const PatchGraph::Node& node) { return boxWidth (node); };
         const auto canMove = [this] (const PatchGraph::Node& node) { return ! node.isInput() && (! movable || movable (node)); };
 
         auto columnFree = true;
@@ -1839,9 +1846,9 @@ private:
         juce::Path path;
         path.startNewSubPath (from);
         const auto dx = to.x - from.x;
-        if (dx >= 20.0f)
+        if (dx >= 10.0f)
         {
-            const auto pull = juce::jmax (30.0f, dx * 0.5f);
+            const auto pull = juce::jmax (18.0f, dx * 0.5f);
             path.cubicTo (from.translated (pull, 0.0f), to.translated (-pull, 0.0f), to);
 
             // A long cable that would run behind a box goes round the patch
@@ -1913,11 +1920,11 @@ private:
         auto colour = source != nullptr ? colourFor (*source) : Ui::text2;
         const auto hovered = ! selected && drag.kind == DragKind::none && hoverCable >= 0 && hoverCable < (int) graph.cables().size()
                              && graph.cables()[(size_t) hoverCable].from == cable.from && graph.cables()[(size_t) hoverCable].to == cable.to;
-        colour = colour.withAlpha (selected || hovered ? 1.0f : 0.35f + 0.5f * juce::jlimit (0.0f, 1.0f, std::abs (cable.gain)));
+        colour = colour.withAlpha (selected || hovered ? 1.0f : 0.45f + 0.55f * juce::jlimit (0.0f, 1.0f, std::abs (cable.gain)));
         // A cable out of a bypassed or unused box carries nothing: drawn faint, like the box (UI review 27).
         if (source != nullptr && source->bypassed && ! selected && ! hovered)
             colour = colour.withMultipliedAlpha (0.4f);
-        const auto width = selected ? 2.6f : hovered ? 2.4f : 2.0f;
+        const auto width = selected ? 3.2f : hovered ? 2.8f : 2.4f;
 
         if (isModCable (cable))
         {
@@ -1988,54 +1995,62 @@ private:
         }
     }
 
-    // A node's text keeps a minimum size on the screen (about 10 px) when the view is
-    // zoomed out, up to 1.45 times its design size, so the node types stay readable (S7-10).
-    float legibleSize (float designSize) const { return juce::jmin (designSize * 1.45f, juce::jmax (designSize, 10.0f / juce::jmax (0.05f, zoom))); }
-
     void paintNode (juce::Graphics& g, const PatchGraph::Node& node) const
     {
         using namespace IlanaTheme;
         const auto bounds = nodeBounds (node);
-        const auto colour = colourFor (node);
+        const auto colour = node.isFixed() ? Ui::text : colourFor (node);
         const auto selected = isSelected (node.id);
         const auto alpha = node.bypassed ? 0.45f : 1.0f;
 
         if (node.isFixed())
         {
-            g.setColour (Ui::raised);
-            g.fillRoundedRectangle (bounds, bounds.getHeight() * 0.5f);
-            g.setColour (selected ? Ui::text2 : Ui::line);
-            g.drawRoundedRectangle (bounds.reduced (0.5f), bounds.getHeight() * 0.5f, 1.0f);
-            g.setColour (Ui::text2);
-            g.setFont (pillFont());
+            g.setColour (selected ? Ui::hover.brighter (0.08f) : Ui::hover);
+            g.fillRoundedRectangle (bounds, 9.0f);
+            g.setColour (Ui::text);
+            g.setFont (font (14.5f, true));
             g.drawText (juce::String (node.label), bounds, juce::Justification::centred, false);
         }
         else
         {
-            g.setColour (Ui::panel);
-            g.fillRoundedRectangle (bounds, 8.0f);
-            g.setColour (colour.withAlpha (0.08f * alpha));
-            g.fillRoundedRectangle (bounds.reduced (1.0f), 7.0f);
             const auto hovered = ! selected && node.id == hoverNode && drag.kind == DragKind::none;
-            g.setColour (selected ? colour : hovered ? colour.withAlpha (0.45f) : Ui::line);
-            g.drawRoundedRectangle (bounds.reduced (0.5f), 8.0f, selected ? 1.5f : 1.0f);
+            g.setColour (hovered ? Ui::raised : Ui::panel.interpolatedWith (Ui::raised, 0.5f));
+            g.fillRoundedRectangle (bounds, 9.0f);
 
-            auto inner = bounds.reduced (14.0f, 8.0f).toNearestInt();
-            auto top = inner.removeFromTop (inner.getHeight() / 2);
-            paintTag (g, { (float) top.getX() + 3.0f, (float) top.getCentreY() }, colour.withMultipliedAlpha (alpha));
-            g.setColour (Ui::text.withAlpha (alpha));
-            g.setFont (font (legibleSize (TextSize::body), true));
-            drawFitted (g, juce::String (node.label), top.withTrimmedLeft (12), juce::Justification::centredLeft, 1, TextSize::minPassive);
+            // Its name in its colour, what it is quietly at the right, its picture from edge to edge under them.
+            auto inner = bounds;
+            auto top = inner.removeFromTop (nameHeight).reduced (10.0f, 0.0f);
+            inner.removeFromBottom (footHeight);
+            g.setColour (Ui::well);
+            g.fillRect (inner);
+            const auto nameFont = juce::Font (font (15.6f, true));
+            const juce::String name (node.label);
+            g.setColour (colour.withMultipliedAlpha (alpha));
+            g.setFont (nameFont);
+            drawFitted (g, name, top, juce::Justification::centredLeft, 1, TextSize::minPassive);
 
-            juce::String status = statusOf ? statusOf (node) : node.bypassed ? "BYPASSED" : juce::String();
+            juce::String status = statusOf ? statusOf (node) : node.bypassed ? "Off" : juce::String();
             if (status.isEmpty() && cpuOf && ! statusOf)
                 if (const auto cpu = cpuOf (node.id); cpu >= 0.0f)
-                    status = juce::String (cpu * 100.0f, cpu < 0.1f ? 2 : 1) + "% CPU";
-            g.setColour (Ui::text3);
-            g.setFont (font (legibleSize (TextSize::tiny), false, true));
-            drawFitted (g, status, inner.withTrimmedLeft (12), juce::Justification::centredLeft, 1, TextSize::minPassive);
+                    status = juce::String (cpu * 100.0f, cpu < 0.1f ? 2 : 1) + "%";
+            const auto room = top.withTrimmedLeft (juce::GlyphArrangement::getStringWidth (nameFont, name) + 6.0f);
+            if (room.getWidth() > 16.0f)
+            {
+                g.setColour (Ui::text3);
+                g.setFont (font (12.9f));
+                drawFitted (g, status, room, juce::Justification::centredRight, 1, TextSize::minPassive);
+            }
             if (decorateNode)
-                decorateNode (g, node, bounds);
+            {
+                juce::Graphics::ScopedSaveState state (g);
+                g.reduceClipRegion (inner.getSmallestIntegerContainer());
+                decorateNode (g, node, inner.reduced (8.0f, 5.0f));
+            }
+            if (selected)
+            {
+                g.setColour (colour);
+                g.drawRoundedRectangle (bounds, 9.0f, 1.8f);
+            }
         }
 
         // A box an LFO cable is being dragged over.
@@ -2060,10 +2075,17 @@ private:
             const auto hovered = drag.kind == DragKind::none && hoverPort == port && hoverInput == input;
             const auto radius = portRadius + (target || hovered ? 1.5f : 0.0f);
             const auto disc = juce::Rectangle<float> (radius * 2.0f, radius * 2.0f).withCentre (centre);
-            g.setColour (connected || target ? colour.withMultipliedAlpha (alpha) : Ui::raised);
-            g.fillEllipse (disc);
-            g.setColour (target ? Ui::text : colour.withAlpha (0.8f * alpha));
-            g.drawEllipse (disc.reduced (0.5f), target ? 2.0f : 1.2f);
+            // (A dark ring keeps the dot clear of its box and its cable.)
+            g.setColour (Ui::well);
+            g.fillEllipse (disc.expanded (1.0f));
+            const auto dot = Ui::well.interpolatedWith (colour, node.bypassed ? 0.45f : 1.0f);
+            g.setColour (connected || target ? dot : Ui::raised);
+            g.fillEllipse (disc.reduced (0.6f));
+            if (target || ! connected)
+            {
+                g.setColour (target ? Ui::text : dot);
+                g.drawEllipse (disc.reduced (1.1f), target ? 2.0f : 1.2f);
+            }
         };
         for (int p = 0; p < node.numInputs; ++p)
             paintPort ({ node.id, p }, true);
@@ -2078,8 +2100,7 @@ private:
         {
             if (! isShown (node))
                 continue;
-            const auto width = node.isFixed() ? fixedWidth : nodeWidth;
-            const juce::Rectangle<float> box (node.x, node.y, width, nodeHeight);
+            const juce::Rectangle<float> box (node.x, node.y, boxWidth (node), nodeHeight);
             area = area.isEmpty() ? box : area.getUnion (box);
         }
         return area;

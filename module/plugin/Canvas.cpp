@@ -20,7 +20,6 @@ namespace ilm
 namespace
 {
 using namespace IlanaTheme;
-constexpr float minZoom = 0.3f, maxZoom = 2.0f;
 constexpr int worldSize = 8000;
 constexpr float chatTabRoom = 14.0f; // (the CLAUDE tab on the right edge)
 
@@ -784,7 +783,15 @@ void Canvas::setZoom (float z, juce::Point<float> anchor)
     updateTransform();
 }
 
-void Canvas::fitAll (bool readable)
+void Canvas::fitStep()
+{
+    const auto zoomWas = zoom;
+    const auto panWas = pan;
+    fitTo (wordsZoom, true);
+    if (juce::approximatelyEqual (zoom, zoomWas) && pan.getDistanceFrom (panWas) < 0.5f) fitAll();
+}
+
+void Canvas::fitTo (float smallest, bool fromTheStart)
 {
     if (views.empty()) return;
     juce::Rectangle<float> all;
@@ -806,13 +813,12 @@ void Canvas::fitAll (bool readable)
         }
     const auto area = getLocalBounds().toFloat().reduced (14.0f, 12.0f).withTrimmedRight (chatTabRoom);
     const float wanted = juce::jmin (area.getWidth() / all.getWidth(), area.getHeight() / all.getHeight());
-    constexpr float readableZoom = 0.8f; // (names 9.2 px -> 7.4: still read at 175 %)
-    zoom = juce::jlimit (readable ? readableZoom : minZoom, 1.0f, wanted);
+    zoom = juce::jlimit (smallest, 1.0f, wanted);
     pan = area.getCentre() - all.getCentre() * zoom;
     // Opening, from the top left corner, where the patch begins; a patch too
     // tall to fit always from its top.
-    if (readable || wanted < zoom) pan.y = area.getY() - all.getY() * zoom;
-    if (readable && all.getWidth() * zoom > area.getWidth()) pan.x = area.getX() - all.getX() * zoom;
+    if (fromTheStart || wanted < zoom) pan.y = area.getY() - all.getY() * zoom;
+    if (fromTheStart && all.getWidth() * zoom > area.getWidth()) pan.x = area.getX() - all.getX() * zoom;
     updateTransform();
 }
 
@@ -1143,7 +1149,7 @@ bool Canvas::keyPressed (const juce::KeyPress& key)
         removeBox (selected);
         return true;
     }
-    if (key.getTextCharacter() == 'f' || key.getTextCharacter() == 'F') { fitAll(); return true; }
+    if (key.getTextCharacter() == 'f' || key.getTextCharacter() == 'F') { fitStep(); return true; }
     if (key == juce::KeyPress ('g', juce::ModifierKeys::commandModifier, 0) && picked.size() > 1) { groupBoxes (picked); return true; }
     return false;
 }

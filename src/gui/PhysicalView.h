@@ -131,9 +131,14 @@ public:
     void paint (juce::Graphics& g) override
     {
         const auto bounds = getLocalBounds().toFloat();
-        IlanaTheme::paintWell (g, bounds, 8.0f);
+        IlanaTheme::paintWell (g, *this, bounds, 8.0f);
         const auto accent = colour;
         const auto excite = (int) read ("_excite");
+        if (inColumn())
+        {
+            paintColumnString (g, bounds, excite);
+            return;
+        }
         // The modal guitar and the bowed string carry their own body: the instrument is drawn at the strip's
         // left, as big as SIZE and SCALE make it, and named (UI review 30).
         const auto modal = excite == 12 || excite == 13 || excite == 15;
@@ -145,12 +150,17 @@ public:
         const auto bodyArea = area.removeFromBottom (noBandNeeded ? 0.0f : compact ? juce::jlimit (10.0f, 18.0f, area.getHeight() * 0.2f)
                                                                                     : juce::jlimit (26.0f, 48.0f, area.getHeight() * 0.16f));
         area.removeFromBottom (noBandNeeded ? 0.0f : compact ? 4.0f : 8.0f);
+        // (A narrow picture, a column's: the instrument stands under its string, not at its left.)
+        const auto stacked = modal && compact && area.getWidth() < 340.0f;
+        const auto instrumentArea = stacked ? area.removeFromBottom (36.0f).reduced ((float) IlanaTheme::Space::s4, 0.0f) : area; // off-grid
         // The page's picture keeps a footer for the string's ruler (A16-4).
         const auto footer = compact ? juce::Rectangle<float>() : area.removeFromBottom (13.0f);
         const auto stringY = area.getCentreY() + (modal && compact ? 0.0f : area.getHeight() * 0.12f);
         auto left = area.getX() + 12.0f;
         const auto right = area.getRight() - 12.0f;
-        if (modal)
+        if (stacked)
+            paintInstrument (g, instrumentArea, excite == 13, accent, true);
+        else if (modal)
             left = juce::jmin (right - 120.0f, paintInstrument (g, area, excite == 13, accent) + 22.0f);
         const auto strike = excitePosition();
 
@@ -336,7 +346,114 @@ public:
         }
     }
 
+    // The body it rings in, in words: the size of a modal instrument, or the BODY / BOARD that is on. Empty: none.
+    juce::String instrumentNote() const
+    {
+        const auto excite = (int) read ("_excite");
+        const auto name = excite == 12 || excite == 13 ? ModalMarks::name (excite, false, juce::jlimit (0.25f, 4.0f, read ("_modal_size")))
+                                                       : hasBody() ? bodyName() : juce::String();
+        return name.substring (0, 1).toUpperCase() + name.substring (1).toLowerCase();
+    }
+
 private:
+    // PLAY's column: the picture runs edge to edge under the instrument's name (the "flat" well).
+    bool inColumn() const { return compact && getProperties()["well"].toString() == "flat"; }
+
+    // The string as the sheet draws it (ilana 2026-12-24, the "Side by side" picture): the shape it rings in, mirrored
+    // round its rest, bright on the side it is on; the motion takes the bright line while it sounds. What strikes it stands
+    // over its place. (The card names the body on the title's line: instrumentNote.)
+    void paintColumnString (juce::Graphics& g, juce::Rectangle<float> bounds, int excite) const
+    {
+        const auto area = bounds.reduced ((float) IlanaTheme::Space::s12, (float) IlanaTheme::Space::s4);
+        const auto centreY = area.getCentreY() + 4.0f;
+        const auto swing = area.getHeight() * 0.34f;
+        const auto left = area.getX() + 4.0f, right = area.getRight() - 4.0f;
+        const auto strike = excitePosition();
+
+        // Its first five modes as this exciter leaves them there, the tallest place a full swing high.
+        constexpr int points = 120;
+        std::array<float, (size_t) points + 1> shape {}, motion {};
+        auto tallest = 1.0e-4f, sounding = 0.0f;
+        for (const auto level : modeLevel)
+            sounding += (float) std::abs (level);
+        sounding = juce::jlimit (0.0f, 1.0f, sounding * 6.0f);
+        const auto rolloff = 0.7 + 0.8 * (1.0 - (double) exciterHardness());
+        for (int i = 0; i <= points; ++i)
+        {
+            const auto x = juce::MathConstants<double>::pi * (double) i / points;
+            auto rest = 0.0, live = 0.0;
+            for (int n = 1; n <= 5; n += 2)
+                rest += std::abs (std::sin (juce::MathConstants<double>::pi * n * strike)) / std::pow ((double) n, rolloff) * std::sin (n * x) * (n == 1 ? 1.6 : 0.8);
+            for (int n = 1; n <= numModes; ++n)
+                live += modeLevel[(size_t) n - 1] * std::sin (n * x) * std::cos (modePhase[(size_t) n - 1]);
+            shape[(size_t) i] = (float) rest;
+            motion[(size_t) i] = juce::jlimit (-1.2f, 1.2f, (float) live);
+            tallest = juce::jmax (tallest, std::abs ((float) rest));
+        }
+        const auto line = [&] (float amount, float alpha, float width, float moving)
+        {
+            juce::Path path;
+            for (int i = 0; i <= points; ++i)
+            {
+                const auto still = shape[(size_t) i] / tallest * amount;
+                const juce::Point<float> at (left + (right - left) * (float) i / (float) points, centreY - swing * (still + (motion[(size_t) i] - still) * moving));
+                if (i == 0) path.startNewSubPath (at); else path.lineTo (at);
+            }
+            g.setColour (colour.withAlpha (alpha));
+            g.strokePath (path, juce::PathStrokeType (width, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        };
+        line (-1.0f, 0.35f, 1.3f, 0.0f);
+        line (-0.6f, 0.4f, 1.3f, 0.0f);
+        line (0.6f, 0.55f, 1.5f, 0.0f);
+        if (sounding > 0.01f)
+            line (1.0f, 0.35f * sounding, 1.3f, 0.0f);
+        line (1.0f, 1.0f, 2.4f, sounding);
+
+        // Nut and bridge.
+        g.setColour (IlanaTheme::Ui::text2);
+        for (const auto x : { left, right })
+            g.fillRoundedRectangle (juce::Rectangle<float> (4.0f, swing * 1.6f).withCentre ({ x, centreY }), 1.5f);
+
+        // What sets it going, over its place on the string: a pick, a hammer's head, a bow, a tine's block.
+        const auto ex = left + (right - left) * strike;
+        const auto engineExciter = excite == 14 ? juce::roundToInt (read ("_me_exciter")) : -1;
+        const auto y = juce::jmax (area.getY() + 7.0f, centreY - swing - 8.0f + (1.0f - hammerLift()) * 4.0f);
+        g.setColour (IlanaTheme::Ui::text);
+        if (excite == 4 || excite == 13 || engineExciter == 0)
+        {
+            const auto sway = sounding > 0.01f ? (float) std::sin (clock * 3.0) * 8.0f : 0.0f;
+            g.drawLine (ex - 22.0f + sway, y - 2.0f, ex + 30.0f + sway, y + 4.0f, 2.4f);
+        }
+        else if (excite == 5 || excite == 9 || excite == 11 || excite == 16 || engineExciter == 2 || engineExciter == 3 || engineExciter == 5)
+        {
+            g.fillRoundedRectangle (juce::Rectangle<float> (12.0f, 9.0f).withCentre ({ ex, y }), 3.5f);
+        }
+        else if (excite == 7 || excite == 8)
+        {
+            g.fillRoundedRectangle (juce::Rectangle<float> (5.0f, 13.0f).withCentre ({ ex, y }), 2.0f);
+        }
+        else
+        {
+            juce::Path pick;
+            pick.startNewSubPath (ex, y - 7.0f);
+            pick.lineTo (ex + 5.0f, y + 2.0f);
+            pick.lineTo (ex, y + 7.0f);
+            pick.lineTo (ex - 5.0f, y + 2.0f);
+            pick.closeSubPath();
+            g.fillPath (pick);
+        }
+
+        // Feedback: the amp's rings coming back at the string from the right.
+        if (excite == 10)
+            for (int wave = 0; wave < 3; ++wave)
+            {
+                const auto r = 8.0f + 7.0f * (float) wave;
+                juce::Path arc;
+                arc.addCentredArc (right - 6.0f, centreY, r, r, 0.0f, -juce::MathConstants<float>::pi * 0.8f, -juce::MathConstants<float>::pi * 0.2f, true);
+                g.setColour (colour.withAlpha ((0.3f + 0.6f * juce::jlimit (0.0f, 1.0f, bodyGlow)) * (1.0f - 0.25f * (float) wave)));
+                g.strokePath (arc, juce::PathStrokeType (1.6f));
+            }
+    }
     bool compact = false;
     static constexpr int numModes = 16;
 
@@ -358,7 +475,7 @@ private:
     // beside it the name of the size (the real instruments of ModalMarks.h: violin x1, viola x1.17, ...) with both
     // factors. Fills a fixed zone at the left of `area` whatever the size, so the string beside it never
     // jumps; returns the zone's right edge.
-    float paintInstrument (juce::Graphics& g, juce::Rectangle<float> area, bool bowed, juce::Colour accent) const
+    float paintInstrument (juce::Graphics& g, juce::Rectangle<float> area, bool bowed, juce::Colour accent, bool nameOnly = false) const
     {
         const auto size = juce::jlimit (0.25f, 4.0f, read ("_modal_size"));
         const auto scale = juce::jlimit (0.5f, 2.0f, read ("_modal_scale"));
@@ -432,12 +549,14 @@ private:
         // The name of the size and the two factors, on a fixed column.
         const auto textX = area.getX() + 4.0f + maxBodyL + maxNeckL - maxBodyL * 0.06f + headL + 10.0f;
         const auto nameFont = IlanaTheme::font (IlanaTheme::TextSize::label, true);
-        const auto textWidth = 150.0f;
+        const auto textWidth = nameOnly ? juce::jmax (0.0f, area.getRight() - textX) : 150.0f;
         const auto lineH = juce::jmin (area.getHeight() * 0.5f, nameFont.getHeight() + 2.0f);
         auto text = juce::Rectangle<float> (textX, midY - lineH, textWidth, lineH * 2.0f);
         g.setFont (nameFont);
         g.setColour (IlanaTheme::Ui::text);
-        g.drawText (ModalMarks::name (bowed ? 13 : 12, false, size), text.removeFromTop (lineH).toNearestInt(), juce::Justification::centredLeft);
+        g.drawText (ModalMarks::name (bowed ? 13 : 12, false, size), (nameOnly ? text : text.removeFromTop (lineH)).toNearestInt(), juce::Justification::centredLeft);
+        if (nameOnly) // (the two factors are on the knobs below)
+            return textX + textWidth;
         g.setColour (IlanaTheme::Ui::text2);
         g.drawText (juce::String::fromUTF8 ("BODY \xc3\x97") + factorText (size) + juce::String::fromUTF8 ("  NECK \xc3\x97") + factorText (scale),
                     text.toNearestInt(), juce::Justification::centredLeft);

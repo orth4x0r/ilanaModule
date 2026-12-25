@@ -70,7 +70,7 @@ ModuleEditor::ModuleEditor (ModuleProcessor& p) : juce::AudioProcessorEditor (p)
     };
     undoButton.onClick = [this] { undo(); };
     redoButton.onClick = [this] { redo(); };
-    fitButton.onClick = [this] { canvas->fitAll(); };
+    fitButton.onClick = [this] { canvas->fitStep(); };
     // Host automation moved slot knobs: the canvas shows them (no undo step).
     processor.onHostKnobs = [this] (const std::vector<std::tuple<int, std::string, float>>& moved)
     {

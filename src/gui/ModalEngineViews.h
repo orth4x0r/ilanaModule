@@ -131,7 +131,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         const auto area = plotArea();
-        IlanaTheme::paintWell (g, area, 4.0f);
+        IlanaTheme::paintWell (g, *this, area, 4.0f);
         const auto base = baseY();
         g.setFont (IlanaTheme::font (ModalViews::noteText));
         for (const auto hz : { 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0 })
@@ -468,7 +468,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         const auto area = getLocalBounds().toFloat();
-        IlanaTheme::paintWell (g, area, 4.0f);
+        IlanaTheme::paintWell (g, *this, area, 4.0f);
         const auto plot = area.reduced ((float) IlanaTheme::Space::s8, 0.0f).withTrimmedTop (compact ? 5.0f : 22.0f).withTrimmedBottom (compact ? 5.0f : 13.0f);
         const auto window = windowMs();
         if (! compact)

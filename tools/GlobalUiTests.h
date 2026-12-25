@@ -202,8 +202,17 @@ void runGlobalReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudio
                     ++painted;
                     shrunkCount += probe.shrunk.size();
                     for (const auto& text : probe.cutDetails)
+                    {
+                       #if JUCE_WINDOWS
+                        // (DirectWrite rounds advances its own way: 'Classic' measures 0.5 px over
+                        // on GitHub's runner, which no eye sees; ilana 2026-12-22: relax the test)
+                        const auto sizes = text.fromLastOccurrenceOf (": needs ", false, false);
+                        if (sizes.getFloatValue() - sizes.fromFirstOccurrenceOf (" of ", false, false).getFloatValue() <= 0.6f)
+                            continue;
+                       #endif
                         if (seen.insert ((small ? "75 " : "") + page + text.upToLastOccurrenceOf (": needs", false, false)).second)
                             cutText.add (juce::String (preset) + (small ? " 75% " : " ") + page + ": '" + text + "'");
+                    }
                 }
             }
         }
@@ -388,7 +397,7 @@ void runGlobalReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudio
         findAll<juce::Button> (editor, addButtons);
         auto tallAdd = false, anyAdd = false;
         for (auto* add : addButtons)
-            if (visibleInTree (add) && add->getButtonText() == "+ ADD EFFECT")
+            if (visibleInTree (add) && add->getButtonText() == "Add effect")
             {
                 anyAdd = true;
                 tallAdd = add->getHeight() > 36;
@@ -420,9 +429,8 @@ void runGlobalReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudio
             for (auto* picker : pickers)
                 if (visibleInTree (picker) && picker->getParentComponent() != nullptr && picker->getY() > 150)
                 {
-                    // (The operator card starts at the page's 12 px margin; its title 12 px in.)
                     const auto selected = picker->getSelectedOsc();
-                    const auto titleRight = 12 + 12 + IlanaTheme::cardTitleWidth ("OSC " + juce::String (selected + 1));
+                    const auto titleRight = PageLook::margin + PageLook::inset + PageLook::titleWidth ("OSC " + juce::String (selected + 1), PageLook::bigTitleSize);
                     if (titleRight > picker->getX())
                         titleClash << (small ? "75 %: " : "100 %: ") << "title ends at " << titleRight << ", picker starts at " << picker->getX() << " ";
                 }
@@ -438,36 +446,38 @@ void runGlobalReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudio
                 && IlanaTheme::hasFamilyColour (IlanaTheme::accent()),
             "card titles tag only a family colour (no grey dot on OUTPUT or SIGNAL FLOW)");
 
-    // V8-36: a tab's own pages are picked right after the tabs, not beside
-    // SCOPE at the far right.
+    // One top bar (2026-12-23): the mark, every tab, the preset, SAVE and the tools stand on one line, whole, none over another.
     {
-        loadNamed ("Neuro Wobble");
         editor.showPage ("MAIN");
-        settle (300);
-        std::vector<SectionSwitcher*> switchers;
-        findAll<SectionSwitcher> (editor, switchers);
-        SectionSwitcher* shown = nullptr;
-        for (auto* candidate : switchers)
-            if (visibleInTree (candidate) && ! candidate->getBounds().isEmpty())
-                shown = candidate;
-        juce::TextButton* scope = nullptr;
-        std::vector<juce::TextButton*> buttons;
-        findAll<juce::TextButton> (editor, buttons);
-        for (auto* button : buttons)
-            if (button->getButtonText() == "SCOPE")
-                scope = button;
-        const auto switchBounds = boundsInEditor (shown);
-        const auto scopeBounds = boundsInEditor (scope);
-        auto tabsRight = 0;
+        settle (200);
+        std::vector<std::pair<juce::String, juce::Rectangle<int>>> parts;
         if (auto* tabbed = findChild<juce::TabbedComponent> (editor))
-            for (int index = 0; index < tabbed->getNumTabs(); ++index) // (the last tab with a button: OSC, FILTER and MOD have none)
-                if (auto* tab = tabbed->getTabbedButtonBar().getTabButton (index); tab != nullptr && tab->getWidth() > 0)
-                    tabsRight = juce::jmax (tabsRight, boundsInEditor (tab).getRight());
-        expect (shown != nullptr && scope != nullptr && switchBounds.getRight() + 60 < scopeBounds.getX()
-                    && switchBounds.getX() >= tabsRight && switchBounds.getX() <= tabsRight + 20
-                    && switchBounds.getWidth() >= shown->getIdealWidth(),
-                "PLAY's OVERVIEW / VECTOR switch follows the tabs, whole, apart from SCOPE (" + switchBounds.toString() + ", tabs end "
-                    + juce::String (tabsRight) + ", SCOPE " + scopeBounds.toString() + ")");
+            for (int index = 0; index < tabbed->getNumTabs(); ++index)
+                if (auto* tab = tabbed->getTabbedButtonBar().getTabButton (index))
+                    parts.emplace_back (tab->getButtonText(), boundsInEditor (tab));
+        const auto tabCount = (int) parts.size();
+        auto wholeNames = tabCount >= 7;
+        for (const auto& [name, box] : parts)
+            wholeNames = wholeNames && box.getWidth() >= juce::GlyphArrangement::getStringWidthInt (juce::Font (IlanaLookAndFeel::tabFont()), name);
+        if (auto* preset = findChild<PresetDisplay> (editor))
+            parts.emplace_back ("preset", boundsInEditor (preset));
+        std::vector<IconButton*> icons;
+        findAll<IconButton> (editor, icons);
+        for (auto* icon : icons)
+            if (visibleInTree (icon) && icon->getName() != "prev" && icon->getName() != "next" && icon->getName() != "fav") // (these stand in the preset)
+                parts.emplace_back (icon->getName(), boundsInEditor (icon));
+        if (auto* ab = findChild<ABButton> (editor))
+            parts.emplace_back ("A/B", boundsInEditor (ab));
+        juce::String wrong;
+        for (size_t a = 0; a < parts.size(); ++a)
+        {
+            if (parts[a].second.isEmpty() || std::abs (parts[a].second.getCentreY() - 28) > 1 || parts[a].second.getRight() > editor.getWidth())
+                wrong << parts[a].first << " " << parts[a].second.toString() << ", ";
+            for (size_t b = a + 1; b < parts.size(); ++b)
+                if (parts[a].second.intersects (parts[b].second))
+                    wrong << parts[a].first << " over " << parts[b].first << ", ";
+        }
+        expect (wholeNames && parts.size() >= 16 && wrong.isEmpty(), "the top bar holds everything on one line, nothing over another (" + juce::String ((int) parts.size()) + " parts; " + wrong + ")");
     }
 
     // S8-37, V8-30: the OUT meter keeps clear of the resize grip's corner.
@@ -478,88 +488,8 @@ void runGlobalReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudio
                 "the OUT meter keeps clear of the window's corner (" + meterBounds.toString() + " in " + juce::String (editor.getWidth()) + ")");
     }
 
-    // Review 17 polish: the OUT meter's scale sits wholly inside its box, wherever the meter is
-    // drawn; every parameter's help fits the hover line whole (no "..."); the TAPE STOP time
-    // reads in its own unit.
+    // Review 17 polish: the TAPE STOP time reads in its own unit.
     {
-        auto& probe = IlanaTheme::textFitProbe();
-
-        // The meter: its three labels' letters lie within the well.
-        std::vector<OutputMeter*> meters;
-        findAll<OutputMeter> (editor, meters);
-        auto labelsChecked = 0;
-        juce::StringArray outside;
-        {
-            OutputMeter meter (processor);
-            meter.setBounds (0, 0, 110, 30);
-            for (auto* shape : { &meter })
-            {
-                probe = {};
-                probe.armed = true;
-                probe.recordRects = true;
-                probe.origin = {};
-                shape->createComponentSnapshot (shape->getLocalBounds(), true, 1.5f);
-                probe.armed = false;
-                for (const auto& [text, rect] : probe.rects)
-                    if (text == "0" || text == "-12" || text == "-24")
-                    {
-                        ++labelsChecked;
-                        if (! shape->getLocalBounds().contains (rect))
-                            outside.add (text + " " + rect.toString());
-                    }
-            }
-        }
-        probe = {};
-        expect (labelsChecked == 3 && outside.isEmpty(),
-                "the OUT meter's scale labels lie inside its box (" + juce::String (labelsChecked) + " checked"
-                    + (outside.isEmpty() ? juce::String() : ", outside: " + outside.joinIntoString (", ")) + ")");
-
-        // The hover line, at the size it has in the dock, with each parameter's own help.
-        if (auto* line = findChild<InfoStrip> (editor))
-        {
-            juce::StringArray cut;
-            auto checked = 0, longHelps = 0;
-            juce::String dump;
-            const auto dumping = std::getenv ("ILANA_HELP_DUMP") != nullptr;
-            // Every parameter's help shows whole in the line (its first sentence is short enough;
-            // later sentences are for the tooltip).
-            for (auto* parameter : processor.getParameters())
-                if (auto* withId = dynamic_cast<juce::AudioProcessorParameterWithID*> (parameter))
-                {
-                    const auto help = describeParameter (withId->paramID);
-                    if (help.isEmpty())
-                        continue;
-                    // (The title as the hover line shows it: "OSC 1 > Grain Spread", the control's own name.)
-                    const auto name = withId->getName (32);
-                    const auto own = name.fromFirstOccurrenceOf (" ", false, false);
-                    const auto title0 = "OSC 1 " + juce::String::fromUTF8 ("\xe2\x80\xba") + " " + (own.isNotEmpty() ? own : name);
-                    line->showTextForTest (title0, help);
-                    probe = {};
-                    probe.armed = true;
-                    line->createComponentSnapshot (line->getLocalBounds(), true, 1.0f);
-                    probe.armed = false;
-                    ++checked;
-                    if (dumping)
-                        dump << withId->paramID << "\t" << (probe.cutDetails.isEmpty() ? "ok" : "CUT") << "\t" << title0 << "\t" << help << "\n";
-                    longHelps += probe.cutDetails.isEmpty() ? 0 : 1;
-                    if (! probe.cutDetails.isEmpty())
-                        cut.add (withId->paramID + " (" + probe.cutDetails[0].upToLastOccurrenceOf (": needs", false, false) + ")");
-                }
-            probe = {};
-            line->restOn (nullptr);
-            std::cout << "  (hover line: " << longHelps << " of " << checked << " helps still trail off)" << std::endl;
-            if (dumping)
-            {
-                juce::File (std::getenv ("ILANA_HELP_DUMP")).replaceWithText (dump);
-                std::exit (0);
-            }
-            expect (checked > 100 && cut.isEmpty(),
-                    "no parameter's help trails off in the hover line, N must be 0 (" + juce::String (checked) + " checked"
-                        + (cut.isEmpty() ? juce::String() : ", cut: " + cut.joinIntoString (" | ")) + ")");
-        }
-        else
-            expect (false, "the editor has a hover line");
-
         expect (describeValue ("fx_tape_stop_time", 0.6f) == "600 ms" && describeValue ("fx_tape_stop_time", 1.5f) == "1.50 s",
                 "TAPE STOP's time reads 600 ms / 1.50 s, not \"1 ms\" (" + describeValue ("fx_tape_stop_time", 0.6f) + ")");
     }

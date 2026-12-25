@@ -218,8 +218,22 @@ void runRound3FixTests()
             const auto none = [] (int, juce::MidiBuffer&) {};
             render (legacy, 2, 1, none);
             check (legacy.getStateExciterLevelsForTest() == 1, "rc exciter: an old patch still playing its exciter keeps its levels");
+            // Undoing the load of another patch gives the old one its levels back (up to 20 dB apart), and redo the
+            // new one's (bug hunt 5).
+            const auto init = legacy.getFactoryPresetNames().indexOf ("Init");
+            legacy.performEdit ("Load Init", [&] { legacy.loadPresetByIndex (init); });
+            render (legacy, 60, 1, none);
+            const auto newer = legacy.getStateExciterLevelsForTest();
+            legacy.getUndoManager().undo();
+            render (legacy, 60, 1, none);
+            const auto undone = legacy.getStateExciterLevelsForTest();
+            legacy.getUndoManager().redo();
+            render (legacy, 60, 1, none);
+            check (newer == Voice::currentExciterLevels && undone == 1 && legacy.getStateExciterLevelsForTest() == newer,
+                   "rc exciter: undoing a preset load puts the old patch's levels back (" + std::to_string (undone) + ")");
+            legacy.getUndoManager().undo();
             setPlain (legacy, "osc1_excite", 0.0f);
-            render (legacy, 2, 1, none);
+            render (legacy, 60, 1, none);
             check (legacy.getStateExciterLevelsForTest() == Voice::currentExciterLevels,
                    "rc exciter: after the exciter changes, the patch takes today's trims");
         }

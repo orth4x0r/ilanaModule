@@ -384,6 +384,7 @@ public:
 
     // A small pill with just this name (PLAY's carousels): a dot, or the route count, then the name.
     void setCompactLabel (const juce::String& text);
+    int compactWidth() const; // (the pill as wide as its name)
 
     void paint (juce::Graphics& g) override;
 

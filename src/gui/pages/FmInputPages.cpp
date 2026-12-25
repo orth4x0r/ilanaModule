@@ -8,24 +8,26 @@ FmPage::FmPage (IlanaSynthAudioProcessor& p)
       algorithms (p),
       outputView (p),
       envelope (p, OperatorEnvEditor::Place::fmCard),
-      pageTabs ({ "BASIC", "DX7 1-16", "DX7 17-32" }, { fmColour(), fmColour(), fmColour() }, false),
-      mode (p.apvts, "fm_mode", "FM MODE"),
+      pageTabs ({ "Basic", "DX7 1-16", "DX7 17-32" }, { fmColour(), fmColour(), fmColour() }, false),
+      mode (p.apvts, "fm_mode", "MODE"),
       hardSync (p.apvts, "hard_sync", "SYNC 2 TO 1"),
       effectRules (p)
 {
     setOpaque (true); // paint() covers every pixel (paintPageBackground first); the editor skips its ground under it
         addAll (*this, diagram, algorithms, pageTabs, mode, hardSync);
         diagram.onSelectOperator = [this] (int op) { selectOperator (op); };
-        outputView.setPlain (true);
+        outputView.setEdgeToEdge();
         addChildComponent (outputView);
-        hardSync.showAsSwitch();
+        PageLook::styleSwitch (hardSync);
+        PageLook::styleMenu (mode, true);
         ringMod = std::make_unique<KnobControl> (p.apvts, "ring_mod", "RING MOD", fmColour(), false);
-        ringMod->setSizeRole (IlanaTheme::KnobSize::minimum);
+        PageLook::styleDial (*ringMod, extrasDial, 15.0f);
         addAndMakeVisible (*ringMod);
 
-        // The algorithm pages, on the ALGORITHMS heading's line; the heading
+        pageTabs.setFlat (PageLook::noteSize);
+        // The algorithm pages, on the title heading's line; the heading
         // names the cell under the mouse.
-        pageTabs.setTooltip ("BASIC: simple routings for any oscillators. DX7: the DX7's 32 algorithms, under their own numbers.");
+        pageTabs.setTooltip ("Basic: simple routings for any oscillators. DX7: the DX7's 32 algorithms, under their own numbers.");
         pageTabs.setSelected (algorithms.getPage(), false);
         pageTabs.onSelect = [this] (int page) { algorithms.setPage (page); };
         algorithms.onPageChanged = [this] { pageTabs.setSelected (algorithms.getPage(), false); };
@@ -41,8 +43,7 @@ FmPage::FmPage (IlanaSynthAudioProcessor& p)
             {
                 auto knob = std::make_unique<KnobControl> (p.apvts, FmDiagram::routeId (source, target), "",
                                                            FmDiagram::oscColour (source), false);
-                // Send amounts are the page's small print (UI review 4, V22).
-                knob->setSizeRole (IlanaTheme::KnobSize::mini);
+                knob->setPackedDial (30.0f);
                 addAndMakeVisible (*knob);
                 knobs[(size_t) source][(size_t) target] = std::move (knob);
             }
@@ -63,7 +64,7 @@ FmPage::FmPage (IlanaSynthAudioProcessor& p)
 
             noiseKnobs[(size_t) source] = std::make_unique<KnobControl> (p.apvts, "fm_noise" + juce::String (source + 1), "",
                                                                           noiseColour(), false);
-            noiseKnobs[(size_t) source]->setSizeRole (IlanaTheme::KnobSize::mini);
+            noiseKnobs[(size_t) source]->setPackedDial (30.0f);
             addAndMakeVisible (*noiseKnobs[(size_t) source]);
 
             const juce::String prefix (OscillatorIds::prefixes[(size_t) source]);
@@ -71,6 +72,15 @@ FmPage::FmPage (IlanaSynthAudioProcessor& p)
             for (auto* control : operators[(size_t) source]->all())
                 addChildComponent (control);
 
+            {
+                // The look of its card, once: menus as words, PLAY's rings.
+                auto& controls = *operators[(size_t) source];
+                for (auto* menu : { &controls.tune, &controls.snap, &controls.ampEnv, &controls.feedbackType })
+                {
+                    PageLook::styleMenu (*menu);
+                    menu->setLabelText ({});
+                }
+            }
             // FB TYPE only acts with a feedback route (I6-10).
             effectRules.add (operators[(size_t) source]->feedbackType,
                              effectRules.isAbove (FmDiagram::routeId (source, source), 0.0005f));
@@ -78,42 +88,24 @@ FmPage::FmPage (IlanaSynthAudioProcessor& p)
 
         // The noise operator's colour, at the head of its row (V6-14).
         noiseColourKnob = std::make_unique<KnobControl> (p.apvts, "fm_noise_color", "", noiseColour(), false);
-        noiseColourKnob->setCompact (true);
-        noiseColourKnob->setSizeRole (IlanaTheme::KnobSize::mini);
+        PageLook::styleDial (*noiseColourKnob, extrasDial, 15.0f);
         addAndMakeVisible (*noiseColourKnob);
         // Its noise type: the colour knob's own noise, or one of the NOISE card's colours.
         if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (p.apvts.getParameter ("fm_noise_type")))
             noiseTypeMenu.addItemList (choice->getAllValueStrings(), 1);
         noiseTypeMenu.setTooltip (describeParameter ("fm_noise_type"));
+        PageLook::styleMenu (noiseTypeMenu);
+        noiseTypeMenu.getProperties().set ("textPrefix", "NOISE");
         addAndMakeVisible (noiseTypeMenu);
         noiseTypeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (p.apvts, "fm_noise_type", noiseTypeMenu);
 
-        addRouteButton.setButtonText ("+ ADD ROUTE");
-        addRouteButton.setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
-        addRouteButton.setColour (juce::TextButton::textColourOffId, fmColour());
-        addRouteButton.setTooltip ("Add an FM route: pick the oscillator that modulates, then the one it modulates. Or drag from one box to another in the picture.");
-        addRouteButton.onClick = [this] { showAddRouteMenu(); };
-        addAndMakeVisible (addRouteButton);
+        addRouteLink.setText ("Add");
+        addRouteLink.setBright();
+        addRouteLink.setTooltip ("Add an FM route: pick the oscillator that modulates, then the one it modulates. Or drag from one box to another in the picture.");
+        addRouteLink.onClick = [this] { showAddRouteMenu(); };
+        addAndMakeVisible (addRouteLink);
         ringMod->setLabelText ("RING MOD");
         noiseColourKnob->setLabelText ("COLOUR");
-
-        // The same heading as the open section ("EXTRAS", at the matrix's
-        // foot) whatever the operator count (review 10, I10-5).
-        moreButton.setButtonText (juce::String (juce::CharPointer_UTF8 ("EXTRAS \xc2\xb7 RING MOD \xc2\xb7 SYNC \xc2\xb7 NOISE FM \xe2\x96\xbe")));
-        moreButton.setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
-        moreButton.setColour (juce::TextButton::textColourOffId, IlanaTheme::Ui::text2);
-        moreButton.setTooltip ("RING MOD and SYNC 2 TO 1 (OSC 1 and OSC 2 only) and the NOISE FM row: classic FM extras a DX7 "
-                               "voice doesn't use.");
-        // One layout on every patch (review 11, I11-5): the line is always
-        // there and opens or closes the extras; they stay open while one is
-        // in use.
-        moreButton.onClick = [this]
-        {
-            extrasOpen = ! extrasOpen;
-            resized();
-            repaint();
-        };
-        addAndMakeVisible (moreButton);
 
         for (const auto* prefix : OscillatorIds::prefixes)
             for (const auto* suffix : { "_tune", "_amp_env", "_on", "_mode" })
@@ -125,17 +117,15 @@ FmPage::FmPage (IlanaSynthAudioProcessor& p)
         // plays the Operator Env.
         picker.onPick = [this] (int op) { selectOperator (op); };
         addAndMakeVisible (picker);
-        styleFmLink (pitchLfoLink, juce::String::fromUTF8 ("OP PITCH \xc2\xb7 OP LFO"));
+        picker.setNumbersOnly();
+        pitchLfoLink.setButtonText (juce::String::fromUTF8 ("OP PITCH \xc2\xb7 OP LFO"));
         pitchLfoLink.setTooltip ("The Operator Env's pitch envelope (OP PITCH) and LFO (OP LFO), for the whole voice: every "
                                  "oscillator on the Operator Env follows them. Click: their editors, by their chips in the dock.");
         pitchLfoLink.onClick = [] { FmOperatorInfo::openPitchAndLfo(); };
         addChildComponent (pitchLfoLink);
         // An oscillator of another type: one click makes it an FM / DX7
         // operator (the same sound, the operator's controls).
-        // (An action, not a jump: a tinted pill.)
-        makeOperator.setButtonText ("SWITCH TO FM / DX7");
-        IlanaTheme::makePill (makeOperator, fmColour());
-        makeOperator.setToggleState (true, juce::dontSendNotification);
+        makeOperator.setButtonText ("Switch to FM / DX7");
         makeOperator.setTooltip ("Make this oscillator an FM / DX7 operator: it sounds the same, and gets ratio and fixed tuning and the OP ENV");
         makeOperator.onClick = [this]
         {
@@ -149,10 +139,6 @@ FmPage::FmPage (IlanaSynthAudioProcessor& p)
 
         refreshShown();
         refreshFmInputs (true);
-        // The classic FM extras (ring mod, sync, noise FM) are open on a patch
-        // that isn't a DX7 voice: they are the controls it has to fill the
-        // matrix card with (V14-5).
-        extrasOpen = ! anyOperatorEnv();
         selectOperator (shown.empty() ? 0 : shown.front());
         startTimerHz (12);
         IlanaTheme::identityColourListeners (&p).add (this);
@@ -164,6 +150,8 @@ void FmPage::identityColoursChanged ()
     {
         const auto colour = FmDiagram::oscColour (source);
         for (auto& knob : knobs[(size_t) source])
+            knob->setIdentityColour (colour);
+        for (auto& knob : cableKnobs[(size_t) source])
             knob->setIdentityColour (colour);
         auto& controls = *operators[(size_t) source];
         for (auto* knob : { &controls.ratio, &controls.fixedHz, &controls.semi, &controls.fine, &controls.level,
@@ -190,45 +178,21 @@ void FmPage::selectOperator (int op)
 
 void FmPage::paint (juce::Graphics& g)
 {
+    using namespace PageLook;
     IlanaTheme::paintPageBackground (g, getLocalBounds());
-    paintSectionTitle (g, "ALGORITHMS", algorithmsTitle.withTrimmedRight (pageTabs.getWidth() + 8),
-                       hoverAlgorithm.isNotEmpty() ? hoverAlgorithm : getAlgorithmLabel());
-    IlanaTheme::paintCard (g, matrixCard.toFloat(), 7.0f, fmColour().withAlpha (0.35f));
+    paintPanel (g, algorithmCard, "FM", IlanaTheme::Ui::text, hoverAlgorithm.isNotEmpty() ? hoverAlgorithm : getAlgorithmLabel(),
+                algorithmsTitle.getRight() - pageTabs.getX() + 8);
 
-    // The selected operator's settings, the picker on the header line.
-    const auto header = operatorCard.reduced (12, 0).withHeight (26);
-    const auto reserve = operatorCard.getRight() - (makeOperator.isVisible() ? makeOperator.getX() : tabsLeft) + 8;
-    const auto colour = FmDiagram::oscColour (selectedOperator);
-    IlanaTheme::paintCard (g, operatorCard.toFloat(), 7.0f, colour.withAlpha (0.35f));
-    // On the Operator Env the caption says what it is: an operator, after the one name (I12-18, I13-1; the title
-    // alone, as on every card, so it never reaches the picker: I14-1).
-    IlanaTheme::paintCardHeader (g, header, "OSC " + juce::String (selectedOperator + 1),
-                                 (usesOperatorEnv (selectedOperator) ? juce::String (juce::String::fromUTF8 ("operator \xc2\xb7 ")) : juce::String()) + operatorText(), colour, reserve);
-
-    // An operator on another envelope: where that envelope is edited; an
-    // oscillator of another type: what it takes part in, and the way to
-    // the operator's own controls (FM / DX7).
-    if (! usesOperatorEnv (selectedOperator))
+    paintPanel (g, operatorCard, "OSC " + juce::String (selectedOperator + 1), FmDiagram::oscColour (selectedOperator), {}, 0, bigTitleSize);
+    if (! usesOperatorEnv (selectedOperator) && ampGraph == nullptr)
     {
-        // One short hint, the same on every type (I15-11); the longer sentence is ENVELOPE's tooltip. It stands on the
-        // title line beside the make-operator button when the line has the room (it never shrinks to fit).
-        // (The graph beside it is the envelope itself and takes drags, so the hint says so rather than sending
-        // you to PLAY: UI review 29, B2.)
-        const juce::String hint = isFmType (selectedOperator) ? (ampGraph != nullptr ? "Drag the points to edit this envelope."
-                                                                                     : "Edit the envelope on PLAY.")
-                                                               : "Ratio and OP ENV are for FM / DX7 oscillators.";
-        const auto hintFont = IlanaTheme::font (IlanaTheme::TextSize::body);
-        const auto hintWidth = juce::GlyphArrangement::getStringWidthInt (juce::Font (hintFont), hint);
-        const auto titleEnd = header.getX() + IlanaTheme::cardTitleWidth ("OSC 0") + 240;
-        const auto right = makeOperator.isVisible() ? makeOperator.getX() - Space::s12 : tabsLeft - Space::s12;
-        if (right - hintWidth >= titleEnd)
-        {
-            g.setColour (IlanaTheme::Ui::text3);
-            g.setFont (hintFont);
-            g.drawText (hint, juce::Rectangle<int> (right - hintWidth, header.getY(), hintWidth, header.getHeight()),
-                        juce::Justification::centredRight, false);
-        }
+        // (An envelope with no stages to draw here, or none.)
+        const auto well = operatorCard.withTrimmedTop (header).withHeight (envelopeHeight);
+        g.setColour (IlanaTheme::Ui::well);
+        g.fillRect (well);
+        paintNote (g, "Edit this envelope on PLAY", well, juce::Justification::centred);
     }
+    paintNote (g, "Feedback type", feedbackTypeName, juce::Justification::centredLeft, IlanaTheme::Ui::text3, nameSize);
 
     paintRoutes (g);
 }
@@ -273,31 +237,22 @@ void FmPage::timerCallback ()
     if (routesSignature() != lastRoutesSignature)
     {
         layoutRoutes();
-        repaint (matrixCard);
+        repaint (routesCard.getUnion (outputCard));
     }
     layoutCableKnobs();
 
     const auto inputsChanged = refreshFmInputs (false);
-    const auto cellsChanged = refreshCellKnobs();
-    if (inputsChanged || cellsChanged)
-        repaint (matrixCard);
     if (inputsChanged)
+    {
+        repaint (routesCard);
         updateOperatorVisibility();
+    }
 
-    if (anyOperatorEnv() != lastAnyOperatorEnv)
-        extrasOpen = ! anyOperatorEnv();
-
-    if (refreshShown() || tuneChanged || diagram.getMinimumHeight() != lastDiagramMinimum || diagram.getPreferredHeight() != lastDiagramPreferred
-        || anyOperatorEnv() != lastAnyOperatorEnv || matrixExtrasShown() != lastExtrasShown)
+    if (refreshShown() || tuneChanged)
     {
         updateOperatorVisibility();
         resized();
         repaint();
-    }
-    else if (IlanaAnim::showing (*this) && (changeGate.check (processorRef.getUiEpoch() ^ IlanaAnim::mouseSignature (*this))))
-    {
-        repaint (matrixCard);
-        repaint (operatorCard.withHeight (26));
     }
 }
 
@@ -332,12 +287,6 @@ bool FmPage::refreshFmInputs (bool force)
         }
     }
 
-    for (int osc = 0; osc < OscillatorIds::count; ++osc)
-    {
-        outs[(size_t) osc]->setAlpha (playing[(size_t) osc] ? 1.0f : 0.35f);
-    }
-
-    refreshCellKnobs (true);
     return true;
 }
 
@@ -361,43 +310,26 @@ bool FmPage::refreshShown ()
 
 void FmPage::resized ()
 {
-    auto area = getLocalBounds().reduced (12);
+    using namespace PageLook;
+    auto area = cards (getLocalBounds());
+    if (area.getHeight() < 200)
+        return;
+    auto right = area.removeFromRight (area.getWidth() * 27 / 100);
+    area.removeFromRight (gap);
 
-    // The matrix as wide as its cells (one cell size for every patch,
-    // V8-35), at least as wide as its FM MODE line; the rest goes to
-    // the diagram and the operator card.
-    // (ilana, 2026-10-29, FM option A: the picture is the editor; at the right, the ROUTES list, FM MODE and the
-    // extras in one narrow column.)
-    matrixCard = area.removeFromRight (juce::jlimit (260, 300, area.getWidth() * 29 / 100));
-    area.removeFromRight (10);
+    // The picture is one height on every patch, so nothing under it moves; its boxes size themselves to it (I7-10).
+    algorithmCard = area.removeFromTop ((area.getHeight() - gap) * 58 / 100);
+    area.removeFromTop (gap);
+    operatorCard = area;
 
-    // Left column: algorithms (one row, its pages on the heading's line),
-    // the diagram, the selected operator. The diagram needs no heading
-    // of its own: its nodes say what it is, and the height goes to it.
-    algorithmsTitle = area.removeFromTop (headingHeight).withTrimmedLeft (12);
+    algorithmsTitle = titleLine (algorithmCard);
     const auto tabsWidth = pageTabs.getIdealWidth();
-    pageTabs.setBounds (algorithmsTitle.getRight() - tabsWidth - 2, algorithmsTitle.getCentreY() - 10, tabsWidth, 20);
-    algorithms.setBounds (area.removeFromTop (42));
-    area.removeFromTop (8);
+    pageTabs.setBounds (algorithmsTitle.getRight() - tabsWidth, algorithmsTitle.getCentreY() - 10, tabsWidth, 20);
+    algorithms.setBounds (algorithmCard.getX() + inset, algorithmCard.getY() + header + 4, algorithmCard.getWidth() - 2 * inset + 4, 44); // off-grid
+    diagram.setBounds (algorithmCard.withTop (algorithms.getBottom() + 8));
 
-    // The operator card has one height on every patch, whatever the
-    // algorithm, the operator picked, its envelope or the voice panel,
-    // so nothing above it ever moves (I7-10, I8-11); the diagram sizes
-    // its nodes to what is left.
-    lastDiagramMinimum = diagram.getMinimumHeight();
-    lastDiagramPreferred = diagram.getPreferredHeight();
-    lastAnyOperatorEnv = anyOperatorEnv();
-    lastExtrasShown = matrixExtrasShown();
-    // (ilana, 2026-10-29: "osc + env section could prolly be smaller": a patch with no Operator Env gets the
-    // one-row card; one height per patch, so switching operators never moves the picture.)
-    // (UI review 31, 17: the diagram as tall as its rows need, at least 150, and the card takes the rest, so a
-    // one-row algorithm gives its envelope the room; a deep stack keeps the card at its old height.)
-    const auto cardHeight = anyOperatorEnv() ? operatorCardHeight : plainCardHeight;
-    const auto diagramHeight = juce::jmax (150, diagram.getPreferredHeight());
-    operatorCard = area.removeFromBottom (juce::jmax (150, juce::jmax (juce::jmin (cardHeight, area.getHeight() - 150), area.getHeight() - 8 - diagramHeight)));
-    area.removeFromBottom (8);
-    diagram.setBounds (area);
-
+    routesCard = right.withHeight (0);
+    outputCard = right;
     layoutOperatorCard();
     layoutRoutes();
     layoutCableKnobs();
@@ -414,7 +346,7 @@ float FmPage::read (const juce::String& id) const
 juce::String FmPage::getAlgorithmLabel () const
 {
     if (const auto dx7 = processorRef.findMatchingDx7Algorithm(); dx7 > 0)
-        return "DX7 ALGORITHM " + juce::String (dx7);
+        return "DX7 algorithm " + juce::String (dx7);
 
     const auto matching = processorRef.findMatchingFmAlgorithm();
     if (matching >= 0 && matching < FmAlgorithms::numBasic)
@@ -424,29 +356,14 @@ juce::String FmPage::getAlgorithmLabel () const
 
     // One that no tile matches names the nearest (V7-14).
     if (const auto nearTile = FmAlgorithmStrip::nearestBasic (processorRef); nearTile >= 0)
-        return FmAlgorithmStrip::basicName (nearTile) + ", EDITED"; // (review 12, I12-9)
+        return FmAlgorithmStrip::basicName (nearTile) + ", edited"; // (review 12, I12-9)
 
     for (const auto source : shown)
         for (const auto target : shown)
             if (read (FmDiagram::routeId (source, target)) > 0.001f)
-                return "CUSTOM ROUTING";
+                return "Custom routing";
 
     return {};
-}
-
-juce::String FmPage::operatorText () const
-{
-    const auto dot = juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 "));
-    const auto prefix = FmOperatorInfo::prefixOf (selectedOperator);
-    const auto tune = juce::roundToInt (read (prefix + "_tune"));
-    auto text = tune == OscTuning::Ratio || tune == OscTuning::Fixed ? FmOperatorInfo::tuningText (processorRef, selectedOperator)
-                                                                     : juce::String ("semitones");
-    text << dot << (usesOperatorEnv (selectedOperator) ? "OP ENV" : operators[(size_t) selectedOperator]->ampEnv.getComboBox().getText());
-    // OUT or MOD, as its node in the diagram says.
-    text << dot << (read (prefix + "_out") > 0.5f ? "HEARD" : "MOD");
-    if (! FmOperatorInfo::isPlaying (processorRef, selectedOperator))
-        text << dot << "off";
-    return text;
 }
 
 bool FmPage::anyOperatorEnv () const
@@ -466,8 +383,8 @@ juce::String FmPage::noRoutesText () const
 {
     for (const auto target : shown)
         if (fmIn[(size_t) target] && playing[(size_t) target])
-            return "Or drag one oscillator onto another.";
-    return "First switch an oscillator to FM / DX7.";
+            return "Drag one oscillator onto another";
+    return "First switch one to FM / DX7";
 }
 
 float FmPage::cellAmount (int source, int target) const
@@ -478,30 +395,6 @@ float FmPage::cellAmount (int source, int target) const
 KnobControl& FmPage::cellKnob (int source, int target)
 {
     return source < 0 ? *noiseKnobs[(size_t) target] : *knobs[(size_t) source][(size_t) target];
-}
-
-bool FmPage::refreshCellKnobs (bool force)
-{
-    auto changed = false;
-    for (const auto target : shown)
-    {
-        for (int source = -1; source < OscillatorIds::count; ++source)
-        {
-            if (source >= 0 && std::find (shown.begin(), shown.end(), source) == shown.end())
-                continue;
-            auto& knob = cellKnob (source, target);
-            const auto used = cellAmount (source, target) > 0.0005f;
-            const auto alpha = ! isLiveCell (source, target) ? (used ? 0.22f : 0.0f)
-                               : used || knob.isMouseOverOrDragging (true) ? 1.0f
-                                                                          : 0.0f;
-            if (knob.getAlpha() != alpha || force)
-            {
-                changed = changed || knob.getAlpha() != alpha;
-                knob.setAlpha (alpha);
-            }
-        }
-    }
-    return changed;
 }
 
 void FmPage::updateOperatorVisibility ()
@@ -569,217 +462,95 @@ void FmPage::updateOperatorVisibility ()
             static const char* const prefixes[] { "amp", "fe", "f2e", "me", "e4" };
             const auto prefix = graphed < 5 ? juce::String (prefixes[graphed]) : "env" + juce::String (graphed + 1);
             ampGraph = std::make_unique<EnvelopeDisplay> (processorRef, prefix, FmDiagram::oscColour (selectedOperator));
+            ampGraph->setSlim (true);
+            ampGraph->getProperties().set ("well", "flat");
             addAndMakeVisible (*ampGraph);
         }
     }
 }
 
-void FmPage::setOperatorCardStyle (OperatorControls& controls, bool grid)
-{
-    for (auto* knob : { &controls.ratio, &controls.fixedHz, &controls.semi, &controls.fine, &controls.level,
-                        &controls.keyLevel, &controls.feedback })
-    {
-        knob->setInlineKnob (grid);
-        if (! grid)
-            knob->setPackedDial (0.0f); // (the grid's are PLAY's rings: layoutPlainOperator)
-    }
-    controls.feedbackType.setCompactLayout (grid);
-}
-
-void FmPage::layoutPlainOperator (OperatorControls& controls)
-{
-    for (auto& each : operators)
-    {
-        setOperatorCardStyle (*each, true);
-        each->feedbackType.setCompactLayout (false); // (a menu in the menus' row, the same look)
-        each->feedbackType.setLabelText ("FEEDBACK");
-        for (auto* knob : { &each->ratio, &each->fixedHz, &each->semi, &each->fine, &each->egOut, &each->feedback })
-            knob->setSizeRole (IlanaTheme::KnobSize::main);
-    }
-
-    auto inner = operatorCard.reduced (10, 0);
-    inner.removeFromTop (30);
-    inner.removeFromBottom (8);
-    // TUNING, SNAP, ENVELOPE and FB TYPE in one row of menus, the knobs in one row under them, the hint at the
-    // foot; the envelope's graph fills the height at the right.
-    // One even column grid for the knobs: a single row of five (a Semitones oscillator: SEMI, FINE, LEVEL, KEY SCALE,
-    // FEEDBACK), or three over three when RATIO / FIXED makes six. The width a row of five does not need goes to the
-    // envelope's graph.
-    const auto sixKnobs = juce::roundToInt (read (OscillatorIds::prefixes[(size_t) selectedOperator] + juce::String ("_tune"))) != OscTuning::Semitones;
-    const auto gridWidth = juce::jmin (sixKnobs ? 340 : 5 * 70, inner.getWidth() * 62 / 100);
-    auto left = inner.removeFromLeft (gridWidth);
-    inner.removeFromLeft (10);
-    if (ampGraph != nullptr)
-        ampGraph->setBounds (inner);
-
-    const auto tune = juce::roundToInt (read (OscillatorIds::prefixes[(size_t) selectedOperator] + juce::String ("_tune")));
-    std::vector<juce::Component*> menus { &controls.tune };
-    if (tune == OscTuning::Ratio)
-        menus.push_back (&controls.snap);
-    menus.push_back (&controls.ampEnv);
-    menus.push_back (&controls.feedbackType);
-
-    std::vector<juce::Component*> knobsInRow;
-    if (tune == OscTuning::Ratio)
-        knobsInRow.push_back (&controls.ratio);
-    if (tune == OscTuning::Fixed)
-        knobsInRow.push_back (&controls.fixedHz);
-    for (auto* knob : { &controls.semi, &controls.fine, &controls.level, &controls.keyLevel, &controls.feedback })
-        knobsInRow.push_back (knob);
-
-    constexpr int menuHeight = 40, gap = 6, ringRowHeight = 112;
-    // (Two rows share the height the card has: with six oscillators the algorithm row takes some, and the second row's
-    // names stood on the card's border.)
-    const auto gridRowHeight = juce::jmin (100, (left.getHeight() - menuHeight - gap) / 2);
-    const auto count = (int) knobsInRow.size();
-    const auto twoRows = count > 5 && left.getHeight() - menuHeight - gap >= 140;
-    const auto columns = twoRows ? 3 : count;
-    const auto rowsHere = twoRows ? (count + 2) / 3 : 1;
-    // The menus and the dials are one block, centred in the left area (height and width), so the room around it is even.
-    const auto knobsHeight = twoRows ? rowsHere * gridRowHeight : ringRowHeight;
-    const auto cellWidth = left.getWidth() / juce::jmax (1, columns);
-    const auto blockWidth = cellWidth * columns;
-    auto block = left.withSizeKeepingCentre (left.getWidth(), juce::jmin (left.getHeight(), menuHeight + gap + knobsHeight));
-    auto menuRow = block.removeFromTop (menuHeight).withSizeKeepingCentre (blockWidth, menuHeight);
-    // (Spare height goes above, between and below alike, not all of it round one tight block.)
-    const auto spare = twoRows ? 0 : juce::jmax (0, left.getHeight() - menuHeight - gap - knobsHeight) / 12;
-    menuRow.translate (0, -spare);
-    block.translate (0, spare);
-    block.removeFromTop (gap);
-    block = block.withSizeKeepingCentre (blockWidth, block.getHeight());
-    const auto cellHeight = twoRows ? gridRowHeight : block.getHeight();
-    auto nameUnits = 0.0f;
-    for (int i = 0; i < count; ++i)
-        if (auto* knob = dynamic_cast<KnobControl*> (knobsInRow[(size_t) i]))
-        {
-            knob->placeAsRing (juce::Rectangle<int> (block.getX() + (i % columns) * cellWidth, block.getY() + (i / columns) * cellHeight,
-                                                     cellWidth, cellHeight).reduced (2, 0), twoRows ? 46 : count <= 5 ? 60 : 44);
-            nameUnits = nameUnits > 0.0f ? nameUnits : knob->packedNameUnits();
-        }
-    // The menus as SEQ GENERATE's (UI polish 2026-11-26): wells on one line over the rings, the same left and right
-    // edges, each name under its well at the rings' name size.
-    const auto menuW = menuRow.getWidth() / juce::jmax (1, (int) menus.size());
-    for (size_t i = 0; i < menus.size(); ++i)
-    {
-        const auto cell = menuRow.withX (menuRow.getX() + (int) i * menuW).withWidth (menuW).reduced (3, 0); // off-grid (SEQ's cells' 3 px a side)
-        if (auto* menu = dynamic_cast<ComboControl*> (menus[i]))
-            menu->setNameBelow (nameUnits, 3);
-        menus[i]->setBounds (cell);
-    }
-    // Another type's way to the operator's controls: on the title line, left of the oscillator picker.
-    if (makeOperator.isVisible())
-    {
-        const auto width = juce::GlyphArrangement::getStringWidthInt (juce::Font (IlanaTheme::pillFont()), makeOperator.getButtonText()) + 26;
-        const auto line = operatorCard.reduced (12, 0).withHeight (26).withSizeKeepingCentre (operatorCard.getWidth() - 24, 22);
-        makeOperator.setBounds (juce::Rectangle<int> (tabsLeft - Space::s12 - width, line.getY(), width, line.getHeight()));
-    }
-}
-
 void FmPage::layoutOperatorCard ()
 {
-    auto inner = operatorCard.reduced (10, 0);
-
-    // The header line: the picker right-aligned, the link past it.
-    {
-        auto tabs = operatorCard.reduced (12, 0).withHeight (26).withSizeKeepingCentre (operatorCard.getWidth() - 24, 22);
-        if (pitchLfoLink.isVisible())
-        {
-            const auto width = juce::GlyphArrangement::getStringWidthInt (juce::Font (IlanaTheme::pillFont()), pitchLfoLink.getButtonText()) + 26;
-            pitchLfoLink.setBounds (tabs.removeFromRight (width).withSizeKeepingCentre (width, 22));
-            tabs.removeFromRight (12);
-        }
-        // Names while the title and a line about the operator fit
-        // beside them, else just the numbers.
-        const auto room = tabs.getWidth() - 110; // (review 11, I11-2: OSC n, not a bare number)
-        // Every operator always shows: the line about it gives way.
-        const auto width = juce::jmin (tabs.getWidth(), picker.getQuietWidth() <= room ? picker.getQuietWidth() : picker.getShortWidth());
-        picker.setBounds (tabs.removeFromRight (width));
-        tabsLeft = picker.getX();
-    }
-    inner.removeFromTop (30);
-    inner.removeFromBottom (6);
-
+    using namespace PageLook;
     auto& controls = *operators[(size_t) selectedOperator];
     const auto opEnv = usesOperatorEnv (selectedOperator);
-    for (auto& each : operators)
-        setOperatorCardStyle (*each, false);
-    if (! opEnv)
+    const auto tune = juce::roundToInt (read (controls.prefix + "_tune"));
+
+    // The title line: its name, the numbers of the others, its tuning and envelope, then a link.
+    const auto line = titleLine (operatorCard);
+    auto x = line.getX() + titleWidth ("OSC 0", bigTitleSize) + Space::s16;
+    picker.setBounds (x, line.getCentreY() - 10, picker.getQuietWidth(), 20);
+    x = picker.getRight() + Space::s16;
+    for (auto* menu : { &controls.tune, &controls.snap, &controls.ampEnv })
     {
-        for (auto& each : operators)
-        {
-            each->ampEnv.setPackedMenu (false);
-            each->ampEnv.setLabelText (FmOperatorInfo::envelopeLabel);
-        }
-        layoutPlainOperator (controls);
-        return;
+        if (menu == &controls.snap && tune != OscTuning::Ratio)
+            continue;
+        const auto width = menuWidth (menu->getComboBox());
+        menu->setBounds (x, line.getY(), width, line.getHeight());
+        x += width + Space::s16;
     }
-    layoutOperatorEnvCard (controls, inner);
-}
+    for (auto* link : { &pitchLfoLink, &makeOperator })
+        link->setBounds (line.withLeft (line.getRight() - link->preferredWidth()));
 
-void FmPage::layoutOperatorEnvCard (OperatorControls& controls, juce::Rectangle<int> inner)
-{
-    for (auto& each : operators)
-    {
-        setOperatorCardStyle (*each, false);
-        for (auto* menu : { &each->tune, &each->snap, &each->ampEnv, &each->feedbackType })
-            menu->setNameBelow (0.0f, 0); // (the plain card's names under the wells go back above)
-        each->feedbackType.setCompactLayout (false);
-        each->feedbackType.setLabelText ("TYPE"); // (beside FEEDBACK's knob; the tooltip names it in full)
-        each->ampEnv.setPackedMenu (false);
-        each->ampEnv.setLabelText ({}); // (just the box: the panel's first line writes ENVELOPE before it)
-        // One dial size across the card: the stage knobs' (the left column's cells are wider, so they would grow).
-        for (auto* knob : { &each->ratio, &each->fixedHz, &each->semi, &each->fine, &each->egOut, &each->feedback })
-            knob->setSizeRole (IlanaTheme::KnobSize::mini);
-    }
-
-    const auto leftWidth = juce::jlimit (200, 250, inner.getWidth() * 33 / 100);
-    auto left = inner.removeFromLeft (leftWidth);
-    inner.removeFromLeft (15);
-    envelope.setBounds (inner);
-    // The ENVELOPE menu at the right of the panel's first line (the editor leaves the room).
-    {
-        auto room = envelope.getHostArea().translated (envelope.getX(), envelope.getY());
-        const auto width = juce::jmin (room.getWidth(), OperatorEnvEditor::envelopeMenuWidth);
-        controls.ampEnv.setBounds (room.removeFromRight (width).withSizeKeepingCentre (width, 24));
-        controls.ampEnv.toFront (false); // (over the envelope's panel)
-    }
-
-    const auto tune = juce::roundToInt (read (juce::String (OscillatorIds::prefixes[(size_t) selectedOperator]) + "_tune"));
-    auto menus = left.removeFromTop (40);
-    std::vector<juce::Component*> menuRow { &controls.tune, tune == OscTuning::Ratio ? static_cast<juce::Component*> (&controls.snap) : nullptr };
-    layoutRow (menus, menuRow);
-
-    std::vector<juce::Component*> dials;
+    std::vector<KnobControl*> dials;
     if (tune == OscTuning::Ratio)
         dials.push_back (&controls.ratio);
     if (tune == OscTuning::Fixed)
         dials.push_back (&controls.fixedHz);
-    for (auto* knob : { &controls.semi, &controls.fine, &controls.egOut, &controls.feedback })
+    for (auto* knob : { &controls.semi, &controls.fine })
         dials.push_back (knob);
-    std::vector<juce::Component*> rowOne, rowTwo;
-    for (size_t i = 0; i < dials.size(); ++i)
-        (i < 3 ? rowOne : rowTwo).push_back (dials[i]);
-    rowTwo.push_back (&controls.feedbackType);
-    rowOne.resize (3, nullptr);
-    rowTwo.resize (3, nullptr);
-    // (Two equal bands under the menus: each row sits centred in its band, so the gaps are even.)
-    // (UI review 31, 17: PLAY's rings, the value inside, as the plain card and the stage knobs beside them.)
-    const auto band = left.getHeight() / 2;
-    const auto placeRow = [] (juce::Rectangle<int> rowArea, const std::vector<juce::Component*>& items)
+    if (opEnv)
+        dials.push_back (&controls.egOut);
+    else
+        for (auto* knob : { &controls.level, &controls.keyLevel })
+            dials.push_back (knob);
+    dials.push_back (&controls.feedback);
+
+    if (opEnv)
     {
-        const auto width = rowArea.getWidth() / juce::jmax (1, (int) items.size());
-        for (size_t i = 0; i < items.size(); ++i)
-        {
-            const auto cellArea = juce::Rectangle<int> (rowArea.getX() + (int) i * width, rowArea.getY(), width, rowArea.getHeight());
-            if (auto* knob = dynamic_cast<KnobControl*> (items[i]))
-                knob->placeAsRing (cellArea.reduced (2, 0).withSizeKeepingCentre (cellArea.getWidth() - 4, juce::jmin (cellArea.getHeight(), OperatorEnvEditor::ringRowHeight)),
-                                   OperatorEnvEditor::ringDial);
-            else if (items[i] != nullptr)
-                layoutRow (cellArea, { items[i] }, true);
-        }
-    };
-    placeRow (left.removeFromTop (band), rowOne);
-    placeRow (left, rowTwo);
+        layoutOperatorEnvCard (controls, dials);
+        return;
+    }
+
+    // The envelope from edge to edge, the knobs on even columns under it, the feedback's type on the last.
+    const auto graph = operatorCard.withTrimmedTop (header).withHeight (envelopeHeight);
+    if (ampGraph != nullptr)
+        ampGraph->setBounds (graph);
+    const auto columns = (int) dials.size() + 1;
+    const auto pitch = (operatorCard.getWidth() - 35) / columns; // off-grid
+    const auto centreY = (graph.getBottom() + operatorCard.getBottom()) / 2 - 8;
+    for (size_t i = 0; i < dials.size(); ++i)
+    {
+        styleDial (*dials[i], operatorDial, 17.0f);
+        placeDial (*dials[i], operatorCard.getX() + 56 + (int) i * pitch, centreY, operatorDial, juce::jmin (pitch, 100));
+    }
+    const auto typeX = operatorCard.getX() + 56 - operatorDial / 2 + (columns - 1) * pitch;
+    feedbackTypeName = { typeX, centreY - 17, 100, 16 };
+    controls.feedbackType.setBounds (typeX, centreY, menuWidth (controls.feedbackType.getComboBox()), 22);
+}
+
+void FmPage::layoutOperatorEnvCard (OperatorControls& controls, const std::vector<KnobControl*>& dials)
+{
+    using namespace PageLook;
+    auto inner = operatorCard.withTrimmedTop (header);
+    auto left = inner.removeFromLeft (operatorCard.getWidth() * 33 / 100);
+    envelope.setBounds (inner);
+    left.removeFromBottom (Space::s8);
+
+    // Two rows of three on even columns.
+    constexpr int dial = OperatorEnvEditor::ringDial;
+    const auto pitch = left.getWidth() / 3;
+    const auto rowY = [&] (int row) { return left.getY() + left.getHeight() * (1 + 2 * row) / 4 - 9; };
+    for (size_t i = 0; i < dials.size(); ++i)
+    {
+        styleDial (*dials[i], dial, 15.0f);
+        placeDial (*dials[i], left.getX() + pitch / 2 + ((int) i % 3) * pitch, rowY ((int) i / 3), dial, pitch - 4);
+    }
+    // (With semitones there are four knobs, with a ratio five: the type takes the last place.)
+    const auto width = juce::jmin (pitch, menuWidth (controls.feedbackType.getComboBox()));
+    const auto typeX = left.getRight() - pitch / 2 - 40;
+    feedbackTypeName = { typeX, rowY (1) - 17, 84, 16 };
+    controls.feedbackType.setBounds (typeX, rowY (1), width, 22);
 }
 
 auto FmPage::activeRoutes () const
@@ -806,21 +577,13 @@ juce::String FmPage::routesSignature () const
     return signature;
 }
 
-juce::String FmPage::routeName (const Route& route) const
-{
-    const auto arrow = juce::String::fromUTF8 (" \xe2\x86\x92 ");
-    const auto from = route.source < 0 ? juce::String ("NOISE") : "OSC " + juce::String (route.source + 1);
-    return from + arrow + (route.source == route.target ? juce::String ("itself") : "OSC " + juce::String (route.target + 1));
-}
-
-juce::TextButton& FmPage::removeButtonFor (const Route& route)
+WordButton& FmPage::removeButtonFor (const Route& route)
 {
     auto& button = removeButtons[{ route.source, route.target }];
     if (button == nullptr)
     {
-        button = std::make_unique<juce::TextButton> (juce::String::fromUTF8 ("\xc3\x97"));
-        button->setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
-        button->setColour (juce::TextButton::textColourOffId, IlanaTheme::Ui::text3);
+        button = std::make_unique<WordButton> (true);
+        button->setButtonText (juce::String::fromUTF8 ("\xc3\x97"));
         button->setName ("removeRoute");
         button->setTooltip ("Remove this route");
         button->onClick = [this, route]
@@ -869,15 +632,14 @@ void FmPage::showAddRouteMenu ()
         }
         menu.addSubMenu (source < 0 ? juce::String ("NOISE into") : "OSC " + juce::String (source + 1) + " into", into);
     }
-    menu.showMenuAsync (IlanaTheme::menuOptions (addRouteButton));
+    menu.showMenuAsync (IlanaTheme::menuOptions (addRouteLink));
 }
 
 void FmPage::layoutRoutes ()
 {
+    using namespace PageLook;
     lastRoutesSignature = routesSignature();
-    auto inner = matrixCard.reduced (12, 0);
-    inner.removeFromTop (30);
-    inner.removeFromBottom (10);
+    auto column = routesCard.getUnion (outputCard);
 
     for (int source = 0; source < OscillatorIds::count; ++source)
     {
@@ -888,78 +650,57 @@ void FmPage::layoutRoutes ()
     }
     for (auto& entry : removeButtons)
         entry.second->setVisible (false);
-    moreButton.setVisible (false);
 
-    // From the top (as the mock-up ilana okayed): the list, + ADD ROUTE, FM MODE, then the extras.
+    // The list: a tall row each, shorter ones when there are many, and what still doesn't fit is in the picture.
     routeRows.clear();
-    // (UI review 31, 17: rows close to the MATRIX page's, 32 for PLAY's 28 ring with its value inside, so the OUTPUT graph
-    // under them keeps its height.)
-    constexpr int rowHeight = 32, routeDial = 28, extrasRowHeight = 58, titleHeight = 18;
+    constexpr int extrasHeight = 126, routesFoot = 62, leastOutput = header + 90;
     const auto routes = activeRoutes();
-    const auto roomForRows = juce::jmax (0, (inner.getHeight() - 26 - 14 - 44 - 18 - titleHeight - extrasRowHeight) / rowHeight);
-    for (size_t i = 0; i < routes.size() && (int) i < roomForRows; ++i)
+    const auto rowHeight = routes.size() > 4 ? 30 : 40;
+    const auto needed = header + 8 + juce::jmax (1, (int) routes.size()) * rowHeight + routesFoot;
+    const auto room = column.getHeight() - extrasHeight - gap;
+    const auto withOutput = needed + gap + leastOutput <= room;
+    const auto fitting = juce::jmax (1, (room - header - 8 - routesFoot) / rowHeight);
+    hiddenRoutes = juce::jmax (0, (int) routes.size() - fitting);
+    routesCard = column.removeFromTop (withOutput ? needed : juce::jmin (needed, room));
+    column.removeFromTop (gap);
+    extrasCard = column.removeFromTop (extrasHeight);
+    column.removeFromTop (gap);
+    outputCard = withOutput ? column : juce::Rectangle<int> (routesCard.getX(), extrasCard.getBottom(), routesCard.getWidth(), column.getBottom() - extrasCard.getBottom());
+
+    const auto title = titleLine (routesCard);
+    addRouteLink.setBounds (title.withLeft (title.getRight() - addRouteLink.preferredWidth()));
+    auto rows = routesCard.withTrimmedTop (header + 8);
+    for (size_t i = 0; i < routes.size() && (int) i < fitting; ++i)
     {
         const auto& route = routes[i];
-        auto row = inner.removeFromTop (rowHeight);
+        const auto row = rows.removeFromTop (rowHeight);
         routeRows.push_back ({ route, row });
         auto& knob = cellKnob (route.source, route.target);
+        const auto dial = rowHeight > 30 ? 30 : 26;
         knob.setVisible (true);
-        knob.setCompact (false);
-        knob.setPackedDial ((float) routeDial);
-        auto remove = row.removeFromRight (22);
+        knob.setPackedDial ((float) dial);
+        knob.setBounds (KnobControl::packedBoundsFor (juce::Rectangle<int> (cell, dial + 8).withCentre ({ row.getRight() - 62, row.getCentreY() + 4 })));
         auto& button = removeButtonFor (route);
         button.setVisible (true);
-        button.setBounds (remove.withSizeKeepingCentre (22, 22));
-        knob.setBounds (KnobControl::packedBoundsFor (row.removeFromRight (cell).withSizeKeepingCentre (cell, routeDial + 10).translated (0, 5)));
+        button.setBounds (juce::Rectangle<int> (24, 24).withCentre ({ row.getRight() - 20, row.getCentreY() }));
     }
-    inner.removeFromTop (4);
-    addRouteButton.setBounds (inner.removeFromTop (26).withWidth (inner.getWidth()));
-    // (Polish pass 6: FM MODE and EXTRAS stack right under the list, a 10 px gap each; OUTPUT takes what is left.)
-    inner.removeFromTop (routes.empty() ? 40 : 10);
+    mode.setBounds (routesCard.getX() + inset, routesCard.getBottom() - 28 - 11, juce::jmin (routesCard.getWidth() - 2 * inset, menuWidth (mode.getComboBox())), 22); // off-grid
 
-    mode.setBounds (inner.removeFromTop (38));
-    inner.removeFromTop (10);
+    // EXTRAS: the noise's type on the title line, then its colour, the sync and the ring mod on one line.
+    const auto extras = titleLine (extrasCard);
+    const auto noiseWidth = menuWidth (noiseTypeMenu);
+    noiseTypeMenu.setBounds (extras.withLeft (extras.getRight() - noiseWidth));
+    const auto dialY = extrasCard.getY() + 67;
+    placeDial (*ringMod, extrasCard.getX() + 42, dialY, extrasDial, 80);
+    placeDial (*noiseColourKnob, extrasCard.getRight() - 42, dialY, extrasDial, 80);
+    for (auto* control : std::initializer_list<juce::Component*> { ringMod.get(), &hardSync, &noiseTypeMenu, noiseColourKnob.get() })
+        control->setVisible (true);
+    hardSync.setBounds (juce::Rectangle<int> (26, 15).withCentre ({ extrasCard.getCentreX(), extrasCard.getY() + 76 }));
 
-    extrasTitle = inner.removeFromTop (titleHeight);
-    auto extras = inner.removeFromTop (extrasRowHeight);
-    // (Cells as wide as what they hold: SYNC 2 TO 1's name and the noise type's longest word.)
-    constexpr std::array<float, 4> weights { 0.9f, 1.3f, 1.1f, 0.9f };
-    const auto unit = (float) extras.getWidth() / (weights[0] + weights[1] + weights[2] + weights[3]);
-    const auto cellAt = [&] (int i)
-    {
-        auto x = (float) extras.getX();
-        for (int k = 0; k < i; ++k)
-            x += weights[(size_t) k] * unit;
-        return juce::Rectangle<int> (juce::roundToInt (x), extras.getY(), juce::roundToInt (weights[(size_t) i] * unit), extras.getHeight());
-    };
-    ringMod->setVisible (true);
-    hardSync.setVisible (true);
-    noiseTypeMenu.setVisible (true);
-    noiseColourKnob->setVisible (true);
-    ringMod->setCompact (false);
-    ringMod->placeAsRing (cellAt (0), 30);
-    noiseColourKnob->setCompact (false);
-    noiseColourKnob->placeAsRing (cellAt (3), 30);
-    // One row like the knobs': the switch and the menu on the rings' middle line, every name on the
-    // knob names' line.
-    const auto middle = ringMod->getY() + juce::roundToInt (ringMod->getDialCentre().y);
-    const auto nameTop = ringMod->getY() + ringMod->getPackedNameArea().getY();
-    hardSync.setPackedName (ToggleControl::NamePlace::below);
-    hardSync.setBelowNameSize (ringMod->packedNameUnits());
-    hardSync.setBounds (cellAt (1).withTop (middle - 7).withBottom (extras.getBottom()));
-    hardSync.setNameDrop (juce::jmax (0, nameTop - (middle - 7 + 15 + 1)));
-    noiseTypeMenu.setBounds (cellAt (2).withSizeKeepingCentre (cellAt (2).getWidth() - 6, 24).withY (middle - 12));
-    noiseTypeTitle = cellAt (2).withTop (nameTop).withHeight (14);
-
-    // The rest: the sound's wave and spectrum, live, so a route's depth shows as sidebands as it turns (no bare
-    // foot under a short list).
-    inner.removeFromTop (10);
-    outputTitle = inner.removeFromTop (titleHeight);
-    outputView.setVisible (inner.getHeight() >= 70);
-    outputView.setBounds (inner.withTrimmedTop (4));
-    if (! outputView.isVisible())
-        outputTitle = {};
-    refreshCellKnobs (true);
+    // OUTPUT, live, so a route's depth shows as sidebands while it turns.
+    outputView.setVisible (withOutput);
+    if (withOutput)
+        outputView.setBounds (outputCard.withTrimmedTop (header));
 }
 
 void FmPage::layoutCableKnobs ()
@@ -974,53 +715,59 @@ void FmPage::layoutCableKnobs ()
                 continue;
             knob.setEnabled (isLiveCell (source, target));
             const auto centre = diagram.getPosition().toFloat() + *handle;
-            const auto bounds = KnobControl::packedBoundsFor (juce::Rectangle<int> (cell, 30 + 8).withCentre (centre.toInt().translated (0, 4)));
+            const auto dial = diagram.isSideBySide() ? 34 : 30;
+            const auto bounds = KnobControl::packedBoundsFor (juce::Rectangle<int> (cell, dial + 8).withCentre (centre.toInt().translated (0, 4)));
             if (knob.getBounds() != bounds)
+            {
+                knob.setPackedDial ((float) dial);
                 knob.setBounds (bounds);
+            }
             knob.toFront (false);
         }
 }
 
 void FmPage::paintRoutes (juce::Graphics& g)
 {
-    const auto routes = activeRoutes();
-    IlanaTheme::paintCardHeader (g, matrixCard.reduced (12, 0).withHeight (26), "ROUTES",
-                                 routes.empty() ? juce::String ("none yet") : juce::String ((int) routes.size()) + (routes.size() == 1 ? " route" : " routes"),
-                                 fmColour(), 0);
+    using namespace PageLook;
+    paintPanel (g, routesCard, "ROUTES", IlanaTheme::Ui::text, hiddenRoutes > 0 ? juce::String (hiddenRoutes) + " more in the picture" : juce::String(), 60);
     for (const auto& [route, row] : routeRows)
     {
         const auto live = isLiveCell (route.source, route.target);
-        const auto colour = route.source < 0 ? noiseColour() : FmDiagram::oscColour (route.source);
-        g.setColour (colour.withAlpha (live ? 1.0f : 0.35f));
-        g.fillRoundedRectangle (juce::Rectangle<float> (3.0f, (float) row.getHeight() - 12.0f).withPosition ((float) row.getX(), (float) row.getY() + 6.0f), 1.5f);
-        g.setColour (live ? IlanaTheme::Ui::text : IlanaTheme::Ui::text3);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::body, true));
-        IlanaTheme::drawFitted (g, routeName (route), row.withTrimmedLeft (12).withTrimmedRight (22 + cell + 4), juce::Justification::centredLeft, 1);
-        g.setColour (IlanaTheme::Ui::line);
-        g.fillRect (row.getX(), row.getBottom() - 1, row.getWidth(), 1);
-    }
-    if (routes.empty())
-    {
+        const auto y = (float) row.getCentreY();
+        auto x = (float) row.getX() + 16.0f;
+        g.setColour ((route.source < 0 ? noiseColour() : FmDiagram::oscColour (route.source)).withAlpha (live ? 1.0f : 0.35f));
+        g.fillEllipse (juce::Rectangle<float> (7.2f, 7.2f).withCentre ({ x, y }));
+        x += 11.0f;
+        const auto words = [&] (const juce::String& text)
+        {
+            const auto f = juce::Font (IlanaTheme::font (15.3f, true));
+            const auto width = juce::GlyphArrangement::getStringWidth (f, text);
+            g.setColour (live ? IlanaTheme::Ui::text : IlanaTheme::Ui::text3);
+            g.setFont (f);
+            g.drawText (text, juce::Rectangle<float> (x, y - 10.0f, width + 2.0f, 20.0f), juce::Justification::centredLeft, false);
+            x += width + 9.0f;
+        };
+        words (route.source < 0 ? juce::String ("Noise") : "OSC " + juce::String (route.source + 1));
+        juce::Path arrow;
+        arrow.startNewSubPath (x, y);
+        arrow.lineTo (x + 14.0f, y);
+        arrow.startNewSubPath (x + 10.0f, y - 4.0f);
+        arrow.lineTo (x + 14.0f, y);
+        arrow.lineTo (x + 10.0f, y + 4.0f);
         g.setColour (IlanaTheme::Ui::text3);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny));
-        IlanaTheme::drawFitted (g, noRoutesText(), addRouteButton.getBounds().translated (0, 28).withWidth (matrixCard.getWidth() - 24).withHeight (32),
-                                juce::Justification::topLeft, 2);
+        g.strokePath (arrow, juce::PathStrokeType (1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        x += 23.0f;
+        words (route.source == route.target ? juce::String ("itself") : "OSC " + juce::String (route.target + 1));
     }
-    g.setColour (IlanaTheme::Ui::text2);
-    g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label, true).withKerningFactor (0.08f));
-    g.drawText ("EXTRAS", extrasTitle, juce::Justification::bottomLeft, false);
-    g.drawText ("OUTPUT", outputTitle, juce::Justification::bottomLeft, false);
-    g.setColour (IlanaTheme::Ui::text3);
-    g.setFont (IlanaTheme::font (ringMod->packedNameUnits(), true));
-    g.drawText ("NOISE TYPE", noiseTypeTitle, juce::Justification::centredTop, false);
-}
+    if (routeRows.empty())
+        paintNote (g, noRoutesText(), routesCard.withTrimmedTop (header + 8).withHeight (40).reduced (inset, 0));
+    g.setColour (juce::Colours::white.withAlpha (0.06f));
+    g.fillRect (routesCard.getX() + inset, routesCard.getBottom() - 54, routesCard.getWidth() - 2 * inset, 1);
 
-bool FmPage::matrixExtrasInUse () const
-{
-    auto used = read ("ring_mod") > 0.0005f || read ("hard_sync") > 0.5f;
-    for (const auto osc : shown)
-        used = used || read ("fm_noise" + juce::String (osc + 1)) > 0.0005f;
-    return used;
+    paintPanel (g, extrasCard, "EXTRAS");
+    paintNote (g, "Sync 2 to 1", juce::Rectangle<int> (100, 18).withCentre ({ extrasCard.getCentreX(), extrasCard.getY() + 56 }), juce::Justification::centred, IlanaTheme::Ui::text2);
+    if (outputView.isVisible())
+        paintPanel (g, outputCard, "OUTPUT", IlanaTheme::accent());
 }
 
 InputPage::InputPage (IlanaSynthAudioProcessor& p)
@@ -1050,8 +797,8 @@ InputPage::InputPage (IlanaSynthAudioProcessor& p)
         button.onClick = [this, name = juce::String (names[i])]
         {
             const auto index = processorRef.getFactoryPresetNames().indexOf (name);
-            if (index >= 0)
-                processorRef.loadFactoryPreset (index);
+            if (index >= 0) // (one undo step, as a load from the header)
+                processorRef.performEdit ("Load " + name, [this, index] { processorRef.loadFactoryPreset (index); });
         };
         addAndMakeVisible (button);
     }

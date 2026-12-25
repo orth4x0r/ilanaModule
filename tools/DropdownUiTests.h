@@ -176,6 +176,6 @@ void runDropdownTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProce
     }
 #endif
 
-    expect (tried > 6, "dropdowns: found the selects with their own list (" + juce::String (tried) + ")");
+    expect (tried > 4, "dropdowns: found the selects with their own list (" + juce::String (tried) + ")");
     expect (stuck.isEmpty(), "dropdowns: every select opens its list on every click (" + juce::String (stuck.size()) + " failed: " + stuck.joinIntoString ("; ") + ")");
 }

@@ -711,6 +711,35 @@ int main (int argc, char** argv)
             const float rms = renderRms (proc, 0.6, { 60 });
             check (rms > 0.005f && std::isfinite (rms), "the imported E.PIANO 1 plays (rms " + std::to_string (rms) + ")");
             snapshot (*editor, folder, "16-import");
+            {
+                // Its labels: one sign each, and beside the cards, off their knobs.
+                bool oneSign = true, beside = true;
+                int inMargin = 0;
+                for (auto& [text, area] : canvas.cableWords())
+                {
+                    oneSign = oneSign && ! text.contains ("+ +");
+                    for (auto* c : canvas.getWorld().getChildren())
+                        if (auto* v = dynamic_cast<BoxView*> (c); v != nullptr && v->isVisible())
+                        {
+                            const auto card = v->cardArea() + v->getPosition().toFloat();
+                            if (card.contains (area)) { ++inMargin; break; } // (a snapped modulator's, in its header)
+                            if (! canvas.isSnapped (v->getId()) && card.reduced (0.5f).intersects (area)) { // (between two snapped cards there is no room beside)
+                                beside = false; std::printf ("     %s lies on %s\n", text.toRawUTF8(), v->getTitle().toRawUTF8()); }
+                        }
+                }
+                check (oneSign && beside && inMargin > 0, "cable labels stand beside the cards, with one sign");
+
+                // Fit: no smaller than the words can be read; pressed again, all of it.
+                canvas.setZoom (1.0f, {});
+                canvas.fitStep();
+                const float first = canvas.getZoom();
+                canvas.fitStep();
+                const float second = canvas.getZoom();
+                canvas.setZoom (1.0f, {});
+                canvas.fitStep();
+                check (first >= Canvas::wordsZoom && second <= first && juce::approximatelyEqual (canvas.getZoom(), first),
+                       "Fit keeps the words readable, pressed again it shows the whole patch (" + std::to_string (first) + ", " + std::to_string (second) + ")");
+            }
         }
 
         // MUTATE: eight versions, audition one, back to the start.

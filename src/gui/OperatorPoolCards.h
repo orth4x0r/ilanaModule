@@ -423,8 +423,6 @@ class OperatorEnvEditor : public juce::Component,
 {
 public:
     enum class Place { pool, fmCard };
-    // The FM card's ENVELOPE menu at the right of the panel's first line (the card places it; the panel writes its name).
-    static constexpr int envelopeMenuWidth = 128;
 
     // The knobs' order on both tabs (an index into getControl).
     static constexpr int numStageControls = 8, numControls = 16;
@@ -469,6 +467,8 @@ public:
         {
             // The card's own controls sit in the space left of the graph.
             setInterceptsMouseClicks (false, true);
+            graph.getProperties().set ("well", "flat");
+            tabs.setFlat (IlanaTheme::TextSize::minInteractive);
         }
 
         const auto anyOperator = [this] { return FmOperatorInfo::anyOperatorEnv (processorRef); };
@@ -543,6 +543,7 @@ public:
             for (int i = 0; i < numStageControls; ++i)
                 if (auto* knob = dynamic_cast<KnobControl*> (row[(size_t) i].get()))
                     knob->setPackedDial (compact ? compactDial : 0.0f);
+        tabs.setTextSize (compact ? IlanaTheme::TextSize::packedBody : 0.0f);
         updateVisibility();
         resized();
         repaint();
@@ -551,7 +552,7 @@ public:
     static constexpr float compactDial = 28.0f;
     // The FM card's knobs (UI review 31, 17): PLAY's rings, the value inside, one dial size across the card.
     static constexpr int ringDial = 36, ringRowHeight = 62;
-    static constexpr int compactPitch = 46, compactRow = 39, compactGap = 10, compactLine = 20, compactLineGap = 4;
+    static constexpr int compactPitch = 46, compactRow = 45, compactGap = 10, compactLine = 20, compactLineGap = 4;
     static constexpr int compactColumn = 4 * compactPitch, compactHeight = compactLine + compactLineGap + 2 * compactRow;
 
     void selectOperator (int osc)
@@ -568,31 +569,12 @@ public:
     juce::Component* getControl (int osc, int index) { return controls[(size_t) juce::jlimit (0, 5, osc)][(size_t) juce::jlimit (0, numControls - 1, index)].get(); }
     KnobControl* getKnob (int osc, int index) { return dynamic_cast<KnobControl*> (getControl (osc, index)); }
 
-    // The FM card: the space left free for its own controls (local).
-    // (The FM card's panel: the first line's room at the right of the tabs, for the card's ENVELOPE menu.)
-    juce::Rectangle<int> getHostArea() const { return hostArea; }
-
     void paint (juce::Graphics& g) override
     {
         if (compact)
             return;
         if (place == Place::fmCard)
-        {
-            // (ilana, 2026-11-03, "the op env is not well integrated", option A: the graph and its eight stage knobs are one
-            // envelope panel; the hint "drag the graph or the knobs" is the graph's tooltip.)
-            const auto box = getLocalBounds().toFloat();
-            g.setColour (IlanaTheme::Ui::panel.interpolatedWith (IlanaTheme::Ui::raised, 0.35f));
-            g.fillRoundedRectangle (box, 8.0f);
-            g.setColour (IlanaTheme::Ui::line);
-            g.drawRoundedRectangle (box.reduced (0.5f), 7.5f, 1.0f);
-            if (! hostArea.isEmpty())
-            {
-                g.setColour (IlanaTheme::Ui::text3);
-                g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label, true).withKerningFactor (0.07f));
-                g.drawText (FmOperatorInfo::envelopeLabel, hostArea.withTrimmedRight (envelopeMenuWidth + 8), juce::Justification::centredRight, true);
-            }
-            return;
-        }
+            return; // (part of the card: its graph runs to the card's edge, its knobs stand on the card)
 
         const auto active = FmOperatorInfo::anyOperatorEnv (processorRef);
         const auto title = pitch ? juce::String ("OP PITCH") : juce::String ("OP ENV");
@@ -623,13 +605,16 @@ public:
 
         if (place == Place::fmCard)
         {
-            // One panel: the tabs on its first line (the card's ENVELOPE menu at their right), the graph under them and
-            // the eight stage knobs under the graph, each in its operator's colour.
-            auto area = getLocalBounds().reduced (8, 6);
+            // (2026-12-24: the graph from the card's title line to its right edge, the two tabs on a line under it, then
+            // the eight stage knobs, each in its operator's colour.)
+            auto area = getLocalBounds();
+            area.removeFromBottom (8);
+            const auto keys = operatorTab != 0 && rows.size() == (size_t) numStageControls;
+            const auto graphArea = area.removeFromTop (keys ? 0 : juce::jmax (40, area.getHeight() - ringRowHeight - 32));
+            area.removeFromTop (6);
             tabLine = area.removeFromTop (22);
             tabs.setBounds (tabLine.withWidth (tabs.getIdealWidth()).withSizeKeepingCentre (tabs.getIdealWidth(), 20));
-            area.removeFromTop (6);
-            hostArea = tabLine.withTrimmedLeft (tabs.getRight() - tabLine.getX() + 12);
+            area.removeFromTop (4);
             if (operatorTab != 0 && rows.size() == (size_t) numStageControls)
             {
                 // KEYS & VELOCITY: eight controls with menus among them, which need wider cells than eight in a row give; so
@@ -663,10 +648,8 @@ public:
                 return;
             }
             graph.setVisible (true);
-            // (The value inside the ring: the row is one line shorter, and the graph gets it.)
-            auto row = area.removeFromBottom (ringRowHeight);
-            area.removeFromBottom (4);
-            graph.setBounds (area);
+            auto row = area;
+            graph.setBounds (graphArea);
             const auto allKnobs = std::all_of (rows.begin(), rows.end(), [] (juce::Component* c) { return dynamic_cast<KnobControl*> (c) != nullptr; });
             if (! allKnobs)
             {
@@ -945,7 +928,7 @@ private:
     OperatorKnobTexts texts;
     EffectRules effectRules;
     IlanaAnim::ChangeGate changeGate;
-    juce::Rectangle<int> panel, tabLine, hostArea;
+    juce::Rectangle<int> panel, tabLine;
     int headerLeft = 0;
     int selectedOperator = 0, operatorTab = 0, pitchTab = 0;
     bool pitch = false, compact = false;
@@ -1087,12 +1070,13 @@ public:
         for (auto* knob : { &rate, &delay, &pitchDepth, &pitchSens, &ampDepth })
             knob->setPackedDial (compact ? compactDial : 0.0f);
         retrig.setPackedName (compact ? ToggleControl::NamePlace::below : ToggleControl::NamePlace::none);
+        retrig.setBelowNameSize (compact ? rate.packedNameUnits() : 0.0f);
         resized();
         repaint();
     }
 
     static constexpr float compactDial = 28.0f;
-    static constexpr int compactPitch = 61, compactRow = 39, compactGap = 10, compactLine = 16, compactLineGap = 4;
+    static constexpr int compactPitch = 61, compactRow = 45, compactGap = 10, compactLine = 16, compactLineGap = 4;
     static constexpr int compactColumn = 3 * compactPitch, compactHeight = compactLine + compactLineGap + 2 * compactRow;
     // (SHAPE in the pop-up's title row: the editor is just the graph and the two knob rows.)
     static constexpr int compactHeightInTitle = 2 * compactRow;

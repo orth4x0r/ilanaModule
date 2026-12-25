@@ -112,9 +112,15 @@ void runOperatorReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAud
                     problems.add ("squeezed " + knob->getLabelText());
             inside.push_back ({ component, bounds });
         }
+        // (A packed knob's bounds reach past its cell for the ring's room: neighbours are judged by their cells.)
+        const auto cellOf = [] (const std::pair<juce::Component*, juce::Rectangle<int>>& item)
+        {
+            const auto* knob = dynamic_cast<KnobControl*> (item.first);
+            return knob != nullptr && knob->isPacked() ? item.second.reduced (KnobControl::packedPadX, 0).withTrimmedTop (KnobControl::packedPadTop) : item.second;
+        };
         for (size_t a = 0; a < inside.size(); ++a)
             for (size_t b = a + 1; b < inside.size(); ++b)
-                if (inside[a].second.intersects (inside[b].second))
+                if (cellOf (inside[a]).intersects (cellOf (inside[b])))
                     problems.add ("overlap " + inside[a].second.toString() + " / " + inside[b].second.toString());
         return problems;
     };
@@ -268,7 +274,7 @@ void runOperatorReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAud
         // I8-8, S8-3, V8-21: a link named OP PITCH and OP LFO, beside
         // the picker, not a seventh pill; I8-10: the operators on the
         // one picker.
-        const auto link = shownButtons (juce::String::fromUTF8 ("EDIT OP PITCH \xc2\xb7 OP LFO \xe2\x80\xba"));
+        const auto link = shownButtons (juce::String::fromUTF8 ("OP PITCH \xc2\xb7 OP LFO"));
         std::vector<juce::TextButton*> buttons;
         findAll<juce::TextButton> (editor, buttons);
         auto oldName = false;
@@ -294,7 +300,7 @@ void runOperatorReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAud
             settle (400);
             if (auto* shown = shownEditor())
             {
-                const auto card = area (shown).expanded (8, 34);
+                const auto card = area (shown).withLeft (0).expanded (8, 34); // (the knobs at its left too)
                 const auto problems = layoutProblems (card);
                 expect (problems.isEmpty(), "FM's operator card at " + juce::String (width) + " px: nothing overlaps, cut or squeezed ("
                                                 + problems.joinIntoString (", ") + ")");
@@ -311,7 +317,7 @@ void runOperatorReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAud
     // OSC: the picture opens FM; no table tools; SEMI and OUTPUT / LEVEL in
     // FM's order; the caption names OP ENV (I8-15, I8-30, S8-9, V8-16).
     editor.showPage ("MAIN");
-    settle (400);
+    showAllControls (editor, 0);
     {
         std::vector<OperatorEnvDisplay*> graphs;
         findAll<OperatorEnvDisplay> (editor, graphs);
@@ -346,7 +352,8 @@ void runOperatorReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAud
         }
     }
 
-    // PLAY: an operator names itself where the MODE menu sits (S8-9).
+    // PLAY: an operator's type menu says what it is, never "Wavetable" (S8-9).
+    showAllControls (editor, 0, false);
     editor.showPage ("MAIN");
     settle (400);
     {
@@ -355,8 +362,8 @@ void runOperatorReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAud
         auto modeShown = false;
         const auto modeName = processor.apvts.getParameter ("osc2_mode")->getName (64);
         for (auto* combo : combos)
-            modeShown = modeShown || (visibleInTree (combo) && combo->getComboBox().getTooltip().startsWith (modeName + "\n"));
-        expect (! modeShown, "PLAY: a DX7 operator strip has no \"Wavetable\" MODE menu (S8-9, V8-16)");
+            modeShown = modeShown || (visibleInTree (combo) && combo->getComboBox().getTooltip().startsWith (modeName + "\n") && combo->getComboBox().getText() != "FM / DX7");
+        expect (! modeShown, "PLAY: a DX7 operator column's type menu never says \"Wavetable\" (S8-9, V8-16)");
     }
 
     // I8-39: on a patch without operators the OP ENV editor, opened there

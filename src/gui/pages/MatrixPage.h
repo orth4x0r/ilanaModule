@@ -12,6 +12,7 @@
 #include "../ModulePool.h"
 #include "../ParamControls.h"
 #include "../RemapEditor.h"
+#include "OscColumnParts.h"
 
 // The curve dock's right half (UI review 31, item 33; it was four help
 // sentences): the route's destination as its knob, live (its value and the
@@ -104,7 +105,7 @@ public:
     // The row's own menu (UI review 31, item 33; MVF-4).
     void showRowMenu (int slot);
 
-    // 1 duplicate, 2 show destination, 3 solo / end solo, 4 remove; public for the tests.
+    // 1 duplicate, 2 show destination, 3 solo / end solo, 4 remove, 5 the source's routes off or on; public for the tests.
     void rowMenuChoice (int slot, int choice);
 
     // A new row with the slot's source, amount, curve, polarity and via, and
@@ -118,14 +119,14 @@ public:
     // or another row's solo); those the solo switched off come back on.
     void soloRow (int slot);
 
-    // A click on a source's group heading: all its routes off, or (all off
-    // already) all back on (UI review 31, item 33; MVF-2).
+    // All of a source's routes off, or (all off already) all back on, from the
+    // row's menu (UI review 31, item 33; MVF-2).
     void toggleSourceRoutes (int source);
 
     // Folds every repeated routing it can into one row.
     void mergeAll();
 
-    // The "!" of a repeated row: merge it with each of its twins.
+    // "Repeated" on a row: merge it with each of its twins.
     void showMergeMenu (int slot);
 
     // The rows an empty matrix will have, dimmed, behind the card (N16-5): the
@@ -145,6 +146,8 @@ public:
     void visibilityChanged() override;
 
 private:
+    // The card the rows stand on, over the dock when one is open.
+    juce::Rectangle<int> listCard;
     int rowHeight = MatrixRow::rowHeight;
     static constexpr int dockHeight = 232;
 
@@ -183,19 +186,13 @@ private:
     // force: re-sort now, even mid-gesture (a heading click).
     void updateRows (bool force = false);
 
-    // A heading over each source's group, in a long list sorted by source
-    // (none over rows with no source: they drive nothing).
-    static constexpr int groupHeadingHeight = 18, groupHeadingsFrom = 8;
-
-    bool wantsGroupHeadings() const;
+    // By source, the rows stand in groups with a thin line between them.
+    bool isGrouped() const { return sort == Sort::source; }
 
     int sourceOfSlot (int slot) const { return (int) processorRef.readModSlot (slot).source; }
 
-    // The list's height as layoutList lays it out: the rows, the headings,
-    // the add row under them and the 8 px foot.
-    int listContentHeight (int height, int headingsHeight) const;
-
-    int numGroups() const;
+    // The list's height as layoutList lays it out.
+    int listContentHeight (int height) const { return (int) visibleRows.size() * height; }
 
     int freeSlot() const;
 
@@ -216,13 +213,13 @@ private:
 
     // Grouped by source unless the user picks another order (S8-25).
     Sort sort = Sort::source;
-    bool descending = false, viaExpanded = false;
+    bool descending = false;
     int numDuplicates = 0, numIdle = 0;
     juce::String repeatText;
     juce::Rectangle<int> dockArea;
     juce::Rectangle<int> dockInfoCard() const; // the card beside the curve: the live values, the destination, the quick shapes
     std::unique_ptr<RemapEditor> remapEditor;
-    bool dockDismissed = false, dockAutomatic = false, headingsShown = false;
+    bool dockDismissed = false, dockAutomatic = false;
     // The soloed row (-1: none) and the routes its solo switched off.
     int soloSlot = -1;
     std::vector<int> soloMuted;
@@ -237,74 +234,13 @@ private:
     juce::StringArray shownMacroNames;
     std::vector<bool> shownPoolSources;
     juce::Viewport viewport;
-    // The rows' canvas: it also paints a small heading over each source's
-    // group once the matrix is long (S13-3); a click on one switches that
-    // source's routes off or on.
-    struct ListCanvas : juce::Component,
-                        public juce::TooltipClient
-    {
-        std::function<void (int source)> onHeadingClick;
-
-        int headingAt (juce::Point<int> position) const
-        {
-            for (const auto& heading : headings)
-                if (heading.area.contains (position))
-                    return heading.source;
-            return 0;
-        }
-
-        void mouseMove (const juce::MouseEvent& event) override
-        {
-            setMouseCursor (headingAt (event.getPosition()) != 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
-        }
-
-        void mouseUp (const juce::MouseEvent& event) override
-        {
-            if (event.mouseWasDraggedSinceMouseDown() || event.mods.isPopupMenu())
-                return;
-            if (const auto source = headingAt (event.getPosition()); source != 0 && onHeadingClick != nullptr)
-                onHeadingClick (source);
-        }
-
-        juce::String getTooltip() override
-        {
-            for (const auto& heading : headings)
-                if (heading.area.contains (getMouseXYRelative()))
-                    return heading.allOff ? "Click to switch this source's routes back on."
-                                          : "Click to switch all of this source's routes off (click again to bring them back), to hear what it does.";
-            return {};
-        }
-
-        void paint (juce::Graphics& g) override
-        {
-            // As the mockup: a small square swatch, the source's name in bold
-            // in its colour, the route count quiet after it.
-            const auto nameFont = IlanaTheme::font (IlanaTheme::TextSize::tiny, true).withKerningFactor (0.06f);
-            for (const auto& heading : headings)
-            {
-                const auto name = heading.text.upToFirstOccurrenceOf ("   ", false, false);
-                const auto count = heading.text.fromFirstOccurrenceOf ("   ", false, false);
-                g.setColour (heading.colour.withMultipliedAlpha (heading.allOff ? 0.4f : 1.0f));
-                g.fillRoundedRectangle (juce::Rectangle<float> (8.0f, 8.0f).withCentre ({ (float) heading.area.getX() + 8.0f, (float) heading.area.getCentreY() }), 2.0f);
-                g.setFont (nameFont);
-                g.drawText (name, heading.area.withTrimmedLeft (18), juce::Justification::centredLeft, true);
-                const auto nameWidth = juce::GlyphArrangement::getStringWidthInt (juce::Font (nameFont), name);
-                g.setColour (IlanaTheme::Ui::text3);
-                g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny));
-                g.drawText (count, heading.area.withTrimmedLeft (18 + nameWidth + 8), juce::Justification::centredLeft, true);
-            }
-        }
-
-        struct Item { juce::Rectangle<int> area; juce::Colour colour; juce::String text; int source = 0; bool allOff = false; };
-        std::vector<Item> headings;
-    } list;
+    juce::Component list; // the rows' canvas
     std::vector<std::unique_ptr<MatrixRow>> rows;
     std::vector<int> visibleRows;
-    juce::String headingKey;
+    juce::String groupKey;
     int totalUsed = 0; // the routings in use, before the filter
     juce::TextEditor filterField;
-    juce::TextButton addButton, mergeButton;
-    DashedAddButton addRow { "+  ADD MODULATION", "+  ADD MODULATION" };
+    QuietLink addLink, mergeLink;
     std::vector<std::unique_ptr<juce::TextButton>> starterButtons;
     std::vector<std::unique_ptr<RemapShapeTile>> shapeTiles;
     juce::Rectangle<int> headerArea;

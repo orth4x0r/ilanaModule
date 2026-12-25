@@ -363,12 +363,14 @@ void uiGroup_SAMPLE_ZOOM (UiCtx& ctx)
             }
 
             // The crossfade knob and SNAP sit on the sample card's third row.
+            showAllControls (*editor, 1);
             std::vector<KnobControl*> loopKnobs;
             findAll<KnobControl> (*editor, loopKnobs);
             auto xfadeShown = false;
             for (auto* knob : loopKnobs)
                 xfadeShown = xfadeShown || (knob->getParameterId() == "osc2_sample_loop_xfade" && visibleInTree (knob));
             expect (xfadeShown, "the XFADE knob shows on a sample card");
+            showAllControls (*editor, 1, false);
             set ("osc2_sample_loop", 1.0f);
             set ("osc2_sample_loop_xfade", 0.5f);
             shot ("sample-loop-xfade.png");
@@ -394,6 +396,7 @@ void uiGroup_PHYSICAL (UiCtx& ctx)
             if (physicalPrefix.isEmpty() && juce::roundToInt (processor.apvts.getRawParameterValue (juce::String (prefix) + "_mode")->load()) == 1)
                 physicalPrefix = prefix;
         selectOscTab (physicalPrefix.getTrailingIntValue() - 1);
+        showAllControls (*editor, juce::jmax (0, physicalPrefix.getTrailingIntValue() - 1));
 
         for (const auto excite : { 9, 0, 4, 10, 7 })
         {
@@ -936,34 +939,23 @@ void uiGroup_REVIEW1 (UiCtx& ctx)
                 // Rows grow to fill a page the dock's note doesn't fit on
                 // (V8-20), up to 38 px, their controls at their own size.
                 if (! visible.empty())
-                    expect (visible[0]->getHeight() <= 34, "matrix rows stay compact (" + juce::String (visible[0]->getHeight()) + " px)");
+                    expect (visible[0]->getHeight() <= MatrixRow::fullRowHeight, "matrix rows stay compact (" + juce::String (visible[0]->getHeight()) + " px)");
             }
 
             if (auto* page = pages->getCurrentPage())
             {
-                // With routings, "+ ADD MODULATION" is the row after the last
-                // one (review 7, S7-35); the header's button is for an empty matrix.
-                std::vector<juce::Button*> buttons;
-                findAll<juce::Button> (*page, buttons);
-                juce::Button* add = nullptr;
-                auto headerAdd = false;
-                for (auto* button : buttons)
-                    if (button->getButtonText().contains ("ADD MODULATION"))
-                    {
-                        if (dynamic_cast<DashedAddButton*> (button) != nullptr)
-                            add = button;
-                        else
-                            headerAdd = headerAdd || button->isVisible();
-                    }
-                auto lastRowBottom = 0;
-                for (auto* row : shownRows())
-                    lastRowBottom = juce::jmax (lastRowBottom, row->getBottom());
-                expect (add != nullptr && add->isVisible() && ! headerAdd && add->getY() >= lastRowBottom
-                            && add->getY() < lastRowBottom + 10,
-                        "+ ADD MODULATION is the row after the last routing, not a header button");
+                // "+ Add modulation" stands at the right of the title line, whatever the matrix holds (2026-12-24).
+                std::vector<QuietLink*> links;
+                findAll<QuietLink> (*page, links);
+                QuietLink* add = nullptr;
+                for (auto* link : links)
+                    if (link->getText() == "Add modulation")
+                        add = link;
+                expect (add != nullptr && add->isVisible() && add->getBottom() < 40 && add->getRight() >= page->getWidth() - 30,
+                        "+ Add modulation is at the right of MATRIX's title line");
 
                 // The rows open grouped by source (S8-25), in the bar's order;
-                // a click on SOURCE reverses that, on # goes back to slot order.
+                // a click on SOURCE reverses that, another goes back to slot order.
                 const auto clickAt = [&] (juce::Point<float> at)
                 {
                     page->mouseUp (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), at, juce::ModifierKeys(), 1.0f,
@@ -987,20 +979,22 @@ void uiGroup_REVIEW1 (UiCtx& ctx)
                     return sorted;
                 };
                 using C = MatrixRow::Columns;
-                const auto headingY = 6.0f + 32.0f + 9.0f;
+                // (The headings' line in the page: PageLook's card, its title line, then MatrixRow's columns.)
+                const auto headingX = 14.0f + 6.0f, headingY = 8.0f + 35.0f + 9.0f;
                 const auto grouped = sortedBySource (false);
-                clickAt ({ 12.0f + (float) (C::number + C::bypass + C::gap * 2) + 20.0f, headingY });
+                clickAt ({ headingX + (float) C::source, headingY });
                 const auto bySource = grouped && sortedBySource (true);
-                clickAt ({ 20.0f, headingY });
+                const auto setBySlot = [&] { clickAt ({ headingX + (float) C::source, headingY }); };
+                setBySlot();
                 auto bySlot = true;
                 {
                     const auto visible = shownRows();
                     for (size_t i = 1; i < visible.size(); ++i)
                         bySlot = bySlot && visible[i - 1]->getSlotIndex() < visible[i]->getSlotIndex();
                 }
-                expect (bySource && bySlot, "the matrix opens grouped by source, SOURCE reverses it, # goes back to slot order");
+                expect (bySource && bySlot, "the matrix opens grouped by source, SOURCE reverses it, a third click goes to slot order");
                 // (Back to the opening order for the tests after.)
-                clickAt ({ 12.0f + (float) (C::number + C::bypass + C::gap * 2) + 20.0f, headingY });
+                clickAt ({ headingX + (float) C::source, headingY });
 
                 // The remap editor opens in the dock under the rows: no row
                 // moves, none is covered, and its X closes it (V6-22).
@@ -1297,7 +1291,7 @@ void uiGroup_REVIEW1 (UiCtx& ctx)
             // control, its table named with arrows on it (UI review 5, V6,
             // V27; review 6, V21, V40).
             pages->showPage ("MAIN");
-            settle (300);
+            showAllControls (*editor, 0);
             waves.clear();
             findAll<WaveDisplay> (*editor, waves);
             wave = nullptr;
@@ -1387,6 +1381,7 @@ void uiGroup_REVIEW1 (UiCtx& ctx)
                         "the display's arrows step the table and back (" + nameBefore + ")");
             }
 
+            showAllControls (*editor, 0, false);
             processor.loadFactoryPreset (0);
             settle (200);
         }
@@ -1517,7 +1512,7 @@ void uiGroup_REVIEW1 (UiCtx& ctx)
                 panel->onDockRequest (true);
                 settle (300);
                 expect (panel->isDocked() && panel->isVisible() && editor->getWidth() == baseWidth && editor->getHeight() == 720
-                            && panel->getWidth() >= 1000 && panel->getY() > 60 && panel->getBottom() <= 720,
+                            && panel->getWidth() >= 1000 && panel->getY() >= 46 && panel->getBottom() <= 720,
                         "docking opens the browser over the page, the window keeps its size (" + juce::String (baseWidth) + " -> "
                             + juce::String (editor->getWidth()) + "x" + juce::String (editor->getHeight()) + ", panel " + panel->getBounds().toString()
                             + (panel->isDocked() ? " docked" : " floating") + (panel->isVisible() ? " shown)" : " hidden)"));
@@ -1988,17 +1983,6 @@ void uiGroup_REVIEW1 (UiCtx& ctx)
             settle (200);
         }
 
-        // The header's live waveform and the VOICES hotspot.
-        {
-            auto* scope = findChild<OutputView> (*editor);
-            std::vector<OutputView*> views;
-            findAll<OutputView> (*editor, views);
-            auto strips = 0;
-            for (auto* view : views)
-                strips += view->isStrip() && visibleInTree (view) && view->getWidth() > 100 ? 1 : 0;
-            juce::ignoreUnused (scope);
-            expect (strips == 1, "the header shows one live waveform strip");
-        }
     }
 }
 

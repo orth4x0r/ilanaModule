@@ -575,6 +575,8 @@ void LfoSection::setCompact (bool shouldBeCompact)
         auto& c = *controlsList[lfo];
         for (auto* menu : { &c.shape, &c.trigger, &c.axis })
             menu->setPackedMenu (compact);
+        if (compact)
+            c.fire.getProperties().set ("packedButton", true); // (the size of the switches above it)
         c.rate.getRateKnob().setPackedDial (dial);
         c.rate.getRateKnob().setPackedValueRoom (compact ? 12 : 0);
         c.rate.getDivisionKnob().setPackedDial (dial);

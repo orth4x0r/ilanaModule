@@ -130,17 +130,33 @@ void OscPage::layoutPhysicalPanels (CardGeometry& card)
             const auto centreX = switchW > 0 ? switchX + switchW / 2 : exciterPanel.getCentreX();
             pieces.exciterSwitch.setBounds (switchW > 0 ? juce::Rectangle<int> (switchX, exciterPanel.getY() + 3, juce::jmin (switchW, exciterPanel.getRight() - IlanaTheme::Space::s4 - switchX), 16)
                                                         : juce::Rectangle<int>());
+            // (A wide engine switch, NYLON STEEL BURST NOISE, reaches SLAP's place in the title row and covered it: SLAP
+            // then takes a cell at the end of the knobs' row.)
+            const juce::Rectangle<int> slapInTitle (exciterPanel.getRight() - 55, exciterPanel.getY() + 5, 48, 12);
+            const auto slapInRow = slap != nullptr && pieces.exciterSwitch.getRight() > slapInTitle.getX() - IlanaTheme::Space::s4 && ! exciterKnobs.empty();
             if (slap != nullptr)
-                slap->setBounds ({ exciterPanel.getRight() - 55, exciterPanel.getY() + 5, 48, 12 });
+            {
+                slap->setPackedName (slapInRow ? ToggleControl::NamePlace::below : ToggleControl::NamePlace::leftFlush);
+                slap->setBounds (slapInTitle);
+            }
             const auto iconsW = pieces.exciterPills.size() * 22 + (pieces.exciterPills.size() - 1) * 3;
             pieces.exciterPills.setBounds ({ centreX - iconsW / 2, exciterPanel.getY() + 21, iconsW, 18 });
-            const auto n = (int) exciterKnobs.size();
+            const auto n = (int) exciterKnobs.size() + (slapInRow ? 1 : 0);
             const auto cell = n > 0 ? juce::jmin (52, (exciterPanel.getWidth() - 14) / n) : 52;
             auto x = juce::jlimit (exciterPanel.getX() + 7, juce::jmax (exciterPanel.getX() + 7, exciterPanel.getRight() - 7 - n * cell), centreX - n * cell / 2);
             for (auto* knob : exciterKnobs)
             {
                 placeKnob (*knob, x, exciterPanel.getY() + 42, cell, mainDial); // (42: clear of the icon row)
                 x += cell;
+            }
+            if (slapInRow)
+            {
+                // The switch on the rings' middle line, its name on theirs.
+                const auto& last = *exciterKnobs.back();
+                const auto top = last.getY() + juce::roundToInt (last.getDialCentre().y) - 7, nameTop = last.getY() + last.getPackedNameArea().getY();
+                slap->setBelowNameSize (last.packedNameUnits());
+                slap->setNameDrop (juce::jmax (0, nameTop - (top + 15 + 1)));
+                slap->setBounds (x, top, cell, nameTop + 14 - top);
             }
         }
 

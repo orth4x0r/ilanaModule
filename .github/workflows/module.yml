@@ -1,0 +1,104 @@
+# ilanaModule's own check, on every pull request and every push to main. This
+# repository is public, so GitHub's standard runners cost no minutes. ci.yml is
+# ilanaSynth's (all three systems, its own tests), kept as it is there: manual.
+name: ilanaModule
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: module-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: ilanaModule on Linux
+    runs-on: ubuntu-24.04 # (22.04's libX11 1.7 crashes pluginval's editor tests)
+    timeout-minutes: 120
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 1500M
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build ccache libasound2-dev libx11-dev libxrandr-dev libxinerama-dev \
+            libxcursor-dev libxext-dev libfreetype-dev libfontconfig1-dev libgl1-mesa-dev libcurl4-openssl-dev \
+            llvm-18-dev libzstd-dev xvfb
+
+      - name: Docs and file sizes
+        run: |
+          python3 tools/check_doc_paths.py
+          python3 tools/layout_literal_ratchet.py
+          python3 tools/file_length_ratchet.py
+
+      - name: Compiler cache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-module-${{ github.sha }}
+          restore-keys: ccache-module-
+
+      - name: Kept libfaust
+        id: faust
+        uses: actions/cache@v4
+        with:
+          path: |
+            ext/faust/architecture
+            ext/faust/build/lib
+          key: libfaust-24.04-${{ hashFiles('tools/module-proof/build-libfaust.sh') }}
+
+      - name: Build libfaust
+        if: steps.faust.outputs.cache-hit != 'true'
+        run: tools/module-proof/build-libfaust.sh
+
+      - name: Configure
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DILANA_FAUST_DIR="$PWD/ext/faust" \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+
+      - name: Build
+        run: cmake --build build --parallel 4 --target ilanaModuleEngineTest ilanaModuleUiTest ilanaModule_VST3
+
+      - name: Engine tests
+        working-directory: build
+        run: |
+          module/engine/test/ilanaModuleEngineTest_artefacts/Release/ilanaModuleEngineTest > engine.txt 2>&1 || true
+          grep -E "FAIL|^cpu" engine.txt || true
+          tail -3 engine.txt
+          grep -q "ALL ENGINE TESTS PASSED" engine.txt
+
+      - name: Canvas tests
+        working-directory: build
+        run: |
+          xvfb-run -a module/plugin/ilanaModuleUiTest_artefacts/Release/ilanaModuleUiTest pictures > canvas.txt 2>&1 || true
+          grep "FAIL" canvas.txt || true
+          tail -2 canvas.txt
+          grep -q "ALL MODULE UI TESTS PASSED" canvas.txt
+
+      - name: pluginval (VST3, strictness 10)
+        run: |
+          curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Linux.zip
+          unzip -q -o pluginval.zip
+          xvfb-run -a ./pluginval --strictness-level 10 --validate-in-process --timeout-ms 600000 \
+            build/module/plugin/ilanaModule_artefacts/Release/VST3/ilanaModule.vst3
+
+      - name: Upload the pictures and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ilanaModule-test-pictures
+          path: |
+            build/pictures
+            build/engine.txt
+            build/canvas.txt
+          if-no-files-found: warn
+          retention-days: 7

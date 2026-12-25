@@ -2,6 +2,7 @@
 // so the UI can be reviewed without a DAW or a display session.
 //   ilanaSnapshot <output dir> [factory preset index]
 //   ilanaSnapshot --uitest [--list | --only GROUP[,GROUP]]   (drives the editor and checks the wiring)
+//   ilanaSnapshot --monkey [actions] [seed]   (a random hand on the whole editor: crashes, undo, saving)
 //   ilanaSnapshot --idlecpu    (UI cost of each page while nothing moves)
 //   ilanaSnapshot --vulkanlive <dir>  (on screen through Vulkan: each page against software)
 
@@ -38,6 +39,8 @@
 #include "gui/WavetableEditor.h"
 #include "PluginEditor.h"
 #include "gui/pages/PlayPage.h"
+#include "gui/pages/FxColumnParts.h"
+#include "gui/pages/FxWidgets.h"
 #include "gui/SectionColourPicker.h"
 #include "gui/EnvelopeDisplay.h"
 #include "gui/FmWidgets.h"
@@ -218,12 +221,20 @@ int uiChecks = 0;
 bool visibleInTree (const juce::Component* component)
 {
     // The editor itself is never put on screen here, so stop below it.
+    // (PLAY's columns wait dimmed behind an open All controls card: out of reach, so not shown.)
     for (; component != nullptr && component->getParentComponent() != nullptr; component = component->getParentComponent())
+    {
         if (! component->isVisible())
             return false;
+        if (dynamic_cast<const OscPageViewport*> (component) != nullptr)
+            if (auto* play = component->findParentComponentOfClass<PlayPage>(); play != nullptr && play->getFullView() != nullptr)
+                return false;
+    }
 
     return true;
 }
+
+#include "snapshot/AllControls.inc"
 
 void expect (bool condition, const juce::String& message)
 {
@@ -439,6 +450,13 @@ int runUiTests (const juce::StringArray& args)
         const auto checksBefore = uiChecks;
         const auto started = juce::Time::getMillisecondCounterHiRes();
         group.run (ctx);
+        // (Panels left open over PLAY's oscillators would cover them for the groups after this one.)
+        if (auto* play = ctx.editor != nullptr ? findChild<PlayPage> (*ctx.editor) : nullptr)
+        {
+            play->closeFullView();
+            play->closePhysical();
+            settle (300);
+        }
         std::cout << "GROUP " << group.id << ": " << (uiChecks - checksBefore) << " checks, "
                   << (uiFailures - failuresBefore) << " failed, "
                   << juce::String ((juce::Time::getMillisecondCounterHiRes() - started) / 1000.0, 1) << " s" << std::endl;
@@ -496,6 +514,7 @@ int runUiTests (const juce::StringArray& args)
 
 #include "snapshot/PerfTools.inc"
 #include "snapshot/MotionTools.inc"
+#include "snapshot/MonkeyTools.inc"
 int main (int argc, char** argv)
 {
    #if JUCE_LINUX
@@ -562,11 +581,11 @@ int main (int argc, char** argv)
     if (std::getenv ("ILANA_MOTION_LESS") != nullptr)
         IlanaAnim::fullMotion() = false;
 
+    if (juce::String (argv[1]) == "--monkey")
+        return runMonkey (argc > 2 ? juce::String (argv[2]).getIntValue() : 1000, argc > 3 ? juce::String (argv[3]).getLargeIntValue() : 1);
+
     if (juce::String (argv[1]) == "--idlecpu")
         return runIdleCpu();
-
-    if (juce::String (argv[1]) == "--foldrepro" && argc > 2)
-        return runFoldRepro (juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]));
 
     if (juce::String (argv[1]) == "--blindspots" && argc > 2)
     {
@@ -1366,10 +1385,10 @@ int main (int argc, char** argv)
                 settle (300);
                 click ("PLAY LFO EDIT");
                 settle (300);
-                click ("STEREO");
+                click ("Stereo");
                 settle (400);
                 save (*editor, outDir.getChildFile ("play-stereo-popup.png"));
-                click ("STEREO");
+                click ("Stereo");
                 // OP PITCH (FM's link, UI review 25): its own editor in the pop-up on PLAY, by its dock chip.
                 set ("osc1_amp_env", (float) OperatorEg::envelopeChoice);
                 settle (500);
@@ -1691,10 +1710,10 @@ int main (int argc, char** argv)
             }
             else
             {
-                std::vector<DashedAddButton*> tiles;
-                findAll<DashedAddButton> (*editor, tiles);
+                std::vector<FxAddButton*> tiles;
+                findAll<FxAddButton> (*editor, tiles);
                 for (auto* tile : tiles)
-                    if (visibleInTree (tile) && tile->getButtonText().contains ("ADD EFFECT"))
+                    if (visibleInTree (tile))
                     {
                         tile->triggerClick();
                         break;
@@ -2396,7 +2415,7 @@ int main (int argc, char** argv)
         std::vector<CardTabs*> engineTabs;
         findAll<CardTabs> (*editor, engineTabs);
         for (auto* tabs : engineTabs)
-            if (tabs->getNames().contains ("PROB SEQ") && visibleInTree (tabs))
+            if (tabs->getNames().contains ("Prob seq") && visibleInTree (tabs))
             {
                 tabs->setSelected (2, true);
                 settle (300);
@@ -2884,6 +2903,8 @@ int main (int argc, char** argv)
             continue;
 
         pages->showPage (pageIds[i]);
+        if (pageIds[i] == "MAIN")
+            openForPicture (*editor, juce::SystemStats::getEnvironmentVariable ("ILANA_SNAPSHOT_FULL", ""));
         settle (450);
         // ILANA_SNAPSHOT_3D: the wavetable pictures flipped to their 3D stack.
         if (juce::SystemStats::getEnvironmentVariable ("ILANA_SNAPSHOT_3D", "").isNotEmpty())
@@ -2980,7 +3001,7 @@ int main (int argc, char** argv)
             processor.assignFxSlot (5, 20); // a second OTT
             settle (600);
             if (auto* viewport = findChild<juce::Viewport> (*pages->getCurrentPage()))
-                viewport->setViewPosition (0, 10000);
+                viewport->setViewPosition (10000, 0);
             settle (100);
             save (*editor, outDir.getChildFile ("fx-duplicate.png"));
             // A mid / side group, then the empty rack with its library.
@@ -3009,7 +3030,7 @@ int main (int argc, char** argv)
         }
     }
 
-    // The scope floats over a page; the hover line over the chip row
+    // The scope floats over a page
     // (ILANA_SNAPSHOT_PAGES=SCOPE shows only these).
     if (onlyPages.isEmpty() || onlyPages.contains ("SCOPE"))
     {
@@ -3019,17 +3040,6 @@ int main (int argc, char** argv)
         save (*editor, outDir.getChildFile ("scope-panel.png"));
         pages->setScopeOpen (false);
         settle (100);
-
-        std::vector<KnobControl*> knobs;
-        findAll<KnobControl> (*editor, knobs);
-        for (auto* knob : knobs)
-            if (visibleInTree (knob))
-            {
-                pages->getHoverLine().restOn (knob);
-                save (*editor, outDir.getChildFile ("hover-line.png"));
-                pages->getHoverLine().restOn (nullptr);
-                break;
-            }
     }
 
     if (! onlyPages.isEmpty())
@@ -3407,7 +3417,7 @@ int main (int argc, char** argv)
         findAll<CardTabs> (*editor, cardTabs);
         CardTabs* engineTabs = nullptr;
         for (auto* candidate : cardTabs)
-            if (candidate->getNames().contains ("EUCLID"))
+            if (candidate->getNames().contains ("Euclid"))
                 engineTabs = candidate;
 
         set ("euc_on", 1.0f);
@@ -3470,7 +3480,7 @@ int main (int argc, char** argv)
                 std::vector<juce::TextButton*> buttons;
                 findAll<juce::TextButton> (*editor, buttons);
                 for (auto* button : buttons)
-                    if (button->getButtonText() == "EXPAND" && visibleInTree (button))
+                    if (button->getButtonText() == "Expand" && visibleInTree (button))
                     {
                         button->triggerClick();
                         settle (300);

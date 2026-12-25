@@ -135,7 +135,7 @@ void runLayoutReview9Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudio
         {
             auto* trim = knobFor (juce::String (OscillatorIds::prefixes[(size_t) osc]) + "_eg_out");
             const auto bounds = area (trim);
-            allShown = allShown && trim != nullptr && visibleInTree (trim) && ! bounds.isEmpty() && pageArea.getX() <= bounds.getX() && pageArea.getRight() >= bounds.getRight();
+            allShown = allShown && trim != nullptr && visibleInTree (trim) && ! bounds.isEmpty() && pageArea.getY() <= bounds.getY() && pageArea.getBottom() >= bounds.getBottom();
             lowest = juce::jmax (lowest, bounds.getBottom());
         }
         std::vector<juce::Viewport*> viewports;
@@ -143,11 +143,9 @@ void runLayoutReview9Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudio
             findAll<juce::Viewport> (*const_cast<juce::Component*> (mainPage), viewports);
         auto scrolls = false;
         for (auto* viewport : viewports)
-            scrolls = scrolls || (visibleInTree (viewport) && viewport->getVerticalScrollBar().isVisible());
-        // (UI review 11, V11-1: PATCH is always the column's last card, so a six-operator
-        // column may scroll to reach it; its strips are all there and whole.)
-        juce::ignoreUnused (scrolls);
-        expect (allShown, "a six-operator DX7 voice has all six operators on PLAY, scrolling to reach them (lowest knob "
+            scrolls = scrolls || (visibleInTree (viewport) && viewport->getViewWidth() < viewport->getViewedComponent()->getWidth());
+        // (Six columns under a slider, three in view: 2026-12-23.)
+        expect (allShown && scrolls, "a six-operator DX7 voice has all six operators on PLAY, scrolling to reach them (lowest knob "
                                            + juce::String (lowest) + ", page " + pageArea.toString() + ")");
     }
 
@@ -235,7 +233,7 @@ void runLayoutReview9Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudio
         setParam ("osc1_warp", 0.0f);
         setParam ("osc1_spectral", 0.0f);
         editor.showPage ("MAIN");
-        settle (500);
+        showAllControls (editor, 0);
         // (S13-2: the amounts stay drawn, dimmed, so the row never moves.)
         auto* warpOff = knobFor ("osc1_warp_amt");
         auto* spectralOff = knobFor ("osc1_spectral_amt");
@@ -246,6 +244,7 @@ void runLayoutReview9Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudio
         setParam ("osc1_warp", 0.0f);
         settle (300);
         expect (hidden && shownNow, "WARP AMT and SPEC AMT stay drawn but dim while their stage is Off and light once it is picked (S13-2)");
+        showAllControls (editor, 0, false);
     }
 
     // V9-12: one add component, wherever something is added.
@@ -254,7 +253,9 @@ void runLayoutReview9Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudio
         editor.showPage ("MAIN");
         settle (300);
         const auto play = shownAddButtons();
-        editor.showPage ("MAIN");
+        auto* plus = findChild<PlusButton> (editor);
+        const auto plusShown = plus != nullptr && visibleInTree (plus) && plus->getWidth() > 0;
+        processor.performEdit ("Remove OSC 3", [&processor] { processor.removeOscillator (2); });
         settle (300);
         const auto osc = shownAddButtons();
         editor.showPage ("FX");
@@ -263,6 +264,13 @@ void runLayoutReview9Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudio
         editor.showPage ("MATRIX");
         settle (300);
         const auto matrix = shownAddButtons();
+        auto linkShown = false;
+        {
+            std::vector<QuietLink*> links;
+            findAll<QuietLink> (editor, links);
+            for (auto* link : links)
+                linkShown = linkShown || (visibleInTree (link) && link->getText() == "Add modulation");
+        }
         editor.showPage ("MAIN");
         // (Design round 2: a short FX rack ends in the same dashed add row,
         // which fills the space its few effects leave; the rack's top bar
@@ -273,9 +281,9 @@ void runLayoutReview9Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudio
         {
             return texts.size() == 2 && texts[0].startsWith ("+  ADD OSC") && texts[1] == "+  ADD FM / DX7";
         };
-        // (PLAY's three cards have the same add row under them, reached by scrolling.)
-        expect (oscRow (play) && oscRow (osc) && fx.size() <= 1 && matrix.size() >= 1,
-                "PLAY, OSC, the matrix and a short FX rack add with the one dashed add button (" + play.joinIntoString ("|") + ", " + osc.joinIntoString ("|")
+        // (PLAY's free column offers them; three columns fill the row, so the last one's header has a "+".)
+        expect (play.isEmpty() && plusShown && oscRow (osc) && fx.isEmpty() && linkShown,
+                "PLAY's free column has the one dashed add button; the matrix and the rack add from their title lines (" + play.joinIntoString ("|") + ", " + osc.joinIntoString ("|")
                     + ", " + fx.joinIntoString ("|") + ", " + matrix.joinIntoString ("|") + ")");
     }
 

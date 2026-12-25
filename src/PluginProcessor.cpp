@@ -2374,7 +2374,7 @@ void IlanaSynthAudioProcessor::processChunk (juce::AudioBuffer<float>& buffer, j
     trackHeldKeys (midiForSynth);
     playResumedKeys (midiForSynth, buffer.getNumSamples());
 
-    refreshExciterLevelMatch();
+    refreshExciterLevelMatch (buffer.getNumSamples());
     p.exciterLevels = exciterLevels.load();
 
     // M7.5: the live input and its envelope for the voices; live grains

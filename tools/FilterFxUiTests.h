@@ -153,7 +153,7 @@ void runFilterFxTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProce
         settle (300);
         expect (shownBands() == 2, "the two banded slots show their band menus (" + juce::String (shownBands()) + ")");
 
-        // S7-16: one + ADD EFFECT (the tile), not one in the toolbar too.
+        // S7-16: one + ADD EFFECT (the last column), not one in the toolbar too.
         loadFx ({ 7, 13 }); // Chorus (half), Reverb (full)
         std::vector<FxTypeButton*> titles;
         findAll<FxTypeButton> (editor, titles);
@@ -189,7 +189,9 @@ void runFilterFxTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProce
                 "an effect's picture stays readable wherever it sits in the chain (Chorus, Reverb in either order: " + juce::String (chorusReverb.front())
                     + " and " + juce::String (swapped.empty() ? 0 : swapped.front()) + " px at the least)");
         loadFx ({ 7, 13 });
-        expect (shownButtons ("+ ADD EFFECT").size() == 1, "the rack has one + ADD EFFECT, the add row at the page's foot (UI review 31)");
+        std::vector<FxAddButton*> adds;
+        findAll<FxAddButton> (editor, adds);
+        expect (adds.size() == 1 && visibleInTree (adds.front()), "the rack has one Add effect, the last column's name (2026-12-24)");
 
         // V7-29, S7-16: OUTPUT follows the last card instead of the page's foot.
         loadFx ({ 27, 2, 20 });
@@ -203,27 +205,23 @@ void runFilterFxTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProce
                     && softClip->getBottom() <= softClip->getParentComponent()->getHeight(),
                 "OUTPUT sits inside the page (the rows grow into spare height, V9-3)");
 
-        // V7-22, V7-43: CHAIN 1 / 2 (not a second A/B), the header's dice for the chain.
-        std::vector<DiceFxButton*> dice;
-        findAll<DiceFxButton> (editor, dice);
-        expect (shownButtons ("CHAIN 1").size() == 1 && shownButtons ("CHAIN 2").size() == 1 && shownButtons ("RACK A").empty()
-                    && dice.size() == 1 && dice.front()->getButtonText() == "RANDOMISE FX" && dice.front()->getTooltip().startsWith ("Randomise FX"),
-                "the FX toolbar has CHAIN 1 / CHAIN 2 and a RANDOMISE FX button (I14-9)");
+        // V7-22, V7-43: Chain 1 / 2 (not a second A/B); randomising the chain is in the strip's "..." menu.
+        expect (shownButtons ("Chain 1").size() == 1 && shownButtons ("Chain 2").size() == 1 && shownButtons ("RACK A").empty(),
+                "the FX strip has Chain 1 / Chain 2");
 
-        // N16-4: the toolbar keeps the 12 px gutter the other pages have (it ran to the window's edge).
-        expect (dice.size() == 1 && dice.front()->getParentComponent() != nullptr
-                    && dice.front()->getRight() <= dice.front()->getParentComponent()->getWidth() - 12,
-                "RANDOMISE FX keeps a 12 px gutter at the window's right edge (N16-4)");
+        // N16-4: the strip keeps the page's margin.
+        {
+            std::vector<MenuWord*> menus;
+            findAll<MenuWord> (editor, menus);
+            expect (menus.size() == 1 && menus.front()->getButtonText() == "Chain" && menus.front()->getParentComponent() != nullptr
+                        && menus.front()->getRight() <= menus.front()->getParentComponent()->getWidth() - PageLook::margin,
+                    "the Chain menu keeps the page's margin at the window's right edge (N16-4)");
+        }
 
         // N16-1: a one-effect rack's add area is a small target with suggested next effects, not a 500 px hole.
         {
             loadFx ({ 13 });
-            std::vector<DashedAddButton*> addButtons;
-            findAll<DashedAddButton> (editor, addButtons);
-            DashedAddButton* addTarget = nullptr;
-            for (auto* candidate : addButtons)
-                if (candidate->getButtonText().contains ("ADD EFFECT") && visibleInTree (candidate))
-                    addTarget = candidate;
+            auto* addTarget = findChild<FxAddButton> (editor);
             std::vector<FxSuggestTile*> allSuggestions, suggestions;
             findAll<FxSuggestTile> (editor, allSuggestions);
             for (auto* tile : allSuggestions)
@@ -240,7 +238,7 @@ void runFilterFxTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProce
                     overlap = overlap || a.intersects (editor.getLocalArea (suggestions[j], suggestions[j]->getLocalBounds()));
             }
             expect (addTarget != nullptr && addTarget->getHeight() <= 120 && suggestions.size() >= 3 && ! overlap && ! holdsReverb,
-                    "a one-effect rack's + ADD EFFECT target is at most 120 px and carries 3 or more suggested next effects that do not overlap it or the effect already in ("
+                    "a one-effect rack's Add effect is at most 120 px high and carries 3 or more suggested next effects that do not overlap it or the effect already in ("
                         + juce::String (addTarget != nullptr ? addTarget->getHeight() : -1) + " px, " + juce::String ((int) suggestions.size()) + " tiles)");
             loadFx ({ 7, 13 });
         }
@@ -255,47 +253,32 @@ void runFilterFxTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProce
         }
 
         // Design round 2 and review 19: the routing is chosen on PATCH, so the
-        // FX top bar has no SERIES / PARALLEL / PATCHER, one ROUTING ON PATCH
-        // button instead; fx_routing (series by default) still drives the
-        // rail, which turns into a ladder in parallel (the input's bus down
-        // the left, x = 13 in the rail).
+        // FX top strip has no SERIES / PARALLEL / PATCHER, one Routing on PATCH
+        // link instead; fx_routing (series by default) still drives the
+        // chain's line, which stands between two bars in parallel.
         {
             auto series = shownButtons ("SERIES"), parallel = shownButtons ("PARALLEL"), patcher = shownButtons ("PATCHER");
-            auto onPatch = shownButtons ("ROUTING ON PATCH");
+            auto onPatch = shownButtons ("Routing on PATCH");
             const auto routing = [&processor] { return processor.apvts.getRawParameterValue ("fx_routing")->load(); };
             expect (series.empty() && parallel.empty() && patcher.empty(), "the FX top bar has no SERIES, PARALLEL or PATCHER switch (routing is on PATCH)");
             expect (onPatch.size() == 1 && onPatch.front()->getTooltip().startsWith ("Routing") && onPatch.front()->getDescription().isNotEmpty(),
                     "the FX top bar has one ROUTING ON PATCH button with a tooltip and an accessible description");
             if (onPatch.size() == 1)
             {
-                auto* page = onPatch.front()->getParentComponent();
-                const auto busPixels = [page]
-                {
-                    const auto image = page->createComponentSnapshot (page->getLocalBounds(), true, 1.0f);
-                    const auto green = IlanaTheme::oscColour (2);
-                    auto count = 0;
-                    for (int y = 80; y < juce::jmin (image.getHeight(), 400); ++y)
-                    {
-                        const auto pixel = image.getPixelAt (13, y);
-                        if (std::abs (pixel.getFloatRed() - green.getFloatRed()) + std::abs (pixel.getFloatGreen() - green.getFloatGreen())
-                                + std::abs (pixel.getFloatBlue() - green.getFloatBlue()) < 0.45f && pixel.getFloatGreen() > 0.3f)
-                            ++count;
-                    }
-                    return count;
-                };
+                auto* line = findChild<FxChainLine> (editor);
+                const auto drawn = [line] { return line != nullptr ? line->getRouting() : FxChainLine::Routing::patcher; };
                 loadFx ({ 27, 2, 20 });
                 const auto startsSeries = routing() < 0.5f;
-                const auto seriesBus = busPixels();
+                const auto seriesLine = drawn();
                 setParam ("fx_routing", 1.0f);
                 settle (200);
-                const auto parallelBus = busPixels();
+                const auto parallelLine = drawn();
                 setParam ("fx_routing", 0.0f);
                 settle (200);
                 expect (startsSeries && routing() < 0.5f,
                         "FX routing is series by default and fx_routing still sets it");
-                expect (parallelBus > 4 * juce::jmax (1, seriesBus) && parallelBus > 60,
-                        "PARALLEL draws the rail as a ladder: the input's bus runs down the rail's left ("
-                            + juce::String (parallelBus) + " bus pixels against " + juce::String (seriesBus) + " in series)");
+                expect (seriesLine == FxChainLine::Routing::series && parallelLine == FxChainLine::Routing::parallel,
+                        "the chain's line follows fx_routing");
             }
         }
 
@@ -322,16 +305,17 @@ void runFilterFxTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProce
 
         // I7-28: the reverb card switches to its Airwindows model in place,
         // titled REVERB either way; the library offers the model beside it.
-        std::vector<FxEngineChip*> switches;
-        findAll<FxEngineChip> (editor, switches);
-        FxEngineChip* reverbSwitch = nullptr;
-        for (auto* candidate : switches)
-            if (visibleInTree (candidate) && reverbSwitch == nullptr && candidate->getTooltip().contains ("Reverb"))
-                reverbSwitch = candidate;
-        expect (reverbSwitch != nullptr, "the reverb row has a BUILT-IN / AIRWINDOWS engine tag that swaps the model");
-        if (reverbSwitch != nullptr && reverbSwitch->onClick != nullptr)
         {
-            reverbSwitch->onClick();
+            auto* view = findChild<FxStackContent> (editor);
+            juce::Component* page = view;
+            while (page != nullptr && ! page->getProperties()["fxCardAction"].isMethod())
+                page = page->getParentComponent();
+            expect (page != nullptr, "the FX page takes a card menu's pick");
+            if (page != nullptr)
+            {
+                const juce::var picked[] { 0, 1401 };
+                page->getProperties()["fxCardAction"].getNativeFunction() (juce::var::NativeFunctionArgs ({}, picked, 2));
+            }
             settle (400);
             const auto type = (int) processor.apvts.getRawParameterValue ("fx_slot1")->load();
             juce::String title;
@@ -515,7 +499,7 @@ void runFilterFxTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioProce
             std::vector<juce::Button*> buttons;
             findAll<juce::Button> (editor, buttons);
             for (auto* button : buttons)
-                if (button->getButtonText() == "ROUTING ON PATCH" && visibleInTree (button))
+                if (button->getButtonText() == "Routing on PATCH" && visibleInTree (button))
                     routingPatcher = button;
         }
         processor.setFxPatcherOn (true); // (the cables below are edited, which turns the patcher on)

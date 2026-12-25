@@ -95,6 +95,9 @@ struct Engine::Shared
     std::vector<int> outOffset;    // per output port, inside an instance
     std::unique_ptr<std::atomic<float>[]> target; // knob values (message thread writes)
     std::vector<float> smooth;     // audio thread: where each knob is now, normalised
+    // Audio thread: what the last normalise and denormalise of each knob gave, so a knob at rest costs neither.
+    struct KnobMemo { float target, targetNorm, norm, value; }; // (NaN: nothing yet)
+    std::vector<KnobMemo> memo;
     std::vector<float> driftNow, driftTo; // audio thread: MUTATE's DRIFT, each knob's wander (normalised offsets)
     uint32_t driftSeed = 1;
     std::atomic<float> fade { 0.0f }; // Out boxes: their share of the main out
@@ -346,6 +349,8 @@ std::shared_ptr<Engine::Shared> Engine::makeShared (const ModuleState& m, const 
     s->outStore.assign ((size_t) (s->stride * s->instances), 0.0f);
     s->target.reset (new std::atomic<float>[kind.params.size() + 1]);
     s->smooth.resize (kind.params.size());
+    constexpr float none = std::numeric_limits<float>::quiet_NaN();
+    s->memo.assign (kind.params.size(), { none, 0.0f, none, 0.0f });
     for (size_t p = 0; p < kind.params.size(); ++p)
     {
         const auto& def = kind.params[p];
@@ -1433,7 +1438,13 @@ void Engine::runBox (Plan& plan, int bi, int n)
     for (int p = 0; p < numParams; ++p)
     {
         const auto& def = kind.params[(size_t) p];
-        float targetNorm = def.normalise (knobValue (plan, bi, p));
+        auto& memo = s.memo[(size_t) p];
+        if (const float target = knobValue (plan, bi, p); memo.target != target)
+        {
+            memo.target = target;
+            memo.targetNorm = def.normalise (target);
+        }
+        float targetNorm = memo.targetNorm;
         if (plan.drift && box.driftable[p] && ! box.modded[p] && (size_t) p < s.driftNow.size())
         {
             // A slow wander: glide toward a random place within DRIFT AMOUNT, then pick another.
@@ -1454,6 +1465,17 @@ void Engine::runBox (Plan& plan, int bi, int n)
         float s1 = glides ? s0 + (targetNorm - s0) * k : targetNorm;
         if (std::abs (s1 - targetNorm) < 1.0e-5f) s1 = targetNorm;
         s.smooth[(size_t) p] = s1;
+        if (s1 == s0 && ! box.modded[p])
+        {
+            if (memo.norm != s1)
+            {
+                memo.norm = s1;
+                memo.value = def.denormalise (s1);
+            }
+            paramStart[p] = memo.value;
+            curve[p] = nullptr;
+            continue;
+        }
         float* base = plan.base.data() + p * maxChunk;
         for (int i = 0; i < n; ++i) base[i] = s0 + (s1 - s0) * (float) (i + 1) / (float) n;
         paramStart[p] = def.denormalise (base[0]);
@@ -1796,6 +1818,26 @@ void Engine::runStep (Plan& plan, int n, float* const* out, int offset)
     for (int c = 0; c < numOutChannels; ++c)
         for (int i = 0; i < n; ++i)
             if (! std::isfinite (out[c][offset + i])) out[c][offset + i] = 0.0f;
+
+    // The ceiling: nothing over 0 dBFS leaves the plugin, whatever the knobs do. A pair is turned down only while it
+    // is over (at once, and back up over 100 ms), so a patch that stays under is bit for bit as it was.
+    const float hold = std::exp (-1.0f / (0.1f * (float) sampleRate));
+    for (int c = 0; c + 1 < numOutChannels; c += 2)
+    {
+        float& over = overshoot[std::min ((size_t) c / 2, overshoot.size() - 1)];
+        float* l = out[c] + offset;
+        float* r = out[c + 1] + offset;
+        for (int i = 0; i < n; ++i)
+        {
+            over = std::max ({ 1.0f, std::abs (l[i]), std::abs (r[i]), 1.0f + (over - 1.0f) * hold });
+            if (over > 1.0f)
+            {
+                l[i] = std::clamp (l[i] / over, -1.0f, 1.0f);
+                r[i] = std::clamp (r[i] / over, -1.0f, 1.0f);
+            }
+        }
+        if (over < 1.0f + 1.0e-5f) over = 1.0f;
+    }
 
     for (auto& pc : plan.cables)
     {

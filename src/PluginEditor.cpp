@@ -174,7 +174,7 @@ public:
         };
 
         closeButton.setButtonText (juce::String (juce::CharPointer_UTF8 ("\xc3\x97")));
-        closeButton.setTooltip ("Close the scope (or click SCOPE in the tab row again)");
+        closeButton.setTooltip ("Close the scope (or click its button in the top bar again)");
         closeButton.onClick = [this]
         {
             if (onClose != nullptr)
@@ -401,22 +401,13 @@ IlanaSynthAudioProcessorEditor::IlanaSynthAudioProcessorEditor (IlanaSynthAudioP
     addAndMakeVisible (content);
     content.onPaint = [this] (juce::Graphics& g) { paintHeader (g); };
 
-    content.addAndMakeVisible (logo);
     logo.isSounding = [this] { return processorRef.getActiveVoiceCount() > 0; };
     logo.outputLevel = [this] { return processorRef.getOutputPeak(); };
-    content.addAndMakeVisible (infoStrip);
 
-    // KEYS and ? sit at the right of the tab row, beside SCOPE (the status
-    // line they shared is now only a hover line over the chips).
+    // The keyboard's button stands beside the scope's in the top bar.
     keysButton.setClickingTogglesState (true);
     updateKeysTooltip();
     keysButton.onClick = [this] { setKeyboardVisible (keysButton.getToggleState()); };
-    helpButton.setTooltip ("Welcome tour\nThe one-minute tour: the essentials, the shortcuts and what's new.");
-    helpButton.onClick = [this]
-    {
-        tutorial.setVisible (true);
-        tutorial.toFront (false);
-    };
 
     // A "new in" chip opens its page.
     tutorial.onShowPage = [this] (const juce::String& id) { showPage (id); };
@@ -431,15 +422,7 @@ IlanaSynthAudioProcessorEditor::IlanaSynthAudioProcessorEditor (IlanaSynthAudioP
     };
 
     auto* playPage = new PlayPage (p);
-    playPage->setBandsFolded (settings->getBoolValue ("playBandsFolded", false));
-    playPage->onBandsFoldChanged = [this] (bool folded)
-    {
-        settings->setValue ("playBandsFolded", folded);
-        settings->saveIfNeeded();
-    };
 
-    // Eight tabs; the ones holding several pages switch them from the tab
-    // row (PLAY: overview and vector, MOD: envelopes, LFOs and the MSEG).
     const auto addSection = [this] (const juce::String& name, std::initializer_list<std::tuple<juce::String, juce::String, juce::Component*>> pages)
     {
         auto* section = new SectionPage();
@@ -450,15 +433,14 @@ IlanaSynthAudioProcessorEditor::IlanaSynthAudioProcessorEditor (IlanaSynthAudioP
         // The page slides in as a whole; its displays don't replay their
         // own entrances on top.
         section->onPageShown = [this] (juce::Component& page) { startTabTransition (&page); };
-        section->switcher.onSelect = [this, section] (int index)
-        {
-            section->show (index, true);
-        };
         tabs.addTab (name, IlanaTheme::Ui::panel, section, true);
         sections.push_back (section);
     };
 
-    addSection ("PLAY", { { "MAIN", "OVERVIEW", playPage }, { "VECTOR", "VECTOR", new VectorPage (p) } });
+    addSection ("PLAY", { { "MAIN", "PLAY", playPage } });
+    auto* vectorPage = new VectorPage (p);
+    vectorPage->onOpenPlay = [this] { showPage ("MAIN"); };
+    addSection ("VECTOR", { { "VECTOR", "VECTOR", vectorPage } });
     auto* matrixPage = new MatrixPage (p);
     // The matrix has its own tab (ilana, 2026-10-10).
     addSection ("MATRIX", { { "MATRIX", "MATRIX", matrixPage } });
@@ -538,11 +520,6 @@ IlanaSynthAudioProcessorEditor::IlanaSynthAudioProcessorEditor (IlanaSynthAudioP
     };
     FilterFlow::openRouting() = [this] { showPage ("PATCH"); };
     fxPage->onShowPatcher = [this] { showPage ("PATCH"); };
-    openFxSlot = [this, fxPage] (int slot)
-    {
-        showPage ("FX");
-        fxPage->showSlot (slot);
-    };
     // M7.5: ilanaSynth FX adds its INPUT page (last, so tab shortcuts stay).
     if (IlanaSynthAudioProcessor::isEffectBuild)
         addSection ("INPUT", { { "INPUT", "INPUT", new InputPage (p) } });
@@ -573,6 +550,8 @@ IlanaSynthAudioProcessorEditor::IlanaSynthAudioProcessorEditor (IlanaSynthAudioP
     };
     getOscCardBounds = [this, playPage] (int osc) -> juce::Rectangle<int>
     {
+        if (auto* full = playPage->getFullView()) // ("All controls" is open over the columns)
+            return getLocalArea (&full->getPage(), full->getPage().getCardBounds (osc));
         if (auto* page = playPage->getOscView().getPage())
             return getLocalArea (page, page->getCardBounds (osc));
         return {};
@@ -635,23 +614,13 @@ IlanaSynthAudioProcessorEditor::IlanaSynthAudioProcessorEditor (IlanaSynthAudioP
 
         const auto alpha = scopePanel->isVisible() && docked ? 0.45f : 1.0f;
         tabs.getTabbedButtonBar().setAlpha (alpha);
-        for (auto* section : sections)
-            section->switcher.setAlpha (alpha);
         resized();
     };
     scopeButton.setClickingTogglesState (true);
-    scopeButton.setTooltip ("Scope\nShow the oscilloscope and spectrum over any page.");
     scopeButton.onClick = [this] { setScopeOpen (scopeButton.getToggleState()); };
 
     content.addAndMakeVisible (tabs);
 
-    // In front of the tab bar: the page switches, the scope button and panel.
-    for (auto* section : sections)
-        content.addChildComponent (section->switcher);
-
-    content.addAndMakeVisible (scopeButton);
-    content.addAndMakeVisible (keysButton);
-    content.addAndMakeVisible (helpButton);
     content.addChildComponent (*scopePanel);
 
     // A source chip's click opens its editor over the page (the dock's
@@ -705,20 +674,22 @@ IlanaSynthAudioProcessorEditor::IlanaSynthAudioProcessorEditor (IlanaSynthAudioP
     voiceModeMenu->setCompactLayout (true);
     voiceModeMenu->setPackedMenu (true);
     voiceModeMenu->getComboBox().getProperties().set ("bare", true); // (a line of words in the bottom strip: UI polish 2026-11-25)
-    voiceModeMenu->getComboBox().getProperties().set ("packedMenuSize", IlanaTheme::TextSize::body);
-    voicesKnob = std::make_unique<StripKnob> (p, "poly_voices", "Voices", -1, IlanaTheme::Ui::text2, false);
-    voicesKnob->setValueLineHidden (true);
-    bendKnob = std::make_unique<StripKnob> (p, "bend_range", "Bend", -1, IlanaTheme::Ui::text2, false);
-    glideKnob = std::make_unique<StripKnob> (p, "glide", "Glide", -1, IlanaTheme::Ui::text2, false);
+    voiceModeMenu->getComboBox().getProperties().set ("packedMenuSize", 16.0f);
+    voiceModeMenu->getComboBox().getProperties().set ("packedNameSize", StripKnob::nameSize);
+    voiceModeMenu->getComboBox().getProperties().set ("calmName", true);
+    voicesKnob = std::make_unique<StripKnob> (p, "poly_voices", "Voices", -1, IlanaTheme::Ui::text, false);
+    voicesKnob->valueWords = [this] { return getVoicesText().replace ("/", " of "); };
+    bendKnob = std::make_unique<StripKnob> (p, "bend_range", "Bend", -1, IlanaTheme::Ui::text, false);
+    glideKnob = std::make_unique<StripKnob> (p, "glide", "Glide", -1, IlanaTheme::Ui::text, false);
     legatoToggle = std::make_unique<ToggleControl> (p.apvts, "glide_legato", "LEGATO");
-    legatoToggle->setPackedName (ToggleControl::NamePlace::right);
-    legatoToggle->setRightNameCaption (IlanaTheme::TextSize::label); // (GLIDE's caption style)
+    legatoToggle->setPackedName (ToggleControl::NamePlace::leftFlush);
+    legatoToggle->setFlushNameSize (StripKnob::nameSize - 0.7f);
     for (auto* component : std::initializer_list<juce::Component*> { voiceModeMenu.get(), voicesKnob.get(), bendKnob.get(), glideKnob.get(), legatoToggle.get() })
         content.addAndMakeVisible (component);
     // STEREO beside VOICES (mockup v3, 2026-10-25): the OSC tab's STEREO settings, in a pop-up over the page.
     {
-        auto button = std::make_unique<PopButton> ("STEREO", StereoPopover::colour());
-        button->setTagStyle (true);
+        auto button = std::make_unique<PopButton> ("Stereo", StereoPopover::colour());
+        button->setPlain (true, true);
         button->setTooltip ("Stereo settings\nSPREAD, PHASE, DRIFT and LOOSE: how wide and how loose the voices play.");
         button->onClick = [this] { setStereoOpen (stereoPopover == nullptr || ! stereoPopover->isVisible() || stereoGrow->isClosing()); };
         content.addAndMakeVisible (*button);
@@ -732,101 +703,11 @@ IlanaSynthAudioProcessorEditor::IlanaSynthAudioProcessorEditor (IlanaSynthAudioP
     }
     // Master is a setting rather than a sound control: neutral, so it doesn't
     // outshine the page (and yellow stays the macros' colour).
-    masterKnob = std::make_unique<StripKnob> (p, "master", "Master", -1, IlanaTheme::Ui::text2, false);
+    masterKnob = std::make_unique<StripKnob> (p, "master", "Master", -1, IlanaTheme::Ui::text, false);
+    masterKnob->getKnob().getSlider().getProperties().set ("fillFromStart", true); // (a level, though 0 dB is inside its range)
     outputMeter = std::make_unique<OutputMeter> (p);
     content.addAndMakeVisible (*outputMeter);
     content.addChildComponent (modHoverPopup);
-
-    headerScope.setStrip (true);
-    headerScope.setInterceptsMouseClicks (false, false); // the preset display under it takes the click
-    headerScope.onStripClick = [this]
-    {
-        scopeButton.setToggleState (! scopeButton.getToggleState(), juce::dontSendNotification);
-        setScopeOpen (scopeButton.getToggleState());
-    };
-    content.addChildComponent (headerScope);
-
-    voicesArea.setTooltip ("Voices\nNotes sounding, of the most that can. The voice settings (mode, voices, bend, glide, legato) are in the bottom bar; click for the voice mode.");
-    voicesArea.setMouseCursor (juce::MouseCursor::PointingHandCursor);
-    voicesArea.onClick = [this] { showVoicePanel(); };
-    content.addAndMakeVisible (voicesArea);
-    content.addAndMakeVisible (fxChips);
-    fxChips.onWidthChange = [this] { layoutTabRow(); };
-    fxChips.onOpen = [this] (int slot)
-    {
-        if (openFxSlot != nullptr)
-            openFxSlot (slot);
-    };
-
-    // BPM and CPU are plain read-outs; VOICES opens the voice settings. All
-    // three live in the tab bar now (tiny bold caps, label grey, value light).
-    {
-        const auto readoutFont = [] { return IlanaTheme::font (13.2f, true, true).withKerningFactor (0.04f); };
-        const auto paintReadout = [readoutFont] (juce::Graphics& g, juce::Rectangle<int> area, const juce::String& label, const juce::String& value,
-                                                 juce::Colour valueColour, juce::Colour labelColour)
-        {
-            const auto font = juce::Font (readoutFont());
-            const auto labelWidth = juce::GlyphArrangement::getStringWidthInt (font, label + " ");
-            const auto valueWidth = juce::GlyphArrangement::getStringWidthInt (font, value);
-            auto at = area.withTrimmedLeft (juce::jmax (0, area.getWidth() - labelWidth - valueWidth));
-            g.setFont (readoutFont());
-            g.setColour (labelColour);
-            g.drawText (label, at.removeFromLeft (labelWidth), juce::Justification::centredLeft);
-            g.setColour (valueColour);
-            g.drawText (value, at, juce::Justification::centredLeft);
-        };
-
-        bpmArea.setInterceptsMouseClicks (false, false);
-        bpmArea.onPaint = [this, paintReadout] (juce::Graphics& g, juce::Rectangle<int> area, bool)
-        {
-            paintReadout (g, area, "BPM", juce::String (processorRef.getCurrentBpm(), 1), IlanaTheme::Ui::text2, IlanaTheme::Ui::text3); // (the sheet's .stat b: t2)
-        };
-        content.addAndMakeVisible (bpmArea);
-
-        // CPU is a small bar beside VOICES (UI review 31, item 21): grey while
-        // low, the accent from 30 %, red toward 100 %; the figure is in its tooltip.
-        cpuArea.setInterceptsMouseClicks (true, false); // (for the tooltip only)
-        cpuArea.onPaint = [this] (juce::Graphics& g, juce::Rectangle<int> area, bool)
-        {
-            const auto cpu = processorRef.getCpuUsage() * 100.0f;
-            const auto colour = cpu < 30.0f ? IlanaTheme::Ui::text2
-                                            : (cpu < 60.0f ? IlanaTheme::Ui::text2.interpolatedWith (IlanaTheme::accent(), (cpu - 30.0f) / 30.0f)
-                                                           : IlanaTheme::accent().interpolatedWith (juce::Colours::red, juce::jlimit (0.0f, 1.0f, (cpu - 60.0f) / 40.0f)));
-            const auto track = area.toFloat().withSizeKeepingCentre ((float) area.getWidth(), 6.0f);
-            g.setColour (IlanaTheme::Ui::track);
-            g.fillRoundedRectangle (track, 3.0f);
-            g.setColour (colour);
-            g.fillRoundedRectangle (track.withWidth (juce::jmax (track.getHeight(), track.getWidth() * juce::jlimit (0.0f, 1.0f, cpu / 100.0f))), 3.0f);
-        };
-        content.addAndMakeVisible (cpuArea);
-
-        voicesArea.onPaint = [this, readoutFont] (juce::Graphics& g, juce::Rectangle<int> area, bool hover)
-        {
-            // The voice mode when it isn't the usual Poly, so Mono or Legato
-            // shows without opening the settings.
-            const auto* modeValue = processorRef.apvts.getRawParameterValue ("voice_mode");
-            const auto mode = modeValue != nullptr ? juce::roundToInt (modeValue->load()) : 0;
-            const juce::String label (mode == 1 ? "MONO" : (mode == 2 ? "LEGATO" : "VOICES"));
-            const auto font = juce::Font (readoutFont());
-            const auto activeVoices = getVoicesText().upToFirstOccurrenceOf ("/", false, false).getIntValue();
-            const auto maxVoices = getVoicesText().fromFirstOccurrenceOf ("/", false, false).getIntValue();
-            const juce::String active (activeVoices), maxText (" / " + juce::String (maxVoices));
-            const auto labelWidth = juce::GlyphArrangement::getStringWidthInt (font, label + " ");
-            const auto activeWidth = juce::GlyphArrangement::getStringWidthInt (font, active);
-            const auto maxWidth = juce::GlyphArrangement::getStringWidthInt (font, maxText);
-            auto at = area.withTrimmedLeft (juce::jmax (0, area.getWidth() - labelWidth - activeWidth - maxWidth));
-            g.setFont (readoutFont());
-            g.setColour (hover ? IlanaTheme::Ui::text : IlanaTheme::Ui::text3);
-            g.drawText (label, at.removeFromLeft (labelWidth), juce::Justification::centredLeft);
-            g.setColour (hover ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
-            g.drawText (active, at.removeFromLeft (activeWidth), juce::Justification::centredLeft);
-            g.drawText (maxText, at, juce::Justification::centredLeft);
-
-            if (hover)
-                g.fillRect (area.getX() + juce::jmax (0, area.getWidth() - labelWidth - activeWidth - maxWidth), area.getBottom() - 3,
-                            labelWidth + activeWidth + maxWidth - 2, 1);
-        };
-    }
 
     // TUNING while a Scala scale (or an MTS-ESP master) retunes the notes:
     // the scale's name beside the category in the preset display (UI review
@@ -852,13 +733,12 @@ IlanaSynthAudioProcessorEditor::IlanaSynthAudioProcessorEditor (IlanaSynthAudioP
     favButton.setClickingTogglesState (true);
     favButton.onClick = [this] { toggleFavourite(); updateHeaderButtons(); };
     saveButton.setText ("SAVE");
-    saveButton.setEmphasis (true);
+    saveButton.setPlainKey (true);
     saveButton.onClick = [this] { savePreset(); };
     saveButton.setTooltip ("Save preset  (Ctrl+S)\nSaves over your preset; a factory or new preset asks for a name.");
-    moreButton.onClick = [this] { showPresetMenu(); };
+    moreButton.onClick = [this] { showMoreMenu(); };
     undoButton.onClick = [this] { undoOrRedo (false); };
     redoButton.onClick = [this] { undoOrRedo (true); };
-    historyButton.onClick = [this] { showHistoryMenu(); };
     abButton.setButtonText (showingA ? "A" : "B");
     abButton.setToggleState (! showingA, juce::dontSendNotification);
     abButton.setTooltip ("Compare A | B  (Ctrl+B)\nFlip between two versions of the patch to compare them; the lit letter is the one playing. Right-click to copy one side to the other.");
@@ -878,9 +758,11 @@ IlanaSynthAudioProcessorEditor::IlanaSynthAudioProcessorEditor (IlanaSynthAudioP
     diceButton.onClick = [this] { showDiceMenu(); };
     settingsButton.onClick = [this] { showSettingsMenu(); };
 
-    for (auto* button : std::initializer_list<juce::Component*> { &presetDisplay, &prevButton, &nextButton, &favButton,
-                                                                  &saveButton, &moreButton, &undoButton, &redoButton,
-                                                                  &historyButton, &abButton, &diceButton, &settingsButton })
+    // (The bar holds glyphs; only SAVE and the preset have a fill.)
+    for (auto* button : { &favButton, &undoButton, &redoButton, &diceButton, &scopeButton, &keysButton, &settingsButton, &moreButton })
+        button->setFlat (true);
+    for (auto* button : std::initializer_list<juce::Component*> { &presetDisplay, &prevButton, &nextButton, &favButton, &saveButton, &undoButton, &redoButton,
+                                                                  &abButton, &diceButton, &scopeButton, &keysButton, &settingsButton, &moreButton, &logo, &infoStrip })
         content.addAndMakeVisible (*button);
 
     keyboard = std::make_unique<KeyboardStrip> (p);
@@ -957,7 +839,6 @@ IlanaSynthAudioProcessorEditor::IlanaSynthAudioProcessorEditor (IlanaSynthAudioP
     chipTray.makeChip = [this] (int source) { return makeSourceChip (source); };
     content.addChildComponent (chipTray);
 
-    moreChipsButton.setButtonText ("+");
     moreChipsButton.setTooltip ("Add an LFO or envelope: it gets a chip here to drag, and a pill on PLAY's ENVELOPE or LFO card.");
     moreChipsButton.onClick = [this] { showChipPicker(); };
     content.addChildComponent (moreChipsButton);
@@ -1053,7 +934,6 @@ IlanaSynthAudioProcessorEditor::IlanaSynthAudioProcessorEditor (IlanaSynthAudioP
                 break;
             }
 
-    headerScope.setVisible (settings->getBoolValue ("headerWaveform", true));
     // Off by default on macOS: JUCE's OpenGL renderer rasterises paths on the
     // CPU and uploads them through Apple's OpenGL-on-Metal layer, and measured
     // on an M4 (ilanaSnapshot --fps) it ran at 5-25 fps where CoreGraphics
@@ -1728,8 +1608,14 @@ void IlanaSynthAudioProcessorEditor::layoutChips (juce::Rectangle<int> row)
     for (size_t g = 0; g < 3; ++g)
         groups += members[g].empty() ? 0 : 1;
     const auto usable = (float) row.getWidth() - (float) chipPickerWidth - chipGroupGap * (float) juce::jmax (0, groups - 1) - chipGroupGap;
+    // (Room to spare is shared out between the names, so the row reaches the "+": 2026-12-23.)
+    auto spare = 0.0f;
     if (naturalSum <= usable)
+    {
         budget = natural;
+        const auto count = members[0].size() + members[1].size() + members[2].size();
+        spare = juce::jmin (26.0f, (usable - naturalSum) / (float) juce::jmax ((size_t) 1, count));
+    }
     else
     {
         auto left = usable, plannedOver = 0.0f;
@@ -1794,14 +1680,13 @@ void IlanaSynthAudioProcessorEditor::layoutChips (juce::Rectangle<int> row)
         items += folded.empty() ? 0 : 1;
 
         const auto used = widthOf();
-        const auto spare = 0.0f; // the dock's chips keep their natural width, left-aligned
         const auto squeeze = juce::jmin (1.0f, budget[g] / juce::jmax (1.0f, used));
         auto x = groupX;
         const auto place = [&] (juce::Component& component, float natural)
         {
-            const auto width = (natural + spare) * squeeze;
+            const auto width = natural * squeeze;
             component.setBounds (juce::Rectangle<float> (x, (float) row.getY(), width, (float) row.getHeight()).toNearestInt().reduced (2, 1));
-            x += width;
+            x += width + spare;
         };
 
         for (const auto index : list)
@@ -2083,46 +1968,12 @@ void IlanaSynthAudioProcessorEditor::timerCallback()
         }
     }
 
-    // The voice dots' tooltip counts them (each dot is a voice).
-    {
-        const auto* voicesValue = processorRef.apvts.getRawParameterValue ("poly_voices");
-        const auto maxVoices = juce::jlimit (1, 32, voicesValue != nullptr ? juce::roundToInt (voicesValue->load()) : 32);
-        const auto text = "Voices: " + juce::String (juce::jmin (maxVoices, processorRef.getActiveVoiceCount())) + " of "
-                          + juce::String (maxVoices) + " playing\nNotes sounding / the most that can sound. "
-                          + "Click for the voice mode (VOICE, in the bottom bar).";
-
-        if (voicesArea.getTooltip() != text)
-            voicesArea.setTooltip (text);
-    }
-
     updateMacroStrip();
     updateTuningIndicator();
 
     if (transitionPage == nullptr)
     {
         updateUndoButtons();
-
-        // The three readouts redraw when what they say changes (they
-        // repainted four times a second regardless).
-        const auto* voiceMode = processorRef.apvts.getRawParameterValue ("voice_mode");
-        const auto signature = juce::String (processorRef.getCurrentBpm(), 1) + "|" + juce::String (juce::roundToInt (processorRef.getCpuUsage() * 100.0f))
-                               + "|" + getVoicesText() + "|" + juce::String (voiceMode != nullptr ? juce::roundToInt (voiceMode->load()) : 0);
-
-        if (signature != readoutSignature)
-        {
-            readoutSignature = signature;
-            bpmArea.repaint();
-            cpuArea.repaint();
-            voicesArea.repaint();
-            cpuArea.setTooltip ("CPU " + juce::String (juce::roundToInt (processorRef.getCpuUsage() * 100.0f))
-                                + "%\nHow much of the audio thread's time the synth uses.");
-        }
-
-        if (const auto wanted = tempoInUse(); wanted != bpmWanted)
-        {
-            bpmWanted = wanted;
-            layoutTabRow();
-        }
     }
 }
 
@@ -2195,45 +2046,24 @@ void IlanaSynthAudioProcessorEditor::paint (juce::Graphics& g)
 
 void IlanaSynthAudioProcessorEditor::paintHeader (juce::Graphics& g)
 {
-    // The header (52 px).
-    g.setColour (IlanaTheme::Ui::header);
-    g.fillRect (juce::Rectangle<int> (0, 0, designWidth, headerHeight));
-    g.setColour (IlanaTheme::Ui::line2);
-    g.fillRect (juce::Rectangle<int> (0, headerHeight - 1, designWidth, 1));
-
-    // The preset display's field (its rim, flash and text are the display's
-    // own, over the live wave that sits on this field).
-    g.setColour (IlanaTheme::Ui::panel);
-    g.fillRoundedRectangle (presetDisplay.getBounds().toFloat().reduced (0.5f), 10.0f);
-
-    // The rule between the edit and tool groups.
-    g.setColour (IlanaTheme::Ui::line);
-    for (const auto x : headerSeparatorX)
-        if (x > 0)
-            g.fillRect (juce::Rectangle<int> (x, 15, 1, 22));
-
-    // The tab bar's ground and its hairline, under the tabs.
+    // One bar on the page's own ground (no strip, no rule: the tabs and the preset say what it is).
     g.setColour (IlanaTheme::Ui::bg);
-    g.fillRect (juce::Rectangle<int> (0, headerHeight, designWidth, tabBarHeight));
-    g.setColour (IlanaTheme::Ui::line2);
-    g.fillRect (juce::Rectangle<int> (0, headerHeight + tabBarHeight - 1, designWidth, 1));
+    g.fillRect (juce::Rectangle<int> (0, 0, designWidth, headerHeight));
 
-    // The dock (78 px): sources, then macros, master and the meter.
+    // The dock: sources, then macros, master and the meter.
     if (! dockBounds.isEmpty())
     {
         g.setColour (IlanaTheme::Ui::header);
         g.fillRect (dockBounds);
-        g.setColour (IlanaTheme::Ui::line2);
-        g.fillRect (dockBounds.withHeight (1));
 
         g.setColour (IlanaTheme::Ui::line);
         for (const auto x : chipSeparatorX)
             if (x > 0)
-                g.fillRect (juce::Rectangle<int> (x, chipRowBounds.getCentreY() - 8, 1, 16));
+                g.fillRect (juce::Rectangle<int> (x, chipRowBounds.getCentreY() - 7, 1, 14));
         // The rules round VOICE in the macro row.
         for (const auto x : dockDividerX)
             if (x > 0)
-                g.fillRect (juce::Rectangle<int> (x, macroRowBounds.getY() + 3, 1, macroRowBounds.getHeight() - 6));
+                g.fillRect (juce::Rectangle<int> (x, macroRowBounds.getCentreY() - 12, 1, 24));
     }
 }
 
@@ -2286,53 +2116,39 @@ void IlanaSynthAudioProcessorEditor::resized()
 
     auto area = content.getLocalBounds();
 
-    // ---- Header (52 px): the mark and name, the preset display with its
-    // prev / next segments and the live scope, star, SAVE and the menu; at
-    // the right undo, redo, history, A/B and the dice and settings keys.
+    // ---- The top bar: the mark, the tabs (layoutTabRow), the preset with its star and arrows, SAVE, then the tools.
+    // Everything stands on one line, its middle at 28.
+    constexpr int middle = 28;
+    const auto centred = [] (juce::Component& c, int x, int width, int height) { c.setBounds (x, middle - height / 2, width, height); };
     {
-        // (The component is bigger than the mark by the glow's room, left, top and bottom.)
-        const auto margin = (int) LogoComponent::glowMargin;
-        logo.setBounds (14 - margin, 9 - margin, 160 + margin, 34 + 2 * margin);
+        // (The component is bigger than the mark by the glow's room.)
+        const auto side = 28 + 2 * (int) LogoComponent::glowMargin;
+        centred (logo, 14 - (int) LogoComponent::glowMargin, side, side);
     }
-    logo.version = juce::String ("v") + appVersion;
     logo.setTooltip ("ilanaSynth " + juce::String (appVersion) + "\n" + juce::String (ilana::buildLabel()));
 
-    constexpr int key = 30, step = 10, rowY = 11;
-    int x = designWidth - 14;
-    const auto placeFromRight = [&] (juce::Component& c, int width)
+    constexpr int presetX = ShellTabs::tabsX + ShellTabs::tabsWidth + 4, presetRight = 732;
+    centred (presetDisplay, presetX, presetRight - presetX, 32);
+    centred (prevButton, presetX, PresetDisplay::arrowWidth, 32);
+    centred (nextButton, presetRight - PresetDisplay::arrowWidth, PresetDisplay::arrowWidth, 32);
+    centred (favButton, nextButton.getX() - PresetDisplay::starWidth, PresetDisplay::starWidth, 26);
+    centred (saveButton, presetRight + 10, 52, 32);
+    constexpr int key = 26;
+    centred (undoButton, 802, key, key);
+    centred (redoButton, 828, key, key);
+    centred (abButton, 860, 42, 22);
+    auto x = 910;
+    for (auto* button : { &diceButton, &scopeButton, &keysButton, &settingsButton, &moreButton })
     {
-        x -= width;
-        c.setBounds (x, rowY, width, key);
-        x -= step;
-    };
-    placeFromRight (settingsButton, key);
-    placeFromRight (diceButton, key);
-    headerSeparatorX[1] = x - 1; // the rule between A/B and the tools: 10 px, 1 px, 10 px
-    x -= 11;
-    placeFromRight (abButton, 54);
-    placeFromRight (historyButton, key);
-    placeFromRight (redoButton, key);
-    placeFromRight (undoButton, key);
-    headerSeparatorX[0] = 0;
-
-    // The preset box takes the room the TUNING tag held (UI review 31, item
-    // 21: 330 to 420 px, the name 40 px more and the live wave 50); the
-    // tuning shows beside the category, and the file keys follow the box.
-    constexpr int presetX = 180, presetWidth = 420;
-    presetDisplay.setBounds (presetX, 7, presetWidth, 38);
-    prevButton.setBounds (presetX, 7, PresetDisplay::arrowWidth, 38);
-    nextButton.setBounds (presetX + presetWidth - PresetDisplay::arrowWidth, 7, PresetDisplay::arrowWidth, 38);
-    headerScope.setBounds (presetX + presetWidth - 30 - 200, 13, 200, 26);
-    favButton.setBounds (presetX + presetWidth + 9, rowY, key, key);
-    saveButton.setBounds (favButton.getRight() + step, rowY, 75, key);
-    moreButton.setBounds (saveButton.getRight() + step, rowY, key, key);
-    area.removeFromTop (headerHeight);
+        centred (*button, x, key, key);
+        x += 28;
+    }
 
     tutorial.setBounds (content.getLocalBounds());
     confirmOverlay.setBounds (content.getLocalBounds());
     saveOverlay.setBounds (content.getLocalBounds());
 
-    // ---- Bottom: the optional keyboard, then the 78 px dock.
+    // ---- Bottom: the optional keyboard, then the dock.
     if (keyboard != nullptr)
     {
         keyboard->setVisible (keyboardVisible);
@@ -2345,60 +2161,32 @@ void IlanaSynthAudioProcessorEditor::resized()
     layoutUndoToast();
 
     // The macro row (ilana 2026-10-22): a page of four macros and its 1 / 2
-    // switch, a rule, VOICE (mode, voices, bend, glide, legato), a rule, then
-    // MASTER and the meter at the right. The window's resize grip owns the
-    // corner: the meter keeps clear of it.
-    auto strip = dockBounds.withTrimmedTop (1 + 6 + 22 + 6).withTrimmedBottom (6).reduced (14, 0);
-    macroRowBounds = strip;
-    strip.removeFromRight (12); // (the meter ends 26 px from the edge: the resize grip's corner)
-    outputMeter->setBounds (strip.removeFromRight (100).withSizeKeepingCentre (100, 36));
-    strip.removeFromRight (6);
-    masterKnob->setBounds (strip.removeFromRight (86));
-    strip.removeFromRight (9);
-    dockDividerX[1] = strip.getRight();
-    strip.removeFromRight (6); // (LEGATO's box ends in a few px of air: the rule stands midway)
-
-    // VOICE, right to left from the rule before MASTER.
-    {
-        constexpr int voiceGap = 6;
-        legatoToggle->setBounds (strip.removeFromRight (68).withSizeKeepingCentre (68, 15));
-        strip.removeFromRight (voiceGap);
-        glideKnob->setBounds (strip.removeFromRight (78));
-        strip.removeFromRight (voiceGap);
-        bendKnob->setBounds (strip.removeFromRight (68));
-        strip.removeFromRight (voiceGap);
-        // VOICES' second line is the STEREO tag (mockup v3); the count reads in the tab row's VOICES.
-        voicesKnob->setBounds (strip.removeFromRight (90));
-        {
-            const auto line = voicesKnob->valueLineBounds();
-            const auto width = static_cast<PopButton*> (stereoButton.get())->idealWidth();
-            stereoButton->setBounds (juce::Rectangle<int> (line.getX() - 1, line.getY() - 1, width, 16));
-        }
-        strip.removeFromRight (voiceGap);
-        voiceModeMenu->setBounds (strip.removeFromRight (76).withSizeKeepingCentre (76, 22));
-        strip.removeFromRight (9);
-        dockDividerX[0] = strip.getRight();
-        strip.removeFromRight (9);
-    }
+    // switch, a rule, VOICE (mode, voices, stereo, bend, glide, legato), a rule, then
+    // MASTER and the meter. The window's resize grip owns the corner: the meter keeps clear of it.
+    macroRowBounds = juce::Rectangle<int> (14, dockBounds.getY() + 33, designWidth - 28, 34);
+    const auto inRow = [this] (juce::Component& c, int left, int width, int height) { c.setBounds (left, macroRowBounds.getCentreY() - height / 2, width, height); };
+    const auto rowHeight = macroRowBounds.getHeight();
+    inRow (macroPager, 11, 376, rowHeight);
+    inRow (macroPageSwitch, 390, 16, rowHeight);
+    dockDividerX = { 416, 886 };
+    inRow (*voiceModeMenu, 430, 78, 22);
+    inRow (*voicesKnob, 508, 90, rowHeight);
+    inRow (*stereoButton, 598, static_cast<PopButton*> (stereoButton.get())->idealWidth(), 20);
+    inRow (*bendKnob, 652, 74, rowHeight);
+    inRow (*glideKnob, 727, 80, rowHeight);
+    inRow (*legatoToggle, 809, 70, 16);
+    inRow (*masterKnob, 891, 82, rowHeight);
+    inRow (*outputMeter, 974, 60, 28);
 
     if (stereoPopover != nullptr && stereoPopover->isVisible())
         stereoPopover->setBounds (stereoPopoverBounds());
 
-    // The page switch, then the macros' page in what is left.
-    macroPageSwitch.setBounds (strip.removeFromRight (16));
-    strip.removeFromRight (4);
-    macroPager.setBounds (strip);
-
-    // The hover line: in the tab row's free middle (layoutTabRow), the dock
-    // being full.
-    infoStrip.setQuietArea ({}); // (it sits in the tab row now: the dock's controls explain themselves too)
-    infoStrip.toFront (false);
-
     // The source chips: one row, 22 px chips.
-    chipRowBounds = juce::Rectangle<int> (14, dockBounds.getY() + 5, designWidth - 28, 24);
+    chipRowBounds = juce::Rectangle<int> (10, dockBounds.getY() + 4, designWidth - 20, 24);
     layoutChips (chipRowBounds);
 
-    tabs.setTabBarDepth (tabBarHeight);
+    tabs.setTabBarDepth (headerHeight);
+    tabs.setOutline (0);
     tabs.setBounds (area);
     layoutTabRow();
 
@@ -2425,7 +2213,7 @@ void IlanaSynthAudioProcessorEditor::resized()
             overlay->toFront (false);
 }
 
-// The pages' area: under the tab row, above the chips.
+// The pages' area: under the top bar, above the chips.
 juce::Rectangle<int> IlanaSynthAudioProcessorEditor::pageArea() const
 {
     // (The overlays that dock over the pages keep a 14 px margin at each side.)
@@ -2580,8 +2368,6 @@ void IlanaSynthAudioProcessorEditor::setScopeWindowOpen (bool shouldBeOpen)
 
     scopeButton.setToggleState (shouldBeOpen || scopePanel->isVisible(), juce::dontSendNotification);
     tabs.getTabbedButtonBar().setAlpha (1.0f);
-    for (auto* section : sections)
-        section->switcher.setAlpha (1.0f);
 }
 
 bool IlanaSynthAudioProcessorEditor::isScopeWindowOpen() const
@@ -2612,8 +2398,6 @@ void IlanaSynthAudioProcessorEditor::setScopeOpen (bool shouldBeOpen)
     {
         const auto alpha = open && static_cast<ScopePanel*> (scopePanel.get())->isDocked() ? 0.45f : 1.0f;
         tabs.getTabbedButtonBar().setAlpha (alpha);
-        for (auto* section : sections)
-            section->switcher.setAlpha (alpha);
     };
 
     if (shouldBeOpen == scopePanel->isVisible())
@@ -2643,99 +2427,12 @@ bool IlanaSynthAudioProcessorEditor::isScopeOpen() const
     return (scopePanel != nullptr && scopePanel->isVisible()) || isScopeWindowOpen();
 }
 
-// The current tab's page switch follows the tabs, left-aligned beside the
-// tab it belongs to (review 8, V8-36: at the right end, beside SCOPE, it read
-// as a tool, not as the page's own pages); the scope, keys and help buttons
-// sit at the right end of the tab row.
+// The tabs, and over them the line a control says while it is worked.
 void IlanaSynthAudioProcessorEditor::layoutTabRow()
 {
     // The tab buttons are placed again from the current font on every layout, so the row is the same on every page (S1-11).
     tabs.getTabbedButtonBar().resized();
-    const auto bar = tabs.getBounds().withHeight (tabBarHeight);
-    constexpr int gap = 6, buttonHeight = 24;
-    const auto y = bar.getY() + (tabBarHeight - buttonHeight) / 2;
-
-    // From the right: ?, KEYBOARD, SCOPE, a rule, then CPU, VOICES and BPM
-    // (moved here from the header).
-    auto x = bar.getRight() - 14;
-    const auto place = [&] (juce::Component& component, int width, int after)
-    {
-        x -= width;
-        component.setBounds (x, y, width, buttonHeight);
-        x -= after;
-    };
-    place (helpButton, 26, gap);
-    place (keysButton, keysButton.getIdealWidth(), gap);
-    place (scopeButton, scopeButton.getIdealWidth(), 14);
-
-    const auto textWidth = [] (const juce::String& text)
-    {
-        return juce::GlyphArrangement::getStringWidthInt (juce::Font (IlanaTheme::font (13.2f, true, true).withKerningFactor (0.04f)), text) + 2;
-    };
-    constexpr int readoutGap = 12, cpuBarWidth = 24;
-    bpmWanted = tempoInUse();
-
-    auto& tabBar = tabs.getTabbedButtonBar();
-    auto* lastTab = visibleTabCount > 0 ? tabBar.getTabButton (visibleTabCount - 1) : nullptr; // (the last one with a button)
-    const auto tabsRight = lastTab != nullptr ? tabs.getX() + tabBar.getX() + lastTab->getRight() : bar.getX();
-
-    auto switchWidth = 0;
-    for (auto* section : sections)
-        if (section == currentSection() && section->getNumPages() > 1)
-            switchWidth = section->switcher.getIdealWidth();
-
-    // The FX chain's chips (UI review 31, item 35) beside SCOPE, with names
-    // while they fit beside the page switch and VOICES, else as dots.
-    const auto voicesWidth = textWidth ("VOICES 32 / 32");
-    const auto bpmWidth = textWidth ("BPM 120.0");
-    {
-        // (BPM keeps its room while something is synced: the chips turn to dots first.)
-        const auto fixed = (tabsRight + 12) + (switchWidth > 0 ? switchWidth + 12 : 0) + voicesWidth + 8 + cpuBarWidth + readoutGap
-                           + (bpmWanted ? bpmWidth + 12 : 0);
-        const auto chipsWidth = fxChips.widthFor (juce::jmax (0, x - fixed));
-        fxChips.setVisible (chipsWidth > 0);
-        if (chipsWidth > 0)
-        {
-            x -= chipsWidth;
-            fxChips.setBounds (x, bar.getY(), chipsWidth, tabBarHeight - 1);
-            x -= readoutGap + 2;
-        }
-    }
-
-    place (cpuArea, cpuBarWidth, 8);
-    place (voicesArea, voicesWidth, readoutGap);
-
-    // BPM only while something follows the tempo (a synced LFO, the arp or a
-    // sequence, a synced delay, a rhythm effect, a synced sample: item 21),
-    // and only when the current tab's page switch still fits whole beside the tabs.
-    const auto showBpm = bpmWanted && switchWidth <= x - bpmWidth - 12 - (tabsRight + 12);
-    bpmArea.setVisible (showBpm);
-    if (showBpm)
-        place (bpmArea, bpmWidth, 0);
-    statusStartX = x;
-    auto row = juce::Rectangle<int> (tabsRight + 12, bar.getY() + 3, juce::jmax (0, statusStartX - 12 - (tabsRight + 12)), tabBarHeight - 7);
-
-    for (auto* section : sections)
-    {
-        const auto current = section == currentSection() && section->getNumPages() > 1;
-        section->switcher.setVisible (current);
-
-        if (current)
-        {
-            section->switcher.setBounds (row.removeFromLeft (juce::jmin (row.getWidth(), section->switcher.getIdealWidth())));
-            row.removeFromLeft (12);
-        }
-    }
-
-    // The hover line (the dock is full since VOICE moved there, ilana 2026-10-22):
-    // the tab row from the last tab to the FX chips (to SCOPE when there are
-    // none), two lines high, over the page switch and BPM, VOICES and CPU
-    // while it shows (it paints its own ground and shows only while a
-    // control is rested on). It never covers the chips (UI review 31, item 35).
-    const auto hintRight = fxChips.isVisible() ? fxChips.getX() - 12 : scopeButton.getX() - 14;
-    infoStrip.setBounds (juce::Rectangle<int> (tabsRight + 12, bar.getY() + 1, juce::jmax (0, hintRight - (tabsRight + 12)), tabBarHeight - 3));
-    infoStrip.setVisible (true);
-    infoStrip.toFront (false);
+    infoStrip.setBounds (tabs.getTabbedButtonBar().getBounds().withTrimmedLeft (4)); // off-grid
 }
 
 // A mod chip held over a tab for about half a second opens that tab's page,
@@ -2765,40 +2462,6 @@ void IlanaSynthAudioProcessorEditor::updateDragTabHover()
 
     if (index >= 0 && index != tabs.getCurrentTabIndex() && now - dragTabSince >= dragTabOpenMs)
         tabs.setCurrentTabIndex (index);
-}
-
-// Whether the patch follows the host's tempo anywhere, so BPM means something
-// (UI review 31, item 21).
-bool IlanaSynthAudioProcessorEditor::tempoInUse() const
-{
-    const auto on = [this] (const juce::String& id)
-    {
-        const auto* value = processorRef.apvts.getRawParameterValue (id);
-        return value != nullptr && value->load() > 0.5f;
-    };
-
-    if (on ("arp_on") || on ("pseq_on") || on ("clip_on"))
-        return true;
-
-    for (int lfo = 1; lfo <= IlanaSynthAudioProcessor::numLfos; ++lfo)
-        if (on ("lfo" + juce::String (lfo) + "_sync"))
-            return true;
-
-    for (int osc = 0; osc < OscillatorIds::count; ++osc)
-        if (on (juce::String (OscillatorIds::prefixes[(size_t) osc]) + "_sample_sync"))
-            return true;
-
-    for (int slot = 1; slot <= IlanaSynthAudioProcessor::numFxSlots; ++slot)
-    {
-        const auto* typeValue = processorRef.apvts.getRawParameterValue ("fx_slot" + juce::String (slot));
-        const auto type = typeValue != nullptr ? juce::roundToInt (typeValue->load()) : 0;
-        // (Delay 9 and its Airwindows model 35 when synced; the rhythm family:
-        // Trance Gate 16, Stutter 10, Tape Stop 17.)
-        if (type == 16 || type == 10 || type == 17 || (type == 9 && on ("fx_delay_sync")) || (type == 35 && on ("fx_awdelay_sync")))
-            return true;
-    }
-
-    return false;
 }
 
 void IlanaSynthAudioProcessorEditor::setKeyboardVisible (bool shouldBeVisible)
@@ -4079,22 +3742,6 @@ bool IlanaSynthAudioProcessorEditor::keyPressed (const juce::KeyPress& key)
         {
             (key.getKeyCode() == juce::KeyPress::leftKey ? prevButton : nextButton).onClick();
             return true;
-        }
-
-        // Ctrl / Cmd + Shift + 1-3 pick the page inside the tab (PLAY:
-        // overview, vector; OSC: oscillators, physical; MOD: env / lfo,
-        // matrix), review 9, S9-21. A shifted digit arrives as the digit
-        // key or as the symbol on it.
-        if (modifiers.isShiftDown() && ! modifiers.isAltDown())
-        {
-            const auto symbol = juce::String ("!@#$%^&*(").indexOfChar (key.getTextCharacter());
-            const auto digit = key.getKeyCode() >= '1' && key.getKeyCode() <= '9' ? key.getKeyCode() - '1' : symbol;
-
-            if (auto* section = currentSection(); section != nullptr && digit >= 0 && digit < section->getNumPages())
-            {
-                showPage (section->getPageId (digit));
-                return true;
-            }
         }
 
         // Ctrl / Cmd + 1-8 pick a tab (bare digits are left to the host:

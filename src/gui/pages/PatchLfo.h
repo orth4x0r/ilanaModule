@@ -18,6 +18,8 @@
 #include "../OperatorEnvDisplay.h"
 #include "../ParamControls.h"
 #include "PageHelpers.h"
+#include "OscColumnParts.h"
+#include "WindowLook.h"
 
 inline juce::Colour fxLfoColour (int id) { return IlanaSynthAudioProcessor::lfoColour (juce::jlimit (0, 15, id - 1)); }
 inline juce::String fxLfoName (int id) { return "FX LFO " + juce::String (id); }
@@ -172,7 +174,7 @@ inline void paintFxLfoWave (juce::Graphics& g, juce::Rectangle<float> plot, cons
         if (FxLfo::isDrawnShape (shape))
         {
             g.setColour (IlanaTheme::Ui::text3);
-            g.drawText ("DRAW HERE  |  DOUBLE-CLICK RESETS", juce::Rectangle<float> (plot.getX(), plot.getY() - 15.0f, plot.getWidth(), 12.0f),
+            g.drawText (plot.getWidth() > 320.0f ? "Draw here, double-click resets" : "Draw here", juce::Rectangle<float> (plot.getX(), plot.getY() - 15.0f, plot.getWidth(), 12.0f),
                         juce::Justification::centredRight);
         }
     }
@@ -282,8 +284,8 @@ public:
     void setLimits (juce::Rectangle<int> area);
 
 private:
-    // (The effect windows' grid: FxMiniWindow.)
-    static constexpr int pad = Space::windowPad, gap = Space::windowGap, titleHeight = Space::windowTitleHeight, displayHeight = 124, cellWidth = Space::windowCellWidth, cellHeight = Space::windowCellHeight;
+    static constexpr int displayHeight = 128;
+    void fitControls();
 
     struct Constrainer : juce::ComponentBoundsConstrainer
     {
@@ -297,7 +299,7 @@ private:
 
     FxLfoControls controls;
     FxLfoDisplay display;
-    juce::TextButton closeButton { juce::String::fromUTF8 ("\xc3\x97") };
+    WordButton closeButton { true };
     juce::ComponentDragger dragger;
     Constrainer constrainer;
     juce::Rectangle<int> limits;

@@ -79,10 +79,30 @@ public:
         setMouseCursor (juce::MouseCursor::PointingHandCursor);
     }
 
+    // PLAY's LFO card (2026-12-23): off, just its word; on, a filled pill. Words the size of the card's menus.
+    void setQuiet (float size)
+    {
+        quietSize = size;
+        repaint();
+    }
+    int quietWidth() const { return juce::GlyphArrangement::getStringWidthInt (juce::Font (IlanaTheme::font (quietSize, true)), label) + 16; }
+
     void paint (juce::Graphics& g) override
     {
         const auto bounds = getLocalBounds().toFloat().reduced (1.0f);
         const auto on = current > 0;
+        if (quietSize > 0.0f)
+        {
+            if (on || isMouseOver())
+            {
+                g.setColour (on ? colour : IlanaTheme::Ui::raised);
+                g.fillRoundedRectangle (getLocalBounds().toFloat(), 6.0f);
+            }
+            g.setColour (on ? IlanaTheme::Ui::header : isMouseOver() ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
+            g.setFont (IlanaTheme::font (quietSize, on));
+            IlanaTheme::drawFitted (g, label, getLocalBounds(), juce::Justification::centred, 1);
+            return;
+        }
         g.setColour (on ? colour : IlanaTheme::Ui::raised.interpolatedWith (colour, isMouseOver() ? 0.12f : 0.0f));
         const auto radius = bounds.getHeight() * 0.5f;
         g.fillRoundedRectangle (bounds, radius);
@@ -113,11 +133,109 @@ public:
     float textWidth() const { return juce::GlyphArrangement::getStringWidth (juce::Font (IlanaTheme::font (IlanaTheme::TextSize::packedBody, true)), label) + 2.0f; }
 
 private:
+    float quietSize = 0.0f;
     juce::String label;
     juce::Colour colour;
 };
 
-// A small selector of two or three solid-fill pills (the slope, SUB's octave).
+// A choice as a word and a chevron, its list on a press (PLAY's routing, slope and octave): no box.
+class WordMenu : public ParamBoundComponent
+{
+public:
+    WordMenu (juce::AudioProcessorValueTreeState& state, const juce::String& id, juce::StringArray labelsIn, const juce::String& tip, std::vector<int> valuesIn = {})
+        : ParamBoundComponent (state, id), labels (std::move (labelsIn)), values (std::move (valuesIn))
+    {
+        if (values.empty())
+            for (int i = 0; i < labels.size(); ++i)
+                values.push_back (i);
+        setTooltip (tip);
+        setRepaintsOnMouseActivity (true);
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
+        setWantsKeyboardFocus (true);
+    }
+
+    static constexpr float textSize = 15.0f;
+    static juce::Font wordFont() { return juce::Font (IlanaTheme::font (textSize)); }
+    // As wide as its longest word, so nothing beside it moves when the choice does.
+    int idealWidth() const
+    {
+        auto width = 0;
+        for (const auto& label : labels)
+            width = juce::jmax (width, juce::GlyphArrangement::getStringWidthInt (wordFont(), label));
+        return width + 16;
+    }
+
+    juce::String getDisplayText() const override
+    {
+        for (int i = 0; i < labels.size(); ++i)
+            if (values[(size_t) i] == current)
+                return labels[i];
+        return {};
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto text = getDisplayText();
+        const auto on = isEnabled() ? 1.0f : 0.5f;
+        g.setColour (IlanaTheme::Ui::text.withMultipliedAlpha (on));
+        g.setFont (wordFont());
+        IlanaTheme::drawFitted (g, text, getLocalBounds().withTrimmedRight (11), juce::Justification::centredLeft, 1); // off-grid
+        const auto x = juce::jmin ((float) getWidth() - 5.0f, (float) juce::GlyphArrangement::getStringWidthInt (wordFont(), text) + 8.0f), y = (float) getHeight() * 0.5f;
+        juce::Path chevron;
+        chevron.startNewSubPath (x - 2.75f, y - 1.4f);
+        chevron.lineTo (x, y + 1.4f);
+        chevron.lineTo (x + 2.75f, y - 1.4f);
+        g.setColour ((isMouseOver() ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2).withMultipliedAlpha (on));
+        g.strokePath (chevron, juce::PathStrokeType (1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        if (hasKeyboardFocus (false))
+        {
+            g.setColour (IlanaTheme::accent());
+            g.fillRect (0.0f, (float) getHeight() - 1.5f, (float) getWidth(), 1.5f);
+        }
+    }
+
+    void mouseDown (const juce::MouseEvent& event) override
+    {
+        if (isEnabled() && ! event.mods.isPopupMenu())
+            showList();
+    }
+
+    bool keyPressed (const juce::KeyPress& key) override
+    {
+        if (key == juce::KeyPress::returnKey)
+        {
+            showList();
+            return true;
+        }
+        const auto step = key == juce::KeyPress::upKey ? -1 : key == juce::KeyPress::downKey ? 1 : 0;
+        if (step == 0)
+            return false;
+        const auto at = (int) (std::find (values.begin(), values.end(), current) - values.begin());
+        pick (juce::jlimit (0, labels.size() - 1, at + step));
+        return true;
+    }
+
+    void pick (int option) { setValue (values[(size_t) option]); }
+
+private:
+    void showList()
+    {
+        juce::PopupMenu menu;
+        for (int i = 0; i < labels.size(); ++i)
+            menu.addItem (i + 1, labels[i], true, values[(size_t) i] == current);
+        menu.showMenuAsync (IlanaTheme::menuOptions (this), [safe = juce::Component::SafePointer<WordMenu> (this)] (int result)
+        {
+            if (safe != nullptr && result > 0)
+                safe->pick (result - 1);
+        });
+    }
+
+    juce::StringArray labels;
+    std::vector<int> values;
+};
+
+// A small selector of two or three pills (the slope, SUB's octave, SERIAL / PARALLEL): the chosen one tinted and
+// outlined, not filled, so a second-level choice never shouts over the card's tabs (2026-12-23).
 class PillChoice : public ParamBoundComponent
 {
 public:
@@ -166,14 +284,11 @@ public:
                                              : juce::Rectangle<float> (bounds.getX() + width * (float) option, bounds.getY(), width, bounds.getHeight()).reduced (1.5f, 1.0f));
             const auto on = values[(size_t) option] == current;
             const auto hovered = isMouseOver() && cellBounds.contains (mouse);
-            g.setColour (on ? colour : IlanaTheme::Ui::raised.interpolatedWith (colour, hovered ? 0.12f : 0.0f));
+            g.setColour (IlanaTheme::Ui::raised.interpolatedWith (colour, on ? 0.26f : hovered ? 0.12f : 0.0f));
             g.fillRoundedRectangle (cellBounds, 4.0f);
-            if (! on)
-            {
-                g.setColour (IlanaTheme::Ui::line);
-                g.drawRoundedRectangle (cellBounds.reduced (0.5f), 4.0f, 1.0f);
-            }
-            g.setColour (on ? IlanaTheme::Ui::header : IlanaTheme::Ui::text2);
+            g.setColour (on ? colour.withAlpha (0.65f) : IlanaTheme::Ui::line);
+            g.drawRoundedRectangle (cellBounds.reduced (0.5f), 4.0f, 1.0f);
+            g.setColour (on ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
             g.setFont (IlanaTheme::font (IlanaTheme::TextSize::packedBody, true));
             g.drawText (labels[option], cellBounds, juce::Justification::centred);
         }

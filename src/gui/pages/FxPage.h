@@ -18,11 +18,14 @@
 #include "../OperatorEnvDisplay.h"
 #include "../OutputMeter.h"
 #include "../ParamControls.h"
+#include "FxColumnParts.h"
 #include "FxWidgets.h"
+#include "OscColumnParts.h"
 #include "PageHelpers.h"
 
 class FxPage : public juce::Component,
-               private IlanaAnim::FrameTimer
+               private IlanaAnim::FrameTimer,
+               private juce::ScrollBar::Listener
 {
 public:
     // KEEP FX (the CHAIN menu): while on, loading a preset leaves the rack as it is (the editor
@@ -43,16 +46,7 @@ public:
 
     void paint (juce::Graphics& g) override;
 
-    void paintOutput (juce::Graphics& g);
-
-    // Cards cut by the foot or the head of a scrolling rack fade out there,
-    // so they read as more beyond rather than clipped hard by OUTPUT or
-    // under the CHAIN row (UI review 8, S8-14, V8-19; 9, V9-23).
-    void paintOverChildren (juce::Graphics& g) override;
-
     void resized() override;
-
-    void updateAddButton();
 
     // Choosing PATCHER routing opens the PATCH tab (the editor sets it).
     std::function<void()> onShowPatcher;
@@ -130,6 +124,10 @@ private:
 
     void showFileMenu();
 
+    // The top strip's "...": randomise, copy over the other chain, clear.
+    void showMoreMenu();
+    void moreMenuResult (int result);
+
     void showTypeMenu (int slot, juce::Component* target = nullptr);
 
     // A card's right-click menu, and what a pick in it does (the UI test runs
@@ -197,21 +195,18 @@ private:
 
     bool tapsEnabled() const { return processorRef.apvts.getRawParameterValue ("fx_taps_on")->load() > 0.5f; }
 
-    // One row per loaded slot, in chain order (the design's signal rail:
-    // the rail at the left, then a headless row: number, name, solo, power
-    // and engine; the effect's live picture; its knobs). A module type
-    // loaded twice shares its settings, so later copies say so and offer
-    // REMOVE.
+    // One column per loaded slot, in chain order (ilana 2026-12-24, "Build all six"): its title line, its picture, its
+    // menus and its knobs. A module type loaded twice shares its settings on old patches, so later copies say so and
+    // offer REMOVE.
     struct StackPanel
     {
         int slot = 0, type = 0;
         bool duplicate = false;
         bool instance = false;       // an instance whose card isn't in front: its own controls (instanceCards)
         juce::Rectangle<int> bounds;
-        juce::Rectangle<int> well;   // the picture slot of a row with no display: a sentence on what the effect does
-        juce::Rectangle<int> handle; // the left block: where a drag reorders the chain
-        juce::Rectangle<int> number; // the slot's number badge
-        juce::Rectangle<int> meters; // a tall card's IN and OUT levels, under its left block
+        juce::Rectangle<int> well;   // the picture's place where there is no display: a sentence on what the effect does
+        juce::Rectangle<int> handle; // the title line: where a drag reorders the chain
+        juce::Rectangle<int> level;  // the slot's level change, at the title line's right
     };
 
     // A slot with its own settings whose card isn't the one in front.
@@ -229,70 +224,33 @@ private:
         bool frequency = true;
     };
 
-    // Row geometry (px of the 1060 x 720 design): the rail is 56 wide, a row
-    // is 80 high whatever the rack holds (ilana 2026-11-17: one size, a rack of
-    // five's), its left block 156 wide; 32 px dials on a 56 px grid.
-    // The parallel ladder's buses, x in the rail (inside the IN / OUT pills).
-    static constexpr int parallelInBusX = 13, parallelOutBusX = 43;
-    static constexpr int leftMetersHeight = 36, tallCardHeight = 280;
-    static constexpr int railWidth = 56, railGap = 10, rowGap = 10, rowPad = 8, leftWidth = 156;
-    static constexpr int rowHeightStandard = 80, duplicateHeight = 56;
-    // The add row pinned at the page's foot: + ADD EFFECT and the suggested
-    // next effects as chips beside it (UI review 31: one way to add, and the
-    // rack takes the height the tiles and the OUTPUT strip had).
-    static constexpr int addTileHeight = 36, suggestChipWidth = 122, suggestChipGap = 8, suggestCaptionWidth = 78, addTileMinWidth = 200;
-    static constexpr int minDisplayWidth = 150, tapGridHeight = 56;
-    static constexpr int splitHeaderHeight = 38, splitInsetLeft = 18, splitInsetRight = 6;
-    static constexpr int toolbarHeight = 38, toolbarItemHeight = 24, stackTopMargin = 4, stackFootMargin = 14;
-    // What the rack's content keeps under its last card: the level tag hangs 13 px below it (half a gap, 8 px of tag), so a
-    // rack that scrolls ends with that tag whole, and one that fits by a pixel does not scroll for it (polish pass 1).
-    static constexpr int stackTailMargin = 13;
+    // Column geometry (px of the 1060 x 720 design): four in view, more of them slide.
+    static constexpr int columnsInView = 4, stripHeight = 40, sideRow = 23, tapGridHeight = 72, suggestTop = 62;
+    static constexpr int splitHeaderHeight = 34, splitNameWidth = 110;
+    int columnCount() const;
+    juce::Rectangle<int> columnBounds (int column, int span) const;
+    void syncColumnBar();
+    void scrollBarMoved (juce::ScrollBar*, double newStart) override;
+    void updateChainLine();
+    void layoutAddColumn (int column);
 
     static int splitKind (int band) { return band >= 1 && band <= 3 ? 1 : (band >= 4 ? 2 : 0); }
 
-    // PLAY's packed style (review 23): ring knobs with the value inside and the
-    // name under, menus with their name inside the box, switches named at the right.
-    // One dial size: 32 (PLAY's 28 dial's number in a ring 4 px wider, so a 3 or 4
-    // character value keeps 3 px from it); a short rack's 38 went with its grown cards.
-    struct DialGrid
-    {
-        float dial, value;
-        int pitch, rowHeight;
-    };
-    static constexpr DialGrid compactGrid { 32.0f, 28.0f * KnobControl::kPackedValueScale, 56, 60 };
-    static constexpr int knobPitch = 56, sideWidth = 104, sideRow = 18, sideGap = 5, sideColumnGap = 8;
-    // (One grid on every long-rack card, counted from the right: a side column is two knob columns, so menus,
-    // knobs and the pictures' right edges land on the same 56 px lines from card to card.)
-    static_assert (sideWidth + sideColumnGap == 2 * knobPitch && compactGrid.pitch == knobPitch);
-    const DialGrid& dialGrid() const { return compactGrid; }
+    // A control in the column's style: ring knobs with the value inside, bare menus, small switches.
+    static void packControl (juce::Component* item);
 
-    static void packControl (juce::Component* item, const DialGrid& grid = compactGrid);
+    // The knobs at a column's foot: up to three in a row, four where there are many, smaller with every row.
+    struct DialPlan { int rows = 0, columns = 0, dial = 0, pitch = 0; };
+    static DialPlan dialPlanFor (int knobs);
 
-    // A card's controls on PLAY's grid: menus, switches and buttons in side
-    // columns at the left (three to a column on one row of knobs, five on two),
-    // the knobs at 56 px in one row, or two when one would leave the picture
-    // under its minimum width.
-    struct PackedPlan
-    {
-        int knobRows = 1, knobColumns = 0, sideColumns = 0, sidePerColumn = 3, pitch = knobPitch;
-        int width() const { return knobColumns * pitch + sideColumns * (sideWidth + sideColumnGap); }
-    };
-
-    static PackedPlan packedPlanFor (int knobs, int sides, int room, int pitch);
+    // The menus and switches over them, two to a line where they fit.
+    static int sideWidthOf (juce::Component* item);
+    static std::vector<std::vector<juce::Component*>> sideRowsFor (const std::vector<juce::Component*>& sides, int room);
 
     // FILTER as PLAY's filter card: MORPH only on a model that morphs, SLOPE only on a classic one.
     int filterFxType() const { return juce::jlimit (0, FilterType::Count - 1, juce::roundToInt (processorRef.apvts.getRawParameterValue ("fx_filter_type")->load())); }
     bool filterFxMorphs() const { return FilterType::usesMorph (filterFxType()); }
     bool filterFxHasSlope() const;
-    static constexpr int filterTypeBlockWidth = 4 * knobPitch - sideColumnGap;
-
-    static bool isSideItem (const juce::Component* item) { return dynamic_cast<const KnobControl*> (item) == nullptr; }
-
-    // The room a card's controls have beside its picture (the rack's width).
-    int controlsRoom() const;
-
-    PackedPlan packedPlanFor (const StackPanel& panel) const;
-
     // The controls a card lays out in its rows (its on switch goes in the
     // left block; an Airwindows knob the algorithm doesn't use is skipped).
     std::vector<juce::Component*> rowItems (int type, ToggleControl** power = nullptr) const;
@@ -340,20 +298,10 @@ private:
     static bool hasModelSwitch (int type) { return fxTwinOf (type) > 0; }
     juce::String cardTitle (int type) const;
 
-    // A row's height: 80 for one line of knobs, taller for more (the grid is
-    // 44 per line), plus the delay's tap grid while TAPS is on.
-    int naturalHeight (const StackPanel& panel) const;
-
     // The delay's tap grid edits the type's parameters: on the card in front.
     bool hasTapGrid (const StackPanel& panel) const { return panel.type == 9 && ! panel.instance && tapsEnabled(); }
 
     void layoutStack();
-
-    // The card's left block: its number and name on one line, SOLO, the
-    // power switch and the engine tag under them.
-    struct LeftBlock { juce::Rectangle<int> number, name, solo, power, chip; };
-
-    static LeftBlock leftBlockFor (juce::Rectangle<int> card);
 
     void placeCard (StackPanel panel, juce::Rectangle<int> bounds);
 
@@ -361,56 +309,14 @@ private:
 
     void paintSplitGroup (juce::Graphics& g, const SplitGroup& group);
 
-    static juce::Colour railGood() { return IlanaTheme::oscColour (2); }
-
-    // The first and the last loaded effects' colours (the rail's ends).
-    juce::Colour firstRailColour() const;
-    juce::Colour lastRailColour() const;
-
-    // A node on the rail: IN or OUT, a pill in the signal's green.
-    static void paintRailPill (juce::Graphics& g, juce::Rectangle<int> column, const juce::String& text);
-
-    // The rail's line in a slot's colour: solid while the slot works, dashed
-    // and faint while it is bypassed or off.
-    static void paintRailLine (juce::Graphics& g, float x, float from, float to, juce::Colour colour, bool dashed);
-
-    static void paintRailArrow (juce::Graphics& g, float x, float tipY, juce::Colour colour, bool dim);
-
-    // The signal rail down the left of the rows: one node per effect in its
-    // colour, the gain change of each slot in a chip between it and the next,
-    // and a dashed node and BYPASS for a slot that is off.
-    void paintRail (juce::Graphics& g);
-
-    // PATCHER: the cables decide what feeds what, so the rail draws no chain:
-    // each effect's node alone, on a faint dashed line.
-    void paintPatcherRail (juce::Graphics& g);
-
-    // A slot's node on the rail: filled in its colour, hollow while it is off.
-    static void paintRailNode (juce::Graphics& g, float x, float centre, juce::Colour colour, bool off);
-
-    // PARALLEL: a ladder. The input's bus runs down the left from IN, the
-    // sum's down the right to OUT; each effect's node sits on a rung between
-    // them (dashed while it is off), so every effect hears the input and
-    // every output joins the sum. The chips read each branch's own gain.
-    void paintParallelRail (juce::Graphics& g);
-
-    // A rung of the parallel ladder, left to right, its arrow at the right end.
-    static void paintRailRung (juce::Graphics& g, float from, float to, float y, juce::Colour colour, bool dim);
-
-    // The chip in the gap under a row: what the slot did to the level.
-    void paintRailChip (juce::Graphics& g, const StackPanel& panel, float x);
-
     // The slot's gain change as the chip reads it: "+2.4 dB", or a dash while
     // nothing passes through (nothing to compare).
     juce::String railText (int slot) const;
 
-    // The level leaving the slot, 0 to 1 over -48 to 0 dB, for the chip's bar.
-    float railFill (int slot) const;
-
     void paintStack (juce::Graphics& g);
 
-    // The slot's IN and OUT levels, two bars one over the other.
-    void paintLevelMeters (juce::Graphics& g, const StackPanel& panel, juce::Rectangle<int> meters, bool off);
+    // The outline of the picked card, a new card's flash and a dragged card, over the controls.
+    void paintStackOver (juce::Graphics& g);
 
     void paintInfoWell (juce::Graphics& g, const StackPanel& panel, bool off);
 
@@ -451,12 +357,12 @@ private:
     std::unique_ptr<ToggleControl> softClip;
     std::unique_ptr<StripKnob> clipGain;
     std::unique_ptr<OutputMeter> outputMeter;
-    juce::Rectangle<int> emptyHeading, inColumn, outColumn, chainSeg, routingSeg;
-    juce::Rectangle<int> outputSoftLabel, outputSeparator;
+    juce::Rectangle<int> topStrip, softClipLabel, emptyHeading, stackArea, addColumn;
     juce::StringArray slotNames;
     std::vector<std::vector<juce::Component*>> slotGroups;
 
-    juce::Viewport stackView;
+    FxColumnViewport stackView;
+    OscColumnBar columnBar;
     FxStackContent stackContent;
     std::array<std::unique_ptr<SlotSwitch>, IlanaSynthAudioProcessor::numFxSlots> slotSwitches;
     std::unique_ptr<FxLibraryView> library;
@@ -471,17 +377,14 @@ private:
     struct CardHeader
     {
         FxTypeButton type;
-        juce::TextButton solo { "S" };
+        WordButton solo;
+        DotsButton more;
         juce::ComboBox band;
-        BlendSlider blend;
         std::unique_ptr<KnobControl> mix;
-        juce::TextButton remove { "REMOVE" };
-        juce::TextButton edit { "EDIT" };
-        FxModelSwitch model;
-        FxEngineChip chip;
+        juce::TextButton remove { "Remove" };
+        juce::TextButton edit { "Make own" };
         std::unique_ptr<juce::ButtonParameterAttachment> soloAttachment;
         std::unique_ptr<juce::ComboBoxParameterAttachment> bandAttachment;
-        std::unique_ptr<juce::SliderParameterAttachment> blendAttachment;
     };
     // Declared BEFORE displays so C++ destroys displays (which may hold raw
     // ShadowParameter* gestures during a Filter FX drag) before instanceCards
@@ -515,28 +418,25 @@ private:
     juce::Point<int> dragGrabOffset;
     float dropFlash = 0.0f;
     int dropSlot = -1;
-    float cpuTicks = 0.0f, railTicks = 0.0f;
+    float railTicks = 0.0f;
     juce::String lastReadings;
     std::array<int, IlanaSynthAudioProcessor::numFxSlots> lastTypes {};
     juce::String lastSignature;
-    // The toolbar: CHAIN 1 / 2, named apart from the header's A / B
-    // compare; the dice as the header's, for the chain (V7-43).
-    DiceFxButton diceButton;
-    juce::TextButton fileButton { juce::String::fromUTF8 ("CHAIN \xe2\x96\xbe") };
-    juce::TextButton loadIrButton { "LOAD IR" };
-    juce::TextButton chainAButton { "CHAIN 1" };
-    juce::TextButton chainBButton { "CHAIN 2" };
-    juce::TextButton routingOnPatchButton { "ROUTING ON PATCH" };
+    // The top strip.
+    WordButton chainAButton, chainBButton, routingOnPatchButton;
+    FxChainLine chainLine;
+    MenuWord fileButton { "Chain" };
+    DotsButton moreButton;
+    WordButton loadIrButton;
     juce::TextButton seriesButton { "SERIES" }, parallelButton { "PARALLEL" }, patcherButton { "PATCHER" };
     std::unique_ptr<juce::ParameterAttachment> routingAttachment, patcherAttachment;
     bool parallelRouting = false, patcherOn = false;
     juce::TextButton copyChainButton { "COPY TO 2" };
-    juce::TextButton addButton { "+ ADD EFFECT" };
-    DashedAddButton addTile { "+ ADD EFFECT", "+ ADD EFFECT" };
+    FxAddButton addTile;
+    WordButton allEffects;
     std::vector<std::unique_ptr<FxSuggestTile>> suggestTiles;
-    juce::Rectangle<int> suggestCaption;
+    juce::String suggestCaption;
     std::array<bool, 64> ownMix {};
-    int stackNaturalHeight = 0, stackRows = 0, rowsPlaced = 0, availableStackHeight = 0;
     std::unique_ptr<juce::FileChooser> fileChooser;
 
     ComboControl ampMode;
@@ -605,12 +505,6 @@ private:
     KnobControl vocBands, vocWidth, vocAttack, vocRelease, vocFormant, vocUnvoiced, vocRate, vocLevel, vocMix;
     ComboControl filterType, filterSlope;
     KnobControl filterCutoff, filterReso, filterDrive, filterMorph, filterSpread;
-    // The FILTER card in front: the voice filter's own picker, the categories
-    // over it and the slope as PLAY's stacked pills (an instance's card keeps
-    // the TYPE and SLOPE menus, which its shadow settings can drive).
-    FilterTypePicker filterPicker;
-    FilterCategoryTabs filterCategories;
-    PillChoice filterSlopePills;
 
     int airwindowsAlgorithm() const;
 

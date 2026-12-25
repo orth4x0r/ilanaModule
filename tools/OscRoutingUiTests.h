@@ -250,9 +250,9 @@ inline void runOscRoutingUiTests (IlanaSynthAudioProcessor& processor, IlanaSynt
                 continue;
             const auto onPatch = view->getParentComponent() != nullptr && view->getParentComponent()->isParentOf (button);
             for (const auto* name : { "CHAIN", "CABLES", "SERIES", "PARALLEL", "PATCHER" })
-                if (onPatch && button->getButtonText() == name)
+                if (onPatch && button->getButtonText().equalsIgnoreCase (name))
                     modes << name << " ";
-            if (onPatch && button->getButtonText() == "RESET")
+            if (onPatch && button->getButtonText() == "Reset")
                 reset = button;
         }
         expect (modes.isEmpty(), "PATCH has no routing mode switches (" + modes + ")");

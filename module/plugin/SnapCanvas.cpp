@@ -505,7 +505,9 @@ juce::String Canvas::cableLabel (const Cable& c) const
         const int i = k->paramIndex (pid);
         return it != m->params.end() ? it->second : i >= 0 ? k->params[(size_t) i].def : 0.0f;
     };
-    const auto name = juce::String (paramLabel (*k, p, valueOf)).toUpperCase();
+    // ("Pitch +" and "Amp +" add to the patch's own: the amount brings its own sign)
+    auto name = juce::String (paramLabel (*k, p, valueOf)).toUpperCase();
+    if (name.endsWith (" +")) name = name.dropLastCharacters (2);
     const int percent = juce::roundToInt (c.depth * 100.0f);
     return percent == 100 ? name : name + (percent >= 0 ? " +" : " ") + juce::String (percent) + "%"; // (all the way needs no number)
 }
@@ -553,10 +555,10 @@ void Canvas::updateOverlay()
         }
         else
         {
-            // At the end of the line, on the card's edge; kept off the next card.
+            // At the end of the line, beside the card (its knobs stay clear); kept off the next card.
             const auto end = cableEnd (c.toId, c.toPort, false, cardOf (c.fromId).getCentre());
             const bool right = end.out.x > 0.0f, left = end.out.x < 0.0f;
-            float x = right ? end.at.x - 8.0f : left ? end.at.x + 8.0f - w : end.at.x - w * 0.5f;
+            float x = right ? end.at.x + 3.0f : left ? end.at.x - 3.0f - w : end.at.x - w * 0.5f;
             const auto area = juce::Rectangle<float> (x, end.at.y - labelHeight * 0.5f, w, labelHeight);
             for (auto& [id, v] : views)
             {
@@ -574,6 +576,13 @@ void Canvas::updateOverlay()
         }
         labels.push_back (std::move (l));
     }
+}
+
+std::vector<std::pair<juce::String, juce::Rectangle<float>>> Canvas::cableWords() const
+{
+    std::vector<std::pair<juce::String, juce::Rectangle<float>>> out;
+    for (auto& l : labels) out.push_back ({ l.text, l.area });
+    return out;
 }
 
 int Canvas::seamNear (juce::Point<float> w, float reach) const

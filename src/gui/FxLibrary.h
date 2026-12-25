@@ -5,6 +5,7 @@
 #include "../PluginProcessor.h"
 #include "../dsp/airwindows/Categories.h"
 #include "../dsp/airwindows/DelaySync.h"
+#include "FxGlyphs.h"
 #include "IlanaLookAndFeel.h"
 #include "FxDisplays.h"
 #include "HeaderWidgets.h"
@@ -38,7 +39,7 @@ inline juce::Colour fxColour (int type)
     }
 }
 
-// An FX card's title as its type menu: the tag, the name and a chevron;
+// An FX card's title as its type menu: the name in the effect's colour and a chevron;
 // a click opens the list of effects to swap this slot's module for.
 class FxTypeButton : public juce::Component,
                      public juce::SettableTooltipClient
@@ -61,31 +62,22 @@ public:
         repaint();
     }
 
-    // Room at the left for the tag's halo, outside the name's own cell.
-    static constexpr int haloRoom = 4;
-
-    // Wide enough for the tag, the name and the chevron.
-    int preferredWidth() const { return IlanaTheme::cardTitleWidth (title) + 14; }
+    // Wide enough for the name and the chevron.
+    int preferredWidth() const { return juce::GlyphArrangement::getStringWidthInt (juce::Font (nameFont()), title) + 18; }
+    static juce::FontOptions nameFont() { return IlanaTheme::font (17.8f, true); }
 
     void paint (juce::Graphics& g) override
     {
-        if (isMouseOver())
-        {
-            g.setColour (juce::Colours::white.withAlpha (0.06f));
-            g.fillRoundedRectangle (getLocalBounds().toFloat(), 5.0f);
-        }
-
-        IlanaTheme::paintCardTitle (g, getLocalBounds().withTrimmedLeft (haloRoom), title, colour);
-
-        // The chevron, 6 px after the name's letters.
-        const auto x = (float) haloRoom + 14.0f + juce::GlyphArrangement::getStringWidth (juce::Font (IlanaTheme::cardTitleFont()), title) + 6.0f;
-        const auto y = (float) getHeight() * 0.5f;
+        const auto ink = isMouseOver() ? colour.brighter (0.35f) : colour;
+        g.setColour (ink);
+        g.setFont (nameFont());
+        IlanaTheme::drawFitted (g, title, getLocalBounds().withTrimmedRight (14), juce::Justification::centredLeft, 1);
+        const auto x = juce::jmin ((float) getWidth() - 10.0f, juce::GlyphArrangement::getStringWidth (juce::Font (nameFont()), title) + 6.0f), y = (float) getHeight() * 0.5f;
         juce::Path chevron;
-        chevron.startNewSubPath (x, y - 2.0f);
-        chevron.lineTo (x + 4.0f, y + 2.0f);
-        chevron.lineTo (x + 8.0f, y - 2.0f);
-        g.setColour (IlanaTheme::Ui::text2.withAlpha (isMouseOver() ? 1.0f : 0.7f));
-        g.strokePath (chevron, juce::PathStrokeType (1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        chevron.startNewSubPath (x, y - 1.3f);
+        chevron.lineTo (x + 3.4f, y + 2.0f);
+        chevron.lineTo (x + 6.8f, y - 1.3f);
+        g.strokePath (chevron, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 
     void mouseEnter (const juce::MouseEvent&) override { repaint(); }
@@ -191,8 +183,7 @@ inline juce::String airwindowsBadgeTip (int type)
 }
 
 // A library entry, as the approved picker draws it (mockup "fxadd"): the
-// effect's name on its family's tint with a 3 px bar in the family colour at
-// its left edge, and the slot number in a small badge once the rack holds it
+// effect's name on a plain tile with its family's dot (2026-12-24), and the slot number in a small badge once the rack holds it
 // (V6-25: a click on it shows its card, as the rack takes each effect once;
 // V7-42: its name dims, so it doesn't read as a second one to add). An
 // Airwindows model beside its effect is a small "AIRWINDOWS" tag; an
@@ -238,30 +229,12 @@ public:
             bounds.removeFromRight ((float) tagGap);
         }
 
-        auto fill = kind == Kind::more ? IlanaTheme::Ui::panel
-                                       : IlanaTheme::Ui::raised.interpolatedWith (colour, inRack ? 0.22f : 0.09f);
-        if (highlighted)
-            fill = fill.interpolatedWith (colour, 0.10f);
-        if (down)
-            fill = fill.darker (0.2f);
+        g.setColour (down ? IlanaTheme::Ui::hover.brighter (0.05f) : highlighted ? IlanaTheme::Ui::hover : IlanaTheme::Ui::raised);
+        g.fillRoundedRectangle (bounds, radius);
+        g.setColour (inRack ? colour.withAlpha (0.5f) : colour);
+        g.fillEllipse (juce::Rectangle<float> (6.0f, 6.0f).withCentre ({ bounds.getX() + 13.0f, bounds.getCentreY() }));
 
-        juce::Path shape;
-        shape.addRoundedRectangle (bounds, radius);
-        {
-            juce::Graphics::ScopedSaveState state (g);
-            g.reduceClipRegion (shape);
-            g.setColour (fill);
-            g.fillRect (bounds);
-            g.setColour (colour);
-            g.fillRect (bounds.withWidth (3.0f));
-        }
-        if (highlighted)
-        {
-            g.setColour (colour.withAlpha (0.55f));
-            g.strokePath (shape, juce::PathStrokeType (1.0f));
-        }
-
-        auto text = bounds.toNearestInt().withTrimmedLeft (11).withTrimmedRight (6);
+        auto text = bounds.toNearestInt().withTrimmedLeft (24).withTrimmedRight (6);
         if (inRack)
         {
             const auto badge = text.removeFromRight (16).withSizeKeepingCentre (16, 16).toFloat();
@@ -296,29 +269,22 @@ public:
         }
 
         g.setColour (inRack ? IlanaTheme::Ui::text3 : IlanaTheme::Ui::text);
-        g.setFont (IlanaTheme::pillFont());
+        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::minInteractive, true));
         IlanaTheme::drawFitted (g, getButtonText(), text, juce::Justification::centredLeft, 1);
     }
 
 private:
     static constexpr float radius = 6.0f;
 
-    // The small AIRWINDOWS tag (ink 2, its family's tint once in the rack).
+    // The small AIRWINDOWS words beside an effect (its family's colour once in the rack).
     void paintTag (juce::Graphics& g, juce::Rectangle<float> area, juce::Colour colour, bool inRack, bool highlighted, bool down) const
     {
-        auto fill = inRack ? IlanaTheme::Ui::raised.interpolatedWith (colour, 0.22f) : IlanaTheme::Ui::panel;
-        if (highlighted)
-            fill = fill.interpolatedWith (colour, 0.14f);
-        if (down)
-            fill = fill.darker (0.2f);
-        g.setColour (fill);
-        g.fillRoundedRectangle (area, radius);
-        if (highlighted)
+        if (highlighted || down)
         {
-            g.setColour (colour.withAlpha (0.55f));
-            g.drawRoundedRectangle (area.reduced (0.5f), radius, 1.0f);
+            g.setColour (IlanaTheme::Ui::hover);
+            g.fillRoundedRectangle (area, radius);
         }
-        g.setColour (inRack ? colour.interpolatedWith (juce::Colours::white, 0.35f) : IlanaTheme::Ui::text.withAlpha (0.85f)); // (P-6: ink 2 was dim on the tile)
+        g.setColour (inRack ? colour : highlighted ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
         g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true).withKerningFactor (0.04f));
         IlanaTheme::drawFitted (g, "AIRWINDOWS", area.toNearestInt().reduced (3, 0), juce::Justification::centred, 1);
     }
@@ -506,7 +472,7 @@ public:
         auto area = padding.subtractedFrom (getLocalBounds());
         // On the page (an empty rack) the rows take the spare height, up to a
         // roomy entry: the library fills its page rather than its top half.
-        // (The tallest step that still fits, up to 60, so an empty rack at 1060 x 720
+        // (The tallest step that still fits, up to 66, so an empty rack at 1060 x 720
         // has no bare band under the legend: Impeccable audit and re-score.)
         auto rowStep = buttonHeight + rowGap;
         // (The row under the columns only counts while something stands in it.)
@@ -521,7 +487,7 @@ public:
                 footerShown = footerShown || buttons[i]->isVisible();
         }
         const auto heightAt = [footerShown] (int step) { return preferredHeight (step) - (footerShown ? 0 : footerGap + step - rowGap); };
-        while (rowStep < 60 && heightAt (rowStep + 1) <= area.getHeight())
+        while (rowStep < 66 && heightAt (rowStep + 1) <= area.getHeight())
             ++rowStep;
         const auto entryHeight = rowStep - rowGap;
         const auto columnWidth = (area.getWidth() - columnGap * (columns - 1)) / columns;
@@ -620,180 +586,6 @@ class FxPickerDimmer : public juce::Component
 public:
     FxPickerDimmer() { setInterceptsMouseClicks (false, false); }
     void paint (juce::Graphics& g) override { g.fillAll (juce::Colour (0x9905060a)); }
-};
-
-// A card's model switch, for an effect with an Airwindows model (I7-28): two
-// segments, the effect's own model and Airwindows'; a click on the other
-// swaps the slot's effect in place (each keeps its own settings).
-class FxModelSwitch : public juce::Component,
-                      public juce::SettableTooltipClient
-{
-public:
-    FxModelSwitch() { setMouseCursor (juce::MouseCursor::PointingHandCursor); }
-
-    std::function<void()> onSwitch;
-
-    static constexpr int preferredWidth = 132;
-
-    // airwindows: which model the card holds. otherFree: the other model
-    // isn't in another slot (so the switch can take it).
-    void setState (bool airwindows, bool otherFree, juce::Colour colourIn)
-    {
-        if (airwindows == isAirwindows && otherFree == canSwitch && colourIn == colour)
-            return;
-        isAirwindows = airwindows;
-        canSwitch = otherFree;
-        colour = colourIn;
-        repaint();
-    }
-
-    void paint (juce::Graphics& g) override
-    {
-        const auto bounds = getLocalBounds().toFloat().reduced (0.5f);
-        const auto split = bounds.getX() + bounds.getWidth() * 0.42f;
-        const auto radius = bounds.getHeight() * 0.5f;
-        g.setColour (IlanaTheme::Ui::well);
-        g.fillRoundedRectangle (bounds, radius);
-        const auto lit = isAirwindows ? bounds.withLeft (split) : bounds.withRight (split);
-        g.setColour (colour.withAlpha (0.22f));
-        g.fillRoundedRectangle (lit, radius);
-        g.setColour (isMouseOver() && canSwitch ? colour.withAlpha (0.7f) : IlanaTheme::Ui::line.brighter (0.15f));
-        g.drawRoundedRectangle (bounds.reduced (0.5f), radius, 1.0f);
-
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
-        g.setColour (isAirwindows ? IlanaTheme::Ui::text3.withAlpha (canSwitch ? 1.0f : 0.5f) : colour.interpolatedWith (juce::Colours::white, 0.4f));
-        g.drawText ("BUILT-IN", bounds.withRight (split), juce::Justification::centred);
-        g.setColour (isAirwindows ? colour.interpolatedWith (juce::Colours::white, 0.4f) : IlanaTheme::Ui::text3.withAlpha (canSwitch ? 1.0f : 0.5f));
-        g.drawText ("AIRWINDOWS", bounds.withLeft (split), juce::Justification::centred);
-    }
-
-    void mouseEnter (const juce::MouseEvent&) override { repaint(); }
-    void mouseExit (const juce::MouseEvent&) override { repaint(); }
-
-    void mouseUp (const juce::MouseEvent& event) override
-    {
-        const auto onAirwindowsSide = (float) event.x > (float) getWidth() * 0.42f;
-        if (canSwitch && onAirwindowsSide != isAirwindows && getLocalBounds().contains (event.getPosition()) && onSwitch != nullptr)
-            onSwitch();
-    }
-
-private:
-    bool isAirwindows = false, canSwitch = true;
-    juce::Colour colour { IlanaTheme::accent() };
-};
-
-// An effect row's engine tag: BUILT-IN or AIRWINDOWS in the effect's colour.
-// On an effect with the other model a click swaps the slot to it (each model
-// keeps its own settings); on the rest it only says what runs.
-class FxEngineChip : public juce::Component,
-                     public juce::SettableTooltipClient
-{
-public:
-    std::function<void()> onClick;
-
-    void setState (const juce::String& newText, juce::Colour newColour, bool newClickable)
-    {
-        if (newText == text && newColour == colour && newClickable == clickable)
-            return;
-        text = newText;
-        colour = newColour;
-        clickable = newClickable;
-        setMouseCursor (clickable ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
-        repaint();
-    }
-
-    void paint (juce::Graphics& g) override
-    {
-        const auto bounds = getLocalBounds().toFloat().reduced (0.5f);
-        const auto hot = clickable && isMouseOver();
-        g.setColour (hot ? IlanaTheme::Ui::hover : IlanaTheme::Ui::raised);
-        g.fillRoundedRectangle (bounds, bounds.getHeight() * 0.5f);
-        g.setColour (hot ? colour.withAlpha (0.9f) : IlanaTheme::Ui::line.brighter (0.15f));
-        g.drawRoundedRectangle (bounds, bounds.getHeight() * 0.5f, 1.0f);
-        g.setColour (IlanaTheme::Ui::text);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
-        IlanaTheme::drawFitted (g, text, getLocalBounds().reduced (6, 0), juce::Justification::centred, 1);
-    }
-
-    void mouseEnter (const juce::MouseEvent&) override { repaint(); }
-    void mouseExit (const juce::MouseEvent&) override { repaint(); }
-
-    void mouseUp (const juce::MouseEvent& event) override
-    {
-        if (clickable && onClick != nullptr && getLocalBounds().contains (event.getPosition()))
-            onClick();
-    }
-
-private:
-    juce::String text;
-    juce::Colour colour { IlanaTheme::accent() };
-    bool clickable = false;
-};
-
-// The FX chain's dice: the header's dice icon and "FX" (V7-43: "DICE FX"
-// read as a verb and didn't look related to the header's dice).
-class DiceFxButton : public juce::TextButton
-{
-public:
-    // A word, not the header's dice glyph again (I14-9): this one acts on the chain only.
-    DiceFxButton() : juce::TextButton ("RANDOMISE FX") {}
-
-    void paintButton (juce::Graphics& g, bool highlighted, bool down) override
-    {
-        getLookAndFeel().drawButtonBackground (g, *this, findColour (juce::TextButton::buttonColourId), highlighted, down);
-        g.setColour (highlighted ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
-        g.setFont (IlanaTheme::pillFont());
-        IlanaTheme::drawFitted (g, getButtonText(), getLocalBounds().reduced (6, 0), juce::Justification::centred);
-    }
-};
-
-// A slot's blend in its card header: a thin slider that reads "BLEND 100%"
-// (I7-38: drawn as a slider, a fill and a handle, not a pill). Shown on an
-// effect without a MIX of its own, or once it is set below 100 % (V7-7,
-// S7-15: one dry/wet per card).
-class BlendSlider : public juce::Slider
-{
-public:
-    BlendSlider() : juce::Slider (juce::Slider::LinearHorizontal, juce::Slider::NoTextBox)
-    {
-        setTooltip ("Slot blend: this slot's output against the signal that came in (0 % dry only, 100 % the slot as set). "
-                    "The effect's own MIX works inside it. Double-click for 100 %.");
-        setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
-        setSliderSnapsToMousePosition (false);
-        setDoubleClickReturnValue (true, 1.0);
-    }
-
-    void setTint (juce::Colour newColour)
-    {
-        if (newColour != colour)
-        {
-            colour = newColour;
-            repaint();
-        }
-    }
-
-    void paint (juce::Graphics& g) override
-    {
-        const auto bounds = getLocalBounds().toFloat().reduced (0.5f);
-        const auto amount = (float) juce::jlimit (0.0, 1.0, valueToProportionOfLength (getValue()));
-        const auto hot = isMouseOverOrDragging();
-
-        // The value as text, then a thin track with its fill and handle.
-        auto text = bounds;
-        const auto track = text.removeFromBottom (4.0f).reduced (2.0f, 0.0f);
-        g.setColour (IlanaTheme::Ui::text.withAlpha (isEnabled() ? (hot ? 1.0f : 0.8f) : 0.5f));
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
-        g.drawText ("BLEND " + juce::String (juce::roundToInt (amount * 100.0f)) + "%", text, juce::Justification::centred);
-        g.setColour (IlanaTheme::Ui::track);
-        g.fillRoundedRectangle (track, 1.5f);
-        const auto filled = track.withWidth (track.getWidth() * amount);
-        g.setColour (colour.withAlpha (isEnabled() ? 0.85f : 0.4f));
-        g.fillRoundedRectangle (filled, 1.5f);
-        g.fillEllipse (juce::Rectangle<float> (hot ? 8.0f : 6.0f, hot ? 8.0f : 6.0f).withCentre ({ filled.getRight(), track.getCentreY() }));
-    }
-
-private:
-    juce::Colour colour { IlanaTheme::accent() };
 };
 
 // A splitter group's two crossovers on a frequency axis (I6-27, S5-18):
@@ -976,18 +768,15 @@ private:
     std::pair<float, float> shown;
 };
 
-// One suggested next effect beside "+ ADD EFFECT": a chip with the effect's
-// family colour, a tiny picture of what it does and its name; the few words
-// on its job are its tooltip (UI review 31: one row of chips, not tiles). A
-// tile taller than a chip still draws the words under the name. One click
-// adds it (N16-1).
+// One likely next effect in the rack's last column: a small picture of what it does, its name, a few words on its job
+// and a "+". One click adds it (N16-1).
 class FxSuggestTile : public juce::Button
 {
 public:
     explicit FxSuggestTile (int typeIn) : juce::Button (fxTypeName (typeIn)), type (typeIn)
     {
         setMouseCursor (juce::MouseCursor::PointingHandCursor);
-        setTooltip ("Add " + fxTypeName (type) + " after the selected card.\n" + hint (type) + ".");
+        setTooltip ("Add " + fxTypeName (type) + " after the selected card: " + hint (type) + ".");
     }
 
     int getType() const { return type; }
@@ -996,141 +785,71 @@ public:
     {
         switch (type)
         {
-            case 13: return "Space and depth";
-            case 9:  return "Echoes in time";
-            case 7:  return "Doubles and thickens";
-            case 29: return "Shape the tone";
-            case 4:  return "Evens out the level";
-            case 2:  return "Warmth and grit";
-            case 21: return "Caps the peaks";
-            case 6:  return "Sweeping notches";
+            case 13: return "a room around it";
+            case 9:  return "echoes in time";
+            case 7:  return "wide and soft";
+            case 29: return "shape the tone";
+            case 4:  return "even it out";
+            case 14: return "sweeping comb";
+            case 6:  return "moving notches";
+            case 2:  return "warmth and grit";
+            case 42: return "a moving filter";
+            case 21: return "cap the peaks";
+            case 20: return "loud and dense";
+            case 22: return "more left and right";
+            case 3:  return "fewer bits";
+            case 23: return "level that pulses";
+            case 16: return "chop it in steps";
+            case 27: return "make it talk";
+            case 15: return "still and wide";
+            case 1:  return "a cabinet's bite";
+            case 18: return "darker or brighter";
+            case 5:  return "a tuned ring";
+            case 10: return "repeat a slice";
             default: return {};
         }
     }
 
-    // The effects offered, in the order of how often a sound wants them.
-    static std::vector<int> candidates() { return { 13, 9, 7, 29, 4, 2, 21, 6 }; }
+    // The effects offered, in the order of how often a sound wants them...
+    static std::vector<int> candidates() { return { 13, 9, 7, 29, 4, 14, 6, 2, 42, 21, 20, 22, 3, 23, 16, 27, 15, 1, 18, 5, 10 }; }
+
+    // ...after an effect of this type: tone and level come first after a space, a space after the rest.
+    static std::vector<int> candidatesAfter (int type)
+    {
+        auto list = candidates();
+        const auto family = fxColour (type);
+        if (type > 0 && family == fxColour (13))
+            std::stable_partition (list.begin(), list.end(), [] (int offered) { return fxColour (offered) == fxColour (29); });
+        return list;
+    }
 
     void paintButton (juce::Graphics& g, bool highlighted, bool down) override
     {
         // Not in the rack yet, so grey until the pointer is on it.
-        const auto colour = highlighted ? fxColour (type) : IlanaTheme::Ui::text3;
-        auto bounds = getLocalBounds().toFloat().reduced (0.5f);
-        auto fill = highlighted ? IlanaTheme::Ui::hover : IlanaTheme::Ui::raised;
-        if (down)
-            fill = fill.darker (0.2f);
+        const auto colour = highlighted ? fxColour (type) : IlanaTheme::Ui::text2;
+        g.setColour (down ? IlanaTheme::Ui::raised : highlighted ? IlanaTheme::Ui::hover : IlanaTheme::Ui::panel);
+        g.fillRoundedRectangle (getLocalBounds().toFloat(), 8.0f);
 
-        juce::Path shape;
-        shape.addRoundedRectangle (bounds, 6.0f);
-        {
-            juce::Graphics::ScopedSaveState state (g);
-            g.reduceClipRegion (shape);
-            g.setColour (fill);
-            g.fillRect (bounds);
-            g.setColour (colour);
-            g.fillRect (bounds.withWidth (3.0f));
-        }
-        g.setColour (highlighted ? colour.withAlpha (0.55f) : IlanaTheme::Ui::line);
-        g.strokePath (shape, juce::PathStrokeType (1.0f));
+        const auto middle = (float) getHeight() * 0.5f;
+        const auto picture = juce::Rectangle<float> (50.0f, 36.0f).withPosition (8.0f, middle - 18.0f);
+        g.setColour (IlanaTheme::Ui::well);
+        g.fillRoundedRectangle (picture, 5.0f);
+        FxGlyphs::paint (g, type, picture.reduced (5.0f, 6.0f), colour);
 
-        if (getHeight() < 56)
-        {
-            // The chip: the picture in a small well, the name beside it.
-            auto inner = getLocalBounds().reduced (6, 5).withTrimmedLeft (3);
-            const auto picture = inner.removeFromLeft (juce::roundToInt ((float) inner.getHeight() * 1.4f)).toFloat();
-            inner.removeFromLeft (8);
-            IlanaTheme::paintWell (g, picture, 4.0f);
-            paintGlyph (g, picture.reduced (5.0f, 4.0f), colour);
-            g.setColour (highlighted ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
-            g.setFont (IlanaTheme::pillFont());
-            IlanaTheme::drawFitted (g, getButtonText().toUpperCase(), inner, juce::Justification::centredLeft, 1);
-            return;
-        }
-
-        auto inner = getLocalBounds().reduced (10, 8).withTrimmedLeft (3);
-        auto picture = inner.removeFromLeft (juce::jmin (74, inner.getWidth() / 2)).toFloat();
-        inner.removeFromLeft (10);
-        if (picture.getHeight() > 12.0f)
-        {
-            IlanaTheme::paintWell (g, picture, 5.0f);
-            paintGlyph (g, picture.reduced (7.0f, 6.0f), colour);
-        }
+        const auto words = getLocalBounds().withTrimmedLeft (70).withTrimmedRight (36);
         g.setColour (IlanaTheme::Ui::text);
-        g.setFont (IlanaTheme::pillFont());
-        IlanaTheme::drawFitted (g, getButtonText().toUpperCase(), inner.removeFromTop (juce::jmax (18, inner.getHeight() / 2)), juce::Justification::bottomLeft, 1);
+        g.setFont (IlanaTheme::font (15.9f, true));
+        IlanaTheme::drawFitted (g, getButtonText().toUpperCase(), words.withHeight (18).withBottomY (getHeight() / 2 + 2), juce::Justification::centredLeft, 1);
         g.setColour (IlanaTheme::Ui::text3);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label));
-        IlanaTheme::drawFitted (g, hint (type), inner.withTrimmedTop (3), juce::Justification::topLeft, 2);
+        g.setFont (IlanaTheme::font (13.7f));
+        IlanaTheme::drawFitted (g, hint (type), words.withHeight (16).withY (getHeight() / 2 + 1), juce::Justification::centredLeft, 1);
+
+        const auto plus = juce::Point<float> ((float) getWidth() - 18.0f, middle);
+        g.setColour (highlighted ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
+        g.fillRect (juce::Rectangle<float> (9.0f, 1.4f).withCentre (plus));
+        g.fillRect (juce::Rectangle<float> (1.4f, 9.0f).withCentre (plus));
     }
 
 private:
-    void paintGlyph (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour colour) const
-    {
-        constexpr float pi = juce::MathConstants<float>::pi;
-        const auto at = [&] (float u, float v) { return juce::Point<float> (r.getX() + u * r.getWidth(), r.getBottom() - v * r.getHeight()); };
-        juce::Path path;
-        const auto curve = [&] (auto fn)
-        {
-            for (int i = 0; i <= 40; ++i)
-            {
-                const auto u = (float) i / 40.0f;
-                if (i == 0)
-                    path.startNewSubPath (at (u, fn (u)));
-                else
-                    path.lineTo (at (u, fn (u)));
-            }
-        };
-        g.setColour (colour);
-
-        switch (type)
-        {
-            case 13: // a decaying tail
-                for (int i = 0; i < 14; ++i)
-                {
-                    const auto u = (float) i / 13.0f;
-                    const auto h = std::exp (-3.0f * u) * (0.6f + 0.4f * (float) ((i * 7) % 5) / 4.0f);
-                    g.fillRect (juce::Rectangle<float> (2.0f, juce::jmax (1.5f, h * r.getHeight())).withBottomY (r.getBottom()).withX (r.getX() + u * (r.getWidth() - 2.0f)));
-                }
-                return;
-            case 9: // echoes, each quieter
-                for (int i = 0; i < 4; ++i)
-                {
-                    const auto h = std::pow (0.6f, (float) i) * r.getHeight();
-                    g.fillRect (juce::Rectangle<float> (3.0f, h).withBottomY (r.getBottom()).withX (r.getX() + (float) i * (r.getWidth() - 3.0f) / 3.0f));
-                }
-                return;
-            case 7: // two copies of a wave, a little apart
-                curve ([&] (float u) { return 0.5f + 0.35f * std::sin (2.0f * pi * 1.5f * u); });
-                g.strokePath (path, juce::PathStrokeType (1.4f));
-                path.clear();
-                g.setColour (colour.withAlpha (0.5f));
-                curve ([&] (float u) { return 0.5f + 0.35f * std::sin (2.0f * pi * 1.5f * u - 0.9f); });
-                g.strokePath (path, juce::PathStrokeType (1.4f));
-                return;
-            case 29: // a bell boost on a flat line
-                curve ([&] (float u) { return 0.35f + 0.5f * std::exp (-std::pow ((u - 0.55f) / 0.16f, 2.0f)); });
-                g.strokePath (path, juce::PathStrokeType (1.6f));
-                return;
-            case 4: // output flattening above the knee
-                curve ([&] (float u) { return u < 0.45f ? u * 1.5f : 0.675f + (u - 0.45f) * 0.5f; });
-                g.strokePath (path, juce::PathStrokeType (1.6f));
-                return;
-            case 2: // a saturating curve
-                curve ([&] (float u) { return 0.5f + 0.5f * std::tanh ((u - 0.5f) * 5.0f); });
-                g.strokePath (path, juce::PathStrokeType (1.6f));
-                return;
-            case 21: // a ceiling
-                curve ([&] (float u) { return juce::jmin (u, 0.7f); });
-                g.strokePath (path, juce::PathStrokeType (1.6f));
-                return;
-            case 6: // notches in a response
-                curve ([&] (float u) { return 0.8f - 0.55f * std::exp (-std::pow ((u - 0.3f) / 0.07f, 2.0f)) - 0.55f * std::exp (-std::pow ((u - 0.7f) / 0.07f, 2.0f)); });
-                g.strokePath (path, juce::PathStrokeType (1.6f));
-                return;
-            default:
-                return;
-        }
-    }
-
     int type;
 };
