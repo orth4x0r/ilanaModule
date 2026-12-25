@@ -370,7 +370,7 @@ bool ModuleEditor::stepHistory (std::vector<HistoryStep>& from, std::vector<Hist
         const bool macros = from.back().macros;
         if (macros) processor.storeMacros();
         const auto now = processor.getPatch().toJson();
-        if (! processor.applyPatch (p, &error)) { from.pop_back(); continue; } // refused (e.g. a Code box that no longer compiles): skip it, try the next
+        if (! processor.applyPatch (p, &error, macros)) { from.pop_back(); continue; } // refused (e.g. a Code box that no longer compiles): skip it, try the next
         from.pop_back();
         if (macros) processor.recallMacros();
         to.push_back ({ now, macros });

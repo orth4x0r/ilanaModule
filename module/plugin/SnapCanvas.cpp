@@ -596,6 +596,7 @@ bool Canvas::cableShown (const Cable& c) const
 {
     const auto a = views.find (c.fromId), b = views.find (c.toId);
     if (a == views.end() || b == views.end() || hiddenCable (c) || Snap::shownBySnap (snaps, c)) return false;
+    if (drag.lifted.has_value() && drag.lifted->sameEnds (c)) return false; // (it hangs on the mouse)
     // Which notes an envelope or LFO follows is seldom a question: shown when
     // the mouse is on either box.
     if (! c.toParam() && hoverBox != c.fromId && hoverBox != c.toId && ! drag.active && Snap::isModulator (b->second->getKind()) && a->second->getKind().noteSource) return false;
@@ -776,7 +777,7 @@ bool Canvas::overlayPressed (const juce::MouseEvent& e)
 void Canvas::overlayDragged (const juce::MouseEvent& e) { mouseDrag (e.getEventRelativeTo (this)); }
 void Canvas::overlayReleased (const juce::MouseEvent& e) { mouseUp (e.getEventRelativeTo (this)); }
 
-void Canvas::showKnobMenu (int fromId, const std::string& fromPort, int toId)
+void Canvas::showKnobMenu (int fromId, const std::string& fromPort, int toId, std::optional<Cable> lifted)
 {
     const auto* v = findView (toId);
     if (v == nullptr) return;
@@ -794,9 +795,9 @@ void Canvas::showKnobMenu (int fromId, const std::string& fromPort, int toId)
     }
     if (rest.getNumItems() > 0) m.addSubMenu ("More", rest);
     juce::Component::SafePointer<Canvas> safe (this);
-    m.showMenuAsync (menuOptions (this).withMousePosition(), [safe, fromId, fromPort, toId, kind = &k] (int r)
+    m.showMenuAsync (menuOptions (this).withMousePosition(), [safe, fromId, fromPort, toId, lifted, kind = &k] (int r)
     {
-        if (safe != nullptr && r > 0) safe->connect (fromId, fromPort, toId, "param:" + kind->params[(size_t) (r - 1)].id);
+        if (safe != nullptr && r > 0) safe->plugHeld (lifted, fromId, fromPort, toId, "param:" + kind->params[(size_t) (r - 1)].id);
     });
 }
 

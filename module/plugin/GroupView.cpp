@@ -178,19 +178,22 @@ void GroupView::mouseDown (const juce::MouseEvent& e)
     moving = true;
     startPos = getPosition();
     grabOffset = e.getEventRelativeTo (getParentComponent()).getPosition() - getPosition();
+    canvas.groupDragStarted (id);
 }
 
 void GroupView::mouseDrag (const juce::MouseEvent& e)
 {
     if (! moving) return;
     const auto at = e.getEventRelativeTo (getParentComponent()).getPosition() - grabOffset;
-    canvas.previewGroupMove (id, (at - startPos).toFloat());
+    canvas.previewGroupMove (at - startPos);
 }
 
 void GroupView::mouseUp (const juce::MouseEvent& e)
 {
     if (moving && e.getDistanceFromDragStart() > 2)
         canvas.moveGroup (id, (getPosition() - startPos).toFloat());
+    else if (moving && getPosition() != startPos)
+        canvas.placeBoxes(); // (a click that slipped)
     moving = false;
 }
 

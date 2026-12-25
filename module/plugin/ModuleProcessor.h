@@ -61,8 +61,8 @@ public:
     // rebuilds the plan; returns false and keeps the old patch if it is bad.
     // The host slots (Patch::hostSlots) are the host's, not the edit's: an
     // undo or an outside edit keeps the current ones (those whose box is
-    // still there, the same kind); takeSlots (a state, an imported preset)
-    // takes next's.
+    // still there, the same kind, and next's for a box that comes back);
+    // takeSlots (a state, a loaded preset and its undo) takes next's.
     bool applyPatch (const Patch& next, std::string* error = nullptr, bool takeSlots = false);
     // Where next's boxes sit and what they are snapped to, for the boxes here
     // too: no rebuild, nothing to hear.

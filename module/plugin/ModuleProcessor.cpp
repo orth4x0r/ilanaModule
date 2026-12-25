@@ -116,6 +116,11 @@ bool ModuleProcessor::applyPatch (const Patch& next, std::string* error, bool ta
             const auto* now = next.find (h.box);
             if (was != nullptr && now != nullptr && was->kind == now->kind) copy.hostSlots.push_back (h);
         }
+        // (A box that comes back, its removal undone, gets its slots back where they are free.)
+        for (auto& h : next.hostSlots)
+            if (patch.find (h.box) == nullptr
+                && std::none_of (copy.hostSlots.begin(), copy.hostSlots.end(), [&h] (const HostSlot& o) { return o.slot == h.slot; }))
+                copy.hostSlots.push_back (h);
     }
     if (! engine.setPatch (copy, error)) return false;
     patch = std::move (copy);

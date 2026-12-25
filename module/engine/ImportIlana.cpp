@@ -678,7 +678,7 @@ private:
         // oscillators' SEMI the pitch, here the box's SEMI on top of the transpose.
         const int keyOffset = std::clamp (i (OperatorEg::keyOffsetId), -24, 24);
         voice[144] = (std::uint8_t) (24 + keyOffset);
-        const auto name = state.getProperty ("presetName").toString().toUpperCase().substring (0, 10).paddedRight (' ', 10);
+        const auto name = state.getProperty ("presetName").toString().upToFirstOccurrenceOf (" (", false, false).toUpperCase().substring (0, 10).paddedRight (' ', 10);
         for (int c = 0; c < 10; ++c) voice[(size_t) (145 + c)] = (std::uint8_t) juce::jlimit (32, 126, (int) name[c]);
 
         const int box = add ("dx7", "DX7");

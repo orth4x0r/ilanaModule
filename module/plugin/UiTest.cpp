@@ -25,6 +25,8 @@
 #include "compiler/Split.h"
 #include "compiler/Jit.h"
 #include "Module.h"
+#include "HandsTest.h"
+#include "MonkeyTest.h"
 
 #include <juce_gui_extra/juce_gui_extra.h>
 
@@ -83,7 +85,8 @@ void snapshot (juce::Component& c, const juce::File& folder, const juce::String&
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
-    const juce::File folder = argc > 1 ? juce::File::getCurrentWorkingDirectory().getChildFile (argv[1]) : juce::File();
+    const bool monkey = argc > 1 && juce::String (argv[1]) == "--monkey";
+    const juce::File folder = argc > 1 && ! monkey ? juce::File::getCurrentWorkingDirectory().getChildFile (argv[1]) : juce::File();
     if (folder != juce::File()) folder.createDirectory();
     // Presets: a fresh MY PATCHES folder, and the repo's ilanaSynth presets
     // as the ilanaSynth folder (never the Documents ones).
@@ -91,6 +94,12 @@ int main (int argc, char** argv)
     patchDir.createDirectory();
     const auto repoPresets = juce::File (__FILE__).getParentDirectory().getChildFile ("../../content/user-presets");
     PresetLibrary::setFolderOverrides (patchDir, repoPresets);
+    if (monkey)
+    {
+        const int result = runMonkey (argc > 2 ? juce::String (argv[2]).getIntValue() : 1000, argc > 3 ? juce::String (argv[3]).getLargeIntValue() : 1);
+        patchDir.deleteRecursively();
+        return result;
+    }
 
     ModuleProcessor proc;
     proc.setPlayConfigDetails (0, 2, 48000.0, 512);
@@ -231,6 +240,13 @@ int main (int argc, char** argv)
             canvas.removeBox (filter);
             check (dawProc.slotOf (filter, "cutoff") < 0 && dawProc.slotOf (filter, "reso") < 0 && dawProc.getPatch().hostSlots.empty() && slot->getName (128) == "Knob 1",
                    "removing a box frees its host slots");
+            ed->undo();
+            check (dawProc.slotOf (filter, "cutoff") == 0 && dawProc.slotOf (filter, "reso") == 1 && slot->getName (128) == name, "and undoing that gives them back");
+            juce::StringArray notes;
+            const auto held = dawProc.getPatch().hostSlots.size();
+            const bool other2 = ed->loadPreset (PresetLibrary::listOf (PresetEntry::Source::factory).front(), notes);
+            ed->undo();
+            check (other2 && held == 2 && dawProc.getPatch().hostSlots.size() == held && dawProc.slotOf (filter, "cutoff") == 0, "undoing a preset load brings the host slots back");
             dawProc.editorBeingDeleted (ed.get());
         }
         dawProc.removeListener (&log);
@@ -1798,6 +1814,8 @@ int main (int argc, char** argv)
         snapshot (*ed, folder, "35-smallest-window");
         sp.editorBeingDeleted (ed.get());
     }
+
+    ilm::testHands (check);
 
     patchDir.deleteRecursively();
     std::printf ("\n%d checks, %d failed\n%s\n", checks, failures, failures == 0 ? "ALL MODULE UI TESTS PASSED" : "MODULE UI TESTS FAILED");

@@ -50,6 +50,8 @@ void addVoice (Dx7Bank& bank, const Dx7::Voice& v)
 {
     bank.voices.push_back (v);
     auto name = juce::String (Dx7::name (v)).trim();
+    if (name.containsChar ('(') && ! name.containsChar (')')) // (a bank's name after it, cut off at ten letters: "CLARINET (")
+        name = name.upToFirstOccurrenceOf ("(", false, false).trim();
     bank.names.push_back (name.isEmpty() ? "Voice " + std::to_string (bank.voices.size()) : name.toStdString());
 }
 
