@@ -1,3 +1,4 @@
+#include <set>
 #include "OscPage.h"
 
 // PLAY's oscillators side by side (ilana 2026-12-23, picking the "Side by side" picture): one column each, its name and
@@ -228,8 +229,18 @@ void OscPage::layoutColumn (CardGeometry& card)
     {
         link (slot, text, tip, [&menu] { menu.getComboBox().showPopup(); });
     };
-    const auto moreLink = [&] (int count)
+    // Counts what the wide card holds and the column doesn't: call it with what the type's own knobs have been placed;
+    // later is what still comes on this line. (The shared rows come last. A grain has no SPREAD: STEREO stands there.)
+    const auto moreLink = [&] (std::initializer_list<juce::Component*> later)
     {
+        std::set<juce::Component*> shown (placed.begin(), placed.end());
+        shown.insert ({ &osc.semi, &osc.fine, &osc.pan, &osc.level, &osc.unison, &osc.detune, &osc.uniBlend, &osc.spread, &osc.grainSpread });
+        shown.insert (later.begin(), later.end());
+        std::set<juce::Component*> hidden;
+        for (const auto& slot : slotsFor (index))
+            if (shown.count (slot.item) == 0)
+                hidden.insert (slot.item);
+        const auto count = (int) hidden.size();
         link (5, juce::String (count) + " more", "The rest of this oscillator's controls, all on one card", [this, index] { openAllControls (index); });
     };
     // Lays links along a line; returns where the next thing goes. (A menu that is off waits under its link, so its list opens there.)
@@ -393,7 +404,7 @@ void OscPage::layoutColumn (CardGeometry& card)
                         place (*knob, dialCell ((float) x + smallFirst + smallStep * (float) shownKnobs++, y + smallKnobY, true));
 
             links.clear();
-            moreLink (offered.size() - shownKnobs + (isModalEngine (index) ? 0 : 3));
+            moreLink ({ &osc.chord });
             const auto at = lay (links, left, y + linkRowY + 10);
             scaleChordLine (at, y + linkRowY + 10, false);
             break;
@@ -425,16 +436,17 @@ void OscPage::layoutColumn (CardGeometry& card)
                 if (IlanaSynthAudioProcessor::isEffectBuild)
                     toggle (osc.grainLive, "LIVE");
                 links.clear();
-                moreLink (4);
+                const auto scaleToo = ! IlanaSynthAudioProcessor::isEffectBuild && ! chordOn && ! scaleOn;
+                moreLink ({ &osc.chord, scaleToo ? &osc.scale : &osc.chord });
                 at = lay (links, at, y + linkRowY + 10);
-                scaleChordLine (at, y + linkRowY + 10, ! IlanaSynthAudioProcessor::isEffectBuild && ! chordOn && ! scaleOn);
+                scaleChordLine (at, y + linkRowY + 10, scaleToo);
             }
             else
             {
                 toggle (osc.sampleLoop, "LOOP");
                 toggle (osc.sampleReverse, "REVERSE");
                 links.clear();
-                moreLink (14);
+                moreLink ({});
                 lay (links, at, y + linkRowY + 10);
             }
             break;

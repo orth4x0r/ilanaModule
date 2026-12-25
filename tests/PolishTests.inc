@@ -1256,6 +1256,117 @@ void runStatePresetTest()
                "undoing a factory load puts back the patch tables and macro names");
     }
 
+    // Loading a preset file inside an edit is one undo step, as a factory preset is: the steps before it stay, and undo
+    // and redo give each whole patch back, with the file SAVE writes to. The host's session still starts a new history.
+    {
+        const juce::TemporaryFile first ("undo-own-a.ilanapreset"), second ("undo-own-b.ilanapreset");
+        IlanaSynthAudioProcessor other;
+        other.prepareToPlay (48000.0, 256);
+        const auto lines = [&other, &xmlOf]
+        {
+            juce::StringArray params, rest;
+            const auto xml = xmlOf (other);
+            for (auto* child : xml->getChildWithTagNameIterator ("PARAM"))
+                params.add (child->getStringAttribute ("id") + "=" + juce::String (child->getDoubleAttribute ("value"), 3));
+            xml->deleteAllChildElementsWithTagName ("PARAM");
+            params.sort (false);
+            return params.joinIntoString ("\n") + xml->toString();
+        };
+        const auto firstDifference = [] (const juce::String& a, const juce::String& b)
+        {
+            const auto x = juce::StringArray::fromLines (a), y = juce::StringArray::fromLines (b);
+            for (int i = 0; i < juce::jmax (x.size(), y.size()); ++i)
+                if (x[i] != y[i])
+                    return x[i].substring (0, 160) + " / " + y[i].substring (0, 160);
+            return juce::String();
+        };
+        const auto names = other.getFactoryPresetNames();
+        other.loadFactoryPreset (names.indexOf ("Neuro Wobble"));
+        other.setMacroName (1, "Mine");
+        other.setUserTable (4, WavetableDoc::sine());
+        check (other.savePresetToFile (first.getFile()), "own preset undo: the first file is written");
+        other.loadFactoryPreset (names.indexOf ("E.PIANO 1 (ROM1A)"));
+        other.switchFxChain();
+        check (other.savePresetToFile (second.getFile()), "own preset undo: the second file is written");
+
+        check (other.loadUserPreset (first.getFile()), "own preset undo: the first file loads");
+        other.getUndoManager().clearUndoHistory();
+        other.performEdit ("Cutoff", [&] { other.apvts.getParameter ("f1_cutoff")->setValueNotifyingHost (0.31f); });
+        const auto before = lines();
+        other.performEdit ("Load own", [&] { other.loadUserPreset (second.getFile()); });
+        const auto after = lines();
+        check (before != after && other.getUndoManager().getUndoDescriptions().size() == 2, "own preset undo: a load is one step and keeps the one before");
+        other.getUndoManager().undo();
+        const auto undone = lines();
+        check (undone == before && other.getLoadedPresetFile() == first.getFile(),
+               "own preset undo: undo gives the whole patch and its file back " + firstDifference (before, undone));
+        other.getUndoManager().redo();
+        const auto redone = lines();
+        check (redone == after && other.getLoadedPresetFile() == second.getFile(),
+               "own preset undo: redo loads it again " + firstDifference (after, redone));
+        other.getUndoManager().undo();
+        check (other.getUndoManager().canUndo() && other.getUndoManager().undo()
+                   && std::abs (other.apvts.getParameter ("f1_cutoff")->getValue() - 0.31f) > 0.001f,
+               "own preset undo: the edit before the load can still be undone");
+
+        juce::MemoryBlock session;
+        other.getStateInformation (session);
+        other.beginEdit ("Open gesture");
+        other.setStateInformation (session.getData(), (int) session.getSize());
+        other.endEdit();
+        check (! other.getUndoManager().canUndo(), "own preset undo: a session from the host starts a new history");
+        other.beginEdit ("Open gesture");
+        other.restoreWholePatch (other.captureWholePatch());
+        other.endEdit();
+        check (! other.getUndoManager().canUndo(), "own preset undo: so does an A/B flip");
+    }
+
+    // The effects sleep through silence, but not before the longest echo is out: a 1/1 delay at 40 BPM answers a short
+    // note 6 s later (they fell asleep after 2 s and the echo never came).
+    {
+        struct Slow : juce::AudioPlayHead
+        {
+            juce::Optional<PositionInfo> getPosition() const override
+            {
+                PositionInfo info;
+                info.setBpm (40.0);
+                return info;
+            }
+        } slow;
+        IlanaSynthAudioProcessor other;
+        other.setPlayHead (&slow);
+        other.prepareToPlay (48000.0, 256);
+        const auto set = [&other] (const char* id, float value)
+        {
+            auto* parameter = other.apvts.getParameter (id);
+            parameter->setValueNotifyingHost (parameter->convertTo0to1 (value));
+        };
+        for (int slot = 1; slot <= IlanaSynthAudioProcessor::numFxSlots; ++slot)
+            other.assignFxSlot (slot, 0);
+        other.assignFxSlot (1, 9); // Delay
+        set ("fx_delay_on", 1.0f);
+        set ("fx_delay_sync", 1.0f);
+        set ("fx_delay_div", 0.0f);
+        set ("fx_delay_mix", 0.5f);
+        set ("fx_delay_feedback", 0.0f);
+        set ("amp_release", 0.01f);
+        juce::AudioBuffer<float> buffer (2, 256);
+        auto silence = 0.0f, echo = 0.0f;
+        for (int i = 0; i < 48000 * 7 / 256; ++i)
+        {
+            juce::MidiBuffer midi;
+            if (i == 0) midi.addEvent (juce::MidiMessage::noteOn (1, 60, 1.0f), 0);
+            if (i == 20) midi.addEvent (juce::MidiMessage::noteOff (1, 60), 0);
+            buffer.clear();
+            other.processBlock (buffer, midi);
+            const auto second = (double) i * 256.0 / 48000.0;
+            if (second > 3.0 && second < 5.9) silence = juce::jmax (silence, buffer.getMagnitude (0, 256));
+            if (second > 5.95) echo = juce::jmax (echo, buffer.getMagnitude (0, 256));
+        }
+        check (silence < 1.0e-5f && echo > 0.01f, "fx sleep: an echo 6 s after its note is still heard (" + juce::String (echo, 4) + ")");
+        other.setPlayHead (nullptr);
+    }
+
     // S4: a bounce that finishes after another patch loaded is dropped.
     {
         IlanaSynthAudioProcessor other;

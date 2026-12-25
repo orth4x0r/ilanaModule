@@ -202,8 +202,17 @@ void runGlobalReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudio
                     ++painted;
                     shrunkCount += probe.shrunk.size();
                     for (const auto& text : probe.cutDetails)
+                    {
+                       #if JUCE_WINDOWS
+                        // (DirectWrite rounds advances its own way: 'Classic' measures 0.5 px over
+                        // on GitHub's runner, which no eye sees; ilana 2026-12-22: relax the test)
+                        const auto sizes = text.fromLastOccurrenceOf (": needs ", false, false);
+                        if (sizes.getFloatValue() - sizes.fromFirstOccurrenceOf (" of ", false, false).getFloatValue() <= 0.6f)
+                            continue;
+                       #endif
                         if (seen.insert ((small ? "75 " : "") + page + text.upToLastOccurrenceOf (": needs", false, false)).second)
                             cutText.add (juce::String (preset) + (small ? " 75% " : " ") + page + ": '" + text + "'");
+                    }
                 }
             }
         }

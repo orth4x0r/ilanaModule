@@ -21,7 +21,7 @@ jobs:
       matrix:
         include:
           - name: Linux
-            os: ubuntu-22.04
+            os: ubuntu-24.04 # (22.04's libX11 1.7 hangs or crashes pluginval's editor tests: a race fixed in 1.8)
             exe: ""
             pluginval: pluginval_Linux.zip
           - name: Windows

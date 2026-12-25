@@ -542,7 +542,8 @@ public:
     // so they survive the editor closing.
     juce::ValueTree abSlotA, abSlotB;
     bool abShowingA = true;
-    void restoreWholePatch (const juce::ValueTree& state) { applyFullState (state); }
+    // (A gesture still open is dropped: the flip starts a new history.)
+    void restoreWholePatch (const juce::ValueTree& state) { pendingEditData.reset(); applyFullState (state); }
     float getCpuUsage() const { return cpuUsage.load(); }
 
     // The loudest output sample per channel since the last call (for the meter).
@@ -1135,6 +1136,16 @@ private:
         juce::String reverbIr;            // the IR reverb's file
         std::array<std::shared_ptr<const ModalParts::OscState>, (size_t) OscillatorIds::count> modal; // K3: the Modal Engine edits
         int exciterLevels = 0;            // which exciter trims the patch plays with
+        juce::String learnedCcs;          // ilana's own presets bring their own map
+        // Which preset this is: undoing a load must also undo which file SAVE writes to.
+        juce::File presetFile;
+        std::array<juce::String, 5> presetDetails; // presetDetailIds, in order
+        struct FxBank
+        {
+            juce::String chainA, chainB;
+            bool chainBValid = false, showingChainA = true;
+            bool operator== (const FxBank& o) const { return chainA == o.chainA && chainB == o.chainB && chainBValid == o.chainBValid && showingChainA == o.showingChainA; }
+        } fxBank; // CHAIN 1 / CHAIN 2
     };
     struct PatchDataEdit;
     float readNormalised (const juce::String& id) const;
