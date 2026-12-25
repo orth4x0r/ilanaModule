@@ -542,7 +542,7 @@ bool Canvas::isPicked (int id) const { return std::find (picked.begin(), picked.
 
 int Canvas::groupBoxes (std::vector<int> ids, const std::string& name)
 {
-    Patch next = host.currentPatch();
+    Patch next = patchAsShown();
     ids.erase (std::remove_if (ids.begin(), ids.end(), [&next] (int id) { return next.find (id) == nullptr; }), ids.end());
     if (ids.empty()) return 0;
     // A box is in one group: it leaves the one it was in.
@@ -571,7 +571,7 @@ int Canvas::groupBoxes (std::vector<int> ids, const std::string& name)
 
 void Canvas::setFolded (int groupId, bool folded)
 {
-    Patch next = host.currentPatch();
+    Patch next = patchAsShown();
     if (std::none_of (next.groups.begin(), next.groups.end(), [groupId] (auto& g) { return g.id == groupId; })) return; // (gone meanwhile: no empty undo step)
     for (auto& g : next.groups)
         if (g.id == groupId)
@@ -581,7 +581,13 @@ void Canvas::setFolded (int groupId, bool folded)
             {
                 bool first = true;
                 for (int id : g.members)
-                    if (const auto* m = next.find (id)) { g.x = first ? m->x : std::min (g.x, m->x); g.y = first ? m->y : std::min (g.y, m->y); first = false; }
+                    if (auto* v = findView (id))
+                    {
+                        const auto at = v->getPosition().toFloat(); // (where it is drawn: moved clear of the others, that isn't in the patch)
+                        g.x = first ? at.x : std::min (g.x, at.x);
+                        g.y = first ? at.y : std::min (g.y, at.y);
+                        first = false;
+                    }
             }
         }
     host.applyEdit (next, folded ? "fold" : "open");
@@ -684,15 +690,35 @@ bool Canvas::insertSavedGroup (const std::string& name, juce::Point<float> world
     return ok;
 }
 
+// A group's boxes and every box in their snapped families: a card that hangs on
+// another stands where that one is, so they only move together.
+std::vector<int> Canvas::movingWithGroup (const BoxGroup& g) const
+{
+    std::vector<int> ids;
+    for (int id : g.members)
+    {
+        int root = id;
+        for (auto l = snaps.find (root); l != snaps.end(); l = snaps.find (root)) root = l->second.parent;
+        for (int with : Snap::withFollowers (snaps, root))
+            if (std::find (ids.begin(), ids.end(), with) == ids.end()) ids.push_back (with);
+    }
+    return ids;
+}
+
 void Canvas::moveGroup (int groupId, juce::Point<float> delta)
 {
-    Patch next = host.currentPatch();
+    groupDragId = 0;
+    Patch next = patchAsShown();
     for (auto& g : next.groups)
         if (g.id == groupId)
         {
+            const auto moving = movingWithGroup (g);
+            for (int id : moving) // (a box drawn clear of another is saved where it was drawn)
+                if (auto* m = next.find (id))
+                    if (const auto from = groupDragFrom.find (id); from != groupDragFrom.end()) { m->x = (float) from->second.x; m->y = (float) from->second.y; }
             // Clamp the delta once, so the members keep their layout at the edge.
             float lowX = 1.0e9f, lowY = 1.0e9f, roomX = 1.0e9f, roomY = 1.0e9f;
-            for (int id : g.members)
+            for (int id : moving)
                 if (auto* m = next.find (id))
                 {
                     lowX = std::min (lowX, m->x); lowY = std::min (lowY, m->y);
@@ -702,37 +728,37 @@ void Canvas::moveGroup (int groupId, juce::Point<float> delta)
                 }
             if (lowX > 1.0e8f) { lowX = g.x; lowY = g.y; roomX = roomY = 1.0e9f; } // no members left
             const float dx = juce::jlimit (-lowX, std::max (-lowX, roomX), delta.x), dy = juce::jlimit (-lowY, std::max (-lowY, roomY), delta.y);
-            for (int id : g.members)
+            const auto along = [&moving] (int id) { return std::find (moving.begin(), moving.end(), id) != moving.end(); };
+            for (int id : moving)
                 if (auto* m = next.find (id)) { m->x += dx; m->y += dy; }
+            for (auto& c : next.cables)
+                if (along (c.fromId) && along (c.toId))
+                    for (auto& dot : c.via) { dot[0] += dx; dot[1] += dy; }
             if (g.folded || g.members.empty()) { g.x += dx; g.y += dy; }
             else { g.x = lowX + dx; g.y = lowY + dy; } // recomputed from the members
         }
+    groupDragFrom.clear();
     host.applyEdit (next, "move group");
     refresh();
 }
 
-void Canvas::previewGroupMove (int groupId, juce::Point<float> delta)
+void Canvas::groupDragStarted (int groupId)
 {
-    const auto& patch = host.currentPatch();
-    for (auto& g : patch.groups)
-    {
-        if (g.id != groupId) continue;
-        juce::Rectangle<int> bounds;
-        bool first = true;
-        for (int id : g.members)
-            if (auto* v = findView (id))
-                if (const auto* m = patch.find (id))
-                {
-                    v->setTopLeftPosition ((int) (m->x + delta.x), (int) (m->y + delta.y));
-                    bounds = first ? v->getBounds() : bounds.getUnion (v->getBounds());
-                    first = false;
-                }
-        if (auto it = groupViews.find (groupId); it != groupViews.end())
-        {
-            if (g.folded) it->second->setTopLeftPosition ((int) (g.x + delta.x), (int) (g.y + delta.y));
-            else it->second->setBounds (bounds.expanded (GroupView::pad).withTrimmedTop (-GroupView::tab));
-        }
-    }
+    groupDragFrom.clear();
+    groupDragId = groupId;
+    for (auto& g : host.currentPatch().groups)
+        if (g.id == groupId)
+            for (int id : movingWithGroup (g))
+                if (auto* v = findView (id)) groupDragFrom[id] = v->getPosition();
+    if (const auto it = groupViews.find (groupId); it != groupViews.end()) groupDragFrame = it->second->getBounds();
+}
+
+void Canvas::previewGroupMove (juce::Point<int> delta)
+{
+    for (auto& [id, from] : groupDragFrom)
+        if (auto* v = findView (id)) v->setTopLeftPosition (from + delta);
+    if (const auto it = groupViews.find (groupDragId); it != groupViews.end()) it->second->setBounds (groupDragFrame + delta);
+    updateOverlay();
     world->repaint();
 }
 
@@ -1208,7 +1234,10 @@ void Canvas::togglePerNote (int id)
 bool Canvas::connect (int fromId, const std::string& fromPort, int toId, const std::string& toPort)
 {
     Patch next = host.currentPatch();
-    // An input takes one cable from a given output once; knobs take many.
+    // An input takes one cable from a given output once; knobs take many. (One
+    // that is there already stays as it was set.)
+    for (auto& c : next.cables)
+        if (c.sameEnds ({ fromId, fromPort, toId, toPort })) return true;
     float depth = 1.0f;
     if (toPort.rfind ("param:", 0) == 0) depth = 0.5f;
     if (! next.connect (fromId, fromPort, toId, toPort, depth)) return false;
@@ -1234,6 +1263,20 @@ void Canvas::showLibrary (juce::Point<float> worldAt, std::function<void (const 
     const auto at = getMouseXYRelative();
     juce::CallOutBox::launchAsynchronously (std::move (popup), juce::Rectangle<int> (at.x, at.y, 1, 1), this);
     raw->getSearch().grabKeyboardFocus();
+}
+
+void Canvas::moveCableTo (int index, const std::string& param)
+{
+    Patch next = patchAsShown();
+    if (index < 0 || index >= (int) next.cables.size()) return;
+    auto moved = next.cables[(size_t) index];
+    moved.toPort = "param:" + param;
+    if (moved.sameEnds (next.cables[(size_t) index])) return;
+    next.cables.erase (next.cables.begin() + index);
+    next.disconnect (moved.fromId, moved.fromPort, moved.toId, moved.toPort); // (one from the same output is there already: this one takes its place)
+    next.cables.push_back (moved);
+    host.applyEdit (next, "cable");
+    refresh();
 }
 
 void Canvas::cableMenu (int index)
@@ -1276,16 +1319,20 @@ void Canvas::cableMenu (int index)
             return;
         }
         Patch next = safe->patchAsShown();
-        if (r == 4 || r == 5 || r >= 100)
+        if (r >= 100)
         {
             const auto* to = next.find (c.toId);
             const auto* kind = to != nullptr ? findKind (to->kind) : nullptr;
+            for (size_t i = 0; i < next.cables.size(); ++i)
+                if (kind != nullptr && r - 100 < (int) kind->params.size() && next.cables[i].sameEnds (c)) { safe->moveCableTo ((int) i, kind->params[(size_t) (r - 100)].id); break; }
+            return;
+        }
+        if (r == 4 || r == 5)
+        {
             for (auto& cc : next.cables)
                 if (cc.sameEnds (c))
                 {
-                    if (r == 4) cc.depth = -cc.depth;
-                    else if (r == 5) cc.depth = 0.5f;
-                    else if (kind != nullptr) cc.toPort = "param:" + kind->params[(size_t) (r - 100)].id;
+                    cc.depth = r == 4 ? -cc.depth : 0.5f;
                     break;
                 }
             safe->host.applyEdit (next, "cable");
@@ -1326,15 +1373,12 @@ void Canvas::portPressed (BoxView& box, int port, bool output, const juce::Mouse
         for (auto& c : patch.cables)
             if (c.toId == box.getId() && c.toPort == inId)
             {
-                Patch next = patchAsShown();
-                next.disconnect (c.fromId, c.fromPort, c.toId, c.toPort);
-                const int fromId = c.fromId;
-                const auto fromPort = c.fromPort;
-                host.applyEdit (next, "unplug");
-                if (auto* src = findView (fromId))
+                // (It stays plugged, unseen and sounding, until it is let go: one edit, and none for a click.)
+                if (auto* src = findView (c.fromId))
                 {
-                    drag.boxId = fromId;
-                    drag.port = src->getKind().outputIndex (fromPort);
+                    drag.lifted = c;
+                    drag.boxId = c.fromId;
+                    drag.port = src->getKind().outputIndex (c.fromPort);
                     drag.fromOutput = true;
                 }
                 break;
@@ -1346,6 +1390,7 @@ void Canvas::portPressed (BoxView& box, int port, bool output, const juce::Mouse
 void Canvas::portDragged (const juce::MouseEvent& e)
 {
     if (! drag.active) return;
+    drag.moved = drag.moved || e.getDistanceFromDragStart() > 3;
     drag.end = e.getEventRelativeTo (world.get()).position;
     snapDrag();
     world->repaint();
@@ -1385,26 +1430,52 @@ void Canvas::portReleased (const juce::MouseEvent& e)
 {
     if (! drag.active) return;
     finishConnection (e.getEventRelativeTo (world.get()).position);
-    drag.active = false;
+    drag = {};
     world->repaint();
+}
+
+bool Canvas::plugHeld (std::optional<Cable> lifted, int fromId, const std::string& fromPort, int toId, const std::string& toPort)
+{
+    if (! lifted.has_value()) return connect (fromId, fromPort, toId, toPort);
+    const auto cable = *lifted;
+    const Cable to { fromId, fromPort, toId, toPort };
+    if (cable.sameEnds (to)) return true; // (back where it was)
+    Patch next = patchAsShown();
+    // One from the same output that is there already stays; this one only goes.
+    const bool there = std::any_of (next.cables.begin(), next.cables.end(), [&to] (auto& c) { return c.sameEnds (to); });
+    for (auto& c : next.cables)
+        if (! there && c.sameEnds (cable)) { c.toId = toId; c.toPort = toPort; c.via.clear(); if (c.toParam() != cable.toParam()) c.depth = c.toParam() ? 0.5f : 1.0f; }
+    if (there) next.disconnect (cable.fromId, cable.fromPort, cable.toId, cable.toPort);
+    const bool ok = host.applyEdit (next, "move cable");
+    refresh();
+    return ok;
 }
 
 void Canvas::finishConnection (juce::Point<float> w)
 {
     auto* source = findView (drag.boxId);
     if (source == nullptr) return;
+    if (drag.lifted.has_value() && ! drag.moved) return; // (a click)
     if (drag.snapBox != 0 && findView (drag.snapBox) != nullptr)
     {
-        if (drag.fromOutput) connect (drag.boxId, source->getKind().outputs[(size_t) drag.port].id, drag.snapBox, drag.snapPort);
+        if (drag.fromOutput) plugHeld (drag.lifted, drag.boxId, source->getKind().outputs[(size_t) drag.port].id, drag.snapBox, drag.snapPort);
         else connect (drag.snapBox, drag.snapPort, drag.boxId, source->getKind().inputs[(size_t) drag.port].id);
         return;
     }
     auto* target = boxAt (w);
-    if (target == source) return;
+    if (target == source && ! drag.lifted.has_value()) return;
 
     if (drag.fromOutput)
     {
         const auto& out = source->getKind().outputs[(size_t) drag.port];
+        if (drag.lifted.has_value() && (target == nullptr || target == source)) // pulled out
+        {
+            Patch next = patchAsShown();
+            next.disconnect (drag.lifted->fromId, drag.lifted->fromPort, drag.lifted->toId, drag.lifted->toPort);
+            host.applyEdit (next, "unplug");
+            refresh();
+            if (target == source) return;
+        }
         if (target == nullptr)
         {
             // Released on empty canvas: pick a box, it lands there, wired.
@@ -1429,13 +1500,13 @@ void Canvas::finishConnection (juce::Point<float> w)
         }
         const auto local = w - target->getPosition().toFloat();
         if (const int in = target->inputAt (local); in >= 0)
-            connect (drag.boxId, out.id, target->getId(), target->getKind().inputs[(size_t) in].id);
+            plugHeld (drag.lifted, drag.boxId, out.id, target->getId(), target->getKind().inputs[(size_t) in].id);
         else if (const int mp = target->modPortAt (local); mp >= 0 && out.type != PortType::Notes && ! insideBlockOnly (out.type))
-            connect (drag.boxId, out.id, target->getId(), "param:" + target->getKind().params[(size_t) mp].id);
+            plugHeld (drag.lifted, drag.boxId, out.id, target->getId(), "param:" + target->getKind().params[(size_t) mp].id);
         else if (const int knob = target->knobAt (local); knob >= 0 && out.type != PortType::Notes && ! insideBlockOnly (out.type))
-            connect (drag.boxId, out.id, target->getId(), "param:" + target->getKind().params[(size_t) knob].id);
+            plugHeld (drag.lifted, drag.boxId, out.id, target->getId(), "param:" + target->getKind().params[(size_t) knob].id);
         else if (out.type != PortType::Notes && ! insideBlockOnly (out.type) && ! target->getKind().params.empty())
-            showKnobMenu (drag.boxId, out.id, target->getId()); // (let go on the card: which knob?)
+            showKnobMenu (drag.boxId, out.id, target->getId(), drag.lifted); // (let go on the card: which knob?)
         return;
     }
 

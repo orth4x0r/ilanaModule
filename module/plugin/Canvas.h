@@ -14,6 +14,7 @@
 
 #include <functional>
 #include <map>
+#include <optional>
 #include <memory>
 
 namespace ilm
@@ -71,6 +72,7 @@ public:
     // The pill or menu: an effect box asks before it goes PER NOTE (memory).
     void askPerNote (int id);
     bool connect (int fromId, const std::string& fromPort, int toId, const std::string& toPort);
+    void moveCableTo (int cableIndex, const std::string& param); // a cable's menu: onto another knob of the same box
     // CABLE TOOLS: opens the panel for patch.cables[index] (CableToolsPanel).
     void showCableTools (int cableIndex);
     void moveBox (int id, juce::Point<float> to); // and drop-on-cable insert
@@ -117,8 +119,11 @@ public:
     // The library: a group saved as a file; a saved group dropped in as a copy.
     bool saveGroupToLibrary (int groupId, std::string& savedAs);
     bool insertSavedGroup (const std::string& name, juce::Point<float> worldAt);
+    // A group moves with whatever its boxes are snapped to. Dragged: started,
+    // then moved by how far the mouse went (no edit yet), then moveGroup.
+    void groupDragStarted (int groupId);
+    void previewGroupMove (juce::Point<int> delta);
     void moveGroup (int groupId, juce::Point<float> delta);
-    void previewGroupMove (int groupId, juce::Point<float> delta); // while dragging (no edit yet)
     int groupOf (int boxId) const; // 0 = none
 
     // For BoxView.
@@ -169,8 +174,12 @@ private:
         juce::Point<float> end;
         int snapBox = 0;          // port magnet: the port the end snapped to (0 = none)
         std::string snapPort;
+        bool moved = false;
+        std::optional<Cable> lifted; // picked up from the input it is still plugged into
     };
     void snapDrag();
+    // Lets the held cable go on an input: a new one, or the lifted one with all its settings.
+    bool plugHeld (std::optional<Cable> lifted, int fromId, const std::string& fromPort, int toId, const std::string& toPort);
 
     void updateTransform();
     juce::Point<float> toWorld (juce::Point<float> canvasPoint) const;
@@ -179,7 +188,7 @@ private:
     int cableAt (juce::Point<float> world, float tolerance) const;
     int handleAt (juce::Point<float> world) const;
     void cableMenu (int cableIndex);
-    void showKnobMenu (int fromId, const std::string& fromPort, int toId); // which knob a cable moves
+    void showKnobMenu (int fromId, const std::string& fromPort, int toId, std::optional<Cable> lifted = {}); // which knob a cable moves
 
     // SnapCanvas.cpp
     struct Identity { juce::String title; juce::Colour colour; };
@@ -231,6 +240,10 @@ private:
         std::map<int, juce::Point<int>> from;
         SnapSpot spot;
     } boxDrag;
+    std::map<int, juce::Point<int>> groupDragFrom; // the boxes that go along with a dragged group, where they were
+    int groupDragId = 0;
+    juce::Rectangle<int> groupDragFrame;
+    std::vector<int> movingWithGroup (const BoxGroup& g) const;
     std::unique_ptr<juce::Button> addSlot;
 
     CanvasHost& host;
