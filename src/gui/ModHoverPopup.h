@@ -7,6 +7,7 @@
 #include "IlanaLookAndFeel.h"
 #include "ModNames.h"
 #include "ParamControls.h"
+#include "WindowParts.h"
 
 // Hovering a modulated knob for a moment opens a small card beside it that
 // lists every source routed into it: its colour, name and depth, and a live
@@ -29,13 +30,13 @@ class ModHoverPopup : public juce::Component,
 public:
     explicit ModHoverPopup (IlanaSynthAudioProcessor& processor) : processorRef (processor)
     {
-        freezeButton.setButtonText ("FREEZE");
         freezeButton.setTooltip ("Freeze\nKeeps every evolving macro where it has drifted to, and stops the drift (all macros).");
         freezeButton.onClick = [this] { processorRef.performEdit ("Freeze Evolve", [this] { processorRef.freezeEvolve(); }); };
         addChildComponent (freezeButton);
 
         setAlwaysOnTop (true);
         setRepaintsOnMouseActivity (true);
+        FloatShadow::attach (*this, WindowParts::radius);
         claim();
     }
 
@@ -100,12 +101,12 @@ public:
     // A macro's EVOLVE controls on its card (null on other cards); the tests.
     ValueSliderControl* getEvolveAmount() const { return evolveAmount.get(); }
     ValueSliderControl* getEvolveRate() const { return evolveRate.get(); }
-    juce::TextButton& getFreezeButton() { return freezeButton; }
+    juce::Button& getFreezeButton() { return freezeButton; }
     void close() { dismiss(); }
 
     juce::Rectangle<int> getRowBounds (int row) const
     {
-        return { 4, padTop + headerHeight + row * rowHeight, getWidth() - 8, rowHeight };
+        return { Space::s6, padTop + headerHeight + row * rowHeight(), getWidth() - 2 * Space::s6, rowHeight() };
     }
 
     enum class RowAction { toggleBypass = 1, remove };
@@ -211,120 +212,73 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        const auto bounds = getLocalBounds().toFloat().reduced (1.0f);
-        g.setColour (juce::Colours::black.withAlpha (0.28f));
-        g.fillRoundedRectangle (bounds.translated (0.0f, 2.0f), 7.0f);
-        g.setColour (IlanaTheme::Ui::raised);
-        g.fillRoundedRectangle (bounds, 7.0f);
-        g.setColour (sourceMode ? modSourceColour (cardSource).withAlpha (0.55f) : IlanaTheme::Ui::line);
-        g.drawRoundedRectangle (bounds, 7.0f, 1.0f);
+        using WindowParts::words;
+        const auto left = juce::Justification::centredLeft, right = juce::Justification::centredRight;
+        WindowParts::paintCard (g, getLocalBounds().toFloat());
 
-        auto area = getLocalBounds().reduced (10, padTop);
+        auto area = getLocalBounds().reduced (padX, 0).withTrimmedTop (padTop);
         auto header = area.removeFromTop (headerHeight);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
-
-        if (sourceMode)
-        {
-            g.setColour (modSourceColour (cardSource));
-            g.fillEllipse (header.removeFromLeft (8).toFloat().withSizeKeepingCentre (7.0f, 7.0f));
-            header.removeFromLeft (6);
-            g.setColour (IlanaTheme::Ui::text);
-            g.drawText (title, header, juce::Justification::centredLeft);
-            g.setColour (IlanaTheme::Ui::text2);
-            g.drawText (rows.empty() ? juce::String ("ROUTED NOWHERE")
-                                     : juce::String ((int) rows.size()) + (rows.size() == 1 ? " TARGET" : " TARGETS"),
-                        header, juce::Justification::centredRight);
-        }
-        else
-        {
-            g.setColour (IlanaTheme::Ui::text2);
-            g.drawText (title, header, juce::Justification::centredLeft);
-        }
+        const auto value = ! sourceMode                 ? knobValue()
+                           : rows.empty()               ? juce::String ("no targets")
+                                                        : juce::String ((int) rows.size()) + (rows.size() == 1 ? " target" : " targets");
+        const auto valueSize = sourceMode ? 14.2f : 15.0f;
+        words (g, value, header.removeFromRight (WindowParts::textWidth (value, valueSize, ! sourceMode)), valueSize,
+               sourceMode ? IlanaTheme::Ui::text3 : IlanaTheme::Ui::text, ! sourceMode, right);
+        words (g, title, header.withTrimmedRight (Space::s8), WindowParts::titleSize, sourceMode ? modSourceColour (cardSource) : knobColour, true, left);
 
         for (int index = 0; index < (int) rows.size(); ++index)
         {
             const auto& row = rows[(size_t) index];
-            auto line = area.removeFromTop (rowHeight);
+            auto line = area.removeFromTop (rowHeight());
 
             if (index == dragRow || (index == hoverRow && dragRow < 0))
             {
-                g.setColour (juce::Colours::white.withAlpha (index == dragRow ? 0.09f : 0.05f));
-                g.fillRoundedRectangle (getRowBounds (index).toFloat(), 4.0f);
+                g.setColour (IlanaTheme::Ui::hover.withAlpha (index == dragRow ? 0.85f : 0.5f));
+                g.fillRoundedRectangle (getRowBounds (index).toFloat(), 6.0f);
             }
 
-            const auto colour = modSourceColour (row.source);
-            const auto idle = row.idle.isNotEmpty();
-            const auto dim = row.bypass || idle ? 0.45f : 1.0f;
+            // A target that can't be heard goes grey; the line under the rows says why.
+            const auto quiet = row.bypass || row.idle.isNotEmpty();
+            const auto colour = quiet ? IlanaTheme::Ui::text3 : modSourceColour (row.source);
+            const auto ink = quiet ? IlanaTheme::Ui::text3 : IlanaTheme::Ui::text;
 
-            // A target that can't be heard gets an amber mark in place of the
-            // colour dot.
-            const auto marker = line.removeFromLeft (8).toFloat();
-            if (idle)
+            if (! sourceMode)
             {
-                g.setColour (warningColour());
-                g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label, true));
-                g.drawText ("!", marker.withSizeKeepingCentre (8.0f, (float) rowHeight), juce::Justification::centred);
+                g.setColour (colour);
+                g.fillEllipse (line.removeFromLeft (14).toFloat().withTrimmedRight (6.0f).withSizeKeepingCentre (7.2f, 7.2f));
             }
-            else
-            {
-                g.setColour (colour.withAlpha (dim));
-                g.fillEllipse (marker.withSizeKeepingCentre (7.0f, 7.0f));
-            }
-            line.removeFromLeft (6);
 
-            g.setColour (IlanaTheme::Ui::text.withAlpha (dim));
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label));
             const auto name = sourceMode ? ModNames::destination (row.destination, processorRef) : ModNames::sourceUpper (row.source, &processorRef);
-            IlanaTheme::drawFitted (g, name, line.removeFromLeft (nameWidth()), juce::Justification::centredLeft, 1);
+            words (g, name, line.removeFromLeft (nameWidth()), 15.0f, ink);
+            words (g, row.bypass ? juce::String ("Off") : MenuLook::amountText (Mod::shownPercent (row.depth, row.bipolar), row.bipolar),
+                   line.removeFromRight (valueWidth), 14.8f, ink, true, right);
 
-            const auto depthText = (row.depth >= 0.0f ? "+" : "") + juce::String (Mod::shownPercent (row.depth, row.bipolar)) + "%";
-            g.setColour (IlanaTheme::Ui::text2.withAlpha (dim));
-            g.drawText (row.bypass ? juce::String ("OFF") : depthText, line.removeFromRight (40), juce::Justification::centredRight);
-            line.removeFromRight (6);
-
-            // The depth, dim, from the centre (right is up, left down), and
-            // over it the live contribution.
+            // The depth from the centre (right is up, left down; both ways where it swings both), and a dot at what
+            // it adds right now.
             const auto bar = line.toFloat().withSizeKeepingCentre ((float) line.getWidth(), 4.0f);
             const auto half = bar.getWidth() * 0.5f;
-            const auto span = [&bar, half] (float amount)
-            {
-                amount = juce::jlimit (-1.0f, 1.0f, amount);
-                return juce::Rectangle<float> (bar.getCentreX() + juce::jmin (0.0f, amount) * half, bar.getY(), std::abs (amount) * half,
-                                               bar.getHeight());
-            };
-            g.setColour (juce::Colours::white.withAlpha (0.08f));
+            const auto depth = juce::jlimit (-1.0f, 1.0f, row.depth) * half;
+            g.setColour (IlanaTheme::Ui::track);
             g.fillRoundedRectangle (bar, 2.0f);
-            g.setColour (colour.withAlpha ((row.bypass ? 0.12f : 0.3f) * dim));
-            g.fillRoundedRectangle (span (row.depth), 2.0f);
-            g.setColour (juce::Colours::white.withAlpha (0.25f));
-            g.fillRect (juce::Rectangle<float> (1.0f, 8.0f).withCentre (bar.getCentre()));
+            g.setColour (colour);
+            const auto from = row.bipolar ? -std::abs (depth) : juce::jmin (0.0f, depth);
+            const auto to = row.bipolar ? std::abs (depth) : juce::jmax (0.0f, depth);
+            g.fillRoundedRectangle (bar.withX (bar.getCentreX() + from).withWidth (juce::jmax (2.0f, to - from)), 2.0f);
 
-            if (! row.bypass)
+            if (! quiet)
             {
-                g.setColour (colour.withAlpha (idle ? 0.5f : 1.0f));
-                g.fillRoundedRectangle (span (row.live), 2.0f);
+                g.setColour (IlanaTheme::Ui::text);
+                g.fillEllipse (juce::Rectangle<float> (6.8f, 6.8f).withCentre ({ bar.getCentreX() + juce::jlimit (-1.0f, 1.0f, row.live) * half, bar.getCentreY() }));
             }
         }
 
-        // Why the amber rows do nothing, one line each.
-        if (! warnings.isEmpty())
-        {
-            area.removeFromTop (3);
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny));
-            g.setColour (warningColour());
-
-            for (const auto& warning : warnings)
-                IlanaTheme::drawFitted (g, "! " + warning.substring (0, 1).toUpperCase() + warning.substring (1) + ": no effect now",
-                                  area.removeFromTop (warningHeight), juce::Justification::centredLeft, 1);
-        }
+        // Why the grey rows do nothing, one line each.
+        for (const auto& warning : warnings)
+            words (g, warning.substring (0, 1).toUpperCase() + warning.substring (1) + ": no effect now", area.removeFromTop (warningHeight),
+                   WindowParts::noteSize, warningColour());
 
         if (sourceMode && rows.empty())
-        {
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny));
-            g.setColour (IlanaTheme::Ui::text2);
-            IlanaTheme::drawFitted (g, "Drag it onto any knob to route it there.", area.removeFromTop (rowHeight),
-                              juce::Justification::centredLeft, 1);
-        }
+            words (g, "Drag it onto any knob.", area.removeFromTop (rowHeight()), WindowParts::textSize, IlanaTheme::Ui::text2);
 
         if (evolveMacro >= 0)
             paintEvolve (g);
@@ -335,39 +289,29 @@ public:
     void paintEvolve (juce::Graphics& g)
     {
         const auto section = evolveArea();
-        g.setColour (IlanaTheme::Ui::line);
-        g.fillRect (section.getX(), section.getY(), section.getWidth(), 1);
+        WindowParts::paintRule (g, section);
 
-        auto header = section.withTrimmedTop (5).withHeight (evolveHeaderHeight);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
-        g.setColour (IlanaTheme::Ui::text);
-        g.drawText ("EVOLVE", header, juce::Justification::centredLeft);
-        g.setColour (IlanaTheme::Ui::text2);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny));
-        const auto evolving = readParam ("macro" + juce::String (evolveMacro + 1) + "_evolve") > 0.0005f;
-        g.drawText (evolving ? "drifts in range" : "off: set AMOUNT", header.withTrimmedLeft (52), juce::Justification::centredLeft);
+        const auto header = section.withTrimmedTop (evolveTop).withHeight (evolveRowHeight);
+        WindowParts::words (g, "EVOLVE", header, 14.2f, IlanaTheme::Ui::text, true);
 
-        if (evolving)
+        if (readParam ("macro" + juce::String (evolveMacro + 1) + "_evolve") > 0.0005f)
         {
-            // Set (a tick) and drifted to (a dot), left of FREEZE.
-            const auto bar = juce::Rectangle<float> ((float) freezeButton.getX() - 76.0f, (float) header.getCentreY() - 2.0f, 66.0f, 4.0f);
-            g.setColour (juce::Colours::white.withAlpha (0.1f));
+            // Set (a tick) and drifted to (a dot), left of Freeze.
+            const auto bar = juce::Rectangle<float> ((float) section.getX() + (float) evolveLabelWidth, (float) header.getCentreY() - 2.0f, 80.0f, 4.0f);
+            g.setColour (IlanaTheme::Ui::track);
             g.fillRoundedRectangle (bar, 2.0f);
             const auto set = readParam ("macro" + juce::String (evolveMacro + 1));
             const auto now = processorRef.macroValue (evolveMacro);
-            g.setColour (juce::Colours::white.withAlpha (0.5f));
+            g.setColour (IlanaTheme::Ui::text2);
             g.fillRect (bar.getX() + bar.getWidth() * set - 1.0f, bar.getY() - 3.0f, 2.0f, bar.getHeight() + 6.0f);
             g.setColour (modSourceColour (cardSource));
-            g.fillEllipse (juce::Rectangle<float> (8.0f, 8.0f).withCentre ({ bar.getX() + bar.getWidth() * now, bar.getCentreY() }));
+            g.fillEllipse (juce::Rectangle<float> (7.2f, 7.2f).withCentre ({ bar.getX() + bar.getWidth() * now, bar.getCentreY() }));
         }
 
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
-        g.setColour (IlanaTheme::Ui::text2);
         for (auto* slider : { evolveAmount.get(), evolveRate.get() })
             if (slider != nullptr)
-                g.drawText (slider == evolveAmount.get() ? "AMOUNT" : "RATE",
-                            juce::Rectangle<int> (section.getX(), slider->getY(), evolveLabelWidth, slider->getHeight()),
-                            juce::Justification::centredLeft);
+                WindowParts::words (g, slider == evolveAmount.get() ? "Amount" : "Rate",
+                                    { section.getX(), slider->getY(), evolveLabelWidth, slider->getHeight() }, WindowParts::noteSize, IlanaTheme::Ui::text3);
     }
 
     void resized() override
@@ -375,16 +319,14 @@ public:
         if (evolveMacro < 0)
             return;
 
-        auto section = evolveArea().withTrimmedTop (5);
-        auto header = section.removeFromTop (evolveHeaderHeight);
-        freezeButton.setBounds (header.removeFromRight (64).reduced (0, 1));
-        section.removeFromTop (3);
+        auto section = evolveArea().withTrimmedTop (evolveTop);
+        freezeButton.setBounds (section.removeFromTop (evolveRowHeight).removeFromRight (freezeButton.preferredWidth()));
         for (auto* slider : { evolveAmount.get(), evolveRate.get() })
             if (slider != nullptr)
                 slider->setBounds (section.removeFromTop (evolveRowHeight).withTrimmedLeft (evolveLabelWidth).reduced (0, 2));
     }
 
-    static juce::Colour warningColour() { return juce::Colour (0xffffb020); }
+    static juce::Colour warningColour() { return juce::Colour (0xffffb35c); }
 
 private:
     struct Row
@@ -400,42 +342,47 @@ private:
         juce::String idle;
     };
 
-    static constexpr int padTop = 7;
-    static constexpr int headerHeight = 16;
-    static constexpr int rowHeight = 17;
-    static constexpr int warningHeight = 14;
+    // (off-grid: the pictures' numbers)
+    static constexpr int padTop = 5, padX = 14, headerHeight = 28, warningHeight = 17, valueWidth = 48, padBottom = 9;
+    int rowHeight() const { return sourceMode ? 22 : 24; }
     static constexpr int maxRows = 12;
 
     // A knob's card is as wide as its title and its sources' names need,
     // so it covers no more of the page than it must (S8-35).
-    int nameWidth() const { return sourceMode ? 150 : knobNameWidth; }
-    int cardWidth() const { return sourceMode ? 290 : knobCardWidth; }
+    int nameWidth() const { return sourceMode ? 134 : knobNameWidth; }
+    int cardWidth() const { return sourceMode ? 266 : knobCardWidth; }
 
     void fitKnobCard()
     {
-        const auto labelFont = IlanaTheme::font (IlanaTheme::TextSize::label);
         auto widest = 0;
         for (const auto& row : rows)
-            widest = juce::jmax (widest, juce::GlyphArrangement::getStringWidthInt (labelFont, ModNames::sourceUpper (row.source, &processorRef)));
-        knobNameWidth = juce::jlimit (48, 120, widest + 6);
-        const auto titleWidth = juce::GlyphArrangement::getStringWidthInt (IlanaTheme::font (IlanaTheme::TextSize::tiny, true), title);
-        knobCardWidth = juce::jlimit (170, 260, juce::jmax (titleWidth + 24, 20 + 14 + knobNameWidth + 64 + 46));
+            widest = juce::jmax (widest, WindowParts::textWidth (ModNames::sourceUpper (row.source, &processorRef), 15.0f));
+        knobNameWidth = juce::jlimit (48, 120, widest + Space::s8);
+        const auto titleWidth = WindowParts::textWidth (title, WindowParts::titleSize, true) + Space::s12 + WindowParts::textWidth (knobValue(), 15.0f, true);
+        knobCardWidth = juce::jlimit (180, 280, 2 * padX + juce::jmax (titleWidth, 14 + knobNameWidth + 70 + valueWidth));
     }
 
-    static constexpr int evolveHeaderHeight = 18, evolveRowHeight = 24, evolveLabelWidth = 56;
-    static constexpr int evolveHeight = 6 + evolveHeaderHeight + 3 + 2 * evolveRowHeight;
+    // The knob's own value, right of its name.
+    juce::String knobValue() const
+    {
+        const auto* knob = dynamic_cast<const KnobControl*> (owner.getComponent());
+        const auto* parameter = knob != nullptr ? processorRef.apvts.getParameter (knob->getParameterId()) : nullptr;
+        return parameter != nullptr ? parameter->getCurrentValueAsText() : juce::String();
+    }
+
+    static constexpr int evolveTop = 6, evolveRowHeight = 22, evolveLabelWidth = 62;
+    static constexpr int evolveHeight = evolveTop + 3 * evolveRowHeight;
 
     int cardHeight() const
     {
         const auto shownRows = juce::jmax (sourceMode ? 1 : 0, (int) rows.size());
-        return padTop * 2 + headerHeight + shownRows * rowHeight + (warnings.isEmpty() ? 0 : 3 + warnings.size() * warningHeight)
-               + (evolveMacro >= 0 ? evolveHeight : 0);
+        return padTop + headerHeight + shownRows * rowHeight() + warnings.size() * warningHeight + (evolveMacro >= 0 ? Space::s6 + evolveHeight : 0) + padBottom;
     }
 
     // The EVOLVE section: the bottom of a macro's card.
     juce::Rectangle<int> evolveArea() const
     {
-        return getLocalBounds().reduced (10, padTop).removeFromBottom (evolveHeight);
+        return getLocalBounds().reduced (padX, 0).withTrimmedBottom (padBottom).removeFromBottom (evolveHeight);
     }
 
     float readParam (const juce::String& id) const
@@ -463,7 +410,7 @@ private:
         evolveRate = std::make_unique<ValueSliderControl> (processorRef.apvts, prefix + "_evolve_rate");
         for (auto* slider : { evolveAmount.get(), evolveRate.get() })
         {
-            slider->getSlider().setColour (juce::Slider::trackColourId, modSourceColour (cardSource));
+            slider->getSlider().setColour (juce::Slider::rotarySliderFillColourId, modSourceColour (cardSource));
             addAndMakeVisible (*slider);
         }
     }
@@ -475,6 +422,8 @@ private:
         setEvolveMacro (-1);
         destination = destinationIn;
         title = titleIn;
+        if (const auto* control = dynamic_cast<const KnobControl*> (&knob))
+            knobColour = control->getArcColour();
         readRows();
         fitKnobCard();
 
@@ -769,6 +718,7 @@ private:
     bool sourceMode = false, held = false;
     float leaveSeconds = 0.0f;
     juce::String title;
+    juce::Colour knobColour { IlanaTheme::Ui::text };
     std::vector<Row> rows;
     juce::StringArray warnings;
     int hoverRow = -1;
@@ -780,5 +730,5 @@ private:
     int evolveMacro = -1;
     int knobNameWidth = 92, knobCardWidth = 230;
     std::unique_ptr<ValueSliderControl> evolveAmount, evolveRate;
-    juce::TextButton freezeButton;
+    WindowParts::TextAction freezeButton { "Freeze", 14.2f };
 };

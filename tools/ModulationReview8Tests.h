@@ -285,7 +285,7 @@ void runModulationReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthA
             settle (100);
             const auto width = card->getWidth();
             modulated->closeModCard();
-            expect (card != nullptr && width >= 170 && width < 230, "an oscillator knob's card fits its content (" + juce::String (width) + " px)");
+            expect (card != nullptr && width >= 180 && width < 280, "an oscillator knob's card fits its content (" + juce::String (width) + " px)");
         }
         else
         {

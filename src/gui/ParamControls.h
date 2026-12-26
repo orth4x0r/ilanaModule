@@ -2867,6 +2867,7 @@ public:
     // with their own actions (the PATCH tab's effect windows: assign to an LFO box).
     std::function<void (juce::PopupMenu&)> extraMenu;
 
+    juce::Colour getArcColour() const { return slider.findColour (juce::Slider::rotarySliderFillColourId); }
     juce::PopupMenu buildModMenu() const { return modRouting.buildModMenu (extraMenu, slider.findColour (juce::Slider::rotarySliderFillColourId)); }
 
 private:
