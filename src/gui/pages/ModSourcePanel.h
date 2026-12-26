@@ -21,6 +21,9 @@
 #include "EnvLfoPages.h"
 #include "OscPage.h"
 #include "PageHelpers.h"
+#include "../WindowParts.h"
+#include "WindowLook.h"
+
 
 // A modulation source edited where you are (ilana, 2026-10-09, after Vital
 // and Serum 2: "dragging works everywhere, but the sources are spread over
@@ -112,6 +115,8 @@ public:
     void setCollapsed (bool shouldCollapse);
 
     bool isCollapsed() const { return collapsed; }
+    // In a window: the rows alone (its title line counts them), from edge to edge.
+    void setBare() { bare = true; repaint(); }
     std::function<void (bool)> onCollapsedChange;
     // The header clicked (folded or opened by hand).
     std::function<void (bool collapsed)> onUserToggle;
@@ -119,7 +124,7 @@ public:
     static constexpr int headerHeight = Space::cardHeaderOsc, rowHeight = 18;
 
     // The height that lists every route (at least one row, for the empty note).
-    int getIdealHeight() const { return headerHeight + 6 + juce::jmax (1, (int) slots.size()) * rowHeight + 6; }
+    int getIdealHeight() const { return top() + 6 + juce::jmax (1, (int) slots.size()) * step() + 6; }
     int getRouteSlot (int row) const { return juce::isPositiveAndBelow (row, (int) slots.size()) ? slots[(size_t) row] : -1; }
     juce::Rectangle<int> getRowBounds (int row) const { return rowArea (row); }
     juce::Rectangle<int> getBarBounds (int row) const { return barArea (rowArea (row)); }
@@ -138,7 +143,10 @@ public:
     void mouseDoubleClick (const juce::MouseEvent& event) override;
 
 private:
-    juce::Rectangle<int> headerArea() const { return getLocalBounds().reduced (10, 0).removeFromTop (headerHeight).withTrimmedTop (Space::s4); } // off-grid
+    int top() const { return bare ? 0 : headerHeight; }
+    int step() const { return bare ? 22 : rowHeight; } // off-grid
+    bool bare = false;
+    juce::Rectangle<int> headerArea() const { return bare ? juce::Rectangle<int>() : getLocalBounds().reduced (10, 0).removeFromTop (headerHeight).withTrimmedTop (Space::s4); } // off-grid
 
     juce::Rectangle<int> rowArea (int row) const;
 
@@ -307,18 +315,9 @@ public:
 
     void setSource (int newSource);
 
-    // The short editor's size; the full ones compact (ilana's mockup, 2026-10-25): an envelope's card
-    // 330 wide, an LFO's 400, as tall as their controls and DRIVES.
-    // (A performance source's: 300 wide, its line, its value and DRIVES; UI review 31, item 19. It was 620 x 340.)
-    static constexpr int preferredWidth = 300, describeHeight = 32, headerHeight = Space::cardHeaderPopup;
-    static constexpr int padding = Space::s4, sideInset = 14, bottomInset = 14;
-    static constexpr int compactHeader = 26, compactInset = 8, compactTop = 6, routesGap = 6;
-    // (390: the envelope's graph about as wide as the LFO's, ilana 2026-10-29; 410: five switch pills in the LFO column at the real fonts.)
-    static constexpr int envCardWidth = 390, lfoCardWidth = 410;
-    // (A drawn LFO shape or the MSEG: the graph twice as wide, UI review 30.)
-    static constexpr int lfoWideExtra = 210;
-    // (OP PITCH's and OP LFO's DX7 editors, compact as the others (UI review 26): the graph and a column of ring knobs.)
-    static constexpr int operatorGraphWidth = 196;
+    // (WindowLook::Popup, ilana's picture of 2026-12-26; a drawn LFO shape wider and taller, a performance source's
+    // 300 wide: its line, its value and what it moves.)
+    static constexpr int preferredWidth = 300, describeHeight = 38, headerHeight = WindowLook::title;
 
     juce::Point<int> preferredSize() const;
 
@@ -343,9 +342,9 @@ public:
 private:
     enum class Kind { lfo, envelope, other };
 
-    int headerBottom() const { return padding + compactHeader; }
+    int headerBottom() const { return headerHeight; }
 
-    // DRIVES folded to its header line, or open to its whole list (up to 200 px).
+    // What it moves, listed under the knobs while "3 targets" is open (up to 200 px); 0 folded.
     int routesHeight() const;
 
     IlanaSynthAudioProcessor& processorRef;
@@ -358,7 +357,10 @@ private:
     juce::Rectangle<int> describeArea;
     std::unique_ptr<LfoSection> lfoSection;
     std::unique_ptr<EnvSection> envSection;
-    juce::TextButton closeButton;
+    WindowParts::TextAction targets { {}, 14.5f };
+    WindowParts::GlyphButton closeButton { WindowParts::GlyphButton::Glyph::cross };
+    int targetCount = -1;
+    void refreshTargets();
     juce::Rectangle<int> pageArea;
     juce::Point<int> topLeft, dragStart;
     bool moved = false, dragging = false;

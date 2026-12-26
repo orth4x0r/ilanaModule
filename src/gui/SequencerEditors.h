@@ -262,7 +262,7 @@ public:
         g.setOpacity (juce::jlimit (0.0f, 1.0f, appear));
         g.addTransform (juce::AffineTransform::translation (0.0f, (1.0f - juce::jlimit (0.0f, 1.0f, appear)) * 10.0f));
 
-        IlanaTheme::paintWell (g, bounds.withTrimmedBottom (rulerHeight + 2.0f), 6.0f);
+        IlanaTheme::paintWell (g, *this, bounds.withTrimmedBottom (getProperties().contains ("well") ? 0.0f : rulerHeight + 2.0f), 6.0f);
 
         const auto plot = plotArea();
         const auto centreY = plot.getCentreY();

@@ -477,29 +477,20 @@ void TuningPopover::visibilityChanged ()
 
 void TuningPopover::paint (juce::Graphics& g)
 {
-    const auto area = getLocalBounds().toFloat().reduced (0.5f);
-    g.setColour (IlanaTheme::Ui::raised);
-    g.fillRoundedRectangle (area, 7.0f);
-    g.setColour (IlanaTheme::Ui::line.brighter (0.25f));
-    g.drawRoundedRectangle (area, 7.0f, 1.0f);
-    g.setColour (IlanaTheme::accent());
-    g.setFont (IlanaTheme::font (IlanaTheme::TextSize::packedBody, true).withKerningFactor (0.06f));
-    g.drawText ("STRING TUNING", juce::Rectangle<int> (pad, 0, getWidth() - 2 * pad, headerH), juce::Justification::centredLeft, false);
-    g.setColour (IlanaTheme::Ui::line);
-    g.fillRect (1, headerH, getWidth() - 2, 1);
+    WindowParts::paintCard (g, getLocalBounds().toFloat());
+    WindowParts::words (g, "STRING NOTES", juce::Rectangle<int> (0, 0, getWidth(), headerH).withTrimmedLeft (pad), 15.3f, IlanaTheme::Ui::text, true);
 }
 
 void TuningPopover::resized ()
 {
-    auto x = pad;
+    auto x = pad + cell / 2 - Space::s6;
     for (auto* child : getChildren())
-    {
         if (auto* knob = dynamic_cast<KnobControl*> (child))
         {
-            knob->setBounds (KnobControl::packedBoundsFor ({ x + (cell - 40) / 2, headerH + 6 + 6, 40, dial + 10 }));
+            PageLook::styleDial (*knob, dial, 14.4f, 12.6f);
+            PageLook::placeDial (*knob, x, headerH + Space::s2 + dial / 2, dial, cell - 2);
             x += cell;
         }
-    }
 }
 
 void TuningPopover::mouseDown (const juce::MouseEvent& event)
@@ -994,6 +985,11 @@ OscPage::OscPage (IlanaSynthAudioProcessor& p)
                                     {
                                         if (safe != nullptr)
                                             safe->loadTableFile (id, 0, file, Wavetable::LoadMode::Automatic);
+                                    },
+                                    [safe, i]
+                                    {
+                                        if (safe != nullptr)
+                                            safe->openTableEditor (i);
                                     });
             waveDisplay (i).ownTableBrowser = [control] { control->getComboBox().showPopup(); };
             });
@@ -1021,6 +1017,7 @@ OscPage::OscPage (IlanaSynthAudioProcessor& p)
         for (auto& note : symNotes)
             tuningPopover.addAndMakeVisible (*note);
         addChildComponent (tuningPopover);
+        FloatShadow::attach (tuningPopover, WindowParts::radius);
         sbOn.showAsSwitch();
 
         for (auto* knob : stripKnobs())

@@ -178,20 +178,18 @@ void NoteButton::paintButton (juce::Graphics& g, bool hovered, bool down)
 {
     const auto bounds = getLocalBounds().toFloat().reduced (0.5f);
     const auto lit = getToggleState() || down;
-    g.setColour (IlanaTheme::Ui::raised.interpolatedWith (IlanaTheme::Ui::text, lit ? 0.2f : hovered ? 0.1f : 0.0f));
-    g.fillRoundedRectangle (bounds, 4.0f);
-    g.setColour (IlanaTheme::Ui::line);
-    g.drawRoundedRectangle (bounds.reduced (0.5f), 4.0f, 1.0f);
+    g.setColour (lit || hovered ? IlanaTheme::Ui::hover.brighter (0.08f) : IlanaTheme::Ui::hover.withAlpha (0.75f));
+    g.fillRoundedRectangle (bounds, 6.0f);
     auto c = bounds.getCentre();
     g.setColour (isEnabled() ? IlanaTheme::Ui::text : IlanaTheme::Ui::text3);
-    // Wide enough, the note says NOTES after it.
+    // Wide enough, the note says Notes after it.
     if (bounds.getWidth() > 40.0f)
     {
-        const auto font = IlanaTheme::font (IlanaTheme::TextSize::packedBody, true);
-        const auto textW = juce::GlyphArrangement::getStringWidth (font, "NOTES");
+        const auto font = IlanaTheme::font (WindowParts::textSize);
+        const auto textW = juce::GlyphArrangement::getStringWidth (font, "Notes");
         const auto left = c.x - (textW + 10.0f) * 0.5f;
         g.setFont (font);
-        g.drawText ("NOTES", juce::Rectangle<float> (left + 10.0f, bounds.getY(), textW + 2.0f, bounds.getHeight()), juce::Justification::centredLeft, false);
+        g.drawText ("Notes", juce::Rectangle<float> (left + 10.0f, bounds.getY(), textW + 2.0f, bounds.getHeight()), juce::Justification::centredLeft, false);
         c.x = left + 2.5f;
     }
     g.fillEllipse (juce::Rectangle<float> (4.6f, 3.6f).withCentre ({ c.x - 1.6f, c.y + 3.0f }));
@@ -1140,13 +1138,13 @@ StereoPopover::StereoPopover (IlanaSynthAudioProcessor& p)
                                      { "drift", "DRIFT" }, { "tune_loose", "LOOSE" } })
     {
         auto knob = std::make_unique<KnobControl> (p.apvts, id, label, colour(), false);
-        knob->setPackedDial (dialSize);
-        knob->setPackedValueRoom (12);
+        WindowLook::Popup::style (*knob);
         addAndMakeVisible (*knob);
         knobs.push_back (std::move (knob));
     }
+    FloatShadow::attach (*this, WindowParts::radius);
     looseBoth.setPackedName (ToggleControl::NamePlace::below);
-    looseBoth.setBelowNameSize (knobs.back()->packedNameUnits());
+    looseBoth.setBelowNameSize (12.6f);
     looseBoth.setSwitchColour (colour());
     addAndMakeVisible (looseBoth);
     closeButton.setTooltip ("Close (Escape)");
@@ -1178,37 +1176,20 @@ void StereoPopover::mouseDown (const juce::MouseEvent& event)
 
 void StereoPopover::paint (juce::Graphics& g)
 {
-    const auto bounds = getLocalBounds().toFloat().reduced (3.0f);
-    for (int ring = 4; ring >= 1; --ring)
-    {
-        g.setColour (juce::Colours::black.withAlpha (0.14f));
-        g.fillRoundedRectangle (bounds.expanded ((float) ring).translated (0.0f, 2.0f), 9.0f + (float) ring);
-    }
-    IlanaTheme::paintCard (g, bounds, 9.0f, colour());
-    const auto header = bounds.toNearestInt().removeFromTop (headerHeight);
-    g.setColour (IlanaTheme::Ui::line.withAlpha (0.6f));
-    g.fillRect (header.getX() + 1, header.getBottom() - 1, header.getWidth() - 2, 1);
-    IlanaTheme::paintTag (g, { (float) header.getX() + 12.0f, (float) header.getCentreY() }, colour());
-    g.setColour (IlanaTheme::Ui::text);
-    g.setFont (IlanaTheme::font (13.0f, true));
-    const auto title = juce::String ("VOICE");
-    g.drawText (title, header.withTrimmedLeft (21), juce::Justification::centredLeft, false); // off-grid
-    g.setColour (IlanaTheme::Ui::text2);
-    g.setFont (IlanaTheme::font (IlanaTheme::TextSize::packedBody, true));
-    g.drawText ("STEREO SETTINGS", header.withTrimmedLeft (21 + juce::GlyphArrangement::getStringWidthInt (juce::Font (IlanaTheme::font (13.0f, true)), title) + 8),
-                juce::Justification::centredLeft, false);
+    WindowParts::paintCard (g, getLocalBounds().toFloat());
+    const auto header = getLocalBounds().removeFromTop (headerHeight).withTrimmedLeft (WindowLook::Popup::edge);
+    WindowParts::words (g, "VOICE", header, WindowParts::titleSize, colour(), true);
+    WindowParts::words (g, "stereo", header.withTrimmedLeft (WindowParts::textWidth ("VOICE", WindowParts::titleSize, true) + Space::s12), 14.2f, IlanaTheme::Ui::text3);
 }
 
 void StereoPopover::resized ()
 {
-    auto area = getLocalBounds().reduced (3); // off-grid
-    closeButton.setBounds (juce::Rectangle<int> (16, 16).withCentre ({ area.getRight() - 13, area.getY() + headerHeight / 2 }));
-    area.removeFromTop (headerHeight);
-    auto x = area.getX() + (area.getWidth() - (int) knobs.size() * cell - switchCell) / 2;
-    const auto top = area.getY() + (area.getHeight() - (int) dialSize - 10) / 2;
+    closeButton.setBounds (getWidth() - 34, headerHeight / 2 - 12, 24, 24); // off-grid
+    const auto centreY = headerHeight + 24;
+    auto x = WindowLook::Popup::edge;
     for (auto& knob : knobs)
     {
-        knob->setBounds (KnobControl::packedBoundsFor ({ x, top, cell, (int) dialSize + 10 }));
+        PageLook::placeDial (*knob, x + cell / 2, centreY, WindowLook::Popup::dial, cell - 2);
         x += cell;
     }
     // Beside LOOSE, the knob it belongs to: the switch on the rings' middle line, its name on theirs.
@@ -1368,6 +1349,7 @@ PlayPage::PlayPage (IlanaSynthAudioProcessor& p)
         tuningPopover.isOwnButton = [this] (juce::Component* c) { return c == &tuneButton || c == stringsManual.get(); };
         tuningPopover.onClose = [this] { showTuning (false); };
         addChildComponent (tuningPopover);
+        FloatShadow::attach (tuningPopover, WindowParts::radius);
 
         // WEST COAST: its switch, GATE and PLACE menus in the header, the fold's curve over STRIKE BY, and seven knobs.
         westDisplay = std::make_unique<WestDisplay> (p);
@@ -1510,6 +1492,7 @@ PlayPage::PlayPage (IlanaSynthAudioProcessor& p)
         physicalClose.setTooltip ("Close (Escape)");
         physicalClose.onClick = [this] { closePhysical(); };
         addChildComponent (physicalPanel);
+        FloatShadow::attach (physicalPanel, WindowParts::radius);
 
         styleControls();
         showFilter (0);

@@ -502,7 +502,7 @@ public:
         return getLocalBounds().toFloat().removeFromTop (22.0f).removeFromRight (84.0f).reduced (6.0f, 3.0f);
     }
 
-    void showGridMenu()
+    void showGridMenu (juce::Component* from = nullptr)
     {
         juce::PopupMenu menu;
         menu.addSectionHeader ("Snap to grid");
@@ -514,13 +514,15 @@ public:
         addBrushItems (menu);
 
         juce::Component::SafePointer<LfoDisplay> safeThis (this);
-        MenuLook::show (menu, IlanaTheme::menuOptions (this), [safeThis] (int result)
+        MenuLook::show (menu, IlanaTheme::menuOptions (from != nullptr ? from : this), [safeThis] (int result)
         {
-            if (safeThis != nullptr && result >= 200 && result < 300)
-            {
+            if (safeThis == nullptr)
+                return;
+            if (result >= 200 && result < 300)
                 safeThis->gridDivisions = result - 200;
-                safeThis->repaint();
-            }
+            safeThis->repaint();
+            if (safeThis->onGridChanged != nullptr)
+                safeThis->onGridChanged();
         });
     }
 
@@ -531,8 +533,12 @@ public:
 
     // A small picture (PLAY's LFO card): no value scale, no GRID chip.
     void setMinimal (bool shouldBeMinimal) { minimal = shouldBeMinimal; setRepaintsOnMouseActivity (shouldBeMinimal); repaint(); }
-    // The pop-up's graph: the ruler inside the frame, along its foot, so the frame takes the whole area (ilana 2026-10-29).
-    void setRulerInside (bool inside) { rulerInside = inside; repaint(); }
+    // The pop-up's graph: the same picture, its curve dots always there; GRID stands on the pop-up's title line.
+    void setWindowed (bool shouldBe) { windowed = shouldBe; setMinimal (shouldBe); }
+    bool usesGrid() const { const auto shape = (int) readParam ("_shape"); return shape == IlanaSynthAudioProcessor::curveShape || convertsToCurve (shape); }
+    juce::String getGridChoice() const { return brush != brushOff ? "paint " + juce::String (paintCells()) : gridDivisions > 0 ? juce::String (gridDivisions) : juce::String ("Off"); }
+    void openGridMenu (juce::Component& from) { showGridMenu (&from); }
+    std::function<void()> onGridChanged;
 
 private:
     void mouseDown (const juce::MouseEvent& event) override
@@ -764,7 +770,7 @@ private:
         const auto bounds = getLocalBounds().toFloat();
         if (minimal)
             return bounds;
-        return LfoSimShapes::isSim ((int) readParam ("_shape")) || rulerInside ? bounds : bounds.withTrimmedBottom (rulerHeight + 2.0f);
+        return LfoSimShapes::isSim ((int) readParam ("_shape")) ? bounds : bounds.withTrimmedBottom (rulerHeight + 2.0f);
     }
 
     // How far a full swing goes from the centre line, of the plot's height (PLAY's small graph uses all it has).
@@ -774,13 +780,11 @@ private:
     {
         if (minimal)
             return wellArea().reduced (8.0f, 7.0f);
-        if (rulerInside && ! LfoSimShapes::isSim ((int) readParam ("_shape")))
-            return wellArea().reduced (10.0f, 0.0f).withTrimmedTop (12.0f).withTrimmedBottom (rulerHeight + 8.0f);
         return wellArea().reduced (10.0f, 14.0f);
     }
 
-    // The ruler's top: under the frame, or inside it along its foot.
-    float rulerTop() const { return (float) getHeight() - rulerHeight - (rulerInside ? 3.0f : 0.0f); }
+    // The ruler's top, under the frame.
+    float rulerTop() const { return (float) getHeight() - rulerHeight; }
 
     // One cycle's ruler under the graph: its time at RATE in Hz, or note
     // values while SYNC is on, at the quarters.
@@ -1301,7 +1305,7 @@ private:
     {
         for (int i = 0; i + 1 < (int) curve.points.size(); ++i)
         {
-            if (curve.points[(size_t) i + 1].x - curve.points[(size_t) i].x <= 0.02f || (minimal && ! isMouseOver()))
+            if (curve.points[(size_t) i + 1].x - curve.points[(size_t) i].x <= 0.02f || (minimal && ! windowed && ! isMouseOver()))
                 continue;
 
             g.setColour (traceColour.withAlpha (0.8f));
@@ -1327,10 +1331,7 @@ private:
         g.setColour (IlanaTheme::Ui::text3);
         g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny));
         // The whole hint at any width: the longest wording that fits (nothing cut).
-        // (The ruler inside the well, as in the EDIT pop-up, owns the foot: the hint then sits in the top
-        // margin, left of the GRID chip, instead of on top of the times. UI review 30.)
-        const auto hintBox = rulerInside ? wellArea().toNearestInt().reduced (10, 2).removeFromTop (12).withRight ((int) gridChipBounds().getX() - 8)
-                                         : wellArea().toNearestInt().reduced (10, 2).removeFromBottom (12);
+        const auto hintBox = wellArea().toNearestInt().reduced (10, 2).removeFromBottom (12);
         const auto hintFont = IlanaTheme::font (IlanaTheme::TextSize::tiny);
         juce::String hint;
         auto hintFits = false;
@@ -1645,7 +1646,7 @@ private:
     int brush = 0;                     // the paint brush (Brush), 0: off
     int lastPaintCell = -1;            // the cell the stroke last stamped
     std::unique_ptr<juce::FileChooser> shapeChooser;
-    bool minimal = false, rulerInside = false;
+    bool minimal = false, windowed = false;
     bool pendingConvert = false;       // a press on a preset wave, converted on the first drag
     int pendingOutputDrag = -1;        // a press on a simulated shape's output tag (0 A, 1 B)
     int draggedStep = -1;              // the step being set, for its readout

@@ -19,6 +19,8 @@
 #include "../ParamInfo.h"
 #include "../SequencerEditors.h"
 #include "PageHelpers.h"
+#include "../WindowParts.h"
+#include "WindowLook.h"
 
 // An LFO's RATE (UI review 4, V12 and S22): Hz while free-running, note
 // values (1/16, 1/8T...) while SYNC is on. Two knobs share one place, one
@@ -149,24 +151,15 @@ public:
     // Shows an envelope, adding its card when the patch doesn't have it yet.
     void select (int index);
 
-    // The pop-up editor's layout (ilana's compact mockup, 2026-10-25): no pool (its chip chose the
-    // envelope) and no card, the graph at the left, ATTACK DECAY SUSTAIN RELEASE over DELAY HOLD
-    // VELOCITY KEY RATE.
+    // The pop-up editor's layout (WindowLook::Popup): the graph from edge to edge under the pop-up's title line, then
+    // the eight knobs in the graph's order.
     void setCompact (bool shouldBeCompact);
 
-    static constexpr float compactDial = 28.0f;
-    static constexpr int compactPitch = 41, compactRow = 45, compactGap = 10; // (41: VELOCITY and KEY RATE 12 px apart at 175 %, UI review 26)
-    static constexpr int compactKnobsWidth = 4 * compactPitch, compactHeight = 2 * compactRow;
-    // The pop-up's graph starts this much above the knobs (ilana's layout, 2026-10-29): its owner gives the section the room.
-    static constexpr int compactGraphRise = 6;
-
-    // The editor row under the cards (the design's 118 px): the graph at the
-    // left (40 %), the knob card at the right, exactly as tall as its nine
-    // knobs and its header need.
-    // (118 for the card, plus the graph's 16 px time ruler under its frame: the card ends level with the frame, P-4.)
-    static constexpr int rulerBand = 16;
-    static constexpr int editorHeight = 118 + rulerBand;
-    static constexpr int panelHeightNeeded = editorHeight - rulerBand;
+    static constexpr int rulerBand = 16; // (EnvelopeDisplay: its ruler and the 2 px before it)
+    static constexpr int compactHeight = WindowLook::Popup::graph + WindowLook::Popup::knobBand;
+    // (OP PITCH's tabs stand on the pop-up's title line, from `left`; the rest of that line stays the pop-up's.)
+    void setTitleRow (int row, int left);
+    bool hitTest (int x, int y) override;
 
     void resized() override;
 
@@ -214,6 +207,7 @@ private:
     IlanaSynthAudioProcessor& processorRef;
     juce::PropertiesFile& settings;
     juce::Rectangle<int> panel;
+    int titleRow = 0;
     bool compact = false;
     OperatorEnvEditor opEditor { processorRef };
     EffectRules ampRules { processorRef };
@@ -271,35 +265,25 @@ public:
     void parameterChanged (const juce::String&, float) override { triggerAsyncUpdate(); }
     void handleAsyncUpdate() override { lastShape = -1; timerCallback(); }
 
-    // The pop-up editor's layout (ilana's compact mockup, 2026-10-25): no pool (its chip chose the
-    // LFO) and no card. The graph at the left; a column with SHAPE, the switches as pills, TRIGGER
-    // (and AXIS) with FIRE on a simulated shape, then the knobs four to a row.
+    // The pop-up editor's layout (WindowLook::Popup): SHAPE and GRID on the pop-up's title line, the graph from edge to
+    // edge, the knobs in a row with the switches after them; a simulated shape has its switches, TRIGGER and FIRE on a
+    // line of their own.
     void setCompact (bool shouldBeCompact);
 
-    // The compact layout's height for what it shows now (its owner sizes the pop-up to it).
+    // The compact layout's height under the title line for what it shows now (its owner sizes the pop-up to it).
     int compactHeight() const;
 
-    // The shapes drawn by hand (Draw, Steps, Curve) and the MSEG get a pop-up twice as wide: the extra
-    // width is all graph, so a step or a point is big enough to grab (UI review 30, S8). The other
-    // shapes keep ilana's compact card.
+    // The shapes drawn by hand (Draw, Steps, Curve) and the MSEG get a wider and taller graph, so a step or a point is
+    // big enough to grab (UI review 30, S8).
     bool compactWantsWideGraph() const;
 
     // The compact layout's size changed (another shape, another source).
     std::function<void()> onCompactSizeChanged;
 
-    // The pop-up (ilana's layout, 2026-10-29): SHAPE sits in its title row. The section's bounds then start
-    // `skip` px higher (the title row and the gap under it); SHAPE goes in the first `row` px of them,
-    // ending `rightInset` px short of the right edge (clear of the pop-up's close button).
-    void setCompactTitleRow (int skip, int row, int rightInset);
-
-    int titleSkip = 0, titleRow = 0, titleRightInset = 0;
-
-    // In the pop-up the section's bounds reach up over the title row; only SHAPE there is its own, so the
-    // rest of that row (the drag strip, the close button, their hover) stays the pop-up's.
+    // The section's bounds hold the pop-up's title line too (`row` px): SHAPE and GRID stand on it from `left`, and only
+    // they are its own there, so the drag strip and the close button stay the pop-up's.
+    void setTitleRow (int row, int left);
     bool hitTest (int x, int y) override;
-
-    static constexpr float compactDial = 28.0f;
-    static constexpr int compactColumn = 4 * 46, compactPitch = 46, compactRow = 45, compactGap = 10, compactLine = 16, compactLineGap = 4;
 
     static constexpr int lfoRulerBand = 16; // (LfoDisplay: its ruler and the 2 px before it)
 
@@ -321,8 +305,8 @@ public:
     // The compact layout's knobs, in the full layout's order (RATE, SMOOTH, then the shape's own).
     std::vector<juce::Component*> compactKnobs (int lfo) const;
 
-    // Where the knob rows start under `lines` lines of menus and switches.
-    static int compactRowsTop (int lines) { return lines * (compactLine + compactLineGap); }
+    // Whether the switches fit after the knobs, or take a line of their own over them.
+    bool switchesInline() const;
 
     void layoutCompact (juce::Rectangle<int> area);
 
@@ -373,7 +357,7 @@ private:
             for (int param = 0; param < LfoSimInfo::numParams; ++param)
                 sim.push_back (std::make_unique<KnobControl> (state, "lfo" + juce::String (lfo) + "_p" + juce::String (param + 1),
                                                               "P" + juce::String (param + 1), accent, followsTheme));
-            fire.setButtonText ("FIRE");
+            fire.setButtonText ("Fire");
             fire.setTooltip ("Fire\nTriggers the LFO now, as a new note or TRIGGER would: drops the ball, plucks the "
                              "spring, restarts a seeded sequence.");
         }
@@ -391,7 +375,7 @@ private:
         KnobControl smooth, stereo, seed;
         ComboControl trigger, axis;
         ToggleControl loop;
-        juce::TextButton fire;
+        WindowParts::ActionButton fire;
         std::vector<std::unique_ptr<KnobControl>> sim;
         int labelledShape = -1;
     };
@@ -542,6 +526,8 @@ private:
     bool compact = false;
     int lastCompactHeight = -1;
     bool lastCompactWide = false;
+    int titleRow = 0, titleLeft = 0;
+    WindowParts::QuietMenu gridMenu { "Grid" };
     std::vector<std::array<std::unique_ptr<PillToggle>, 5>> pills; // the compact layout's SYNC RETRIG KEY LOOP KICK
     std::vector<std::unique_ptr<LfoDisplay>> displays;
     std::vector<std::unique_ptr<Controls>> controlsList;

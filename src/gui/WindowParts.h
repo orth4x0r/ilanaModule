@@ -211,13 +211,14 @@ public:
     explicit WordSwitch (const juce::String& text = {}, bool wordsAfter = false) : juce::TextButton (text), after (wordsAfter) { setClickingTogglesState (true); }
 
     static constexpr int switchWidth = 21, switchHeight = 12;
+    juce::Colour onColour; // (the accent unless the window has a colour of its own)
     int preferredWidth() const { return textWidth (getButtonText(), textSize) + 10 + switchWidth; }
 
     void paintButton (juce::Graphics& g, bool over, bool) override
     {
         auto area = getLocalBounds();
         const auto knob = (after ? area.removeFromLeft (switchWidth) : area.removeFromRight (switchWidth)).toFloat().withSizeKeepingCentre ((float) switchWidth, (float) switchHeight);
-        IlanaTheme::paintSwitch (g, knob, IlanaTheme::fade (*this, 0, getToggleState() ? 1.0f : 0.0f), IlanaTheme::accent(), over ? 1.0f : 0.0f);
+        IlanaTheme::paintSwitch (g, knob, IlanaTheme::fade (*this, 0, getToggleState() ? 1.0f : 0.0f), onColour.isTransparent() ? IlanaTheme::accent() : onColour, over ? 1.0f : 0.0f);
         words (g, getButtonText(), after ? area.withTrimmedLeft (Space::s8) : area.withTrimmedRight (Space::s8), textSize, over || hasKeyboardFocus (false) ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
     }
 
@@ -240,6 +241,7 @@ public:
 
     std::vector<Entry> entries;
     juce::String selected;
+    bool marks = true; // (dots and stars before the names; the wavetables' groups have none)
     std::function<void (const juce::String&)> onSelect;
 
     void paint (juce::Graphics& g) override
@@ -260,7 +262,7 @@ public:
             }
 
             auto line = row.reduced (Space::s6, 0);
-            const auto mark = line.removeFromLeft (20).toFloat().withTrimmedRight (6.0f);
+            const auto mark = line.removeFromLeft (marks ? 20 : Space::s4).toFloat().withTrimmedRight (6.0f);
             if (entry.star)
             {
                 g.setColour (favourite);

@@ -20,12 +20,8 @@ public:
         }
     }
 
-    // Behind a window that is already in its parent. (It deletes itself with the window.)
-    static void attach (juce::Component& window, float cornerRadius)
-    {
-        if (window.getParentComponent() != nullptr)
-            new FloatShadow (window, cornerRadius);
-    }
+    // Behind a window, once it has a parent; attach once. (It deletes itself with the window.)
+    static void attach (juce::Component& window, float cornerRadius) { new FloatShadow (window, cornerRadius); }
 
     ~FloatShadow() override
     {

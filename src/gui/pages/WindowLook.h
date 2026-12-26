@@ -76,4 +76,20 @@ inline int layout (const std::vector<juce::Component*>& items, int top)
     }
     return area.getY() - top;
 }
+
+// The pop-ups a source's chip opens (AMP ENV, LFO 1, OP PITCH...), as in ilana's pictures of 2026-12-26: the name, its
+// menus and what it moves on the title line, the graph from edge to edge, then one row of knobs. (off-grid: the
+// pictures' numbers)
+namespace Popup
+{
+inline constexpr int width = 490, wideWidth = 700, graph = 106, tallGraph = 170, knobBand = 86, line = 32, edge = 14, dial = 36;
+
+inline void style (KnobControl& knob) { PageLook::styleDial (knob, dial, 15.2f, 12.6f); }
+
+// Knobs in a row from the left edge, `pitch` apart; the band starts at `top`.
+inline void placeKnob (KnobControl& knob, int index, int pitch, int top)
+{
+    PageLook::placeDial (knob, 34 + index * pitch, top + 34, dial, pitch - 2);
+}
+} // namespace Popup
 } // namespace WindowLook

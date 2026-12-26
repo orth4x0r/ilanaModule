@@ -2521,7 +2521,6 @@ int main (int argc, char** argv)
         {
             TableBrowser browser (processor, "osc1_table", IlanaTheme::accent());
             browser.setLookAndFeel (&pages->getLookAndFeel());
-            browser.setSize (912, 576);
             settle (200);
             save (browser, outDir.getChildFile ("t2-table-browser.png"));
         }
@@ -2594,7 +2593,6 @@ int main (int argc, char** argv)
         {
             TableBrowser browser (processor, "osc1_table", IlanaTheme::accent());
             browser.setLookAndFeel (&pages->getLookAndFeel());
-            browser.setSize (912, 576);
             browser.setSearchText ("saw");
             settle (200);
             save (browser, outDir.getChildFile ("extra-table-search.png"));
@@ -2870,7 +2868,6 @@ int main (int argc, char** argv)
     {
         TableBrowser browser (processor, "osc1_table", IlanaTheme::accent());
         browser.setLookAndFeel (&editor->getLookAndFeel());
-        browser.setSize (juce::jmax (740, juce::roundToInt ((float) editor->getWidth() * 0.86f)), juce::jmax (520, juce::roundToInt ((float) editor->getHeight() * 0.8f)));
         settle (200);
         save (browser, outDir.getChildFile ("table-browser.png"));
     }
@@ -3562,19 +3559,13 @@ int main (int argc, char** argv)
     {
         TableBrowser browser (processor, "osc1_table", IlanaTheme::accent());
         browser.setLookAndFeel (&editor->getLookAndFeel());
-        browser.setSize (740, 520);
         settle (100);
         save (browser, outDir.getChildFile ("table-browser.png"));
 
-        // As the oscillator opens it: with LOAD... and LIBRARY.
-        browser.setLoaders ([] {}, [] (const juce::File&) {});
+        // As the oscillator opens it: with its loaders and the wavetable editor.
+        browser.setLoaders ([] {}, [] (const juce::File&) {}, [] {});
         settle (100);
         save (browser, outDir.getChildFile ("table-browser-library.png"));
-
-        // The size it opens at over a 100% editor (see TableBrowser::show).
-        browser.setSize (912, 576);
-        settle (100);
-        save (browser, outDir.getChildFile ("table-browser-editor.png"));
     }
 
     editor.reset();

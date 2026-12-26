@@ -16,6 +16,7 @@
 #include "OperatorEnvDisplay.h"
 #include "OscPicker.h"
 #include "ParamControls.h"
+#include "pages/WindowLook.h"
 
 // The Operator Env in the MOD page's pools (UI review 7, I7-7, V7-5, S7-6,
 // S7-27): OP ENV and OP PITCH are cards in the envelope pool and OP LFO one
@@ -530,30 +531,35 @@ public:
     bool isPitch() const { return pitch; }
     int getSelectedOperator() const { return selectedOperator; }
 
-    // The pop-up's layout (UI review 26): one title (the pop-up's), the graph at the left and a column
-    // as the envelope pop-ups have, the tabs on its first line, then the knobs as PLAY's rings, a
-    // graph handle's time over its level.
+    // The pop-up's layout (WindowLook::Popup): the tabs on the pop-up's title line, the graph under it from edge to
+    // edge, then the eight knobs in a row, a graph handle's time and level side by side.
     void setCompact (bool shouldBeCompact)
     {
         compact = shouldBeCompact;
-        for (auto& knob : pitchKnobs)
-            knob->setPackedDial (compact ? compactDial : 0.0f);
-        scaleShift->setPackedDial (compact ? compactDial : 0.0f);
-        for (auto& row : controls)
-            for (int i = 0; i < numStageControls; ++i)
-                if (auto* knob = dynamic_cast<KnobControl*> (row[(size_t) i].get()))
-                    knob->setPackedDial (compact ? compactDial : 0.0f);
-        tabs.setTextSize (compact ? IlanaTheme::TextSize::packedBody : 0.0f);
+        if (compact)
+        {
+            for (auto& knob : pitchKnobs)
+                WindowLook::Popup::style (*knob);
+            WindowLook::Popup::style (*scaleShift);
+            tabs.setFlat (15.0f);
+            graph.getProperties().set ("well", "flat");
+        }
         updateVisibility();
         resized();
         repaint();
     }
 
-    static constexpr float compactDial = 28.0f;
+    // (The pop-up's title line above the graph, where its tabs stand from `left`.)
+    void setTitleRow (int row, int left)
+    {
+        titleRow = row;
+        titleLeft = left;
+        resized();
+    }
+    bool hitTest (int x, int y) override { return ! compact || y >= titleRow || tabs.getBounds().contains (x, y); }
+
     // The FM card's knobs (UI review 31, 17): PLAY's rings, the value inside, one dial size across the card.
     static constexpr int ringDial = 36, ringRowHeight = 62;
-    static constexpr int compactPitch = 46, compactRow = 45, compactGap = 10, compactLine = 20, compactLineGap = 4;
-    static constexpr int compactColumn = 4 * compactPitch, compactHeight = compactLine + compactLineGap + 2 * compactRow;
 
     void selectOperator (int osc)
     {
@@ -717,42 +723,26 @@ private:
         panel = tabLine = {};
         picker.setBounds ({}); // (the pop-up shows OP PITCH: every oscillator's, no picker)
         auto area = getLocalBounds();
-        auto column = area.removeFromRight (compactColumn);
-        area.removeFromRight (compactGap);
+        const auto title = area.removeFromTop (titleRow);
+        tabs.setBounds (titleLeft, title.getCentreY() - 10, tabs.getIdealWidth(), 20);
+        area = area.removeFromTop (WindowLook::Popup::graph);
         graph.setBounds (area);
         if (useButton.isVisible())
         {
             const auto width = juce::GlyphArrangement::getStringWidthInt (juce::Font (IlanaTheme::pillFont()), useButton.getButtonText()) + 24;
-            useButton.setBounds (area.getRight() - 6 - width, area.getBottom() - 6 - 22, width, 22);
+            useButton.setBounds (area.getRight() - Space::s8 - width, area.getBottom() - Space::s8 - 22, width, 22);
         }
-        tabs.setBounds (column.getX(), column.getY(), juce::jmin (column.getWidth(), tabs.getIdealWidth()), compactLine);
-        const auto top = column.getY() + compactLine + compactLineGap;
-        const auto cell = [&] (int slot, int row)
+        const auto top = area.getBottom();
+        if (pitchTab == 0)
         {
-            return juce::Rectangle<int> (column.getX() + slot * compactPitch, top + row * compactRow + (compactRow - (int) compactDial - 10) / 2,
-                                         compactPitch, (int) compactDial + 10);
-        };
-        const auto stages = (pitch ? pitchTab : operatorTab) == 0;
-        if (stages && items.size() == (size_t) numStageControls)
-        {
-            // Each column a graph handle: its time over its level.
             for (size_t i = 0; i < items.size(); ++i)
-                if (items[i] != nullptr)
-                    items[i]->setBounds (KnobControl::packedBoundsFor (cell ((int) i / 2, (int) i % 2)));
+                if (auto* knob = dynamic_cast<KnobControl*> (items[i]))
+                    WindowLook::Popup::placeKnob (*knob, (int) i, 60, top);
             return;
         }
-        if (pitch)
-        {
-            // TRANSPOSE (its own steps knob, two cells over both rows) and SCALE SHIFT beside it.
-            transpose.setBounds (juce::Rectangle<int> (column.getX(), top, 2 * compactPitch, 2 * compactRow).reduced (4, 2));
-            scaleShift->setBounds (KnobControl::packedBoundsFor (cell (2, 0)));
-            return;
-        }
-        // KEYS & VELOCITY: four to a row (the curve menus in their cells).
-        for (size_t i = 0; i < items.size(); ++i)
-            if (items[i] != nullptr)
-                items[i]->setBounds (dynamic_cast<KnobControl*> (items[i]) != nullptr ? KnobControl::packedBoundsFor (cell ((int) i % 4, (int) i / 4))
-                                                                                      : cell ((int) i % 4, (int) i / 4).reduced (2, 6));
+        // TRANSPOSE (its own steps knob) and SCALE SHIFT beside it.
+        transpose.setBounds (WindowLook::Popup::edge, top + 2, 92, WindowLook::Popup::knobBand - Space::s6);
+        PageLook::placeDial (*scaleShift, 156, top + 34, WindowLook::Popup::dial, 80);
     }
 
     // The controls the selected tab shows, in order.
@@ -931,6 +921,7 @@ private:
     juce::Rectangle<int> panel, tabLine;
     int headerLeft = 0;
     int selectedOperator = 0, operatorTab = 0, pitchTab = 0;
+    int titleRow = 0, titleLeft = 0;
     bool pitch = false, compact = false;
 };
 
@@ -951,7 +942,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         const auto bounds = getLocalBounds().toFloat();
-        IlanaTheme::paintWell (g, bounds, 6.0f);
+        IlanaTheme::paintWell (g, *this, bounds, 6.0f);
         const auto plot = bounds.reduced (12.0f, 16.0f);
         const auto centreY = plot.getCentreY();
         const auto half = plot.getHeight() * 0.42f;
@@ -1060,46 +1051,34 @@ public:
     ComboControl& getShape() { return shape; }
     juce::Rectangle<int> getPanelBounds() const { return panel; }
 
-    // The pop-up's layout (UI review 26): one title (the pop-up's), the picture at the left and a
-    // column as the LFO pop-ups have: SHAPE on its first line, RATE DELAY and the RETRIG switch over
-    // what it moves on the operators, PLAY's ring knobs three to a row (their names whole).
+    // The pop-up's layout (WindowLook::Popup): SHAPE on the pop-up's title line, the picture from edge to edge, then the
+    // knobs in a row and RETRIG after them.
     void setCompact (bool shouldBeCompact)
     {
         compact = shouldBeCompact;
-        shape.setPackedMenu (compact);
-        for (auto* knob : { &rate, &delay, &pitchDepth, &pitchSens, &ampDepth })
-            knob->setPackedDial (compact ? compactDial : 0.0f);
-        retrig.setPackedName (compact ? ToggleControl::NamePlace::below : ToggleControl::NamePlace::none);
-        retrig.setBelowNameSize (compact ? rate.packedNameUnits() : 0.0f);
+        if (compact)
+        {
+            PageLook::styleMenu (shape);
+            shape.getComboBox().getProperties().set ("textPrefix", "");
+            for (auto* knob : { &rate, &delay, &pitchDepth, &pitchSens, &ampDepth })
+                WindowLook::Popup::style (*knob);
+            retrig.setPackedName (ToggleControl::NamePlace::leftFlush);
+            retrig.setFlushNameSize (PageLook::noteSize);
+            view.getProperties().set ("well", "flat");
+        }
         resized();
         repaint();
     }
 
-    static constexpr float compactDial = 28.0f;
-    static constexpr int compactPitch = 61, compactRow = 45, compactGap = 10, compactLine = 16, compactLineGap = 4;
-    static constexpr int compactColumn = 3 * compactPitch, compactHeight = compactLine + compactLineGap + 2 * compactRow;
-    // (SHAPE in the pop-up's title row: the editor is just the graph and the two knob rows.)
-    static constexpr int compactHeightInTitle = 2 * compactRow;
-
-    // The pop-up (as the pool LFOs' pop-up, LfoSection::setCompactTitleRow): SHAPE sits in its title row.
-    // The editor's bounds then start `skip` px higher; SHAPE goes in the first `row` px of them, ending
-    // `rightInset` px short of the right edge (clear of the close button). It used to ignore the title
-    // row, so the graph covered the pop-up's title and SHAPE its close button.
-    void setCompactTitleRow (int skip, int row, int rightInset)
+    // The pop-up's title line above the picture: SHAPE stands on it from `left`. Over that line only SHAPE is the
+    // editor's, so the drag strip and the close button stay the pop-up's.
+    void setTitleRow (int row, int left)
     {
-        titleSkip = skip;
         titleRow = row;
-        titleRightInset = rightInset;
+        titleLeft = left;
         resized();
     }
-
-    // Over the title row only SHAPE is the editor's, so the drag strip and the close button stay the pop-up's.
-    bool hitTest (int x, int y) override
-    {
-        if (! compact || titleSkip <= 0 || y >= titleSkip)
-            return true;
-        return shape.isVisible() && shape.getBounds().contains (x, y);
-    }
+    bool hitTest (int x, int y) override { return ! compact || y >= titleRow || shape.getBounds().contains (x, y); }
 
     void paint (juce::Graphics& g) override
     {
@@ -1132,29 +1111,14 @@ public:
         {
             panel = operatorHeading = hintArea = {};
             auto area = getLocalBounds();
-            const auto inTitle = titleSkip > 0;
-            const auto title = area.removeFromTop (juce::jmax (0, titleSkip)).withHeight (titleRow);
-            auto column = area.removeFromRight (compactColumn);
-            area.removeFromRight (compactGap);
-            view.setBounds (area);
-            if (inTitle)
-                shape.setBounds (title.getRight() - titleRightInset - compactColumn, title.getCentreY() - compactLine / 2, compactColumn, compactLine);
-            else
-                shape.setBounds (column.getX(), column.getY(), column.getWidth(), compactLine);
-            // (In the title row, the two knob rows centred beside the graph.)
-            const auto top = inTitle ? column.getY() + juce::jmax (0, (column.getHeight() - 2 * compactRow) / 2)
-                                     : column.getY() + compactLine + compactLineGap;
-            const auto cell = [&] (int slot, int row)
-            {
-                return juce::Rectangle<int> (column.getX() + slot * compactPitch, top + row * compactRow + (compactRow - (int) compactDial - 10) / 2,
-                                             compactPitch, (int) compactDial + 10);
-            };
-            rate.setBounds (KnobControl::packedBoundsFor (cell (0, 0)));
-            delay.setBounds (KnobControl::packedBoundsFor (cell (1, 0)));
-            retrig.setBounds (cell (2, 0).withTrimmedTop (12)); // (its name on the knob names' line)
-            pitchDepth.setBounds (KnobControl::packedBoundsFor (cell (0, 1)));
-            pitchSens.setBounds (KnobControl::packedBoundsFor (cell (1, 1)));
-            ampDepth.setBounds (KnobControl::packedBoundsFor (cell (2, 1)));
+            const auto title = area.removeFromTop (titleRow);
+            shape.setBounds (titleLeft, title.getCentreY() - 11, IlanaLookAndFeel::bareNaturalWidth (shape.getComboBox()), 22);
+            view.setBounds (area.removeFromTop (WindowLook::Popup::graph));
+            const auto top = area.getY();
+            auto index = 0;
+            for (auto* knob : { &rate, &delay, &pitchDepth, &pitchSens, &ampDepth })
+                WindowLook::Popup::placeKnob (*knob, index++, 74, top);
+            retrig.setBounds (getWidth() - WindowLook::Popup::edge - 84, top + 23, 84, 22);
             return;
         }
 
@@ -1200,5 +1164,5 @@ private:
     IlanaAnim::ChangeGate changeGate;
     juce::Rectangle<int> panel, operatorHeading, hintArea;
     bool compact = false;
-    int titleSkip = 0, titleRow = 0, titleRightInset = 0;
+    int titleRow = 0, titleLeft = 0;
 };

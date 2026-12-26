@@ -1899,7 +1899,7 @@ void uiGroup_REVIEW1 (UiCtx& ctx)
             {
                 TableBrowser browser (processor, "osc1_table", IlanaTheme::accent());
                 browser.setLookAndFeel (&editor->getLookAndFeel());
-                browser.setSize (740, 520);
+                
                 const auto all = browser.getShownNames();
                 browser.setSearchText ("saw");
                 settle (100);

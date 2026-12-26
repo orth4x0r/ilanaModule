@@ -90,8 +90,6 @@ private:
     {
         text = step;
         undoButton.ink = IlanaTheme::accent(); // (the theme's, now)
-        if (! std::exchange (hasShadow, getParentComponent() != nullptr))
-            FloatShadow::attach (*this, WindowParts::radius);
         setSize (preferredWidth(), height);
         resized();
         setVisible (true);
@@ -135,7 +133,7 @@ private:
     void timerCallback() override { hide(); }
 
     WindowParts::TextAction undoButton { "Undo", 15.3f, true };
-    bool hasShadow = false;
+
     juce::String text;
     std::function<void()> action;
 };

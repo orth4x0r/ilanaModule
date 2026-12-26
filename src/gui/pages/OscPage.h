@@ -26,6 +26,8 @@
 #include "../PhysicalView.h"
 #include "../SampleNameBox.h"
 #include "../TableBrowser.h"
+#include "../WindowParts.h"
+#include "PageLook.h"
 #include "../WaveDisplay.h"
 #include "OscColumnParts.h"
 #include "PageHelpers.h"
@@ -596,7 +598,7 @@ private:
 class TuningPopover : public juce::Component
 {
 public:
-    static constexpr int pad = 8, headerH = 22, dial = 36, cell = 44, height = headerH + 6 + 6 + dial + 10 + pad + 2;
+    static constexpr int pad = 14, headerH = 34, dial = 36, cell = 62, height = 114; // off-grid
     static constexpr int widthFor (int count) { return pad * 2 + count * cell; }
 
     ~TuningPopover() override { juce::Desktop::getInstance().removeGlobalMouseListener (this); }

@@ -2207,6 +2207,7 @@ void IlanaSynthAudioProcessorEditor::resized()
         scopePanel->setBounds (panel->placeIn (pageArea()));
     }
 
+    IlanaTheme::setWindowArea (content, pageArea().withTrimmedTop (PageLook::topGap).withTrimmedBottom (PageLook::footGap));
     if (presetDockShown && presetPanel != nullptr)
     {
         presetPanel->setBounds (pageArea().withTrimmedTop (PageLook::topGap).withTrimmedBottom (PageLook::footGap));

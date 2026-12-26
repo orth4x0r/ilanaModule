@@ -276,17 +276,7 @@ void PlayPage::layoutPhysicalPanel()
         row (*knobs);
 }
 
-void PhysicalPanel::paint (juce::Graphics& g)
-{
-    g.setColour (Ui::raised.interpolatedWith (Ui::panel, 0.4f));
-    g.fillRoundedRectangle (getLocalBounds().toFloat(), cardRadius);
-}
-
-void PhysicalPanel::paintOverChildren (juce::Graphics& g)
-{
-    g.setColour (Ui::line);
-    g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), cardRadius - 0.5f, 1.0f); // off-grid
-}
+void PhysicalPanel::paint (juce::Graphics& g) { WindowParts::paintCard (g, getLocalBounds().toFloat()); }
 
 void PhysicalPanel::visibilityChanged()
 {
