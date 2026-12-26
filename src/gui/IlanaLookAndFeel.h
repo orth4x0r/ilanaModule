@@ -2191,6 +2191,7 @@ public:
     static constexpr int menuSectionHeight = 22;
     static constexpr int menuTitleHeight = 28;
     static constexpr int menuPad = 7;       // a row's edge to its words
+    static constexpr int menuHeaderPad = menuPad - menuBorder; // (JUCE insets a header row by the border once more: this lines it up with the rows)
     static constexpr int menuTickColumn = 15; // more, where a row of the menu is ticked
     static constexpr float menuRadius = 10.0f;
     static constexpr float menuText = 15.3f;
@@ -2395,7 +2396,7 @@ public:
         if (MenuLook::isTitle (sectionName))
         {
             const auto title = MenuLook::decode (sectionName);
-            auto line = area.reduced (menuPad, 0);
+            auto line = area.reduced (menuHeaderPad, 0);
             g.setFont (menuTitleFont());
             if (title.value.isNotEmpty())
             {
@@ -2410,7 +2411,7 @@ public:
         }
         g.setFont (menuSectionFont());
         g.setColour (IlanaTheme::Ui::text3);
-        g.drawText (sectionName.toUpperCase(), area.reduced (menuPad, 0).withTrimmedTop (Space::s8).withTrimmedBottom (Space::s4),
+        g.drawText (sectionName.toUpperCase(), area.reduced (menuHeaderPad, 0).withTrimmedTop (Space::s8).withTrimmedBottom (Space::s4),
                     juce::Justification::centredLeft, true);
     }
 
