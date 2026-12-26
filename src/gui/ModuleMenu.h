@@ -9,6 +9,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <optional>
 
+#include "MenuLook.h"
 #include "../PluginProcessor.h"
 
 namespace ModuleMenu
