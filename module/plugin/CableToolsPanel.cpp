@@ -76,6 +76,12 @@ CableToolsPanel::CableToolsPanel (CanvasHost& h, const Cable& cable) : host (h),
     setSize (420, 258);
 }
 
+void CableToolsPanel::setTitle (const juce::String& text, juce::Colour colour)
+{
+    title.setText (text, juce::dontSendNotification);
+    title.setColour (juce::Label::textColourId, colour);
+}
+
 void CableToolsPanel::readFrom (const Cable& c)
 {
     gain.setValue (c.depth, juce::dontSendNotification);

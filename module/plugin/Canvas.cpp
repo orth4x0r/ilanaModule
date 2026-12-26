@@ -981,11 +981,22 @@ int Canvas::badgeAt (juce::Point<float> w) const
     return -1;
 }
 
+// "LFO 1 > Cutoff": the cards' own names (OSC 2, AMP ENV), in the source's colour.
+Canvas::Identity Canvas::cableName (const Cable& c, const juce::String& knob)
+{
+    const auto* from = findView (c.fromId);
+    const auto* to = findView (c.toId);
+    const auto target = knob.isNotEmpty() ? knob : to != nullptr ? to->getTitle() : juce::String();
+    return { (from != nullptr ? from->getTitle() : juce::String()) + juce::String::fromUTF8 (" \xe2\x80\xba ") + target, from != nullptr ? from->colour() : IlanaTheme::Ui::text };
+}
+
 void Canvas::showCableTools (int index)
 {
     const auto& patch = host.currentPatch();
     if (index < 0 || index >= (int) patch.cables.size()) return;
     auto panel = std::make_unique<CableToolsPanel> (host, patch.cables[(size_t) index]);
+    const auto name = cableName (patch.cables[(size_t) index]);
+    panel->setTitle (name.title, name.colour);
     juce::Component::SafePointer<Canvas> safe (this);
     panel->onEdited = [safe] { if (safe != nullptr) safe->world->repaint(); };
     const auto at = getMouseXYRelative();
@@ -1292,15 +1303,12 @@ void Canvas::cableMenu (int index)
     const auto c = patch.cables[(size_t) index];
     juce::PopupMenu m;
     // What it is: where from, where to, how much.
-    const auto* source = patch.find (c.fromId);
-    const auto* sk = source != nullptr ? findKind (source->kind) : nullptr;
-    const auto nameOf = [] (const ModuleState* b, const KindDef* k) { return b == nullptr || k == nullptr ? juce::String() : juce::String (b->label.empty() ? k->name : b->label); };
     const auto* target = patch.find (c.toId);
     const auto* tk = target != nullptr ? findKind (target->kind) : nullptr;
     const int knob = c.toParam() && tk != nullptr ? tk->paramIndex (c.paramId()) : -1;
     const bool audio = outType (patch, c.fromId, c.fromPort) == PortType::Audio && ! c.toParam();
-    MenuLook::addTitle (m, nameOf (source, sk) + juce::String::fromUTF8 (" \xe2\x80\xba ") + (knob >= 0 ? juce::String (tk->params[(size_t) knob].name) : nameOf (target, tk)),
-                        sk != nullptr ? BoxView::colourFor (*sk) : IlanaTheme::Ui::text,
+    const auto name = cableName (c, knob >= 0 ? juce::String (tk->params[(size_t) knob].name) : juce::String());
+    MenuLook::addTitle (m, name.title, name.colour,
                         c.toParam() ? MenuLook::amountText (juce::roundToInt (c.depth * 100.0f), false)
                         : audio ? (c.depth > 0.0f ? juce::String (juce::Decibels::gainToDecibels (c.depth), 1) + " dB" : juce::String ("-inf dB")) : juce::String());
     m.addItem (2, "Cable tools...");

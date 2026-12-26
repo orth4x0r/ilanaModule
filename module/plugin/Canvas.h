@@ -200,6 +200,7 @@ private:
     // SnapCanvas.cpp
     struct Identity { juce::String title; juce::Colour colour; };
     std::map<int, Identity> identities() const;
+    Identity cableName (const Cable& cable, const juce::String& knob = {});
     Patch patchAsShown() const;               // the patch, boxes where they are drawn
     void fitCards (const Snap::Links& links); // the stacks' widths, the rows' heights
     std::map<int, Snap::Size> cardSizes() const;

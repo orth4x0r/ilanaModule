@@ -21,6 +21,7 @@ public:
     void resized() override;
 
     // For tests: set and apply one tool as the controls do.
+    void setTitle (const juce::String& text, juce::Colour colour); // (the canvas gives the cards' own names)
     void setTools (const CableTools& t, float depth);
     std::function<void()> onEdited;
 

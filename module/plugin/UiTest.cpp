@@ -1742,9 +1742,10 @@ int main (int argc, char** argv)
             auto picture = [&] (const std::function<void()>& open, const juce::String& name)
             {
                 // (Looked at at once: a menu closes itself in a program that isn't in front, as under xvfb.)
-                const int before = ed->getNumChildComponents();
+                auto shown = [&] { int n = 0; for (auto* c : ed->getChildren()) n += c->isVisible() ? 1 : 0; return n; };
+                const int before = shown();
                 open();
-                check (ed->getNumChildComponents() > before, "MENUS: opens inside the window (" + name.toStdString() + ")");
+                check (shown() > before, "MENUS: opens inside the window (" + name.toStdString() + ")");
                 snapshot (*ed, folder, name);
                 juce::ModalComponentManager::getInstance()->cancelAllModalComponents();
                 juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
