@@ -66,7 +66,7 @@ jobs:
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 
       - name: Build
-        run: cmake --build build --parallel 4 --target ilanaModuleEngineTest ilanaModuleUiTest ilanaModule_VST3
+        run: cmake --build build --parallel 4 --target ilanaModuleEngineTest ilanaModuleUiTest ilanaModulePluginTest ilanaModule_VST3
 
       - name: Engine tests
         working-directory: build
@@ -83,6 +83,12 @@ jobs:
           grep "FAIL" canvas.txt || true
           tail -2 canvas.txt
           grep -q "ALL MODULE UI TESTS PASSED" canvas.txt
+
+      - name: The built plugin plays a CODE box
+        working-directory: build/module/plugin
+        run: |
+          xvfb-run -a ilanaModulePluginTest_artefacts/Release/ilanaModulePluginTest \
+            ilanaModule_artefacts/Release/VST3/ilanaModule.vst3
 
       - name: pluginval (VST3, strictness 10)
         run: |
@@ -102,3 +108,22 @@ jobs:
             build/canvas.txt
           if-no-files-found: warn
           retention-days: 7
+
+  # The same script that builds ilana's copy: the Windows libfaust is another
+  # library (static, LLVM inside), so only this links and runs it.
+  windows:
+    name: ilanaModule on Windows
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Kept libfaust
+        uses: actions/cache@v4
+        with:
+          path: ext/faust-win
+          key: libfaust-win-${{ hashFiles('tools/build-module.ps1') }}
+
+      - name: Build and test
+        shell: pwsh
+        run: tools/build-module.ps1

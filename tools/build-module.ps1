@@ -40,7 +40,7 @@ if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
 # No -G: CMake picks the newest Visual Studio installed (2022 or 2026).
 & $cmake -B build-module -A x64 -DILANA_CLAP=OFF "-DILANA_FAUST_DIR=$faustDir"
 if ($LASTEXITCODE -ne 0) { throw "configure failed" }
-& $cmake --build build-module --config Release --parallel --target ilanaModule_VST3 ilanaModule_Standalone ilanaModuleUiTest
+& $cmake --build build-module --config Release --parallel --target ilanaModule_VST3 ilanaModule_Standalone ilanaModuleUiTest ilanaModulePluginTest
 if ($LASTEXITCODE -ne 0) { throw "build failed" }
 
 $test = Get-ChildItem -Recurse -Path build-module -Filter ilanaModuleUiTest.exe | Select-Object -First 1
@@ -48,6 +48,10 @@ $test = Get-ChildItem -Recurse -Path build-module -Filter ilanaModuleUiTest.exe 
 if ($LASTEXITCODE -ne 0) { throw "canvas tests failed" }
 
 $vst3 = Get-ChildItem -Recurse -Directory -Path build-module -Filter "ilanaModule.vst3" | Where-Object { $_.FullName -match "Release" } | Select-Object -First 1
+# The finished plugin: does it have the compiler?
+$pluginTest = Get-ChildItem -Recurse -Path build-module -Filter ilanaModulePluginTest.exe | Select-Object -First 1
+& $pluginTest.FullName $vst3.FullName
+if ($LASTEXITCODE -ne 0) { throw "the built plugin's test failed" }
 if ($Install) {
     $dest = "C:\Program Files\Common Files\VST3\ilanaModule.vst3"
     if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
