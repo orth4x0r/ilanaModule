@@ -11,9 +11,9 @@ juce::String PresetEntry::sectionName (Source s)
 {
     switch (s)
     {
-        case Source::factory: return "FACTORY";
-        case Source::user: return "MY PATCHES";
-        case Source::ilanaSynth: return "ILANASYNTH PRESETS";
+        case Source::factory: return "Factory";
+        case Source::user: return "Mine";
+        case Source::ilanaSynth: return "ilanaSynth presets";
         case Source::none: break;
     }
     return {};

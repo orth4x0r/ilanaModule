@@ -3,6 +3,8 @@
 // or Faust's error) shows under the text.
 #pragma once
 
+#include "gui/WindowParts.h"
+
 #include <juce_gui_extra/juce_gui_extra.h>
 
 #include <functional>
@@ -25,7 +27,7 @@ private:
     juce::CodeDocument document;
     juce::CPlusPlusCodeTokeniser tokeniser; // close enough for Faust's operators and comments
     juce::CodeEditorComponent editor { document, &tokeniser };
-    juce::TextButton apply { "APPLY" };
+    WindowParts::ActionButton apply { "APPLY" };
     std::function<void (const std::string&)> onApply;
     std::function<std::string()> getStatus;
     juce::String status;

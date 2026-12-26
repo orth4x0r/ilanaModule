@@ -8,6 +8,7 @@
 #include "../PresetNames.h"
 #include "AnimationUtils.h"
 #include "IlanaLookAndFeel.h"
+#include "PresetColours.h"
 #include "PresetDetails.h"
 #include "WindowParts.h"
 
@@ -891,23 +892,7 @@ private:
         int hovered = -1;
     };
 
-    static juce::Colour categoryColour (const juce::String& category)
-    {
-        if (category == "Bass") return juce::Colour (0xffff5a4a);
-        if (category == "Lead") return juce::Colour (0xff5b8cff);
-        if (category == "Brass") return juce::Colour (0xffe0a040);
-        if (category == "Wind") return juce::Colour (0xff58b8d0);
-        if (category == "Pluck") return juce::Colour (0xfff2c83d);
-        if (category == "Pad") return juce::Colour (0xffb46bff);
-        if (category == "Keys") return juce::Colour (0xff8fcf4f);
-        if (category == "Chords") return juce::Colour (0xff3ecf9a);
-        if (category == "Arp") return juce::Colour (0xffff5fa2);
-        if (category == "Drone") return juce::Colour (0xff5fe0b8);
-        if (category == "Drums") return juce::Colour (0xffb8bec8);
-        if (category == "FX") return juce::Colour (0xffd99058);
-        if (category == "Generative") return juce::Colour (0xff45a8e8);
-        return IlanaTheme::Ui::text3;
-    }
+    static juce::Colour categoryColour (const juce::String& category) { return PresetColours::of (category); }
 
     static bool isFavouriteName (juce::PropertiesFile* settingsFile, const juce::String& name)
     {

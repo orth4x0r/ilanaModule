@@ -10,6 +10,8 @@
 #include "PinStyle.h"
 
 #include "gui/IlanaLookAndFeel.h"
+#include "gui/ConfirmOverlay.h"
+#include "gui/MenuLook.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1213,18 +1215,16 @@ void Canvas::askPerNote (int id)
     // them): ask first (plan: heavy modules warn before they're added).
     if (kind == nullptr || kind->fxType == 0 || m->perNote) { togglePerNote (id); return; }
     juce::Component::SafePointer<Canvas> safe (this);
-    juce::AlertWindow::showAsync (juce::MessageBoxOptions()
-                                      .withIconType (juce::MessageBoxIconType::NoIcon)
-                                      .withTitle ("Run " + juce::String (kind->name) + " PER NOTE?")
-                                      .withMessage ("Each note gets its own " + juce::String (kind->name)
-                                                    + ". That keeps 32 copies of the effect: about 190 MB of memory, and the CPU of one effect per playing note.")
-                                      .withButton ("PER NOTE")
-                                      .withButton ("Keep ONCE")
-                                      .withAssociatedComponent (this),
-                                  [safe, id] (int result)
-                                  {
-                                      if (safe != nullptr && result == 1) safe->togglePerNote (id);
-                                  });
+    const auto name = juce::String (kind->name);
+    ConfirmOverlay::Choices choices;
+    choices.confirmText = "Run per note";
+    choices.cancelText = "Keep once";
+    choices.offerDontAsk = false;
+    auto* asking = ConfirmOverlay::over (this);
+    if (asking == nullptr) { togglePerNote (id); return; }
+    asking->ask ("Run " + name + " per note?",
+                 "Each note gets its own " + name + ". That keeps 32 copies of the effect: about 190 MB of memory, and the CPU of one effect per playing note.",
+                 choices, [safe, id] (bool yes, bool) { if (safe != nullptr && yes) safe->togglePerNote (id); });
 }
 
 void Canvas::togglePerNote (int id)
@@ -1291,30 +1291,41 @@ void Canvas::cableMenu (int index)
     if (index < 0 || index >= (int) patch.cables.size()) return;
     const auto c = patch.cables[(size_t) index];
     juce::PopupMenu m;
-    m.addItem (2, "Cable tools...");
-    if (c.tools.active()) m.addItem (3, "Plain wire (no tools)");
+    // What it is: where from, where to, how much.
+    const auto* source = patch.find (c.fromId);
+    const auto* sk = source != nullptr ? findKind (source->kind) : nullptr;
+    const auto nameOf = [] (const ModuleState* b, const KindDef* k) { return b == nullptr || k == nullptr ? juce::String() : juce::String (b->label.empty() ? k->name : b->label); };
     const auto* target = patch.find (c.toId);
     const auto* tk = target != nullptr ? findKind (target->kind) : nullptr;
+    const int knob = c.toParam() && tk != nullptr ? tk->paramIndex (c.paramId()) : -1;
+    const bool audio = outType (patch, c.fromId, c.fromPort) == PortType::Audio && ! c.toParam();
+    MenuLook::addTitle (m, nameOf (source, sk) + juce::String::fromUTF8 (" \xe2\x80\xba ") + (knob >= 0 ? juce::String (tk->params[(size_t) knob].name) : nameOf (target, tk)),
+                        sk != nullptr ? BoxView::colourFor (*sk) : IlanaTheme::Ui::text,
+                        c.toParam() ? MenuLook::amountText (juce::roundToInt (c.depth * 100.0f), false)
+                        : audio ? (c.depth > 0.0f ? juce::String (juce::Decibels::gainToDecibels (c.depth), 1) + " dB" : juce::String ("-inf dB")) : juce::String());
+    m.addItem (2, "Cable tools...");
+    if (c.tools.active()) m.addItem (3, "Plain wire (no tools)");
     if (c.toParam() && tk != nullptr)
     {
         juce::PopupMenu knobs;
         for (size_t i = 0; i < tk->params.size(); ++i)
             if (tk->params[i].kind == ParamKind::Continuous)
                 knobs.addItem (100 + (int) i, tk->params[i].name, true, c.paramId() == tk->params[i].id);
-        m.addSubMenu ("Moves", knobs);
+        MenuLook::addSubMenu (m, "Moves", knobs, knob >= 0 ? juce::String (tk->params[(size_t) knob].name) : juce::String());
         m.addItem (4, "Turn it the other way");
-        m.addItem (5, "Depth 50 %");
+        m.addItem (5, "Depth 50%");
     }
-    m.addItem (1, "Delete cable");
     if (runsPerNote (c.fromId) && outType (patch, c.fromId, c.fromPort) != PortType::Notes)
     {
-        m.addSectionHeader ("INTO ONCE, FROM PER NOTE");
+        m.addSectionHeader ("Which note counts");
         m.addItem (10, "Newest note", true, c.reduce == Reduce::Newest);
         m.addItem (11, "Loudest note", true, c.reduce == Reduce::Loudest);
         m.addItem (12, "Average of notes", true, c.reduce == Reduce::Average);
     }
+    m.addSeparator();
+    m.addItem (1, "Delete cable");
     juce::Component::SafePointer<Canvas> safe (this);
-    m.showMenuAsync (IlanaTheme::menuOptions (this).withMousePosition(), [safe, c] (int r)
+    MenuLook::show (m, IlanaTheme::menuOptions (this).withMousePosition(), [safe, c] (int r)
     {
         if (safe == nullptr || r <= 0) return;
         if (r == 2)

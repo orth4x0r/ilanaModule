@@ -897,11 +897,11 @@ int main (int argc, char** argv)
             threeBars.sceneControl.steps[0].bars = 3.0f;
             editor->applyEdit (threeBars, "scenes");
             panel.refresh();
-            const std::function<juce::ToggleButton* (juce::Component&)> findGlide = [&findGlide] (juce::Component& in) -> juce::ToggleButton*
+            const std::function<juce::Button* (juce::Component&)> findGlide = [&findGlide] (juce::Component& in) -> juce::Button*
             {
                 for (auto* child : in.getChildren())
                 {
-                    if (auto* b = dynamic_cast<juce::ToggleButton*> (child); b != nullptr && b->getButtonText() == "Glide") return b;
+                    if (auto* b = dynamic_cast<juce::Button*> (child); b != nullptr && b->getButtonText() == "Glide") return b;
                     if (auto* found = findGlide (*child)) return found;
                 }
                 return nullptr;
@@ -1589,18 +1589,17 @@ int main (int argc, char** argv)
             {
                 PresetBrowser browser (*editor);
                 const auto& sections = browser.getSections();
-                check (sections.size() >= 13 && sections[0].text == "ALL" && sections[1].text == "MY PATCHES"
-                           && sections[2].text == "ILANASYNTH PRESETS" && sections[3].text == "FACTORY" && sections[4].category.isNotEmpty(),
+                check (sections.size() >= 13 && sections[0].text == "All" && sections[1].text == "Mine"
+                           && sections[2].text == "ilanaSynth presets" && sections[3].text == "Factory" && sections[4].category.isNotEmpty(),
                        "PRESETS: the browser lists ALL, FACTORY by category, MY PATCHES and ILANASYNTH PRESETS");
-                int headers = 0, entries = 0;
-                for (auto& r : browser.getRows()) (r.header ? headers : entries)++;
-                check (entries == (int) (factoryCount + 2 + PresetLibrary::ilanaSynthPresets().size()) && headers >= 15, "PRESETS: ALL shows every patch under its heading");
+                const int entries = (int) browser.getRows().size();
+                check (entries == (int) (factoryCount + 2 + PresetLibrary::ilanaSynthPresets().size()), "PRESETS: All shows every patch");
                 const int selectedBefore = browser.getSelectedRow();
-                check (selectedBefore >= 0 && browser.getRows()[(size_t) selectedBefore].entry.name == "Retro Bass", "PRESETS: the browser opens on the current patch");
+                check (selectedBefore >= 0 && browser.getRows()[(size_t) selectedBefore].name == "Retro Bass", "PRESETS: the browser opens on the current patch");
                 browser.getSearch().setText ("rip bass", false);
                 browser.setFilter ("rip bass"); // (the field's own change message comes later, from the message loop)
                 const int found = browser.getSelectedRow();
-                check (found >= 0 && browser.getRows()[(size_t) found].entry.name == "Rip Bass", "PRESETS: search finds a patch and selects it");
+                check (found >= 0 && browser.getRows()[(size_t) found].name == "Rip Bass", "PRESETS: search finds a patch and selects it");
                 browser.getSearch().setText ("", false);
                 browser.setFilter ({});
                 for (int i = 0; i < (int) sections.size(); ++i)
@@ -1610,7 +1609,7 @@ int main (int argc, char** argv)
                 browser.handleKey (key); // (the search field passes up / down to the list)
                 const int down = browser.getSelectedRow();
                 const bool loaded = down >= 0 && browser.loadSelected (false);
-                check (loaded && proc.getPatch().name == browser.getRows()[(size_t) down].entry.name.toStdString() && browser.getRows()[(size_t) down].entry.category == "Keys",
+                check (loaded && proc.getPatch().name == browser.getRows()[(size_t) down].name.toStdString() && browser.getRows()[(size_t) down].category == "Keys",
                        "PRESETS: the browser's down key and load (" + proc.getPatch().name + ")");
 
                 // DELETE: only MY PATCHES, to the trash, asked once.
@@ -1638,8 +1637,7 @@ int main (int argc, char** argv)
                     if (shown.getSections()[(size_t) i].text == "Keys") shown.setSection (i);
                 shown.selectRow (shown.findRow ("Upright Balanced"));
                 editor->addChildComponent (shown);
-                const auto bar = editor->getPresetBar().getBounds();
-                shown.setTopLeftPosition (juce::jlimit (8, editor->getWidth() - shown.getWidth() - 8, bar.getCentreX() - shown.getWidth() / 2), bar.getBottom() + 10);
+                shown.setBounds (IlanaTheme::windowArea (*editor));
                 shown.setVisible (true);
                 snapshot (shown, folder, "31-preset-browser");
                 snapshot (*editor, folder, "31b-preset-browser-window");

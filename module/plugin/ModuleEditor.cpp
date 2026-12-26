@@ -5,6 +5,7 @@
 
 #include "ImportIlana.h"
 #include "gui/IlanaLookAndFeel.h"
+#include "gui/MenuLook.h"
 
 namespace ilm
 {
@@ -37,6 +38,7 @@ ModuleEditor::ModuleEditor (ModuleProcessor& p) : juce::AudioProcessorEditor (p)
     patchTab.onClick = [this] { showPerform (false); };
     for (auto* b : { &saveButton, &undoButton, &redoButton, &scenesButton, &mutateButton, &zoomButton, &fitButton, &moreButton }) addAndMakeVisible (*b);
     addAndMakeVisible (presetBar);
+    addChildComponent (questions);
     presetBar.onPrev = [this] { stepPreset (-1); };
     presetBar.onNext = [this] { stepPreset (1); };
     presetBar.onOpen = [this] { showPresets(); };
@@ -185,6 +187,7 @@ void ModuleEditor::resized()
     if (isChatOpen()) chat->setBounds (content.removeFromRight (chatWidth));
     canvas->setBounds (content);
     perform->setBounds (content);
+    IlanaTheme::setWindowArea (*this, getLocalBounds().withTrimmedTop (headerHeight).reduced (Space::s8));
     chatTab.setVisible (! isChatOpen());
     chatTab.setBounds (content.getRight() - 17, content.getY() + 14, 17, 74);
     chatTab.toFront (false);
@@ -208,7 +211,7 @@ void ModuleEditor::zoomMenu()
     juce::PopupMenu m;
     for (int z : { 50, 75, 100, 125, 150, 200 }) m.addItem (z, juce::String (z) + "%", true, juce::roundToInt (canvas->getZoom() * 100.0f) == z);
     juce::Component::SafePointer<ModuleEditor> safe (this);
-    m.showMenuAsync (IlanaTheme::menuOptions (&zoomButton), [safe] (int r)
+    MenuLook::show (m, IlanaTheme::menuOptions (&zoomButton), [safe] (int r)
     {
         if (safe != nullptr && r > 0) safe->canvas->setZoom ((float) r / 100.0f, safe->canvas->getLocalBounds().getCentre().toFloat());
     });
@@ -220,11 +223,11 @@ void ModuleEditor::moreMenu()
     juce::PopupMenu m;
     m.addItem (1, "Import an ilanaSynth preset...");
     m.addSeparator();
-    m.addSectionHeader (mcp.isRunning() ? "MCP IS ON (PORT " + juce::String (mcp.getPort()) + ")" : juce::String ("MCP: CLAUDE BUILDS PATCHES LIVE"));
+    m.addSectionHeader (mcp.isRunning() ? "MCP is on, port " + juce::String (mcp.getPort()) : juce::String ("Claude builds patches live"));
     m.addItem (2, "MCP server (this computer only)", true, mcp.isRunning());
     if (mcp.isRunning()) m.addItem (3, "Copy the command that connects Claude Code");
     juce::Component::SafePointer<ModuleEditor> safe (this);
-    m.showMenuAsync (IlanaTheme::menuOptions (&moreButton), [safe] (int r)
+    MenuLook::show (m, IlanaTheme::menuOptions (&moreButton), [safe] (int r)
     {
         if (safe == nullptr) return;
         if (r == 1) safe->importClicked();
@@ -287,7 +290,7 @@ void ModuleEditor::mcpClicked()
     auto& mcp = processor.getMcp();
     if (mcp.isRunning()) mcp.stop();
     else if (! mcp.start())
-        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "MCP", "No free port from " + juce::String (McpServer::defaultPort) + " up.");
+        ConfirmOverlay::tell (this, "The MCP server didn't start", "No free port from " + juce::String (McpServer::defaultPort) + " up.");
     else juce::SystemClipboard::copyTextToClipboard ("claude mcp add --transport http ilanamodule http://127.0.0.1:" + juce::String (mcp.getPort()) + "/mcp");
     updateMcpButton();
 }
@@ -555,7 +558,7 @@ ModuleEditor::SaveAs ModuleEditor::savePatchAs (const juce::String& typed, bool 
     const auto file = PresetLibrary::userFileFor (name);
     if (file.exists() && ! replace)
     {
-        message = juce::String (juce::CharPointer_UTF8 ("\xe2\x80\x9c")) + name + juce::String (juce::CharPointer_UTF8 ("\xe2\x80\x9d")) + " is already in MY PATCHES. SAVE again to replace it.";
+        message = juce::String (juce::CharPointer_UTF8 ("\xe2\x80\x9c")) + name + juce::String (juce::CharPointer_UTF8 ("\xe2\x80\x9d")) + " is already in Mine. Replace writes over it.";
         return SaveAs::exists;
     }
     processor.storeMacros();
@@ -577,7 +580,7 @@ ModuleEditor::SaveAs ModuleEditor::savePatchAs (const juce::String& typed, bool 
     processor.patchEdited = false;
     refreshPresetBar();
     presetBar.showNotice ("SAVED");
-    message = "Saved " + name + " in MY PATCHES.";
+    message = "Saved " + name + " in Mine.";
     return SaveAs::saved;
 }
 
@@ -606,9 +609,7 @@ bool ModuleEditor::deletePatch (const PresetEntry& entry, juce::String& message)
 
 void ModuleEditor::showPresets (bool saveAs)
 {
-    auto browser = std::make_unique<PresetBrowser> (*this);
-    if (saveAs) browser->startSaveAs();
-    juce::CallOutBox::launchAsynchronously (std::move (browser), presetBar.getBounds(), this); // (inside the window: its look)
+    PresetBrowser::show (*this, saveAs);
 }
 
 void ModuleEditor::importClicked()
@@ -645,12 +646,6 @@ void ModuleEditor::showReport (const juce::String& name, const juce::StringArray
     if (report.isEmpty()) return;
     auto text = juce::String();
     for (const auto& line : report) text << juce::String (juce::CharPointer_UTF8 ("\xc2\xb7 ")) << line << "\n";
-    juce::AlertWindow::showAsync (juce::MessageBoxOptions()
-                                      .withIconType (juce::MessageBoxIconType::NoIcon)
-                                      .withTitle ((ok ? "Imported " : "Couldn't import ") + name)
-                                      .withMessage (text.trimEnd())
-                                      .withButton ("OK")
-                                      .withAssociatedComponent (this),
-                                  nullptr);
+    ConfirmOverlay::tell (this, (ok ? "Imported " : "Couldn't import ") + name, text.trimEnd());
 }
 } // namespace ilm

@@ -1,5 +1,6 @@
 #include "CableToolsPanel.h"
 
+#include "BoxView.h"
 #include "gui/IlanaLookAndFeel.h"
 
 namespace ilm
@@ -17,16 +18,14 @@ CableToolsPanel::CableToolsPanel (CanvasHost& h, const Cable& cable) : host (h),
         if (const int o = fromKind->outputIndex (cable.fromPort); o >= 0)
             audio = fromKind->outputs[(size_t) o].type == PortType::Audio && ! cable.toParam();
     auto name = [] (const KindDef* k, const ModuleState* b) { return b == nullptr ? juce::String() : juce::String (b->label.empty() ? (k != nullptr ? k->name : b->kind) : b->label); };
-    title.setText ("CABLE  " + name (fromKind, fromBox) + " > " + name (toKind, toBox), juce::dontSendNotification);
-    title.setFont (juce::FontOptions (15.0f, juce::Font::bold));
+    title.setText (name (fromKind, fromBox) + juce::String::fromUTF8 (" \xe2\x80\xba ") + name (toKind, toBox), juce::dontSendNotification);
+    PanelLook::title (title, fromKind != nullptr ? BoxView::colourFor (*fromKind) : Ui::text);
+    for (auto* l : { &gainLabel, &polarityLabel, &curveLabel, &quantizeLabel, &slewLabel, &delayLabel }) PanelLook::name (*l);
+    PanelLook::note (info);
 
     for (auto* s : { &gain, &curve, &slew, &delay })
     {
-        s->setSliderStyle (juce::Slider::LinearHorizontal);
-        s->setTextBoxStyle (juce::Slider::TextBoxRight, false, 72, 22);
-        // Values end on the menus' right edge (one right edge for the panel).
-        for (auto* child : s->getChildren())
-            if (auto* l = dynamic_cast<juce::Label*> (child)) { l->setJustificationType (juce::Justification::centredRight); l->setBorderSize ({ 1, 0, 1, 2 }); }
+        PanelLook::slider (*s);
         s->onValueChange = [this, s] { if (s == &gain) depthTouched = true; s->updateText(); if (! s->isMouseButtonDown()) apply(); }; // (typed values; a drag applies at its end)
         s->onDragEnd = [this] { apply(); };
         addAndMakeVisible (*s);
@@ -39,7 +38,7 @@ CableToolsPanel::CableToolsPanel (CanvasHost& h, const Cable& cable) : host (h),
     else
     {
         gain.setRange (-1.0, 1.0, 0.01);
-        gain.textFromValueFunction = [] (double v) { return juce::String (juce::roundToInt (v * 100.0)) + " %"; };
+        gain.textFromValueFunction = [] (double v) { return juce::String (juce::roundToInt (v * 100.0)) + "%"; };
     }
     curve.setRange (-1.0, 1.0, 0.01);
     curve.textFromValueFunction = [] (double v) { return std::abs (v) < 1e-4 ? juce::String ("straight") : (v > 0 ? "exp " : "log ") + juce::String (std::abs (v), 2); };
@@ -67,14 +66,13 @@ CableToolsPanel::CableToolsPanel (CanvasHost& h, const Cable& cable) : host (h),
         depthTouched = true;
         apply();
     };
-    info.setText (audio ? "On audio, SLEW is a gentle low-pass and QUANTIZE a crusher." : "QUANTIZE Semitones snaps a KEY or pitch signal to notes.", juce::dontSendNotification);
-    info.setColour (juce::Label::textColourId, Ui::text3);
+    info.setText (audio ? "On audio, slew is a gentle low-pass and quantize a crusher." : "Quantize to semitones snaps a key or pitch signal to notes.", juce::dontSendNotification);
     for (auto* c : std::initializer_list<juce::Component*> { &title, &gainLabel, &polarityLabel, &curveLabel, &quantizeLabel, &slewLabel,
                                                             &delayLabel, &info, &polarity, &quantize, &reset })
         addAndMakeVisible (*c);
     for (auto& c : patch.cables)
         if (c.sameEnds (cable)) { readFrom (c); break; }
-    setSize (440, 300);
+    setSize (420, 268);
 }
 
 void CableToolsPanel::readFrom (const Cable& c)
@@ -123,23 +121,21 @@ void CableToolsPanel::setTools (const CableTools& t, float depth)
     apply();
 }
 
-void CableToolsPanel::paint (juce::Graphics& g)
-{
-    g.fillAll (Ui::panel);
-}
+void CableToolsPanel::paint (juce::Graphics&) {} // (the call-out's own card)
 
 void CableToolsPanel::resized()
 {
-    auto r = getLocalBounds().reduced (14, 12);
-    title.setBounds (r.removeFromTop (24));
-    r.removeFromTop (6);
-    auto row = [&r] (juce::Label& l, juce::Component& c)
+    auto r = getLocalBounds().reduced (PanelLook::pad, Space::s12);
+    auto head = r.removeFromTop (22);
+    reset.setBounds (head.removeFromRight (reset.preferredWidth()));
+    title.setBounds (head);
+    r.removeFromTop (Space::s6);
+    const auto row = [&r] (juce::Label& l, juce::Component& c)
     {
-        auto line = r.removeFromTop (28);
-        l.setBounds (line.removeFromLeft (92));
-        // (a slider's track starts a thumb's radius in: pulled left so tracks and menus share one edge)
-        c.setBounds (dynamic_cast<juce::Slider*> (&c) != nullptr ? line.withTrimmedLeft (-11) : line);
-        r.removeFromTop (6);
+        auto line = r.removeFromTop (PanelLook::rowH);
+        l.setBounds (line.removeFromLeft (PanelLook::nameW));
+        c.setBounds (dynamic_cast<juce::Slider*> (&c) != nullptr ? PanelLook::sliderArea (line) : line.reduced (0, 2));
+        r.removeFromTop (Space::s2);
     };
     row (gainLabel, gain);
     row (polarityLabel, polarity);
@@ -147,8 +143,7 @@ void CableToolsPanel::resized()
     row (quantizeLabel, quantize);
     row (slewLabel, slew);
     row (delayLabel, delay);
-    auto bottom = r.removeFromBottom (28);
-    reset.setBounds (bottom.removeFromRight (80));
-    info.setBounds (bottom);
+    r.removeFromTop (Space::s8);
+    info.setBounds (r);
 }
 } // namespace ilm

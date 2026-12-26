@@ -17,6 +17,7 @@
 #include "dsp/Wavetable.h"
 #include "gui/IlanaLookAndFeel.h"
 #include "gui/LfoSimView.h"
+#include "gui/MenuLook.h"
 
 #include <algorithm>
 #include <cmath>
@@ -428,7 +429,7 @@ void BoxView::dx7Menu()
     m.addSeparator();
     m.addItem (100, "Load a .syx bank...");
     juce::Component::SafePointer<BoxView> safe (this);
-    m.showMenuAsync (IlanaTheme::menuOptions (&fileButton), [safe] (int r)
+    MenuLook::show (m, IlanaTheme::menuOptions (&fileButton), [safe] (int r)
     {
         if (safe == nullptr || r == 0) return;
         if (r < 100) { safe->canvas.setBoxData (safe->id, "factory:" + std::to_string (r - 1)); return; }
@@ -457,7 +458,7 @@ void BoxView::fileMenu()
     m.addSubMenu ("Play a capture", captures);
     m.addItem (100, "Load a sample, SF2 or SFZ...");
     juce::Component::SafePointer<BoxView> safe (this);
-    m.showMenuAsync (IlanaTheme::menuOptions (&fileButton), [safe] (int r)
+    MenuLook::show (m, IlanaTheme::menuOptions (&fileButton), [safe] (int r)
     {
         if (safe == nullptr || r == 0) return;
         if (r >= 200) { safe->canvas.setBoxData (safe->id, Capture::dataForSlot (r - 200)); return; }

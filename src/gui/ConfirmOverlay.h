@@ -211,13 +211,7 @@ public:
     // editor (a test tool) it falls back to the alert box.
     static void tell (juce::Component* anchor, const juce::String& titleText, const juce::String& messageText)
     {
-        ConfirmOverlay* overlay = nullptr;
-        for (auto* c = anchor; c != nullptr && overlay == nullptr; c = c->getParentComponent())
-            for (auto* child : c->getChildren())
-                if (auto* found = dynamic_cast<ConfirmOverlay*> (child))
-                    overlay = found;
-        if (overlay == nullptr)
-            overlay = latest().getComponent();
+        auto* overlay = over (anchor);
         if (overlay == nullptr || overlay->isAsking())
         {
             juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, titleText, messageText, {}, anchor);
@@ -228,6 +222,16 @@ public:
         choices.cancelText = {};
         choices.offerDontAsk = false;
         overlay->ask (titleText, messageText, choices, [] (bool, bool) {});
+    }
+
+    // The overlay of the editor `anchor` sits in, else the most recent editor's (none in a test tool).
+    static ConfirmOverlay* over (juce::Component* anchor)
+    {
+        for (auto* c = anchor; c != nullptr; c = c->getParentComponent())
+            for (auto* child : c->getChildren())
+                if (auto* found = dynamic_cast<ConfirmOverlay*> (child))
+                    return found;
+        return latest().getComponent();
     }
 
     void parentHierarchyChanged() override

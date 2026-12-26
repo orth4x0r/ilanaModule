@@ -10,22 +10,10 @@ namespace
 constexpr int rowH = 30, width = 420;
 const float barChoices[] { 0.5f, 1.0f, 2.0f, 4.0f, 8.0f, 16.0f, 32.0f };
 
-// Delete: a drawn cross (a letter X reads as a typo next to words).
-struct CrossButton : juce::Button
+struct CrossButton : WindowParts::GlyphButton
 {
-    CrossButton() : juce::Button ("delete") { setTooltip ("Delete"); }
-    void paintButton (juce::Graphics& g, bool over, bool down) override
-    {
-        const auto r = getLocalBounds().toFloat().reduced (1.0f);
-        g.setColour (down ? Ui::line : over ? Ui::raised : Ui::panel);
-        g.fillRoundedRectangle (r, 5.0f);
-        const auto c = r.withSizeKeepingCentre (9.0f, 9.0f);
-        g.setColour (over ? Ui::text : Ui::text3);
-        g.drawLine ({ c.getTopLeft(), c.getBottomRight() }, 1.6f);
-        g.drawLine ({ c.getBottomLeft(), c.getTopRight() }, 1.6f);
-    }
+    CrossButton() : GlyphButton (Glyph::cross, "Delete") { setTooltip ("Delete"); }
 };
-
 // One scene: its name, RECALL, STORE (overwrite), delete.
 struct SceneRow : juce::Component
 {
@@ -36,23 +24,22 @@ struct SceneRow : juce::Component
         name.onTextChange = [this] { renamed (name.getText()); };
         for (auto* b : std::initializer_list<juce::Component*> { &recall, &store, &del }) addAndMakeVisible (*b);
         addAndMakeVisible (name);
-        name.setBorderSize ({}); // (names share the left edge with the buttons below)
-        // STORE overwrites: quiet until hovered, and it says SAVED when it did.
-        store.setColour (juce::TextButton::buttonColourId, Ui::panel);
-        store.setColour (juce::TextButton::textColourOffId, Ui::text3);
+        name.setBorderSize ({}); // (names share the left edge with the words below)
+        name.setFont (juce::Font (font (WindowParts::textSize)));
+        // Store overwrites: quiet, and it says Saved when it did.
         recall.onClick = [this] { panel.recall (index); };
         store.onClick = [this]
         {
             juce::Component::SafePointer<SceneRow> safe (this);
             panel.store (index);
             if (safe == nullptr) return;
-            store.setButtonText ("SAVED");
-            store.setColour (juce::TextButton::textColourOffId, accent());
+            store.setButtonText ("Saved");
+            store.ink = accent();
             juce::Timer::callAfterDelay (900, [safe]
             {
                 if (safe == nullptr) return;
-                safe->store.setButtonText ("STORE");
-                safe->store.setColour (juce::TextButton::textColourOffId, Ui::text3);
+                safe->store.ink = Ui::text2;
+                safe->store.setButtonText ("Store");
             });
         };
         del.onClick = [this] { panel.remove (index); };
@@ -62,10 +49,10 @@ struct SceneRow : juce::Component
     void resized() override
     {
         auto r = getLocalBounds().reduced (0, 2);
-        del.setBounds (r.removeFromRight (28));
-        r.removeFromRight (4);
-        store.setBounds (r.removeFromRight (64));
-        r.removeFromRight (4);
+        del.setBounds (r.removeFromRight (24));
+        r.removeFromRight (Space::s8);
+        store.setBounds (r.removeFromRight (44));
+        r.removeFromRight (Space::s12);
         recall.setBounds (r.removeFromRight (70));
         name.setBounds (r);
     }
@@ -73,7 +60,8 @@ struct SceneRow : juce::Component
     ScenesPanel& panel;
     int index;
     juce::Label name;
-    juce::TextButton recall { "RECALL" }, store { "STORE" };
+    WindowParts::ActionButton recall { "Recall" };
+    WindowParts::TextAction store { "Store" };
     CrossButton del;
 };
 
@@ -96,12 +84,12 @@ struct StepRow : juce::Component
     void resized() override
     {
         auto r = getLocalBounds().reduced (0, 2);
-        del.setBounds (r.removeFromRight (28));
-        r.removeFromRight (6);
-        glide.setBounds (r.removeFromRight (80));
-        r.removeFromRight (6);
-        bars.setBounds (r.removeFromRight (110));
-        r.removeFromRight (6);
+        del.setBounds (r.removeFromRight (24));
+        r.removeFromRight (Space::s8);
+        glide.setBounds (r.removeFromRight (glide.preferredWidth()));
+        r.removeFromRight (Space::s16);
+        bars.setBounds (r.removeFromRight (100));
+        r.removeFromRight (Space::s8);
         scene.setBounds (r);
     }
     // (a stored scene that's out of range shows nothing and is kept, not rewritten to -1)
@@ -110,15 +98,15 @@ struct StepRow : juce::Component
     int stored;
     float storedBars;
     PressCombo scene, bars;
-    juce::ToggleButton glide { "Glide" };
+    WindowParts::WordSwitch glide { "Glide" };
     CrossButton del;
 };
 } // namespace
 
 ScenesPanel::ScenesPanel (CanvasHost& h) : host (h)
 {
-    title.setFont (juce::FontOptions (15.0f, juce::Font::bold));
-    for (auto* l : { &title, &sourceLabel, &timelineLabel }) l->setBorderSize ({}); // (one left edge)
+    PanelLook::title (title);
+    for (auto* l : { &sourceLabel, &timelineLabel }) PanelLook::name (*l);
     for (auto* c : std::initializer_list<juce::Component*> { &title, &storeButton, &addStepButton, &source, &loop, &sourceLabel, &timelineLabel })
         addAndMakeVisible (*c);
     source.addItem ("Off (the patch's own knobs)", 1);
@@ -224,31 +212,28 @@ void ScenesPanel::refresh()
 
 void ScenesPanel::paint (juce::Graphics& g)
 {
-    g.fillAll (Ui::panel);
-    g.setColour (Ui::line);
-    g.drawRect (getLocalBounds());
+    WindowParts::paintRule (g, { PanelLook::pad, source.getY() - Space::s6, getWidth() - 2 * PanelLook::pad, 1 }); // (the scenes, then what plays them)
 }
 
 void ScenesPanel::resized()
 {
-    auto r = getLocalBounds().reduced (14, 12);
+    auto r = getLocalBounds().reduced (PanelLook::pad, Space::s12);
     title.setBounds (r.removeFromTop (24));
     r.removeFromTop (4);
     const auto& p = host.currentPatch();
     for (int i = 0; i < (int) p.scenes.size() && i < rows.size(); ++i) rows[i]->setBounds (r.removeFromTop (rowH));
-    storeButton.setBounds (r.removeFromTop (rowH).removeFromLeft (150).reduced (0, 2));
-    r.removeFromTop (8);
+    storeButton.setBounds (r.removeFromTop (rowH).removeFromLeft (storeButton.preferredWidth()).reduced (0, 2));
+    r.removeFromTop (Space::s12);
     auto srcRow = r.removeFromTop (rowH);
-    sourceLabel.setBounds (srcRow.removeFromLeft (90));
+    sourceLabel.setBounds (srcRow.removeFromLeft (PanelLook::nameW));
     source.setBounds (srcRow.reduced (0, 2));
     if (! timelineLabel.isVisible()) return;
     r.removeFromTop (8);
     auto tl = r.removeFromTop (rowH);
-    timelineLabel.setBounds (tl.removeFromLeft (90));
+    timelineLabel.setBounds (tl.removeFromLeft (PanelLook::nameW));
     for (int i = (int) p.scenes.size(); i < rows.size(); ++i) rows[i]->setBounds (r.removeFromTop (rowH));
     auto last = r.removeFromTop (rowH); // (+ STEP and Loop together: both shape the timeline's length)
-    addStepButton.setBounds (last.removeFromLeft (90).reduced (0, 2));
-    last.removeFromLeft (12);
-    loop.setBounds (last.removeFromLeft (80));
+    addStepButton.setBounds (last.removeFromLeft (addStepButton.preferredWidth()).reduced (0, 2));
+    loop.setBounds (last.removeFromRight (loop.preferredWidth()));
 }
 } // namespace ilm

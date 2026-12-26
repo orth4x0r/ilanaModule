@@ -9,14 +9,13 @@ using namespace IlanaTheme;
 
 MutatePanel::MutatePanel (CanvasHost& h) : host (h)
 {
-    title.setFont (juce::FontOptions (15.0f, juce::Font::bold));
+    PanelLook::title (title);
+    for (auto* l : { &amountLabel, &driftLabel, &driftAmountLabel, &driftRateLabel }) PanelLook::name (*l);
+    PanelLook::note (info);
     const auto& m = host.currentPatch().mutate;
     for (auto* s : { &amount, &driftAmount, &driftRate })
     {
-        s->setSliderStyle (juce::Slider::LinearHorizontal);
-        s->setTextBoxStyle (juce::Slider::TextBoxRight, false, 64, 22);
-        for (auto* child : s->getChildren()) // (values end on the buttons' right edge)
-            if (auto* l = dynamic_cast<juce::Label*> (child)) { l->setJustificationType (juce::Justification::centredRight); l->setBorderSize ({ 1, 0, 1, 2 }); }
+        PanelLook::slider (*s);
         addAndMakeVisible (*s);
     }
     // (typed values apply on change; a drag applies when it ends)
@@ -25,11 +24,11 @@ MutatePanel::MutatePanel (CanvasHost& h) : host (h)
     driftRate.onValueChange = [this] { driftRate.updateText(); if (! driftRate.isMouseButtonDown()) commit (driftRate, &MutateSettings::driftRate); };
     amount.setRange (0.01, 1.0, 0.01);
     amount.setValue (m.amount, juce::dontSendNotification);
-    amount.textFromValueFunction = [] (double v) { return juce::String (juce::roundToInt (v * 100.0)) + " %"; };
+    amount.textFromValueFunction = [] (double v) { return juce::String (juce::roundToInt (v * 100.0)) + "%"; };
     amount.onDragEnd = [this] { commit (amount, &MutateSettings::amount); };
     driftAmount.setRange (0.01, 1.0, 0.01);
     driftAmount.setValue (m.driftAmount, juce::dontSendNotification);
-    driftAmount.textFromValueFunction = [] (double v) { return juce::String (juce::roundToInt (v * 100.0)) + " %"; };
+    driftAmount.textFromValueFunction = [] (double v) { return juce::String (juce::roundToInt (v * 100.0)) + "%"; };
     driftAmount.onDragEnd = [this] { commit (driftAmount, &MutateSettings::driftAmount); };
     driftRate.setRange (0.005, 2.0, 0.005);
     driftRate.setSkewFactorFromMidPoint (0.1);
@@ -49,22 +48,21 @@ MutatePanel::MutatePanel (CanvasHost& h) : host (h)
         addAndMakeVisible (*c);
     for (int i = 0; i < 8; ++i)
     {
-        auto* b = picks.add (new juce::TextButton (juce::String (i + 1)));
+        auto* b = picks.add (new WindowParts::WordTab (juce::String (i + 1)));
         b->setClickingTogglesState (false);
-        b->setColour (juce::TextButton::buttonOnColourId, accent());
         b->setEnabled (false);
         b->onClick = [this, i] { audition (i); };
         addAndMakeVisible (b);
     }
-    setSize (440, 300);
+    setSize (420, 270);
 }
 
 void MutatePanel::updateInfo()
 {
     const int locks = (int) host.currentPatch().mutate.locks.size();
-    const juce::String lockText = juce::String (locks) + " locked (a box's right-click menu: Lock from Mutate). Cables never move.";
-    info.setText (current >= 0 ? "Playing variation " + juce::String (current + 1) + " of 8. BACK returns to the patch you had. " + lockText
-                  : variations.empty() ? "MAKE 8 rolls eight variations to audition. " + lockText : "Pick 1-8 to hear one. " + lockText,
+    const juce::String lockText = juce::String (locks) + " locked (right-click a box). Cables never move.";
+    info.setText (current >= 0 ? "Playing variation " + juce::String (current + 1) + " of 8. Back returns to the patch you had. " + lockText
+                  : variations.empty() ? "Make 8 rolls eight variations to audition. " + lockText : "Pick 1-8 to hear one. " + lockText,
                   juce::dontSendNotification);
 }
 
@@ -78,7 +76,7 @@ void MutatePanel::settings (const std::function<void (MutateSettings&)>& change)
 {
     Patch next = host.currentPatch();
     change (next.mutate);
-    // (Keep the audition's source in step: BACK returns to it with these settings.)
+    // (Keep the audition's source in step: Back returns to it with these settings.)
     if (! original.empty())
     {
         Patch o;
@@ -134,40 +132,37 @@ void MutatePanel::back()
 
 void MutatePanel::paint (juce::Graphics& g)
 {
-    g.fillAll (Ui::panel);
-    g.setColour (Ui::line);
-    g.drawRect (getLocalBounds());
+    // The eight in one dark strip; a line over DRIFT.
+    WindowParts::paintWell (g, picks.getFirst()->getBounds().getUnion (picks.getLast()->getBounds()).toFloat());
+    WindowParts::paintRule (g, { PanelLook::pad, driftLabel.getY() - Space::s8, getWidth() - 2 * PanelLook::pad, 1 });
 }
 
 void MutatePanel::resized()
 {
-    auto r = getLocalBounds().reduced (14, 12);
-    title.setBounds (r.removeFromTop (24));
-    r.removeFromTop (4);
-    // (Every slider the same length: names in one column, sliders to the edge.)
-    auto a = r.removeFromTop (30);
-    amountLabel.setBounds (a.removeFromLeft (92));
-    amount.setBounds (a.withTrimmedLeft (-11)); // (track on the same edge as the switch below)
-    r.removeFromTop (6);
-    auto row = r.removeFromTop (34);
-    backButton.setBounds (row.removeFromRight (70).reduced (0, 3));
-    row.removeFromRight (6);
-    make.setBounds (row.removeFromRight (90).reduced (0, 3));
-    row.removeFromRight (8);
-    const int w = row.getWidth() / 8;
-    for (int i = 0; i < picks.size(); ++i) // (first pick on the labels' left edge)
-        picks[i]->setBounds (row.removeFromLeft (w).withTrimmedLeft (i == 0 ? 0 : 4).reduced (0, 3));
-    r.removeFromTop (12);
-    auto d = r.removeFromTop (28);
-    driftLabel.setBounds (d.removeFromLeft (92));
-    drift.setBounds (d.withTrimmedLeft (-4));
-    auto da = r.removeFromTop (30);
-    driftAmountLabel.setBounds (da.removeFromLeft (92).withTrimmedLeft (12)); // (DRIFT's own rows, set in under it)
-    driftAmount.setBounds (da.withTrimmedLeft (-11));
-    auto dr = r.removeFromTop (30);
-    driftRateLabel.setBounds (dr.removeFromLeft (92).withTrimmedLeft (12));
-    driftRate.setBounds (dr.withTrimmedLeft (-11));
-    r.removeFromTop (8);
-    info.setBounds (r.removeFromTop (40));
+    auto r = getLocalBounds().reduced (PanelLook::pad, Space::s12);
+    title.setBounds (r.removeFromTop (22));
+    r.removeFromTop (Space::s6);
+    const auto named = [&r] (juce::Label& l, juce::Component& c, bool isSlider)
+    {
+        auto line = r.removeFromTop (PanelLook::rowH);
+        l.setBounds (line.removeFromLeft (PanelLook::nameW));
+        c.setBounds (isSlider ? PanelLook::sliderArea (line) : line);
+    };
+    named (amountLabel, amount, true);
+    r.removeFromTop (Space::s6);
+    auto row = r.removeFromTop (28);
+    backButton.setBounds (row.removeFromRight (64));
+    row.removeFromRight (Space::s8);
+    make.setBounds (row.removeFromRight (80));
+    row.removeFromRight (Space::s8);
+    const int w = row.getWidth() / picks.size();
+    for (auto* b : picks) b->setBounds (row.removeFromLeft (w));
+    r.removeFromTop (Space::s16);
+    named (driftLabel, drift, false);
+    drift.setBounds (drift.getBounds().withWidth (drift.preferredWidth()));
+    named (driftAmountLabel, driftAmount, true);
+    named (driftRateLabel, driftRate, true);
+    r.removeFromTop (Space::s6);
+    info.setBounds (r);
 }
 } // namespace ilm

@@ -1,15 +1,15 @@
 # Current handoff
 
-Updated 2026-12-25. The source tree is the source of truth.
+Updated 2026-12-26. The source tree is the source of truth.
 
 **This repo is ilanaModule** (public since 2026-12-10, `orth4x0r/ilanaModule`): a copy of ilanaSynth with its full history, made 2026-12-06 for the Grid-style modular plugin (plan, mockups and ilana's calls: the links in `module/proof/README.md` and project memory). Remote `upstream` = `orth4x0r/ilanaSynth`. **Shared DSP is fixed only in ilanaSynth, then pulled here** (`git fetch upstream main && git merge upstream/main`); never fix ilanaSynth code in this repo. Third-party code: [THIRD-PARTY.md](THIRD-PARTY.md). Work on a branch and open a PR; the owner merges. Cloud sessions work on their assigned branch.
 
 **Keep this file short** (under about 80 lines): current state, next step, open issues, the rules and the gate command. Every session reads it first, so each long note costs every later session. Put a finished piece of work here as ONE line (what, PR, where its notes are); the full write-up goes at the top of [docs/MODULE-HISTORY.md](docs/MODULE-HISTORY.md), and State bullets older than the last three move there too.
 
 ## State
+- **Patch browser, menus and windows (2026-12-26, branch `claude/project-thread-b7byla`; ilana's tap on "Build all of it, both synths"):** the browser stands over the page like ilanaSynth's (lists with counts, tags, the chosen patch as a small map with what is in it); menus open with what was clicked and its value; Scenes, Mutate, Cable tools, the box library, the code window, renaming and every question share `module/plugin/PanelLook.h` and ilanaSynth's `src/gui/WindowParts.h`. No sound change. Notes at the top of docs/MODULE-HISTORY.md.
 - **Improvements 2 to 7 (2026-12-25, branch `claude/project-thread-lokt71`; ilana: "do al that"):** a 0 dBFS ceiling on the outputs, idle CPU nearly halved, tidier cards, an automatic Linux check on GitHub, this file cut from 69 KB. ilanaSynth's half: preset files are one undo step, long echoes, counted "+ n more".
 - **Bug hunt 5 (2026-12-25, PR 52):** dragging and folding groups, clicking a plugged port, the cable menu's Moves, host slots after an undo, cut-off DX7 names. Tests in `module/plugin/HandsTest.h`; `ilanaModuleUiTest --monkey [actions] [seed]` is a random hand on the real window. Notes at the end of docs/HANDOFF-HISTORY.md.
-- **Snap together (2026-12-23, PR 51; ilana's pick 3, spec `/mnt/project-files/ilanasynth/module-rethink-2026-12-23/source/3.js`):** boxes that touch are connected; the cables stay the truth, a snap without a cable behind it isn't one. Details in docs/MODULE-HISTORY.md.
 - Everything before that (roadmap steps 0-5, the eight identity features, preset import, the CLAUDE tab, bug rounds): [docs/MODULE-HISTORY.md](docs/MODULE-HISTORY.md), one entry each, with its files and tests.
 
 ## Where things are
