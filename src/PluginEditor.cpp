@@ -1054,7 +1054,8 @@ void IlanaSynthAudioProcessorEditor::openWavetableEditor (int slot, juce::Colour
             safe->closeWavetableEditor();
     };
     content.addAndMakeVisible (*wavetableEditor);
-    wavetableEditor->setBounds (content.getLocalBounds().reduced (24, 62));
+    FloatShadow::attach (*wavetableEditor, WindowParts::radius);
+    wavetableEditor->setBounds (IlanaTheme::windowArea (content));
     wavetableEditor->grabKeyboardFocus();
 }
 
@@ -1079,7 +1080,8 @@ void IlanaSynthAudioProcessorEditor::openZoneEditor (int oscIndex, juce::Colour 
             safe->closeZoneEditor();
     };
     content.addAndMakeVisible (*zoneEditor);
-    zoneEditor->setBounds (content.getLocalBounds().reduced (24, 62));
+    FloatShadow::attach (*zoneEditor, WindowParts::radius);
+    zoneEditor->setBounds (IlanaTheme::windowArea (content));
     zoneEditor->grabKeyboardFocus();
 }
 
@@ -1136,7 +1138,8 @@ void IlanaSynthAudioProcessorEditor::openSampleBrowser (int oscIndex, std::funct
             safe->closeSampleBrowser();
     };
     content.addAndMakeVisible (*sampleBrowser);
-    sampleBrowser->setBounds (content.getLocalBounds().reduced (24, 62));
+    FloatShadow::attach (*sampleBrowser, WindowParts::radius);
+    sampleBrowser->setBounds (IlanaTheme::windowArea (content));
     sampleBrowser->grabKeyboardFocus();
 }
 

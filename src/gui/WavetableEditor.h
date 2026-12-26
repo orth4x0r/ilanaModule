@@ -6,6 +6,8 @@
 #include "ConfirmOverlay.h"
 #include "../dsp/WavetableDoc.h"
 #include "IlanaLookAndFeel.h"
+#include "WindowParts.h"
+#include "pages/PageLook.h"
 
 // M7.4: the wavetable editor. It edits one of the patch's tables: a frame
 // list (add, duplicate, delete, reorder), three ways to shape the selected
@@ -24,12 +26,12 @@ public:
         bind();
 
         nameEditor.setText (doc.name, false);
-        nameEditor.setJustification (juce::Justification::centredLeft);
+        WindowParts::styleField (nameEditor);
         nameEditor.onTextChange = [this] { doc.name = nameEditor.getText(); commitSoon(); };
         nameEditor.onEscapeKey = [this] { close(); }; // the field would keep the key
         addAndMakeVisible (nameEditor);
 
-        for (auto* button : { &closeButton, &undoButton, &importButton, &exportButton, &libraryButton,
+        for (auto* button : std::initializer_list<juce::Component*> { &closeButton, &undoButton, &importButton, &exportButton, &libraryButton,
                               &addButton, &duplicateButton, &deleteButton, &upButton, &downButton,
                               &drawButton, &spectrumButton, &formulaButton, &shapesButton, &morphButton,
                               &applyFrameButton, &applyAllButton })
@@ -58,7 +60,7 @@ public:
         deleteButton.setTooltip ("Delete the selected frame");
         upButton.setTooltip ("Move the selected frame earlier");
         downButton.setTooltip ("Move the selected frame later");
-        shapesButton.setTooltip ("Replace the selected frame with a basic shape (as harmonics, so SPECTRUM can edit it)");
+        shapesButton.setTooltip ("Replace the selected frame with a basic shape (as harmonics, so Harmonics can edit it)");
         morphButton.setTooltip ("Fill frames between two frames with a crossfade or a spectral morph");
         importButton.setTooltip ("Open a wavetable file, or make one from any recording (the pitch is detected)");
         exportButton.setTooltip ("Save as a .wav that Serum and Vital read (2048-sample frames)");
@@ -92,18 +94,20 @@ public:
                 }, false);
         };
         addAndMakeVisible (smoothing);
-        smoothLabel.setText ("SMOOTH", juce::dontSendNotification);
-        smoothLabel.setFont (IlanaTheme::font (IlanaTheme::TextSize::body, true));
+        smoothLabel.setText ("Smooth", juce::dontSendNotification);
+        smoothLabel.setFont (IlanaTheme::font (WindowParts::textSize));
         smoothLabel.setColour (juce::Label::textColourId, IlanaTheme::Ui::text2);
         smoothLabel.setJustificationType (juce::Justification::centredRight);
         addAndMakeVisible (smoothLabel);
 
         snap.addItemList ({ "Snap off", "Snap 8", "Snap 16", "Snap 32", "Snap 64" }, 1);
         snap.setSelectedId (1, juce::dontSendNotification);
+        PageLook::styleMenu (snap);
         snap.setTooltip ("Draw in steps across the cycle");
         addAndMakeVisible (snap);
 
         formulaEditor.setMultiLine (false);
+        WindowParts::styleField (formulaEditor);
         formulaEditor.setText ("sin(2*pi*x) * (1 - f) + saw(x) * f", false);
         formulaEditor.setTooltip ("x: phase 0..1, f: position through the table 0..1, n: frame index.\n"
                                   "sin cos tan tanh abs sqrt exp log floor fract sign min max pow clamp mix, "
@@ -216,89 +220,93 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        const auto bounds = getLocalBounds().toFloat();
-        g.setColour (juce::Colour (0xf0101014));
-        g.fillRoundedRectangle (bounds, 8.0f);
-        IlanaTheme::paintCard (g, bounds.reduced (2.0f), 8.0f, colour);
+        using namespace WindowParts;
+        paintCard (g, getLocalBounds().toFloat(), false);
+        words (g, "WAVETABLE", { Space::s12, 0, side, 36 }, titleSize, colour, true);
 
-        g.setColour (colour);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::title, true));
-        g.drawText ("WAVETABLE EDITOR", titleArea, juce::Justification::centredLeft);
-        g.setColour (IlanaTheme::Ui::text2);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::body));
         const auto dot = juce::String::fromUTF8 ("  \xc2\xb7  ");
-        auto status = "User " + juce::String (slot + 1) + dot + juce::String (doc.getNumFrames())
-                      + (doc.getNumFrames() == 1 ? " frame" : " frames") + dot + "frame " + juce::String (selected + 1);
+        auto status = "User " + juce::String (slot + 1) + dot + juce::String (doc.getNumFrames()) + (doc.getNumFrames() == 1 ? " frame" : " frames");
         if (doc.getNumFrames() >= WavetableDoc::largeTableFrames)
             status << dot << "256 frames is about 1 MB in the patch";
-        g.drawText (status, statusArea, juce::Justification::centredLeft);
+        words (g, status, statusArea, noteSize, IlanaTheme::Ui::text3);
 
-        const auto& recipe = doc.recipes[(size_t) selected];
-        const char* kinds[] { "raw (imported or morphed)", "drawn", "harmonics", "formula" };
-        g.drawText (juce::String ("Frame source: ") + kinds[(int) recipe.kind], kindArea, juce::Justification::centredLeft);
+        const char* kinds[] { "imported or morphed", "drawn", "harmonics", "a formula" };
+        words (g, "Frame " + juce::String (selected + 1) + ": " + kinds[(int) doc.recipes[(size_t) selected].kind], kindArea, noteSize, IlanaTheme::Ui::text3);
+        paintRule (g, { Space::s12, getHeight() - footHeight, getWidth() - 2 * Space::s12, 1 });
     }
 
     void resized() override
     {
-        auto area = getLocalBounds().reduced (14, 10);
-        auto header = area.removeFromTop (30);
-        titleArea = header.removeFromLeft (170);
-        closeButton.setBounds (header.removeFromRight (70).reduced (2));
-        header.removeFromRight (6);
-        libraryButton.setBounds (header.removeFromRight (90).reduced (2));
-        exportButton.setBounds (header.removeFromRight (80).reduced (2));
-        importButton.setBounds (header.removeFromRight (80).reduced (2));
-        undoButton.setBounds (header.removeFromRight (64).reduced (2));
-        header.removeFromRight (6);
-        nameEditor.setBounds (header.reduced (2));
-        statusArea = area.removeFromTop (22);
-        area.removeFromTop (4);
+        // (off-grid: the wavetable browser's numbers)
+        closeButton.setBounds (getWidth() - 32, 5, 24, 24);
+        nameEditor.setBounds (side + Space::s24, 6, 320, 24);
+        statusArea = { nameEditor.getRight() + Space::s12, 0, closeButton.getX() - nameEditor.getRight() - Space::s24, 36 };
 
-        auto left = area.removeFromLeft (150);
-        auto frameButtons = left.removeFromBottom (58);
-        auto row1 = frameButtons.removeFromTop (28);
-        const auto third = row1.getWidth() / 3;
-        addButton.setBounds (row1.removeFromLeft (third).reduced (2));
-        duplicateButton.setBounds (row1.removeFromLeft (third).reduced (2));
-        deleteButton.setBounds (row1.reduced (2));
-        auto row2 = frameButtons.removeFromTop (28);
-        upButton.setBounds (row2.removeFromLeft (row2.getWidth() / 2).reduced (2));
-        downButton.setBounds (row2.reduced (2));
-        frameView.setBounds (left.reduced (0, 2));
+        // The foot: the table's files, and one step back.
+        const auto foot = getHeight() - footHeight;
+        auto x = Space::s12;
+        for (auto* button : { &importButton, &exportButton, &libraryButton })
+        {
+            button->setBounds (x, foot + 1, button->preferredWidth(), footHeight - 1);
+            x = button->getRight() + 20;
+        }
+        undoButton.setBounds (getWidth() - Space::s12 - undoButton.preferredWidth(), foot + 1, undoButton.preferredWidth(), footHeight - 1);
+
+        auto area = juce::Rectangle<int> (Space::s12, 40, getWidth() - 2 * Space::s12, foot - 40 - Space::s8);
+        auto left = area.removeFromLeft (side);
+        area.removeFromLeft (Space::s12);
+
+        // The frames down the left side, and what to do with the one picked.
+        for (const auto& pair : { std::vector<juce::Component*> { &upButton, &downButton }, std::vector<juce::Component*> { &addButton, &duplicateButton, &deleteButton } })
+        {
+            auto row = left.removeFromBottom (26);
+            const auto step = (row.getWidth() + Space::s4) / (int) pair.size();
+            for (auto* button : pair)
+                button->setBounds (row.removeFromLeft (step).withTrimmedRight (Space::s4));
+            left.removeFromBottom (Space::s4);
+        }
+        frameView.setBounds (left.withTrimmedBottom (Space::s4));
         frameStrip.setSize (frameView.getWidth() - 8, juce::jmax (frameView.getHeight(), doc.getNumFrames() * FrameStrip::rowHeight));
-        area.removeFromLeft (10);
 
-        auto modes = area.removeFromTop (30);
-        drawButton.setBounds (modes.removeFromLeft (84).reduced (2));
-        spectrumButton.setBounds (modes.removeFromLeft (96).reduced (2));
-        formulaButton.setBounds (modes.removeFromLeft (90).reduced (2));
-        modes.removeFromLeft (12);
-        morphButton.setBounds (modes.removeFromRight (84).reduced (2));
-        shapesButton.setBounds (modes.removeFromRight (84).reduced (2));
-        kindArea = modes;
+        auto modes = area.removeFromTop (26);
+        for (auto* tab : { &drawButton, &spectrumButton, &formulaButton })
+        {
+            tab->setBounds (modes.removeFromLeft (tab->preferredWidth()));
+            modes.removeFromLeft (Space::s4);
+        }
+        for (auto* button : { &morphButton, &shapesButton })
+        {
+            button->setBounds (modes.removeFromRight (button->preferredWidth()));
+            modes.removeFromRight (Space::s16);
+        }
+        kindArea = modes.withTrimmedLeft (Space::s12);
+        area.removeFromTop (Space::s6);
 
-        // SPECTRUM has no tools: its canvas takes the row. The message row
+        // The spectrum has no tools: its canvas takes the row. The message row
         // (a formula's result, a library save) is there only while it says
         // something.
-        auto tools = mode == Mode::Spectrum ? juce::Rectangle<int>() : area.removeFromBottom (32);
+        auto tools = mode == Mode::Spectrum ? juce::Rectangle<int>() : area.removeFromBottom (28);
         if (mode != Mode::Spectrum)
-            area.removeFromBottom (4);
+            area.removeFromBottom (Space::s8);
         formulaMessage.setVisible (formulaMessage.getText().isNotEmpty());
         formulaMessage.setBounds (formulaMessage.isVisible() ? area.removeFromBottom (24) : juce::Rectangle<int>());
         if (mode == Mode::Formula)
         {
-            applyAllButton.setBounds (tools.removeFromRight (110).reduced (2));
-            applyFrameButton.setBounds (tools.removeFromRight (110).reduced (2));
-            formulaEditor.setBounds (tools.reduced (2));
+            applyAllButton.setBounds (tools.removeFromRight (100));
+            tools.removeFromRight (Space::s8);
+            applyFrameButton.setBounds (tools.removeFromRight (100));
+            tools.removeFromRight (Space::s8);
+            formulaEditor.setBounds (tools);
         }
         else if (mode == Mode::Draw)
         {
-            snap.setBounds (tools.removeFromLeft (110).reduced (2));
-            tools.removeFromLeft (10);
+            const auto snapWidth = PageLook::menuWidth (snap);
+            snap.setBounds (tools.removeFromLeft (snapWidth).withSizeKeepingCentre (snapWidth, 22));
+            tools.removeFromLeft (Space::s16);
             smoothLabel.setBounds (tools.removeFromLeft (64));
-            smoothing.setBounds (tools.removeFromLeft (200).reduced (2));
-            tools.removeFromLeft (14);
-            filmStrip.setBounds (tools.reduced (0, 2));
+            smoothing.setBounds (tools.removeFromLeft (150));
+            tools.removeFromLeft (Space::s16);
+            filmStrip.setBounds (tools);
         }
         else
             filmStrip.setBounds ({});
@@ -346,13 +354,8 @@ private:
             {
                 auto row = juce::Rectangle<float> (0.0f, (float) (i * rowHeight), (float) getWidth(), (float) rowHeight).reduced (2.0f);
                 const auto isSelected = i == owner->selected;
-                g.setColour (isSelected ? owner->colour.withAlpha (0.22f) : juce::Colours::white.withAlpha (0.04f));
-                g.fillRoundedRectangle (row, 4.0f);
-                if (isSelected)
-                {
-                    g.setColour (owner->colour);
-                    g.drawRoundedRectangle (row.reduced (0.5f), 4.0f, 1.2f);
-                }
+                g.setColour (isSelected ? IlanaTheme::Ui::hover : IlanaTheme::Ui::well);
+                g.fillRoundedRectangle (row, 6.0f);
                 g.setColour (IlanaTheme::Ui::text2);
                 g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label, isSelected));
                 g.drawText (juce::String (i + 1), row.removeFromLeft (26.0f).toNearestInt(), juce::Justification::centred);
@@ -383,7 +386,7 @@ private:
         void paint (juce::Graphics& g) override
         {
             const auto bounds = getLocalBounds().toFloat();
-            IlanaTheme::paintWell (g, bounds, 4.0f);
+            WindowParts::paintWell (g, bounds, 6.0f);
             const auto& frames = owner->doc.frames;
             const auto count = (int) frames.size();
             if (count == 0)
@@ -468,7 +471,7 @@ private:
 
     void paintCanvas (juce::Graphics& g, juce::Rectangle<float> bounds)
     {
-        IlanaTheme::paintWell (g, bounds, 6.0f);
+        WindowParts::paintWell (g, bounds);
         auto area = bounds.reduced (10.0f);
 
         if (mode == Mode::Spectrum)
@@ -565,7 +568,7 @@ private:
                     juce::Justification::centredRight);
         g.setColour (IlanaTheme::Ui::text2);
         g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label, true));
-        g.drawText ("PHASE", phaseArea.withHeight (18.0f).translated (4.0f, 2.0f).toNearestInt(), juce::Justification::centredLeft);
+        g.drawText ("Phase", phaseArea.withHeight (18.0f).translated (4.0f, 2.0f).toNearestInt(), juce::Justification::centredLeft);
     }
 
     int snapSteps() const
@@ -1213,15 +1216,15 @@ private:
     juce::uint32 commitDue = 0;
     std::unique_ptr<juce::FileChooser> chooser;
 
-    juce::Rectangle<int> titleArea, statusArea, kindArea;
+    static constexpr int side = 168, footHeight = 28; // off-grid
+    juce::Rectangle<int> statusArea, kindArea;
     juce::TextEditor nameEditor;
-    juce::TextButton closeButton { "CLOSE" }, undoButton { "UNDO" }, importButton { "IMPORT" },
-        exportButton { "EXPORT" }, libraryButton { "LIBRARY" };
-    juce::TextButton addButton { "ADD" }, duplicateButton { "DUP" }, deleteButton { "DEL" },
-        upButton { "UP" }, downButton { "DOWN" };
-    juce::TextButton drawButton { "DRAW" }, spectrumButton { "SPECTRUM" }, formulaButton { "FORMULA" },
-        shapesButton { "SHAPES" }, morphButton { "MORPH" };
-    juce::TextButton applyFrameButton { "THIS FRAME" }, applyAllButton { "ALL FRAMES" };
+    WindowParts::GlyphButton closeButton { WindowParts::GlyphButton::Glyph::cross, "Close" };
+    WindowParts::TextAction undoButton { "Undo" }, importButton { "Load a sound or a table..." }, exportButton { "Save as .wav..." }, libraryButton { "Your library..." };
+    WindowParts::ActionButton addButton { "Add" }, duplicateButton { "Copy" }, deleteButton { "Delete" }, upButton { "Earlier" }, downButton { "Later" };
+    WindowParts::WordTab drawButton { "Draw" }, spectrumButton { "Harmonics" }, formulaButton { "Formula" };
+    WindowParts::TextAction shapesButton { "Start from a shape..." }, morphButton { "Morph frames..." };
+    WindowParts::ActionButton applyFrameButton { "This frame" }, applyAllButton { "All frames" };
     juce::Slider smoothing;
     juce::Label smoothLabel;
     juce::ComboBox snap;

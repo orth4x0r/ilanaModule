@@ -66,6 +66,25 @@ inline void styleSearch (juce::TextEditor& search, const juce::String& hint, juc
     search.setIndents (0, 4);
 }
 
+// A graph's or a list's dark bed.
+inline void paintWell (juce::Graphics& g, juce::Rectangle<float> bed, float corner = 8.0f)
+{
+    g.setColour (IlanaTheme::Ui::well);
+    g.fillRoundedRectangle (bed, corner);
+}
+
+// A field to type in, dark and with no outline.
+inline void styleField (juce::TextEditor& field)
+{
+    field.setColour (juce::TextEditor::backgroundColourId, IlanaTheme::Ui::well);
+    for (const auto id : { juce::TextEditor::outlineColourId, juce::TextEditor::focusedOutlineColourId, juce::TextEditor::shadowColourId })
+        field.setColour (id, juce::Colours::transparentBlack);
+    field.setColour (juce::TextEditor::textColourId, IlanaTheme::Ui::text);
+    field.setFont (juce::Font (IlanaTheme::font (textSize)));
+    field.setIndents (Space::s8, 0);
+    field.setJustification (juce::Justification::centredLeft);
+}
+
 // The window's main action (filled in the accent) or an ordinary one (a raised key).
 class ActionButton : public juce::TextButton
 {
@@ -132,6 +151,25 @@ private:
     static constexpr int glyphRoom = 17;
     float size;
     bool bold;
+};
+
+// One of a few views to pick from: the one shown stands on a raised key.
+class WordTab : public juce::TextButton
+{
+public:
+    explicit WordTab (const juce::String& text = {}) : juce::TextButton (text) {}
+    int preferredWidth() const { return textWidth (getButtonText(), textSize, true) + 2 * Space::s12; }
+
+    void paintButton (juce::Graphics& g, bool over, bool) override
+    {
+        const auto shown = getToggleState();
+        if (shown || over)
+        {
+            g.setColour (IlanaTheme::Ui::hover.withAlpha (shown ? 0.85f : 0.4f));
+            g.fillRoundedRectangle (getLocalBounds().toFloat(), 6.5f);
+        }
+        words (g, getButtonText(), getLocalBounds(), textSize, shown || over || hasKeyboardFocus (false) ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2, shown, juce::Justification::centred);
+    }
 };
 
 // A window's own small keys at its top right. The text stays the button's name (keyboard, tests, readers).
@@ -227,22 +265,26 @@ private:
 };
 
 // The groups down a browser's left side: a dot in each one's colour, its name, how many it holds.
-class CategoryList : public juce::Component
+class CategoryList : public juce::Component,
+                     public juce::TooltipClient
 {
 public:
     struct Entry
     {
         juce::String key, label;
-        int count = 0;
+        int count = 0; // (-1: a place with no number)
         juce::Colour colour;
         bool gapBefore = false;
         bool star = false; // (the favourites: a star in the dot's place)
+        juce::String tip;
     };
 
     std::vector<Entry> entries;
     juce::String selected;
     bool marks = true; // (dots and stars before the names; the wavetables' groups have none)
-    std::function<void (const juce::String&)> onSelect;
+    std::function<void (const juce::String&)> onSelect, onMenu; // (a click, a right-click)
+
+    juce::String getTooltip() override { return juce::isPositiveAndBelow (hovered, (int) entries.size()) ? entries[(size_t) hovered].tip : juce::String(); }
 
     void paint (juce::Graphics& g) override
     {
@@ -274,8 +316,9 @@ public:
                 g.fillEllipse (mark.withSizeKeepingCentre (6.8f, 6.8f));
             }
 
-            words (g, juce::String (entry.count), line.removeFromRight (36).withTrimmedRight (Space::s4), 13.7f,
-                   isSelected ? IlanaTheme::Ui::text2 : IlanaTheme::Ui::text3, false, juce::Justification::centredRight);
+            if (entry.count >= 0)
+                words (g, juce::String (entry.count), line.removeFromRight (36).withTrimmedRight (Space::s4), 13.7f,
+                       isSelected ? IlanaTheme::Ui::text2 : IlanaTheme::Ui::text3, false, juce::Justification::centredRight);
             words (g, entry.label, line, 15.3f, isSelected ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2, isSelected);
         }
     }
@@ -287,6 +330,12 @@ public:
     {
         if (const auto row = rowAt (event.y); juce::isPositiveAndBelow (row, (int) entries.size()))
         {
+            if (event.mods.isPopupMenu())
+            {
+                if (onMenu != nullptr)
+                    onMenu (juce::String (entries[(size_t) row].key));
+                return;
+            }
             selected = entries[(size_t) row].key;
             repaint();
             if (onSelect != nullptr)
