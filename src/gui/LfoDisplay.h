@@ -514,7 +514,7 @@ public:
         addBrushItems (menu);
 
         juce::Component::SafePointer<LfoDisplay> safeThis (this);
-        menu.showMenuAsync (IlanaTheme::menuOptions (this), [safeThis] (int result)
+        MenuLook::show (menu, IlanaTheme::menuOptions (this), [safeThis] (int result)
         {
             if (safeThis != nullptr && result >= 200 && result < 300)
             {
@@ -1226,7 +1226,7 @@ private:
         menu.addItem (401, "Use 16 steps (Steps shape)");
 
         juce::Component::SafePointer<LfoDisplay> safeThis (this);
-        menu.showMenuAsync (IlanaTheme::menuOptions (this),
+        MenuLook::show (menu, IlanaTheme::menuOptions (this),
                             [safeThis, converting] (int result)
                             {
                                 if (safeThis == nullptr || result == 0)

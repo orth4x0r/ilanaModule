@@ -1025,7 +1025,7 @@ void FxPage::showFileMenu ()
     }
 
     juce::Component::SafePointer<FxPage> safeThis (this);
-    menu.showMenuAsync (IlanaTheme::menuOptions (&fileButton),
+    MenuLook::show (menu, IlanaTheme::menuOptions (&fileButton),
                         [safeThis, files] (int result)
                         {
                             if (safeThis == nullptr)
@@ -1073,7 +1073,7 @@ void FxPage::showMoreMenu ()
     menu.addItem (2, processorRef.isShowingChainA() ? "Copy to chain 2..." : "Copy to chain 1...");
     menu.addItem (3, "Remove every effect", ! stackPanelsWouldBeEmpty());
     juce::Component::SafePointer<FxPage> safeThis (this);
-    menu.showMenuAsync (IlanaTheme::menuOptions (&moreButton), [safeThis] (int result)
+    MenuLook::show (menu, IlanaTheme::menuOptions (&moreButton), [safeThis] (int result)
     {
         if (safeThis != nullptr)
             safeThis->moreMenuResult (result);
@@ -1104,7 +1104,7 @@ void FxPage::moreMenuResult (int result)
 void FxPage::showTypeMenu (int slot, juce::Component* target)
 {
     juce::Component::SafePointer<FxPage> safeThis (this);
-    buildTypeMenu (slot).showMenuAsync (IlanaTheme::menuOptions (target != nullptr ? target : this),
+    MenuLook::show (buildTypeMenu (slot), IlanaTheme::menuOptions (target != nullptr ? target : this),
                                         [safeThis, slot] (int result)
                                         {
                                             if (safeThis != nullptr && result > 0)
@@ -1119,6 +1119,7 @@ juce::PopupMenu FxPage::buildTypeMenu (int slot)
     const auto bypassed = processorRef.apvts.getParameter (prefix + "_bypass")->getValue() > 0.5f;
     const auto soloed = processorRef.apvts.getParameter (prefix + "_solo")->getValue() > 0.5f;
 
+    MenuLook::addTitle (menu, getSlotType (slot) != 0 ? getSlotName (getSlotType (slot)) : juce::String ("Empty slot"), IlanaTheme::accentText());
     menu.addItem (1001, "Bypass", true, bypassed);
     menu.addItem (1002, "Solo (wet only)", true, soloed);
     if (const auto twin = fxTwinOf (getSlotType (slot)); twin > 0)
@@ -2640,7 +2641,7 @@ void FxPage::showAirwindowsMenu ()
     }
 
     juce::Component::SafePointer<FxPage> safeThis (this);
-    menu.showMenuAsync (IlanaTheme::menuOptions (&awAlgo),
+    MenuLook::show (menu, IlanaTheme::menuOptions (&awAlgo),
                         [safeThis] (int result)
                         {
                             if (safeThis != nullptr && result > 0)
@@ -2734,7 +2735,7 @@ void FxPage::showFilterTypeMenu ()
         }
         menu.addSubMenu (FilterTypeGrid::getPageName (page), pageMenu, true, nullptr, holdsCurrent);
     }
-    menu.showMenuAsync (IlanaTheme::menuOptions (&filterType),
+    MenuLook::show (menu, IlanaTheme::menuOptions (&filterType),
                         [safeThis = juce::Component::SafePointer<FxPage> (this), parameter] (int result)
                         {
                             if (safeThis == nullptr || result <= 0)
@@ -2758,7 +2759,7 @@ void FxPage::showCategoryMenu (int c)
         menu.addItem (i + 1, airwindowsDisplayName (airwindows::registry()[(size_t) category.algorithms[(size_t) i]].name), true, i == chosen);
 
     juce::Component::SafePointer<FxPage> safeThis (this);
-    menu.showMenuAsync (IlanaTheme::menuOptions (awCategories[(size_t) c].algo.get()),
+    MenuLook::show (menu, IlanaTheme::menuOptions (awCategories[(size_t) c].algo.get()),
                         [safeThis, c] (int result)
                         {
                             if (safeThis != nullptr && result > 0)

@@ -1107,6 +1107,7 @@ static juce::Image renderMenuSheet (juce::LookAndFeel& lf, std::vector<std::pair
 
     for (auto& [menu, lit] : menus)
     {
+        MenuLook::tidy (menu);
         std::vector<Row> list;
         auto width = minWidth, height = 2 * border;
         for (juce::PopupMenu::MenuItemIterator it (menu); it.next();)

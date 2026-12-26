@@ -192,7 +192,7 @@ void IlanaSynthAudioProcessorEditor::showHistoryMenu()
         }
     }
 
-    menu.showMenuAsync (IlanaTheme::menuOptions (&moreButton),
+    MenuLook::show (menu, IlanaTheme::menuOptions (&moreButton),
                         [safeThis = juce::Component::SafePointer<IlanaSynthAudioProcessorEditor> (this)] (int result)
                         {
                             if (safeThis == nullptr || result < 1000)
@@ -443,7 +443,7 @@ void IlanaSynthAudioProcessorEditor::toggleFxBypass (int slot)
 
 void IlanaSynthAudioProcessorEditor::showMoreMenu()
 {
-    buildMoreMenu().showMenuAsync (IlanaTheme::menuOptions (&moreButton),
+    MenuLook::show (buildMoreMenu(), IlanaTheme::menuOptions (&moreButton),
                         [safeThis = juce::Component::SafePointer<IlanaSynthAudioProcessorEditor> (this)] (int result)
                         {
                             if (safeThis == nullptr)
@@ -506,7 +506,7 @@ void IlanaSynthAudioProcessorEditor::showDiceMenu()
     menu.addItem (10, "Nudge  (small changes)");
     menu.addItem (11, "Shake  (bigger changes)");
 
-    menu.showMenuAsync (IlanaTheme::menuOptions (&diceButton),
+    MenuLook::show (menu, IlanaTheme::menuOptions (&diceButton),
                         [safeThis = juce::Component::SafePointer<IlanaSynthAudioProcessorEditor> (this)] (int result)
                         {
                             if (safeThis == nullptr || result == 0)
@@ -651,7 +651,7 @@ void IlanaSynthAudioProcessorEditor::showSettingsMenu (bool tuningOnly)
     }
 
     auto* target = tuningOnly ? static_cast<juce::Component*> (&presetDisplay) : &settingsButton;
-    menu.showMenuAsync (IlanaTheme::menuOptions (target),
+    MenuLook::show (menu, IlanaTheme::menuOptions (target),
                         [safeThis = juce::Component::SafePointer<IlanaSynthAudioProcessorEditor> (this)] (int result)
                         {
                             if (safeThis == nullptr || result == 0)
@@ -853,7 +853,7 @@ void IlanaSynthAudioProcessorEditor::createPresetPanel()
 
         if (settings != nullptr)
         {
-            settings->setValue ("presetBrowserDocked", presetDocked);
+            settings->setValue ("presetBrowserOverPage", presetDocked);
             settings->saveIfNeeded();
         }
 
@@ -901,7 +901,7 @@ void IlanaSynthAudioProcessorEditor::setPresetDockShown (bool shown)
 
     if (shown)
     {
-        presetPanel->setBounds (pageArea().reduced (2, 0).withTrimmedBottom (2));
+        presetPanel->setBounds (PageLook::cards (pageArea()));
         presetPanel->open();
     }
 
@@ -927,9 +927,9 @@ void IlanaSynthAudioProcessorEditor::togglePresetPanel()
     // Drop down under the preset name, kept inside the window.
     {
         // Wide enough for the details card beside the list (S10-5).
-        const auto width = 920;
+        const auto width = 920 + 2 * FloatShadow::reach;
         const auto x = juce::jlimit (10, designWidth - 10 - width, presetDisplay.getX() - 40);
-        presetPanel->setBounds (x, presetDisplay.getBottom() + 6, width, 540);
+        presetPanel->setBounds (x, presetDisplay.getBottom() + Space::s6 - FloatShadow::reach, width, 552 + 2 * FloatShadow::reach); // off-grid
         presetPanel->setScrimArea (content.getLocalBounds());
     }
 

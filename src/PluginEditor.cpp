@@ -748,7 +748,7 @@ IlanaSynthAudioProcessorEditor::IlanaSynthAudioProcessorEditor (IlanaSynthAudioP
         juce::PopupMenu menu;
         menu.addItem (1, "Copy A to B");
         menu.addItem (2, "Copy B to A", ! showingA || slotB.isValid()); // (B is empty until the first flip)
-        menu.showMenuAsync (IlanaTheme::menuOptions (&abButton),
+        MenuLook::show (menu, IlanaTheme::menuOptions (&abButton),
                             [safeThis = juce::Component::SafePointer<IlanaSynthAudioProcessorEditor> (this)] (int result)
                             {
                                 if (safeThis != nullptr && result > 0)
@@ -915,7 +915,7 @@ IlanaSynthAudioProcessorEditor::IlanaSynthAudioProcessorEditor (IlanaSynthAudioP
     frameSource = std::make_unique<IlanaAnim::FrameClock::Source> (*this);
     animator.onFrame = [this] { animate(); };
 
-    presetDocked = settings->getBoolValue ("presetBrowserDocked", false);
+    presetDocked = settings->getBoolValue ("presetBrowserOverPage", true);
 
     applyUiZoom ((float) settings->getDoubleValue ("uiZoom", 1.0));
 
@@ -1490,38 +1490,46 @@ std::unique_ptr<ModSourceChip> IlanaSynthAudioProcessorEditor::makeSourceChip (i
 void IlanaSynthAudioProcessorEditor::showSourceMenu (juce::Component& target, int source)
 {
     const auto slots = modSlotsUsing (processorRef, { (Mod::Source) source });
-    juce::PopupMenu menu, matrixRows;
-    menu.addSectionHeader (ModNames::source (source, &processorRef));
-    // (UI review 31, item 26: no drag from the dock up to the knob.)
-    menu.addItem (3000, "Assign by clicking a knob");
-    menu.addSeparator();
-
-    if (slots.empty())
-        menu.addItem (-1, "Drives nothing yet: drag it onto a knob", false);
+    juce::PopupMenu menu;
+    const auto colour = modSourceColour (source);
+    MenuLook::addTitle (menu, ModNames::source (source, &processorRef), colour,
+                        slots.empty() ? juce::String ("no targets") : juce::String ((int) slots.size()) + (slots.size() == 1 ? " target" : " targets"));
 
     for (const auto slot : slots)
     {
         const auto routing = processorRef.readModSlot (slot);
         const auto via = routing.source != (Mod::Source) source;
-        const auto label = ModNames::destination (routing.destination)
-                           + (via ? juce::String ("  (as VIA)") : "  (" + juce::String (Mod::shownPercent (routing.depth, Mod::isBipolarRoute (routing))) + "%)");
-        menu.addItem (1 + slot, "Remove from " + label);
-        matrixRows.addItem (1001 + slot, label);
+        const auto name = ModNames::destination (routing.destination);
+        const auto bipolar = Mod::isBipolarRoute (routing);
+        const auto amount = via ? juce::String ("VIA") : MenuLook::amountText (Mod::shownPercent (routing.depth, bipolar), bipolar);
+        juce::PopupMenu route;
+        MenuLook::addTitle (route, name, colour, amount);
+        if (ModNames::openMatrixRow() != nullptr)
+            route.addItem (1001 + slot, "Show in the matrix");
+        route.addItem (1 + slot, "Remove");
+        MenuLook::addSubMenu (menu, name, route, amount, MenuLook::dotMark (colour.withMultipliedAlpha (routing.bypass ? 0.35f : 1.0f)));
     }
 
-    if (slots.size() > 1)
+    if (! slots.empty())
+        menu.addSeparator();
+    // (UI review 31, item 26: no drag from the dock up to the knob.)
+    juce::PopupMenu::Item send ("Send to a knob...");
+    send.itemID = 3000;
+    send.shortcutKeyDescription = "click it";
+    send.image = MenuLook::strongMark();
+    menu.addItem (std::move (send));
+    if (const auto lfo = Mod::lfoIndexFor ((Mod::Source) source); lfo >= 0)
+        ModuleMenu::addItems (menu, processorRef, ModuleMenu::Kind::Lfo, lfo);
+    else if (const auto env = SourceEditor::envelopeOf (source); env >= 0)
+        ModuleMenu::addItems (menu, processorRef, ModuleMenu::Kind::Envelope, env);
+
+    if (! slots.empty())
     {
         menu.addSeparator();
-        menu.addItem (2000, "Remove all " + juce::String ((int) slots.size()) + " routes");
+        menu.addItem (2000, slots.size() == 1 ? juce::String ("Remove its target") : "Remove all " + juce::String ((int) slots.size()) + " targets");
     }
 
-    if (! slots.empty() && ModNames::openMatrixRow() != nullptr)
-    {
-        menu.addSeparator();
-        menu.addSubMenu ("Show in the matrix", matrixRows);
-    }
-
-    menu.showMenuAsync (IlanaTheme::menuOptions (&target),
+    MenuLook::show (menu, IlanaTheme::menuOptions (&target),
                         [safeThis = juce::Component::SafePointer<IlanaSynthAudioProcessorEditor> (this), source] (int result)
                         {
                             if (safeThis == nullptr || result <= 0)
@@ -1765,7 +1773,7 @@ void IlanaSynthAudioProcessorEditor::showChipPicker()
     if (envelopes.getNumItems() > 0)
         menu.addSubMenu ("Envelopes", envelopes);
 
-    menu.showMenuAsync (IlanaTheme::menuOptions (&moreChipsButton),
+    MenuLook::show (menu, IlanaTheme::menuOptions (&moreChipsButton),
                         [safeThis = juce::Component::SafePointer<IlanaSynthAudioProcessorEditor> (this)] (int result)
                         {
                             if (safeThis != nullptr && result > 0)
@@ -2201,7 +2209,7 @@ void IlanaSynthAudioProcessorEditor::resized()
 
     if (presetDockShown && presetPanel != nullptr)
     {
-        presetPanel->setBounds (pageArea().reduced (2, 0).withTrimmedBottom (2));
+        presetPanel->setBounds (PageLook::cards (pageArea()));
         presetPanel->toFront (false);
     }
 

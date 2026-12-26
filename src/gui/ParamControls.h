@@ -300,10 +300,11 @@ public:
     // idBase offsets the item ids (the knob's own menu lists every routing
     // as a submenu of these, each with its own base); handleRouteChoice takes
     // the id minus that base.
+    static juce::String amountText (const Dot& dot) { return MenuLook::amountText (Mod::shownPercent (dot.depth, dot.bipolar), dot.bipolar); }
     static void addRouteItems (juce::PopupMenu& menu, const Dot& dot, int idBase = 0, bool withHeader = true)
     {
         if (withHeader)
-            menu.addSectionHeader (ModNames::source (dot.source) + "  (" + juce::String (Mod::shownPercent (dot.depth, dot.bipolar)) + "%)");
+            MenuLook::addTitle (menu, ModNames::source (dot.source), modSourceColour (dot.source), amountText (dot));
 
         const auto add = [&menu, idBase] (int id, const juce::String& text, const juce::String& hint, bool enabled, bool ticked)
         {
@@ -315,10 +316,10 @@ public:
             menu.addItem (std::move (item));
         };
 
-        add (11, "Unipolar", "one way, up", true, dot.polarity == (int) Mod::Polarity::Unipolar);
-        add (12, "Negative", "one way, down", true, dot.polarity == (int) Mod::Polarity::Negative);
-        add (13, "Bipolar", "both sides", true, dot.polarity == (int) Mod::Polarity::Bipolar);
-        add (14, "Auto", "source's range", true, dot.polarity == (int) Mod::Polarity::Natural);
+        add (11, "Up only", "+", true, dot.polarity == (int) Mod::Polarity::Unipolar);
+        add (12, "Down only", juce::String::fromUTF8 ("\xe2\x88\x92"), true, dot.polarity == (int) Mod::Polarity::Negative);
+        add (13, "Both ways", juce::String::fromUTF8 ("\xc2\xb1"), true, dot.polarity == (int) Mod::Polarity::Bipolar);
+        add (14, "Auto", "the source's way", true, dot.polarity == (int) Mod::Polarity::Natural);
         menu.addSeparator();
         add (15, "Stereo", dot.stereoAllowed ? "left up, right down" : "filter cutoffs only", dot.stereoAllowed, dot.stereo);
         menu.addSeparator();
@@ -561,7 +562,7 @@ private:
         const auto dot = dots[(size_t) index];
         juce::PopupMenu menu;
         addRouteItems (menu, dot);
-        menu.showMenuAsync (IlanaTheme::menuOptions (this)
+        MenuLook::show (menu, IlanaTheme::menuOptions (this)
                                 .withTargetScreenArea (localAreaToGlobal (dotBounds (index).expanded (2.0f).getSmallestIntegerContainer())),
                             [safeThis = juce::Component::SafePointer<ModDotStrip> (this), dot] (int result)
                             {
@@ -2632,7 +2633,7 @@ private:
             const auto dot = owner.modRouting.routings[(size_t) ring];
             juce::PopupMenu menu;
             ModDotStrip::addRouteItems (menu, dot);
-            menu.showMenuAsync (IlanaTheme::menuOptions (this),
+            MenuLook::show (menu, IlanaTheme::menuOptions (this),
                                 [safeOwner = juce::Component::SafePointer<KnobControl> (&owner), dot] (int result)
                                 {
                                     if (safeOwner != nullptr)
@@ -2866,7 +2867,7 @@ public:
     // with their own actions (the PATCH tab's effect windows: assign to an LFO box).
     std::function<void (juce::PopupMenu&)> extraMenu;
 
-    juce::PopupMenu buildModMenu() const { return modRouting.buildModMenu (extraMenu); }
+    juce::PopupMenu buildModMenu() const { return modRouting.buildModMenu (extraMenu, slider.findColour (juce::Slider::rotarySliderFillColourId)); }
 
 private:
     void showModMenu()
@@ -2877,7 +2878,7 @@ private:
         auto menu = buildModMenu();
         juce::Component::SafePointer<KnobControl> safeThis (this);
 
-        menu.showMenuAsync (IlanaTheme::menuOptions (this),
+        MenuLook::show (menu, IlanaTheme::menuOptions (this).withMinimumWidth (modRouting.routings.empty() ? 170 : 226),
                             [safeThis, routes = modRouting.routings] (int result)
                             {
                                 if (safeThis == nullptr || result == 0)
@@ -3266,6 +3267,7 @@ public:
             return;
 
         currentTint = tint;
+        combo.titleColour = tint;
         // (The sheet's .sel.c: the colour at 55 % into the hairline, 10 % into ink 3.)
         combo.setColour (juce::ComboBox::outlineColourId, IlanaTheme::Ui::line.interpolatedWith (tint, 0.55f));
         combo.setColour (juce::ComboBox::backgroundColourId, IlanaTheme::Ui::raised.interpolatedWith (tint, 0.1f));
@@ -3460,6 +3462,7 @@ public:
 
         // (The replacement list, e.g. the wavetable browser, is OwnMenuBox::ownMenu;
         // the click handling is OwnMenuBox's.)
+        juce::Colour titleColour = IlanaTheme::Ui::text; // (its open list's title)
         double lastPopupOpen = -1.0e9; // (when the person last opened this list)
         std::function<void (int)> nudgeOverride;
 
@@ -3507,7 +3510,18 @@ public:
         {
             lastPopupOpen = juce::Time::getMillisecondCounterHiRes();
             IlanaAnim::armMorphs();
+            auto* list = getRootMenu();
+            if (list->getNumItems() == 0 || getTitle().isEmpty())
+                return juce::ComboBox::showPopup();
+            // The list opens under its name. (ComboBox copies its menu as it opens: the title stays out of the box's own.)
+            const auto own = *list;
+            juce::PopupMenu titled;
+            MenuLook::addTitle (titled, getTitle(), titleColour);
+            for (juce::PopupMenu::MenuItemIterator it (own); it.next();)
+                titled.addItem (it.getItem());
+            *list = titled;
             juce::ComboBox::showPopup();
+            *list = own;
         }
 
         void aboutToOpenOwnMenu() override { IlanaAnim::armMorphs(); }
@@ -4359,8 +4373,9 @@ private:
             return;
 
         juce::PopupMenu menu;
+        MenuLook::addTitle (menu, parameter->getName (40), IlanaTheme::Ui::text);
         addMidiLearnItems (menu, *processorRef, parameterId);
-        menu.showMenuAsync (IlanaTheme::menuOptions (&button),
+        MenuLook::show (menu, IlanaTheme::menuOptions (&button),
                             [safeThis = juce::Component::SafePointer<ToggleControl> (this)] (int result)
                             {
                                 if (safeThis != nullptr && safeThis->processorRef != nullptr)
@@ -4427,9 +4442,9 @@ inline void show (juce::Slider& slider, juce::AudioProcessorValueTreeState& stat
     if (parameter == nullptr)
         return;
     juce::PopupMenu menu;
-    menu.addItem (2000, "Reset to default  (double-click or Ctrl-click)");
+    MenuLook::addTitle (menu, parameter->getName (40), IlanaTheme::Ui::text, parameter->getCurrentValueAsText());
     menu.addItem (3500, "Type a value...");
-    menu.addSeparator();
+    MenuLook::addHinted (menu, 2000, "Reset", "double-click");
     menu.addItem (3000, "Copy value");
     menu.addItem (3001, "Paste value", knobClipboard().isNotEmpty());
     if (processor != nullptr)
@@ -4438,7 +4453,7 @@ inline void show (juce::Slider& slider, juce::AudioProcessorValueTreeState& stat
         addMidiLearnItems (menu, *processor, parameterId);
     }
     juce::Component::SafePointer<juce::Slider> safe (&slider);
-    menu.showMenuAsync (IlanaTheme::menuOptions (&slider), [safe, parameter, processor, parameterId] (int result)
+    MenuLook::show (menu, IlanaTheme::menuOptions (&slider), [safe, parameter, processor, parameterId] (int result)
     {
         if (safe == nullptr || result == 0)
             return;

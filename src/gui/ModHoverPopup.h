@@ -691,9 +691,11 @@ private:
         const auto stereoAllowed = Mod::canBeStereoAnywhere (routing.destination);
 
         juce::PopupMenu menu;
-        menu.addItem (11, "Unipolar", true, routing.polarity == Mod::Polarity::Unipolar);
-        menu.addItem (12, "Negative", true, routing.polarity == Mod::Polarity::Negative);
-        menu.addItem (13, "Bipolar", true, routing.polarity == Mod::Polarity::Bipolar);
+        MenuLook::addTitle (menu, ModNames::source ((int) routing.source), modSourceColour ((int) routing.source),
+                            MenuLook::amountText (Mod::shownPercent (routing.depth, Mod::isBipolarRoute (routing)), Mod::isBipolarRoute (routing)));
+        menu.addItem (11, "Up only", true, routing.polarity == Mod::Polarity::Unipolar);
+        menu.addItem (12, "Down only", true, routing.polarity == Mod::Polarity::Negative);
+        menu.addItem (13, "Both ways", true, routing.polarity == Mod::Polarity::Bipolar);
         menu.addItem (14, "Auto", true, routing.polarity == Mod::Polarity::Natural);
         menu.addSeparator();
         menu.addItem (15, "Stereo", stereoAllowed, routing.stereo && stereoAllowed);
@@ -703,7 +705,7 @@ private:
             menu.addItem (16, "Open in MATRIX");
         menu.addItem ((int) RowAction::remove, "Remove");
         menuOpen = true;
-        menu.showMenuAsync (IlanaTheme::menuOptions (this).withTargetScreenArea (localAreaToGlobal (getRowBounds (row))),
+        MenuLook::show (menu, IlanaTheme::menuOptions (this).withTargetScreenArea (localAreaToGlobal (getRowBounds (row))),
                             [safeThis = juce::Component::SafePointer<ModHoverPopup> (this), slot, stereo = routing.stereo] (int result)
                             {
                                 if (safeThis == nullptr)

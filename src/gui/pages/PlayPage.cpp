@@ -267,7 +267,7 @@ void SourceCarouselCard::mouseDown (const juce::MouseEvent& event)
 juce::PopupMenu SourceCarouselCard::buildModuleMenu (int source)
 {
     juce::PopupMenu menu;
-    menu.addSectionHeader (sourceTabName (source, processorRef));
+    MenuLook::addTitle (menu, sourceTabName (source, processorRef), sourceTabColour (source));
     const auto lfo = Mod::lfoIndexFor ((Mod::Source) source);
     const auto env = SourceEditor::envelopeOf (source);
     juce::Component::SafePointer<SourceCarouselCard> safeThis (this);
@@ -293,7 +293,7 @@ juce::PopupMenu SourceCarouselCard::buildModuleMenu (int source)
 
 void SourceCarouselCard::showModuleMenu (int source)
 {
-    buildModuleMenu (source).showMenuAsync (IlanaTheme::menuOptions (this).withMousePosition());
+    MenuLook::show (buildModuleMenu (source), IlanaTheme::menuOptions (this).withMousePosition());
 }
 
 void SourceCarouselCard::mouseUp (const juce::MouseEvent& event)
@@ -388,7 +388,7 @@ void SourceCarouselCard::showAddMenu ()
                 menu.addItem (1 + lfo, "LFO " + juce::String (lfo + 1));
     }
     juce::Component::SafePointer<SourceCarouselCard> safeThis (this);
-    menu.showMenuAsync (IlanaTheme::menuOptions (&add), [safeThis] (int result)
+    MenuLook::show (menu, IlanaTheme::menuOptions (&add), [safeThis] (int result)
     {
         if (safeThis == nullptr || result <= 0)
             return;
@@ -1602,14 +1602,14 @@ void PlayPage::showFilterMenuFor (const juce::MouseEvent& event)
     else if (event.eventComponent != this || ! filterBounds.withHeight (headerHeight).contains (event.getPosition()))
         return;
 
-    buildFilterMenu (filter).showMenuAsync (IlanaTheme::menuOptions (&filterTabs).withMousePosition());
+    MenuLook::show (buildFilterMenu (filter), IlanaTheme::menuOptions (&filterTabs).withMousePosition());
 }
 
 juce::PopupMenu PlayPage::buildFilterMenu (int filter)
 {
     juce::PopupMenu menu;
     const auto name = filter == 2 ? juce::String ("West coast") : "Filter " + juce::String (filter + 1);
-    menu.addSectionHeader (name.toUpperCase());
+    MenuLook::addTitle (menu, name.toUpperCase(), filterColour (filter));
     if (filter < 2) // (WEST has no Copy / Paste / Init)
     {
         ModuleMenu::addItems (menu, processorRef, ModuleMenu::Kind::Filter, filter);
@@ -1880,7 +1880,7 @@ void PlayPage::showFilterTypeMenu (juce::ComboBox& combo, const juce::String& id
     }
 
     juce::Component::SafePointer<PlayPage> safe (this);
-    menu.showMenuAsync (IlanaTheme::menuOptions (&combo),
+    MenuLook::show (menu, IlanaTheme::menuOptions (&combo),
                         [safe, parameter, filterIndex] (int result)
                         {
                             if (safe == nullptr || result <= 0)

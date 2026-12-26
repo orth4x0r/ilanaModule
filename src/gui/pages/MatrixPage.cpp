@@ -536,7 +536,7 @@ void MatrixPage::showRowMenu (int slot)
     menu.addItem (3, soloSlot == slot ? "End solo (the other routes back on)" : "Solo this route", routing.source != Mod::Source::None || soloSlot == slot);
     menu.addSeparator();
     menu.addItem (4, "Remove");
-    menu.showMenuAsync (IlanaTheme::menuOptions (rows[(size_t) slot].get()),
+    MenuLook::show (menu, IlanaTheme::menuOptions (rows[(size_t) slot].get()),
                         [safeThis = juce::Component::SafePointer<MatrixPage> (this), slot] (int result)
                         {
                             if (safeThis != nullptr && result > 0)
@@ -713,7 +713,7 @@ void MatrixPage::showMergeMenu (int slot)
     menu.addSeparator();
     menu.addItem (1000, "Remove this row");
 
-    menu.showMenuAsync (IlanaTheme::menuOptions (rows[(size_t) slot].get()),
+    MenuLook::show (menu, IlanaTheme::menuOptions (rows[(size_t) slot].get()),
                         [safeThis = juce::Component::SafePointer<MatrixPage> (this), slot] (int result)
                         {
                             if (safeThis == nullptr || result <= 0)

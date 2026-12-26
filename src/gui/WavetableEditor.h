@@ -775,7 +775,7 @@ private:
         for (int i = 0; i < 8; ++i)
             menu.addItem (i + 1, names[i]);
         juce::Component::SafePointer<WavetableEditor> safe (this);
-        menu.showMenuAsync (IlanaTheme::menuOptions (&shapesButton), [safe] (int result)
+        MenuLook::show (menu, IlanaTheme::menuOptions (&shapesButton), [safe] (int result)
         {
             if (safe != nullptr && result > 0)
                 safe->applyShape (result - 1);
@@ -866,7 +866,7 @@ private:
         menu.addSubMenu ("Whole table: crossfade first to last", crossfade);
         menu.addSubMenu ("Whole table: spectral morph first to last", spectral);
         juce::Component::SafePointer<WavetableEditor> safe (this);
-        menu.showMenuAsync (IlanaTheme::menuOptions (&morphButton), [safe, next] (int result)
+        MenuLook::show (menu, IlanaTheme::menuOptions (&morphButton), [safe, next] (int result)
         {
             if (safe == nullptr || result <= 0)
                 return;
@@ -904,7 +904,7 @@ private:
         menu.addItem (3, "Vocode: harmonics follow the audio's spectrum over time...");
         menu.addItem (4, "Time slice: cut the audio into equal slices, one cycle each...");
         juce::Component::SafePointer<WavetableEditor> safe (this);
-        menu.showMenuAsync (IlanaTheme::menuOptions (&importButton), [safe] (int result)
+        MenuLook::show (menu, IlanaTheme::menuOptions (&importButton), [safe] (int result)
         {
             if (safe == nullptr || result <= 0)
                 return;
@@ -977,7 +977,7 @@ private:
                                            + (sorted[i].withFileExtension ("ilwt").existsAsFile() ? "  (editable)" : ""));
         }
         juce::Component::SafePointer<WavetableEditor> safe (this);
-        menu.showMenuAsync (IlanaTheme::menuOptions (&libraryButton), [safe, sorted] (int result)
+        MenuLook::show (menu, IlanaTheme::menuOptions (&libraryButton), [safe, sorted] (int result)
         {
             if (safe == nullptr || result <= 0)
                 return;

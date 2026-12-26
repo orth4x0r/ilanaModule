@@ -918,7 +918,7 @@ OscPage::OscPage (IlanaSynthAudioProcessor& p)
                         menu.addItem (excite + 1, Exciters::name (excite), true, box.getSelectedId() == excite + 1);
                 }
                 juce::Component::SafePointer<OscPage> safe (this);
-                menu.showMenuAsync (IlanaTheme::menuOptions (&box), [safe, i] (int result)
+                MenuLook::show (menu, IlanaTheme::menuOptions (&box), [safe, i] (int result)
                 {
                     if (safe != nullptr && result > 0)
                         safe->chooseExciter (i, result - 1);
@@ -3350,7 +3350,7 @@ void OscPage::showOscMenu (int band, juce::Component* target)
 {
     const auto on = ! isOff (band);
     juce::PopupMenu menu;
-    menu.addSectionHeader ("OSC " + juce::String (band + 1));
+    MenuLook::addTitle (menu, "OSC " + juce::String (band + 1), IlanaTheme::oscColour (band));
     if (isColumns())
         addColumnItems (menu, band);
     menu.addItem (1, on ? "Switch off" : "Switch on");
@@ -3360,7 +3360,7 @@ void OscPage::showOscMenu (int band, juce::Component* target)
     menu.addSeparator();
     menu.addItem (4, "Colour...");
     juce::Component::SafePointer<OscPage> safe (this);
-    menu.showMenuAsync (target != nullptr ? IlanaTheme::menuOptions (target)
+    MenuLook::show (menu, target != nullptr ? IlanaTheme::menuOptions (target)
                                           : IlanaTheme::menuOptions (this).withMousePosition(),
                         [safe, band, on] (int result)
                         {
@@ -3427,7 +3427,7 @@ void OscPage::setupLoadButton (juce::TextButton& button, const juce::String& tab
         menu.addItem (3, "(Any audio: the pitch is detected and one cycle per frame is taken across the file)", false);
 
         juce::Component::SafePointer<OscPage> safeMenu (this);
-        menu.showMenuAsync (IlanaTheme::menuOptions (&button),
+        MenuLook::show (menu, IlanaTheme::menuOptions (&button),
                             [safeMenu, tableId, tableChoiceOffset] (int result)
                             {
                                 if (safeMenu != nullptr && (result == 1 || result == 2 || result == 4 || result == 5))
@@ -3515,7 +3515,7 @@ void OscPage::askDroppedFile (int oscIndex, const juce::File& file)
     menu.addItem (6, "Use as a sample instead");
 
     juce::Component::SafePointer<OscPage> safeThis (this);
-    menu.showMenuAsync (IlanaTheme::menuOptions (&waveDisplay (oscIndex)),
+    MenuLook::show (menu, IlanaTheme::menuOptions (&waveDisplay (oscIndex)),
                         [safeThis, tableId, file, oscIndex] (int result)
                         {
                             if (safeThis == nullptr || result == 0)
@@ -4087,7 +4087,7 @@ void OscPage::showBounceMenu (int index)
     menu.addSubMenu ("Velocity layers", layers);
 
     juce::Component::SafePointer<OscPage> safe (this);
-    menu.showMenuAsync (IlanaTheme::menuOptions (bounceButtons[(size_t) index].get()),
+    MenuLook::show (menu, IlanaTheme::menuOptions (bounceButtons[(size_t) index].get()),
                         [safe, index] (int result)
                         {
                             if (safe == nullptr || result == 0)
@@ -4129,7 +4129,7 @@ void OscPage::showExportMenu (int index)
     if (sample == nullptr || sample->getNumSamples() < 2)
     {
         menu.addItem (1, "Load a sample first", false);
-        menu.showMenuAsync (IlanaTheme::menuOptions (&aux[(size_t) index]->sampleExportButton));
+        MenuLook::show (menu, IlanaTheme::menuOptions (&aux[(size_t) index]->sampleExportButton));
         return;
     }
     menu.addItem (1, "Export Played Range as WAV...");
@@ -4137,7 +4137,7 @@ void OscPage::showExportMenu (int index)
                                            : juce::String ("Export Whole Region as WAV (the one under middle C)..."));
     const auto name = sample->name.isNotEmpty() ? sample->name : juce::String ("Sample");
     juce::Component::SafePointer<OscPage> safe (this);
-    menu.showMenuAsync (IlanaTheme::menuOptions (&aux[(size_t) index]->sampleExportButton),
+    MenuLook::show (menu, IlanaTheme::menuOptions (&aux[(size_t) index]->sampleExportButton),
                         [safe, index, name] (int result)
                         {
                             if (safe == nullptr || result == 0)

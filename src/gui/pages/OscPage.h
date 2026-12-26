@@ -132,7 +132,7 @@ inline void bindModeMenu (ComboControl& control, IlanaSynthAudioProcessor& p, in
             menu.addItem (entry + 1, modeName (entry), true, entry == current);
 
         juce::Component::SafePointer<juce::ComboBox> safe (box);
-        menu.showMenuAsync (IlanaTheme::menuOptions (box), [safe, &p, osc] (int result)
+        MenuLook::show (menu, IlanaTheme::menuOptions (box), [safe, &p, osc] (int result)
         {
             if (safe != nullptr && result > 0)
                 chooseMode (p, osc, result - 1);
@@ -345,7 +345,7 @@ inline void groupExciteMenu (ComboControl& control)
         }
 
         juce::Component::SafePointer<juce::ComboBox> safe (combo);
-        menu.showMenuAsync (IlanaTheme::menuOptions (combo), [safe] (int result)
+        MenuLook::show (menu, IlanaTheme::menuOptions (combo), [safe] (int result)
         {
             if (safe != nullptr && result > 0)
                 safe->setSelectedId (result);
@@ -444,7 +444,7 @@ inline void groupWarpMenu (ComboControl& control, int osc, std::function<bool (i
         add (Warp::NoiseFm, "FM from Noise", "NOISE" + arrow + "OSC " + juce::String (osc + 1));
 
         juce::Component::SafePointer<juce::ComboBox> safe (combo);
-        menu.showMenuAsync (IlanaTheme::menuOptions (combo), [safe] (int result)
+        MenuLook::show (menu, IlanaTheme::menuOptions (combo), [safe] (int result)
         {
             if (safe != nullptr && result > 0)
                 safe->setSelectedId (result);

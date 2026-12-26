@@ -557,7 +557,7 @@ void OscPage::showAddMenu()
     for (const auto mode : OscRole::modeMenuOrder())
         menu.addItem (mode + 1, OscRole::modeName (mode));
     juce::Component::SafePointer<OscPage> safe (this);
-    menu.showMenuAsync (menuOptions (&plusButton), [safe] (int result)
+    MenuLook::show (menu, menuOptions (&plusButton), [safe] (int result)
     {
         if (safe != nullptr && result > 0)
             safe->addOscillatorOfType (result - 1);
@@ -605,7 +605,7 @@ void OscPage::addColumnItems (juce::PopupMenu& menu, int index)
                     });
             });
         }
-        menu.addSubMenu (current.isNotEmpty() ? title + ": " + current : title, list);
+        MenuLook::addSubMenu (menu, title, list, current);
     };
     const auto namesOf = [] (ComboControl& control)
     {
@@ -633,12 +633,12 @@ void OscPage::addColumnItems (juce::PopupMenu& menu, int index)
         choices ("Tuning", prefix + "_tune", namesOf (osc.tune), idsOf (osc.tune));
         // (The picture's own views: 2D and 3D are on it too.)
         const auto& wave = waveDisplay (index);
-        static const char* const names[] { "2D: one cycle", "3D: every frame", "Spectrum: the harmonics" };
+        static const char* const names[] { "2D", "3D", "Spectrum" };
         juce::PopupMenu views;
         for (int view = 0; view < 3; ++view)
             views.addItem (names[view], view != 1 || wave.canShowFrames(), wave.getColumnView() == view,
                            [safe, index, view] { if (safe != nullptr) safe->waveDisplay (index).setColumnView (view); });
-        menu.addSubMenu ("Picture", views);
+        MenuLook::addSubMenu (menu, "Picture", views, names[juce::jlimit (0, 2, wave.getColumnView())]);
     }
     menu.addSeparator();
 

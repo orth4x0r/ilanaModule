@@ -1230,7 +1230,7 @@ int main (int argc, char** argv)
             for (juce::PopupMenu::MenuItemIterator it (menu); it.next(); ++row)
                 if (it.getItem().subMenu != nullptr && route.getNumItems() == 0)
                     for (juce::PopupMenu::MenuItemIterator sub2 (*it.getItem().subMenu); sub2.next();)
-                        if (sub2.getItem().text == "Unipolar")
+                        if (sub2.getItem().text == "Up only")
                         {
                             route = *it.getItem().subMenu;
                             routeRow = row;

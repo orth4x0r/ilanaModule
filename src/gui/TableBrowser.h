@@ -109,7 +109,7 @@ public:
                 if (files->empty())
                     menu.addItem (-1, "The library is empty: run tools/import_surge_wavetables.py or save tables from the editor", false);
                 auto opts = IlanaTheme::menuOptions (hostParent.getComponent()).withTargetScreenArea (anchorArea);
-                menu.showMenuAsync (opts, [pick, files, hostParent] (int result)
+                MenuLook::show (menu, opts, [pick, files, hostParent] (int result)
                 {
                     if (hostParent != nullptr && result >= libraryItemBase && (size_t) (result - libraryItemBase) < files->size())
                         pick ((*files)[(size_t) (result - libraryItemBase)]);

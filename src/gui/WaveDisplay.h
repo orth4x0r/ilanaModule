@@ -695,7 +695,7 @@ public:
         juce::PopupMenu menu;
         addSliceItems (menu, -1);
         juce::Component::SafePointer<WaveDisplay> safeThis (this);
-        menu.showMenuAsync (IlanaTheme::menuOptions (&target),
+        MenuLook::show (menu, IlanaTheme::menuOptions (&target),
                             [safeThis] (int result)
                             {
                                 if (safeThis != nullptr && result >= sliceItemBase && result < sliceItemBase + 1000)
@@ -775,7 +775,7 @@ public:
 
         juce::Component::SafePointer<WaveDisplay> safeThis (this);
 
-        menu.showMenuAsync (IlanaTheme::menuOptions (&target),
+        MenuLook::show (menu, IlanaTheme::menuOptions (&target),
                             [safeThis, paramId, presets, slice] (int result)
                             {
                                 if (safeThis == nullptr || result <= 0)

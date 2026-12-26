@@ -28,7 +28,7 @@ inline std::optional<IlanaSynthAudioProcessor::ModuleSnapshot>& clipboard (Kind 
 inline void addItems (juce::PopupMenu& menu, IlanaSynthAudioProcessor& processor, Kind kind, int index,
                       std::function<void()> changed = {})
 {
-    if (menu.getNumItems() > 0)
+    if (MenuLook::hasRows (menu)) // (not right under the title)
         menu.addSeparator();
 
     const auto name = IlanaSynthAudioProcessor::moduleName (kind, index);
