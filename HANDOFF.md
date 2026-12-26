@@ -1,15 +1,15 @@
 # Current handoff
 
-Updated 2026-12-25. The source tree is the source of truth.
+Updated 2026-12-26. The source tree is the source of truth.
 
 **This repo is ilanaModule** (public since 2026-12-10, `orth4x0r/ilanaModule`): a copy of ilanaSynth with its full history, made 2026-12-06 for the Grid-style modular plugin (plan, mockups and ilana's calls: the links in `module/proof/README.md` and project memory). Remote `upstream` = `orth4x0r/ilanaSynth`. **Shared DSP is fixed only in ilanaSynth, then pulled here** (`git fetch upstream main && git merge upstream/main`); never fix ilanaSynth code in this repo. Third-party code: [THIRD-PARTY.md](THIRD-PARTY.md). Work on a branch and open a PR; the owner merges. Cloud sessions work on their assigned branch.
 
 **Keep this file short** (under about 80 lines): current state, next step, open issues, the rules and the gate command. Every session reads it first, so each long note costs every later session. Put a finished piece of work here as ONE line (what, PR, where its notes are); the full write-up goes at the top of [docs/MODULE-HISTORY.md](docs/MODULE-HISTORY.md), and State bullets older than the last three move there too.
 
 ## State
+- **Compiler back in the plugin (2026-12-26):** the installed ilanaModule plugins lacked libfaust (CODE boxes and split blocks silent) while the tests had it: an `include_guard (GLOBAL)` in `cmake/IlmFaust.cmake`. Now a configure with `ILANA_FAUST_DIR` that would leave the plugin without it stops, and `ilanaModulePluginTest <vst3>` plays a CODE box in the finished plugin (verify.sh, the build scripts, GitHub on Linux and Windows).
 - **Improvements 2 to 7 (2026-12-25, branch `claude/project-thread-lokt71`; ilana: "do al that"):** a 0 dBFS ceiling on the outputs, idle CPU nearly halved, tidier cards, an automatic Linux check on GitHub, this file cut from 69 KB. ilanaSynth's half: preset files are one undo step, long echoes, counted "+ n more".
 - **Bug hunt 5 (2026-12-25, PR 52):** dragging and folding groups, clicking a plugged port, the cable menu's Moves, host slots after an undo, cut-off DX7 names. Tests in `module/plugin/HandsTest.h`; `ilanaModuleUiTest --monkey [actions] [seed]` is a random hand on the real window. Notes at the end of docs/HANDOFF-HISTORY.md.
-- **Snap together (2026-12-23, PR 51; ilana's pick 3, spec `/mnt/project-files/ilanasynth/module-rethink-2026-12-23/source/3.js`):** boxes that touch are connected; the cables stay the truth, a snap without a cable behind it isn't one. Details in docs/MODULE-HISTORY.md.
 - Everything before that (roadmap steps 0-5, the eight identity features, preset import, the CLAUDE tab, bug rounds): [docs/MODULE-HISTORY.md](docs/MODULE-HISTORY.md), one entry each, with its files and tests.
 
 ## Where things are
@@ -40,7 +40,7 @@ tools/verify.sh           # the gate: build, ilanaModule engine + canvas tests, 
 tools/verify.sh --quick   # same without pluginval
 XWIN=/path/to/xwin-splat tools/win-syntax-check.sh <files>   # Windows-only compile errors (clang-cl, syntax only)
 ```
-The split and CODE boxes need libfaust: `sudo apt-get install llvm-18-dev`, `tools/module-proof/build-libfaust.sh`, then configure with `-DILANA_FAUST_DIR=$PWD/ext/faust`. Run `ilanaModuleEngineTest` from `build/`. GitHub runs the module's half on every pull request (`.github/workflows/module.yml`).
+The split and CODE boxes need libfaust: `sudo apt-get install llvm-18-dev`, `tools/module-proof/build-libfaust.sh`, then configure with `-DILANA_FAUST_DIR=$PWD/ext/faust`. Run `ilanaModuleEngineTest` from `build/`. GitHub runs the module's half on every pull request, on Linux and Windows (`.github/workflows/module.yml`).
 `tools/verify.sh --all` also builds the dev tools. On Windows: `tools/verify.ps1`. `ILANA_TEST_ONLY=fm ilanaTableTest` runs only the M5/M6/M6b tests (about a minute); `ILANA_TEST_ONLY=modulators` only M8.1's (likewise `piano`, `west`, `filtermodels`, `feedback`, `resample`); several groups: `ILANA_TEST_ONLY=sweep,oldstate` (all keys: `docs/ARCHITECTURE.md`, or give a wrong one to list them). `ILANA_TEST_ONLY=sampler` the sampler steps (`tests/SamplerTests.inc`), `ILANA_TEST_ONLY=polish` runs the release-polish regressions, `ILANA_TEST_ONLY=library` the factory library check (`ILANA_LIBRARY_LEVELS=1` prints each preset's level against the median), `ILANA_LEVEL_PROBE="A|B"` renders presets fresh and prints their levels, `ILANA_PARAM_TEXT=1` prints every parameter's help and its text at min/default/max, `ILANA_TEST_ONLY=ks` the string tests.
 
 ## Open issues

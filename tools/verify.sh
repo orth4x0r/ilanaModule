@@ -40,7 +40,7 @@ if [ ! -f build/CMakeCache.txt ]; then
 fi
 jobs="${ILANA_JOBS:-$(nproc 2> /dev/null || sysctl -n hw.ncpu 2> /dev/null || echo 4)}"
 # Only what the steps below run; the other dev tools are EXCLUDE_FROM_ALL.
-cmake --build build --parallel "$jobs" --target ilanaSynth_VST3 ilanaSynthFX_VST3 ilanaTableTest ilanaFxTest ilanaSnapshot ilanaFingerprint ilanaModuleEngineTest ilanaModuleUiTest ilanaModule_VST3
+cmake --build build --parallel "$jobs" --target ilanaSynth_VST3 ilanaSynthFX_VST3 ilanaTableTest ilanaFxTest ilanaSnapshot ilanaFingerprint ilanaModuleEngineTest ilanaModuleUiTest ilanaModulePluginTest ilanaModule_VST3
 if [ "$all" = 1 ]; then
     step "Build the other dev tools"
     cmake --build build --parallel "$jobs"
@@ -68,6 +68,12 @@ step "ilanaModule canvas tests"
 run_gui build/module/plugin/ilanaModuleUiTest_artefacts/Release/ilanaModuleUiTest > build/module-ui-test.txt 2>&1 \
     || { grep -E "FAIL" build/module-ui-test.txt | head -40; tail -5 build/module-ui-test.txt; exit 1; }
 tail -1 build/module-ui-test.txt
+
+if grep -q "^ILANA_FAUST_DIR:[A-Z]*=." build/CMakeCache.txt; then
+    step "ilanaModule, the built plugin (a CODE box plays)"
+    run_gui build/module/plugin/ilanaModulePluginTest_artefacts/Release/ilanaModulePluginTest \
+        build/module/plugin/ilanaModule_artefacts/Release/VST3/ilanaModule.vst3
+fi
 
 step "Unit tests"
 ILANA_CI=1 build/ilanaTableTest_artefacts/Release/ilanaTableTest | tee build/table-test.txt | grep -E "^FAIL|TESTS" || true
