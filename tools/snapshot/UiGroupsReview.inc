@@ -1037,8 +1037,8 @@ void uiGroup_REVIEW1 (UiCtx& ctx)
                         auto shapes = false;
                         for (auto* button : tools)
                         {
-                            close = button->getButtonText() == juce::String::fromUTF8 ("\xc3\x97") && button->isVisible() ? button : close;
-                            shapes = shapes || (button->getButtonText().startsWith ("SHAPES") && button->isVisible());
+                            close = button->getButtonText() == "Close" && button->isVisible() ? button : close;
+                            shapes = shapes || (button->getButtonText().startsWith ("Shapes") && button->isVisible());
                         }
                         expect (close != nullptr && shapes, "the remap editor has a close button and a shapes button");
                         if (close != nullptr)
@@ -1899,7 +1899,7 @@ void uiGroup_REVIEW1 (UiCtx& ctx)
             {
                 TableBrowser browser (processor, "osc1_table", IlanaTheme::accent());
                 browser.setLookAndFeel (&editor->getLookAndFeel());
-                browser.setSize (740, 520);
+                
                 const auto all = browser.getShownNames();
                 browser.setSearchText ("saw");
                 settle (100);

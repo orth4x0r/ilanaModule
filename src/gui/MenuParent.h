@@ -44,4 +44,13 @@ inline juce::Component* calloutParent (juce::Component& anchor)
             return c;
     return anchor.getTopLevelComponent();
 }
+
+// Where a window over the page goes in its call-out parent: the page's cards, under the top bar and above the source
+// chips. The editor keeps it in "ilanaPageArea"; without one, the parent less a margin.
+inline void setWindowArea (juce::Component& parent, juce::Rectangle<int> area) { parent.getProperties().set ("ilanaPageArea", area.toString()); }
+inline juce::Rectangle<int> windowArea (const juce::Component& parent)
+{
+    const auto area = juce::Rectangle<int>::fromString (parent.getProperties()["ilanaPageArea"].toString());
+    return area.isEmpty() ? parent.getLocalBounds().reduced (14, 54) : area; // off-grid
+}
 } // namespace IlanaTheme

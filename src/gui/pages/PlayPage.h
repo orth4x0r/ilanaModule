@@ -435,10 +435,8 @@ public:
     void mouseDown (const juce::MouseEvent& event) override;
 
     static juce::Colour colour() { return juce::Colour (0xff3fd0e6); }
-    // (Packed as the other pop-ups, UI review 26: four 48 px cells, PLAY's knob pitch, not spread over 262 px;
-    // 2026-12-23: LOOSE's switch is a fifth cell in the row, not a line of its own under it.)
-    static constexpr int cell = 48, switchCell = 72, width = 4 * cell + switchCell + 2 * 8 + 6, height = 82, headerHeight = Space::cardHeaderOsc;
-    static constexpr float dialSize = 28.0f;
+    // (The pop-ups' look, 2026-12-26: the four knobs in PLAY's size and LOOSE's switch, a fifth cell in the row.)
+    static constexpr int cell = 66, switchCell = 92, width = 4 * cell + switchCell + 2 * 14, headerHeight = WindowLook::title, height = headerHeight + 76;
 
     void paint (juce::Graphics& g) override;
 
@@ -449,7 +447,7 @@ public:
 private:
     std::vector<std::unique_ptr<KnobControl>> knobs;
     ToggleControl looseBoth;
-    GlyphButton closeButton { juce::String::fromUTF8 ("\xc3\x97") };
+    WindowParts::GlyphButton closeButton { WindowParts::GlyphButton::Glyph::cross, juce::String::fromUTF8 ("\xc3\x97") };
 };
 
 // A name in PLAY's STRINGS / KEYS / BODY / BOARD list: opens its settings beside the list.
@@ -474,7 +472,6 @@ public:
     std::function<bool (juce::Component*)> isOwnPart;
 
     void paint (juce::Graphics& g) override;
-    void paintOverChildren (juce::Graphics& g) override;
     void visibilityChanged() override;
     void mouseDown (const juce::MouseEvent& event) override;
 };

@@ -632,7 +632,7 @@ void FmPage::showAddRouteMenu ()
         }
         menu.addSubMenu (source < 0 ? juce::String ("NOISE into") : "OSC " + juce::String (source + 1) + " into", into);
     }
-    menu.showMenuAsync (IlanaTheme::menuOptions (addRouteLink));
+    MenuLook::show (menu, IlanaTheme::menuOptions (addRouteLink));
 }
 
 void FmPage::layoutRoutes ()

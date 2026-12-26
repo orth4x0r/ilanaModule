@@ -2,12 +2,11 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
-#include "IlanaLookAndFeel.h"
+#include "WindowParts.h"
 
 // A small confirm over the whole window, in the theme (UI review 4, S1):
-// a title, one line of text, a "Don't show this again" tick and two
-// buttons, or three with an alternative ("SAVE AND LOAD", review 6). Button
-// names are upper case, as everywhere in the UI (review 8, S8-23). Return confirms,
+// a title, one line of text, a "Stop asking" switch and two buttons, or
+// three with an alternative ("Save and load", review 6). Return confirms,
 // Esc or a click outside the panel cancels. The editor shows it before a
 // preset load or a new random patch replaces an edited patch, and to report
 // a DX7 bank import.
@@ -18,7 +17,6 @@ public:
     {
         confirmButton.onClick = [this] { finish (true); };
         cancelButton.onClick = [this] { finish (false); };
-        cancelButton.setButtonText ("CANCEL");
         alternativeButton.onClick = [this]
         {
             auto done = std::move (alternative);
@@ -29,10 +27,6 @@ public:
             if (done != nullptr)
                 done();
         };
-
-        // The tour's words for the same tick (review 8, S8-23).
-        dontAskAgain.setButtonText ("Don't show this again");
-        dontAskAgain.setColour (juce::ToggleButton::textColourId, IlanaTheme::Ui::text2);
 
         for (auto* component : std::initializer_list<juce::Component*> { &confirmButton, &cancelButton, &dontAskAgain })
             addAndMakeVisible (component);
@@ -73,26 +67,18 @@ public:
         message = messageText;
         callback = std::move (callbackIn);
         alternative = choices.onAlternative;
-        confirmButton.setButtonText (choices.confirmText.toUpperCase());
-        cancelButton.setButtonText (choices.cancelText.toUpperCase());
-        alternativeButton.setButtonText (choices.alternativeText.toUpperCase());
+        confirmButton.setButtonText (choices.confirmText);
+        cancelButton.setButtonText (choices.cancelText);
+        alternativeButton.setButtonText (choices.alternativeText);
         alternativeButton.setVisible (choices.alternativeText.isNotEmpty() && alternative != nullptr);
         dontAskAgain.setVisible (choices.offerDontAsk);
         dontAskAgain.setToggleState (false, juce::dontSendNotification);
         resized();
 
-        // The way on, solid in the accent as the tour's GOT IT is; with a
-        // safe alternative (SAVE AND LOAD), that one is solid and the
+        // The way on is filled in the accent; with a safe alternative ("Save and load") that one is, and the
         // destructive way on is plain (UI review 9, V9-15).
-        const auto solid = alternativeButton.isVisible() ? &alternativeButton : &confirmButton;
-        const auto plain = alternativeButton.isVisible() ? &confirmButton : nullptr;
-        solid->setColour (juce::TextButton::buttonColourId, IlanaTheme::accent());
-        solid->setColour (juce::TextButton::textColourOffId, IlanaTheme::Ui::header);
-        if (plain != nullptr)
-        {
-            plain->setColour (juce::TextButton::buttonColourId, IlanaTheme::Ui::raised);
-            plain->setColour (juce::TextButton::textColourOffId, IlanaTheme::Ui::text);
-        }
+        alternativeButton.setMain (true);
+        confirmButton.setMain (! alternativeButton.isVisible());
 
         if (auto* parent = getParentComponent())
             setBounds (parent->getLocalBounds());
@@ -124,14 +110,14 @@ public:
     juce::String getTitle() const { return title; }
 
     // As tall as what it says (review 7: a fixed height left an empty band
-    // under a one-line message). Three buttons need the tick on a line of
-    // its own.
+    // under a one-line message), as wide as its buttons and its switch need.
     juce::Rectangle<int> panelBounds() const
     {
-        const auto three = alternativeButton.isVisible();
-        const auto width = juce::jmin (three ? 470 : 420, getWidth() - 32);
-        const auto tickLine = three && dontAskAgain.isVisible() ? 24 + 8 : 0;
-        return getLocalBounds().withSizeKeepingCentre (width, 16 + 24 + 6 + messageHeight (width - 40) + 14 + tickLine + 30 + 16);
+        auto keys = 2 * pad + (dontAskAgain.isVisible() ? switchRoom : 0);
+        for (const auto* button : { &cancelButton, &confirmButton, &alternativeButton })
+            keys += isOffered (*button) ? widthOf (*button) + Space::s8 : 0;
+        const auto width = juce::jmin (juce::jmax (430, keys), getWidth() - 32); // off-grid
+        return getLocalBounds().withSizeKeepingCentre (width, 14 + 26 + 4 + messageHeight (width - 2 * pad) + 20 + 28 + pad);
     }
 
     // As many lines as the message wraps to (up to 8; a report from tell() can be long).
@@ -142,7 +128,7 @@ public:
 
     int messageLines (int width) const
     {
-        const juce::Font font (IlanaTheme::font (IlanaTheme::TextSize::body));
+        const juce::Font font (IlanaTheme::font (textSize));
         auto lines = 0;
         for (const auto& paragraph : juce::StringArray::fromLines (message))
             lines += juce::jmax (1, (int) std::ceil ((double) juce::GlyphArrangement::getStringWidthInt (font, paragraph) / juce::jmax (1.0, width * 0.95)));
@@ -151,47 +137,32 @@ public:
 
     void resized() override
     {
-        auto area = panelBounds().reduced (20, 16);
-        auto bottom = area.removeFromBottom (30);
-        confirmButton.setBounds (bottom.removeFromRight (124));
-        bottom.removeFromRight (8);
-
-        if (alternativeButton.isVisible())
-        {
-            alternativeButton.setBounds (bottom.removeFromRight (124));
-            bottom.removeFromRight (8);
-        }
-
-        cancelButton.setBounds (bottom.removeFromRight (90));
-        cancelButton.setVisible (cancelButton.getButtonText().isNotEmpty());
-
-        if (alternativeButton.isVisible())
-        {
-            area.removeFromBottom (8);
-            dontAskAgain.setBounds (area.removeFromBottom (24).withWidth (200).translated (IlanaLookAndFeel::tickBoxInset, 0));
-        }
-        else
-            dontAskAgain.setBounds (bottom.withTrimmedRight (8).withTrimmedLeft (IlanaLookAndFeel::tickBoxInset));
+        auto keys = panelBounds().reduced (pad).removeFromBottom (28); // off-grid
+        dontAskAgain.setBounds (keys.withWidth (dontAskAgain.preferredWidth()));
+        cancelButton.setVisible (isOffered (cancelButton));
+        // (Cancel first, the way on last.)
+        for (auto* button : { alternativeButton.isVisible() ? &alternativeButton : &confirmButton,
+                              alternativeButton.isVisible() ? &confirmButton : &cancelButton,
+                              alternativeButton.isVisible() ? &cancelButton : nullptr })
+            if (button != nullptr && isOffered (*button))
+            {
+                button->setBounds (keys.removeFromRight (widthOf (*button)));
+                keys.removeFromRight (Space::s8);
+            }
     }
 
     void paint (juce::Graphics& g) override
     {
         g.fillAll (juce::Colours::black.withAlpha (0.55f));
-
         const auto panel = panelBounds().toFloat();
-        g.setColour (IlanaTheme::Ui::panel);
-        g.fillRoundedRectangle (panel, 10.0f);
-        g.setColour (IlanaTheme::accent().withAlpha (0.6f));
-        g.drawRoundedRectangle (panel.reduced (0.5f), 10.0f, 1.5f);
+        FloatShadow::paintUnder (g, panel, WindowParts::radius);
+        WindowParts::paintCard (g, panel);
 
-        auto area = panel.toNearestInt().reduced (20, 16);
-        g.setColour (IlanaTheme::Ui::text);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::large, true));
-        g.drawText (title, area.removeFromTop (24), juce::Justification::centredLeft);
-
-        area.removeFromTop (6);
+        auto area = panel.toNearestInt().reduced (pad, 0).withTrimmedTop (14); // off-grid
+        WindowParts::words (g, title, area.removeFromTop (26), 19.7f, IlanaTheme::Ui::text, true); // off-grid
+        area.removeFromTop (Space::s4);
         g.setColour (IlanaTheme::Ui::text2);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::body));
+        g.setFont (IlanaTheme::font (textSize));
         const auto lines = messageLines (area.getWidth());
         IlanaTheme::drawFitted (g, message, area.removeFromTop (20 * lines), juce::Justification::topLeft, lines);
     }
@@ -240,13 +211,7 @@ public:
     // editor (a test tool) it falls back to the alert box.
     static void tell (juce::Component* anchor, const juce::String& titleText, const juce::String& messageText)
     {
-        ConfirmOverlay* overlay = nullptr;
-        for (auto* c = anchor; c != nullptr && overlay == nullptr; c = c->getParentComponent())
-            for (auto* child : c->getChildren())
-                if (auto* found = dynamic_cast<ConfirmOverlay*> (child))
-                    overlay = found;
-        if (overlay == nullptr)
-            overlay = latest().getComponent();
+        auto* overlay = over (anchor);
         if (overlay == nullptr || overlay->isAsking())
         {
             juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, titleText, messageText, {}, anchor);
@@ -257,6 +222,16 @@ public:
         choices.cancelText = {};
         choices.offerDontAsk = false;
         overlay->ask (titleText, messageText, choices, [] (bool, bool) {});
+    }
+
+    // The overlay of the editor `anchor` sits in, else the most recent editor's (none in a test tool).
+    static ConfirmOverlay* over (juce::Component* anchor)
+    {
+        for (auto* c = anchor; c != nullptr; c = c->getParentComponent())
+            for (auto* child : c->getChildren())
+                if (auto* found = dynamic_cast<ConfirmOverlay*> (child))
+                    return found;
+        return latest().getComponent();
     }
 
     void parentHierarchyChanged() override
@@ -272,8 +247,13 @@ private:
         return overlay;
     }
 
-    juce::TextButton confirmButton, cancelButton, alternativeButton;
-    juce::ToggleButton dontAskAgain;
+    static constexpr int pad = Space::s16, switchRoom = 118; // off-grid
+    static constexpr float textSize = 14.8f;
+    static bool isOffered (const juce::Button& button) { return button.getButtonText().isNotEmpty(); }
+    static int widthOf (const juce::Button& button) { return juce::jmax (76, WindowParts::textWidth (button.getButtonText(), 15.3f, true) + 28); } // off-grid
+
+    WindowParts::ActionButton confirmButton { {}, true }, cancelButton, alternativeButton { {}, true };
+    WindowParts::WordSwitch dontAskAgain { "Stop asking", true };
     juce::String title, message;
     Callback callback;
     std::function<void()> alternative;

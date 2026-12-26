@@ -2,10 +2,16 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <functional>
+#include <map>
+#include <vector>
+
 #include "../PluginProcessor.h"
 #include "../dsp/BuiltInTables.h"
 #include "../dsp/TableFactory.h"
 #include "IlanaLookAndFeel.h"
+#include "TableStack.h"
+#include "WindowParts.h"
 
 // Where the editor keeps its settings (set while an editor exists): the
 // browser's favourites live there, as the preset browser's do.
@@ -15,225 +21,171 @@ inline juce::PropertiesFile*& tableBrowserSettings()
     return file;
 }
 
-// Every wavetable at a glance, grouped by category, each drawn from its
-// first and middle frames. Click one to load it into the oscillator; the
-// star keeps it under FAVOURITES at the top, and HEAR plays the table under
-// the pointer (restored when you leave without picking). After the User
-// tables come the built-in packs (BuiltInTables); picking one copies it into
-// a free User slot. The search field
-// above narrows it to the tables whose name or group match.
+// The wavetables, over the page like the preset picker (ilana 2026-12-26): the groups down the left side, every table
+// as its stack of frames. A click puts the table in the oscillator and plays a note with it ("Hear on click"), and the
+// window stays for the next try; a double click or Return keeps it and closes. The star puts it under Favourites,
+// Mine holds this patch's own tables, and after the synth's groups come the built-in packs (BuiltInTables).
 class TableBrowser : public juce::Component,
                      private juce::Timer
 {
 public:
-    ~TableBrowser() override
-    {
-        restoreOriginal();
-        setLookAndFeel (nullptr);
-    }
-
     TableBrowser (IlanaSynthAudioProcessor& p, juce::String parameterIdIn, juce::Colour colourIn)
         : processorRef (p), parameterId (std::move (parameterIdIn)), colour (colourIn)
     {
-        search.setTextToShowWhenEmpty ("Search tables", IlanaTheme::Ui::text3);
-        search.setColour (juce::TextEditor::backgroundColourId, IlanaTheme::Ui::well);
-        search.setColour (juce::TextEditor::outlineColourId, IlanaTheme::Ui::line);
-        search.setColour (juce::TextEditor::focusedOutlineColourId, colour.withAlpha (0.6f));
-        search.setColour (juce::TextEditor::textColourId, IlanaTheme::Ui::text);
-        search.setFont (juce::Font (IlanaTheme::font (IlanaTheme::TextSize::body)));
-        search.setIndents (8, 5);
-        search.onTextChange = [this] { buildLayout(); };
+        using namespace WindowParts;
+        styleSearch (search, "Search tables", colour);
+        search.onTextChange = [this] { rebuild(); };
         search.onReturnKey = [this]
         {
-            // Return takes the only match, or the first one.
-            if (! items.empty())
+            // Return takes the first match, or keeps the table playing.
+            if (! search.isEmpty() && ! items.empty())
                 pick (items.front().choice);
+            close();
         };
-        search.onEscapeKey = [this]
-        {
-            if (! search.isEmpty())
-                search.setText ({}, true);
-            else if (auto* callOut = findParentComponentOfClass<juce::CallOutBox>())
-                callOut->dismiss();
-        };
+        search.onEscapeKey = [this] { escape(); };
         addAndMakeVisible (search);
 
-        // HEAR: hovering a table plays it (review 9, S9-19).
-        hearButton.setButtonText ("HEAR");
-        hearButton.setClickingTogglesState (true);
-        hearButton.setTooltip ("Hear tables\nOn: resting the pointer on a table plays a note with it, in this oscillator.\n"
-                               "Leaving without picking puts the old table back.");
-        hearButton.onClick = [this]
+        hearSwitch.onColour = colour;
+        hearSwitch.setToggleState (tableBrowserSettings() == nullptr || tableBrowserSettings()->getBoolValue ("tableHearOnClick", true), juce::dontSendNotification);
+        hearSwitch.setTooltip ("Hear on click\nPlay a note with the table each time you pick one.");
+        hearSwitch.onClick = [this]
         {
-            audition = hearButton.getToggleState();
-
-            if (! audition)
-                restoreOriginal();
+            if (! hearSwitch.getToggleState())
+                stopNote();
+            if (tableBrowserSettings() != nullptr)
+                tableBrowserSettings()->setValue ("tableHearOnClick", hearSwitch.getToggleState());
         };
-        addAndMakeVisible (hearButton);
+        addAndMakeVisible (hearSwitch);
 
-        // LOAD...: the oscillator's own loader, one step from here (review
-        // 11, S11-7); shown when the caller gives one.
-        loadButton.setButtonText ("LOAD...");
+        closeButton.setTooltip ("Close (Esc)");
+        closeButton.onClick = [this] { close(); };
+        addAndMakeVisible (closeButton);
+
         loadButton.setTooltip ("Load a wavetable (.wav of single-cycle frames), or turn any recording into a wavetable");
-        loadButton.onClick = [this]
-        {
-            auto load = onLoad;
-            if (auto* callOut = findParentComponentOfClass<juce::CallOutBox>())
-                callOut->dismiss();
-            if (load != nullptr)
-                juce::MessageManager::callAsync (load);
-        };
-        addChildComponent (loadButton);
+        loadButton.onClick = [this] { closeThen (onLoad); };
+        editButton.setTooltip ("Draw and shape this table's frames in the wavetable editor (a factory table is copied first)");
+        editButton.onClick = [this] { closeThen (onEdit); };
+        libraryButton.setTooltip ("Your wavetable library (Documents/ilanaSynth Wavetables), in folders: pick one to load it into this patch");
+        libraryButton.onClick = [this] { openLibrary(); };
+        for (auto* button : { &loadButton, &editButton, &libraryButton })
+            addChildComponent (button);
 
-        // LIBRARY: every table of Documents/ilanaSynth Wavetables in folders
-        // (packs, families), one pick loads it into a free User slot.
-        libraryButton.setButtonText ("LIBRARY");
-        libraryButton.setTooltip ("Your wavetable library (Documents/ilanaSynth Wavetables), in folders: pick one to load it into a free User slot");
-        libraryButton.onClick = [this]
+        groups.marks = false;
+        groups.onSelect = [this] (const juce::String& key)
         {
-            auto pick = onLibraryPick;
-            const auto anchorArea = anchor;
-            juce::Component::SafePointer<juce::Component> hostParent (IlanaTheme::calloutParent (*this));
-            if (auto* callOut = findParentComponentOfClass<juce::CallOutBox>())
-                callOut->dismiss();
-            if (pick == nullptr)
-                return;
-            juce::MessageManager::callAsync ([pick, anchorArea, hostParent]
-            {
-                if (hostParent == nullptr)
-                    return;
-                auto files = std::make_shared<std::vector<juce::File>>();
-                juce::PopupMenu menu;
-                buildLibraryMenu (WavetableDoc::getLibraryFolder(), menu, *files);
-                if (files->empty())
-                    menu.addItem (-1, "The library is empty: run tools/import_surge_wavetables.py or save tables from the editor", false);
-                auto opts = IlanaTheme::menuOptions (hostParent.getComponent()).withTargetScreenArea (anchorArea);
-                menu.showMenuAsync (opts, [pick, files, hostParent] (int result)
-                {
-                    if (hostParent != nullptr && result >= libraryItemBase && (size_t) (result - libraryItemBase) < files->size())
-                        pick ((*files)[(size_t) (result - libraryItemBase)]);
-                });
-            });
+            group = key;
+            rebuild();
+            viewport.setViewPosition (0, 0);
         };
-        addChildComponent (libraryButton);
+        addAndMakeVisible (groups);
 
         content.owner = this;
         viewport.setViewedComponent (&content, false);
         viewport.setScrollBarsShown (true, false);
         viewport.setScrollBarThickness (8);
         addAndMakeVisible (viewport);
-        buildLayout();
-        setSize (740, 520);
+        setWantsKeyboardFocus (true);
+        shown = current();
+        setSize (1032, 584);
+        startTimerHz (10);
     }
 
-    // The LOAD... and LIBRARY buttons show when their callbacks are given.
-    void setLoaders (std::function<void()> onLoadIn, std::function<void (const juce::File&)> onLibraryPickIn)
+    ~TableBrowser() override
+    {
+        stopNote();
+        setLookAndFeel (nullptr);
+    }
+
+    // The words at the foot show when their callbacks are given.
+    void setLoaders (std::function<void()> onLoadIn, std::function<void (const juce::File&)> onLibraryPickIn, std::function<void()> onEditIn = {})
     {
         onLoad = std::move (onLoadIn);
         onLibraryPick = std::move (onLibraryPickIn);
+        onEdit = std::move (onEditIn);
         loadButton.setVisible (onLoad != nullptr);
         libraryButton.setVisible (onLibraryPick != nullptr);
+        editButton.setVisible (onEdit != nullptr);
         resized();
     }
 
-    // Opens the browser in a call-out next to the given component.
+    // Opens the browser over the page of the editor the component is in.
     static void show (IlanaSynthAudioProcessor& processor, const juce::String& parameterId, juce::Colour colour,
                       juce::Component& target, std::function<void()> onLoadIn = {},
-                      std::function<void (const juce::File&)> onLibraryPickIn = {})
+                      std::function<void (const juce::File&)> onLibraryPickIn = {}, std::function<void()> onEditIn = {})
     {
-        auto browser = std::make_unique<TableBrowser> (processor, parameterId, colour);
-        browser->setLoaders (std::move (onLoadIn), std::move (onLibraryPickIn));
-        browser->anchor = target.getScreenBounds();
         auto* parent = IlanaTheme::calloutParent (target);
-        // The call-out is not guaranteed to sit in the editor's tree, so the
-        // browser takes the editor's look itself (HEAR and the scroll bar
-        // were the stock widgets: V10-12).
+        if (parent == nullptr)
+            return;
+        auto* browser = new TableBrowser (processor, parameterId, colour); // (the modal manager deletes it once it is closed)
+        browser->setLoaders (std::move (onLoadIn), std::move (onLibraryPickIn), std::move (onEditIn));
         browser->setLookAndFeel (&target.getLookAndFeel());
-
-        // Grow with the plugin window so the previews stay readable at any
-        // UI zoom (the call-out is not scaled with the editor's content), but
-        // leave the patch around it in view (ilana 2026-11-18: at 86 % x 80 %
-        // it was "too big").
-        if (parent != nullptr)
-            browser->setSize (juce::jmax (740, juce::roundToInt ((float) parent->getWidth() * 0.7f)),
-                              juce::jmax (500, juce::roundToInt ((float) parent->getHeight() * 0.66f)));
-
-        auto& callOut = juce::CallOutBox::launchAsynchronously (std::move (browser),
-                                                                parent != nullptr ? parent->getLocalArea (&target, target.getLocalBounds())
-                                                                                  : target.getScreenBounds(),
-                                                                parent);
-        callOut.setLookAndFeel (&target.getLookAndFeel());
+        parent->addAndMakeVisible (browser);
+        FloatShadow::attach (*browser, WindowParts::radius);
+        browser->setBounds (IlanaTheme::windowArea (*parent));
+        browser->enterModalState (false, nullptr, true);
+        browser->search.grabKeyboardFocus();
+        browser->showCurrent();
     }
+
+    void close()
+    {
+        stopNote();
+        if (isCurrentlyModal (false))
+            exitModalState (0);
+    }
+
+    void inputAttemptWhenModal() override { close(); }
 
     void resized() override
     {
-        // The top bar scales with the tiles (the call-out is not scaled with the editor's content).
-        scale = juce::jlimit (1.0f, 2.5f, (float) getWidth() / 728.0f);
-        const auto scaled = [this] (int units) { return juce::roundToInt ((float) units * scale); };
-        const auto place = [this] (juce::Component& button, juce::Rectangle<int> at)
-        {
-            button.setTransform (juce::AffineTransform::scale (scale));
-            // (The transform scales the position too, so the bounds are given in the scaled units.)
-            button.setBounds (juce::roundToInt ((float) at.getX() / scale), juce::roundToInt ((float) at.getY() / scale),
-                              juce::roundToInt ((float) at.getWidth() / scale), juce::roundToInt ((float) at.getHeight() / scale));
-        };
+        // (off-grid: the picture's own numbers)
+        const auto side = 196;
+        closeButton.setBounds (getWidth() - 32, 5, 24, 24);
+        const auto hearWidth = hearSwitch.preferredWidth();
+        hearSwitch.setBounds (closeButton.getX() - Space::s12 - hearWidth, 6, hearWidth, 22);
+        searchBox = { side + 4, 6, juce::jmin (420, hearSwitch.getX() - side - Space::s16), 24 };
+        search.setBounds (searchBox.withTrimmedLeft (28).withTrimmedRight (Space::s4));
 
-        auto area = getLocalBounds();
-        auto searchRow = area.removeFromTop (scaled (34)).reduced (scaled (6), scaled (4));
-        place (hearButton, searchRow.removeFromRight (scaled (70)));
-        searchRow.removeFromRight (scaled (6));
-        if (loadButton.isVisible())
-        {
-            place (loadButton, searchRow.removeFromRight (scaled (80)));
-            searchRow.removeFromRight (scaled (6));
-        }
-        if (libraryButton.isVisible())
-        {
-            place (libraryButton, searchRow.removeFromRight (scaled (80)));
-            searchRow.removeFromRight (scaled (6));
-        }
-        search.setFont (juce::Font (IlanaTheme::font (IlanaTheme::TextSize::body * scale)));
-        search.setIndents (scaled (8), scaled (5));
-        search.setBounds (searchRow);
-        // The category chips stay put above the scrolling tiles.
-        chipRow = area.removeFromTop (scaled (28)).reduced (scaled (6), scaled (2));
-        viewport.setBounds (area);
-        buildLayout();
+        const auto foot = getHeight() - footHeight;
+        groups.setBounds (Space::s6, 34, 178, foot - 34 - Space::s8);
+        viewport.setBounds (side, 40, getWidth() - side - Space::s6, foot - 40 - Space::s4);
+
+        auto x = Space::s12;
+        for (auto* button : { &loadButton, &editButton, &libraryButton })
+            if (button->isVisible())
+            {
+                button->setBounds (x, foot + 1, button->preferredWidth(), footHeight - 1);
+                x = button->getRight() + 20;
+            }
+        rebuild();
     }
 
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (IlanaTheme::Ui::panel);
-
-        for (const auto& chip : chips)
-        {
-            const auto box = chip.bounds.toFloat();
-            g.setColour (IlanaTheme::Ui::raised);
-            g.fillRoundedRectangle (box, box.getHeight() * 0.5f);
-            g.setColour (IlanaTheme::Ui::line);
-            g.drawRoundedRectangle (box.reduced (0.5f), box.getHeight() * 0.5f, 1.0f);
-            g.setColour (IlanaTheme::Ui::text2);
-            g.setFont (IlanaTheme::pillFont().withHeight (IlanaTheme::pillFont().getHeight() * scale));
-            g.drawText (chip.text, box, juce::Justification::centred);
-        }
+        using namespace WindowParts;
+        paintCard (g, getLocalBounds().toFloat(), false);
+        const juce::Rectangle<int> title (Space::s12, 0, 180, 36);
+        words (g, "TABLES", title, titleSize, colour, true);
+        words (g, "for " + oscName(), title.withTrimmedLeft (textWidth ("TABLES", titleSize, true) + Space::s8), 14.2f, IlanaTheme::Ui::text3);
+        paintSearch (g, searchBox.toFloat());
+        paintRule (g, { Space::s12, getHeight() - footHeight, getWidth() - 2 * Space::s12, 1 });
+        words (g, juce::String (items.size()) + (items.size() == 1 ? " table" : " tables"),
+               { getWidth() - 212, getHeight() - footHeight + 1, 200, footHeight - 1 }, noteSize, IlanaTheme::Ui::text3, false, juce::Justification::centredRight);
     }
 
-    void mouseUp (const juce::MouseEvent& event) override
+    bool keyPressed (const juce::KeyPress& key) override
     {
-        for (const auto& chip : chips)
-            if (chip.bounds.contains (event.getPosition()))
-                viewport.setViewPosition (0, juce::jmax (0, chip.y - 4));
-    }
-
-    // Typing goes straight to the search once the browser is up.
-    void parentHierarchyChanged() override
-    {
-        juce::MessageManager::callAsync ([safeThis = juce::Component::SafePointer<TableBrowser> (this)]
-        {
-            if (safeThis != nullptr && safeThis->isShowing())
-                safeThis->search.grabKeyboardFocus();
-        });
+        if (key == juce::KeyPress::escapeKey)
+            escape();
+        else if (key == juce::KeyPress::returnKey)
+            close();
+        else if (key == juce::KeyPress::leftKey || key == juce::KeyPress::rightKey)
+            step (key == juce::KeyPress::rightKey ? 1 : -1);
+        else if (key == juce::KeyPress::upKey || key == juce::KeyPress::downKey)
+            step (key == juce::KeyPress::downKey ? columns : -columns);
+        else
+            return false;
+        return true;
     }
 
     // How a factory table's name shows here: spaced Title Case ("DriveSaw"
@@ -267,41 +219,35 @@ public:
         return words.joinIntoString (" ");
     }
 
-    // For the tests: the search, the tables shown, and picking a built-in table.
+    // For the tests: the search, a group, the tables shown, and picking a built-in table.
     void pickBuiltInTable (int index) { pick (builtInBase() + index); }
-
     void setSearchText (const juce::String& text) { search.setText (text, true); }
+    void selectGroup (const juce::String& key) { groups.selected = key; groups.repaint(); groups.onSelect (key); }
+
+    juce::StringArray getGroups() const
+    {
+        juce::StringArray keys;
+        for (const auto& entry : groups.entries)
+            keys.add (entry.key);
+        return keys;
+    }
 
     juce::StringArray getShownNames() const
     {
-        juce::StringArray shown;
-
+        juce::StringArray names;
         for (const auto& item : items)
-            shown.add (item.name);
-
-        return shown;
+            names.add (item.name);
+        return names;
     }
 
 private:
+    static constexpr int footHeight = 28, columns = 6, rowStep = 129, tileHeight = 124; // off-grid
+    inline static const juce::String favouritesKey { "*fav" }, mineKey { "*mine" };
+
     struct Item
     {
         int choice = 0;
-        juce::String name;
-        juce::Rectangle<int> bounds;
-    };
-
-    struct Heading
-    {
-        juce::String text;
-        juce::Rectangle<int> bounds;
-        juce::String chip; // the jump chip's label; empty: none (a built-in pack's folders share its chip)
-    };
-
-    struct Chip
-    {
-        juce::String text;
-        juce::Rectangle<int> bounds;
-        int y = 0;
+        juce::String name, group, folder;
     };
 
     struct Content : public juce::Component,
@@ -309,488 +255,383 @@ private:
     {
         TableBrowser* owner = nullptr;
 
-        // A long table name is cut in its tile: the tip carries all of it.
-        juce::String getTooltip() override { return owner != nullptr ? owner->hoveredName() : juce::String(); }
+        // A long table name is cut in its tile: the tip carries all of it, and the folder a pack keeps it in.
+        juce::String getTooltip() override
+        {
+            const auto* item = owner != nullptr ? owner->itemAtIndex (owner->hovered) : nullptr;
+            return item == nullptr ? juce::String() : owner->overStar ? "Favourite" : item->name + (item->folder.isNotEmpty() ? "\n" + item->folder : juce::String());
+        }
 
-        void paint (juce::Graphics& g) override { owner->paintContent (g); }
+        void paint (juce::Graphics& g) override { owner->paintTiles (g); }
         void mouseMove (const juce::MouseEvent& event) override { owner->hoverAt (event.getPosition()); }
         void mouseExit (const juce::MouseEvent&) override { owner->hoverAt ({ -1, -1 }); }
-        void mouseUp (const juce::MouseEvent& event) override { owner->pickAt (event.getPosition()); }
+        void mouseUp (const juce::MouseEvent& event) override { if (! event.mouseWasDraggedSinceMouseDown()) owner->clickAt (event.getPosition()); }
+        void mouseDoubleClick (const juce::MouseEvent& event) override { if (! owner->overStar && owner->indexAt (event.getPosition()) >= 0) owner->close(); }
     };
 
-    // One heading and its tiles, laid out from y down.
-    void addGroup (std::vector<Item>& group, const juce::String& heading, const juce::String& chip, int& y, int width,
-                   int columns, int cellWidth, int cellHeight, int headingHeight)
+    // ---------------------------------------------------------------- the lists
+
+    std::vector<Item> allItems() const
     {
-        headings.push_back ({ heading, { 8, y, width, headingHeight }, chip });
-        y += headingHeight + 2;
-
-        for (size_t i = 0; i < group.size(); ++i)
-        {
-            const auto column = (int) i % columns;
-
-            if (column == 0 && i > 0)
-                y += cellHeight + 6;
-
-            group[i].bounds = { 4 + column * cellWidth, y, cellWidth - 6, cellHeight };
-            items.push_back (group[i]);
-        }
-
-        y += cellHeight + juce::roundToInt (14.0f * scale);
-    }
-
-    void buildLayout()
-    {
-        items.clear();
-        headings.clear();
-        lastPack = {};
-
+        std::vector<Item> all;
         const auto names = TableFactory::getFactoryTableNames();
         const auto categories = TableFactory::getFactoryTableCategories();
-        auto order = TableFactory::getCategoryOrder();
-        order.add ("User");
-
-        const auto width = juce::jmax (200, viewport.getWidth() - 12);
-        const auto words = juce::StringArray::fromTokens (search.getText().trim().toLowerCase(), " ", "");
-        const auto matches = [&words] (const juce::String& name, const juce::String& category)
-        {
-            const auto haystack = (name + " " + category).toLowerCase();
-
-            for (const auto& word : words)
-                if (! haystack.contains (word))
-                    return false;
-
-            return true;
-        };
-        // Cells grow with the browser; ~140 px wide at the smallest size.
-        scale = juce::jlimit (1.0f, 2.5f, (float) width / 728.0f);
-        const auto columns = juce::jlimit (4, 6, width / juce::roundToInt (140.0f * scale));
-        const auto cellWidth = width / columns;
-        const auto cellHeight = juce::roundToInt ((float) cellWidth * 0.55f);
-        const auto headingHeight = juce::roundToInt (22.0f * scale);
-        auto y = 6;
-
-        // FAVOURITES first, when the editor keeps settings and any is starred.
-        auto groups = order;
-        std::vector<Item> favourites;
-
-        if (tableBrowserSettings() != nullptr)
-        {
+        for (const auto& category : TableFactory::getCategoryOrder())
             for (int i = 0; i < names.size(); ++i)
-                if (isFavourite (names[i]) && matches (displayName (i, names[i]) + " " + names[i], "favourites"))
-                    favourites.push_back ({ i, displayName (i, names[i]), {} });
+                if (categories[i] == category)
+                    all.push_back ({ i, displayName (i, names[i]), category, {} });
 
-            if (! favourites.empty())
-                groups.insert (0, "Favourites");
-        }
+        // Only the slots that hold a table: the rest are empty names.
+        for (int slot = 0; slot < IlanaSynthAudioProcessor::numUserSlots; ++slot)
+            if (processorRef.isUserSlotEdited (slot) || names.size() + slot == current())
+                all.push_back ({ names.size() + slot, "User " + juce::String (slot + 1), mineKey, {} });
 
-        for (const auto& category : groups)
+        for (int k = 0; k < BuiltInTables::count(); ++k)
         {
-            std::vector<Item> group;
+            const auto folder = BuiltInTables::group (k);
+            all.push_back ({ builtInBase() + k, BuiltInTables::name (k), folder.upToFirstOccurrenceOf (" / ", false, false), folder });
+        }
+        return all;
+    }
 
-            if (category == "Favourites")
-            {
-                group = favourites;
-            }
-            else if (category == "User")
-            {
-                // Only the slots holding a table (or playing on an oscillator):
-                // the other 200+ are empty names.
-                for (int slot = 0; slot < IlanaSynthAudioProcessor::numUserSlots; ++slot)
-                    if ((processorRef.isUserSlotEdited (slot) || slot < 4) && matches ("User " + juce::String (slot + 1), category))
-                        group.push_back ({ names.size() + slot, "User " + juce::String (slot + 1), {} });
-            }
-            else
-            {
-                for (int i = 0; i < names.size(); ++i)
-                    if (categories[i] == category && matches (displayName (i, names[i]) + " " + names[i], category))
-                        group.push_back ({ i, displayName (i, names[i]), {} });
-            }
+    void rebuild()
+    {
+        const auto all = allItems();
+        const auto wanted = juce::StringArray::fromTokens (search.getText().trim().toLowerCase(), " ", "");
+        const auto factory = TableFactory::getFactoryTableNames();
+        const auto matches = [&] (const Item& item)
+        {
+            const auto text = (item.name + " " + (item.choice < factory.size() ? factory[item.choice] + " " : juce::String())
+                               + (item.group == mineKey ? "mine user" : item.group + " " + item.folder)).toLowerCase();
+            return std::all_of (wanted.begin(), wanted.end(), [&] (const auto& word) { return text.contains (word); });
+        };
 
-            if (group.empty())
+        // Each group with how many of its tables the search leaves.
+        groups.entries = { { {}, "All", 0, {}, false, false }, { favouritesKey, "Favourites", 0, {}, false, false }, { mineKey, "Mine", 0, {}, false, false } };
+        const auto entryOf = [this] (const juce::String& key) -> WindowParts::CategoryList::Entry&
+        {
+            for (auto& entry : groups.entries)
+                if (entry.key == key)
+                    return entry;
+            groups.entries.push_back ({ key, key, 0, {}, groups.entries.size() == 3, false });
+            return groups.entries.back();
+        };
+
+        items.clear();
+        for (const auto& item : all)
+        {
+            entryOf (item.group);
+            if (! matches (item))
                 continue;
-
-            addGroup (group, category.toUpperCase(), category.toUpperCase(), y, width, columns, cellWidth, cellHeight, headingHeight);
+            ++groups.entries[0].count;
+            ++entryOf (item.group).count;
+            const auto starred = isFavourite (item);
+            if (starred)
+                ++groups.entries[1].count;
+            if (group.isEmpty() || group == item.group || (group == favouritesKey && starred))
+                items.push_back (item);
         }
+        groups.selected = group;
+        groups.repaint();
 
-        // The built-in packs, a heading per folder, one chip per pack.
-        if (BuiltInTables::count() > 0)
-        {
-            const auto builtInBase = names.size() + IlanaSynthAudioProcessor::numUserSlots;
-            std::vector<Item> group;
-            juce::String groupName;
-
-            const auto flush = [&]
-            {
-                if (group.empty())
-                    return;
-
-                const auto pack = groupName.upToFirstOccurrenceOf (" / ", false, false);
-                addGroup (group, groupName.toUpperCase(), lastPack == pack ? juce::String() : pack.toUpperCase(),
-                          y, width, columns, cellWidth, cellHeight, headingHeight);
-                lastPack = pack;
-                group.clear();
-            };
-
-            for (int k = 0; k < BuiltInTables::count(); ++k)
-            {
-                if (! matches (BuiltInTables::name (k) + " " + BuiltInTables::group (k), "built-in"))
-                    continue;
-
-                if (BuiltInTables::group (k) != groupName)
-                {
-                    flush();
-                    groupName = BuiltInTables::group (k);
-                }
-
-                group.push_back ({ builtInBase + k, BuiltInTables::name (k), {} });
-            }
-
-            flush();
-        }
-
-        content.setSize (width, juce::jmax (y, viewport.getHeight()));
+        hovered = -1;
+        const auto rows = ((int) items.size() + columns - 1) / columns;
+        content.setSize (juce::jmax (60, viewport.getWidth() - 10), juce::jmax (rows * rowStep, viewport.getHeight()));
         content.repaint();
-
-        // A chip per heading shown, jumping to it.
-        chips.clear();
-        auto chipX = chipRow.getX();
-        for (const auto& heading : headings)
-        {
-            if (heading.chip.isEmpty())
-                continue;
-
-            const auto chipWidth = juce::GlyphArrangement::getStringWidthInt (juce::Font (IlanaTheme::pillFont().withHeight (IlanaTheme::pillFont().getHeight() * scale)), heading.chip) + juce::roundToInt (20.0f * scale);
-            if (chipX + chipWidth > chipRow.getRight())
-                break;
-            chips.push_back ({ heading.chip, { chipX, chipRow.getY(), chipWidth, chipRow.getHeight() }, heading.bounds.getY() });
-            chipX += chipWidth + juce::roundToInt (5.0f * scale);
-        }
-        repaint (chipRow.expanded (4));
-    }
-
-    int current() const
-    {
-        if (const auto* value = processorRef.apvts.getRawParameterValue (parameterId))
-            return (int) value->load();
-
-        return 0;
-    }
-
-    void paintContent (juce::Graphics& g)
-    {
-        g.fillAll (IlanaTheme::Ui::panel);
-        const auto selected = current();
-
-        if (items.empty())
-        {
-            g.setColour (IlanaTheme::Ui::text3);
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::body * scale));
-            g.drawText ("No tables match \"" + search.getText().trim() + "\".", content.getLocalBounds().withHeight (80),
-                        juce::Justification::centred);
-        }
-
-        for (const auto& heading : headings)
-        {
-            g.setColour (colour);
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::body * scale, true));
-            g.drawText (heading.text, heading.bounds, juce::Justification::centredLeft);
-        }
-
-        const auto visible = g.getClipBounds();
-
-        for (const auto& item : items)
-        {
-            if (! item.bounds.expanded (2).intersects (visible))
-                continue;
-
-            const auto bounds = item.bounds.toFloat();
-            const auto isSelected = item.choice == selected;
-            const auto isHovered = item.choice == hovered;
-
-            g.setColour (isSelected ? colour.withAlpha (0.2f) : juce::Colours::white.withAlpha (isHovered ? 0.07f : 0.03f));
-            g.fillRoundedRectangle (bounds, 5.0f);
-            g.setColour (isSelected ? colour : juce::Colours::white.withAlpha (isHovered ? 0.3f : 0.1f));
-            g.drawRoundedRectangle (bounds.reduced (0.5f), 5.0f, isSelected ? 1.5f : 1.0f);
-
-            auto area = bounds.reduced (8.0f * scale, 5.0f * scale);
-            const auto label = area.removeFromBottom (17.0f * scale);
-            paintWave (g, item.choice, area, isSelected || isHovered);
-
-            g.setColour (isSelected ? colour : IlanaTheme::Ui::text2);
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::body * scale, isSelected));
-            IlanaTheme::drawFitted (g, item.name, label.toNearestInt(), juce::Justification::centred, 1);
-
-            // The favourite star, top right: faint until the pointer is on
-            // the cell, solid once starred.
-            if (const auto star = starBounds (item); ! star.isEmpty() && item.choice < TableFactory::getFactoryTableNames().size())
-            {
-                const auto starred = isFavourite (TableFactory::getFactoryTableNames()[item.choice]);
-                if (starred || isHovered)
-                {
-                    juce::Path shape;
-                    shape.addStar (star.getCentre().toFloat(), 5, star.getWidth() * 0.22f, star.getWidth() * 0.5f);
-                    g.setColour (starred ? juce::Colour (0xffffd447)
-                                         : juce::Colours::white.withAlpha (hoveredStar == item.choice ? 0.85f : 0.4f));
-                    if (starred)
-                        g.fillPath (shape);
-                    else
-                        g.strokePath (shape, juce::PathStrokeType (1.2f));
-                }
-            }
-        }
+        repaint();
     }
 
     int builtInBase() const { return TableFactory::getFactoryTableNames().size() + IlanaSynthAudioProcessor::numUserSlots; }
 
-    void paintBuiltInWave (juce::Graphics& g, int index, juce::Rectangle<float> area, bool bright)
+    int current() const
     {
-        const auto& preview = BuiltInTables::preview (index);
-        const std::vector<float>* layers[] { &preview.middle, &preview.first };
+        const auto* value = processorRef.apvts.getRawParameterValue (parameterId);
+        return value != nullptr ? (int) value->load() : 0;
+    }
 
-        for (int layer = 0; layer < 2; ++layer)
+    juce::String oscName() const
+    {
+        const auto osc = parameterId.retainCharacters ("0123456789");
+        return parameterId.startsWith ("osc") && osc.isNotEmpty() ? "OSC " + osc : parameterId.upToFirstOccurrenceOf ("_", false, false).toUpperCase();
+    }
+
+    // (A factory table's star is kept under its name, as before; a pack's under its path.)
+    juce::String starKey (const Item& item) const
+    {
+        const auto names = TableFactory::getFactoryTableNames();
+        return item.choice < names.size() ? "tablefav_" + names[item.choice]
+               : item.choice >= builtInBase() ? "tablefav_" + BuiltInTables::path (item.choice - builtInBase()) : juce::String();
+    }
+
+    bool isFavourite (const Item& item) const
+    {
+        const auto key = starKey (item);
+        return key.isNotEmpty() && tableBrowserSettings() != nullptr && tableBrowserSettings()->getValue (key) == "1";
+    }
+
+    // ---------------------------------------------------------------- the tiles
+
+    juce::Rectangle<int> tileBounds (int index) const
+    {
+        const auto step = (float) content.getWidth() / (float) columns;
+        const auto left = juce::roundToInt (step * (float) (index % columns));
+        return { left, index / columns * rowStep, juce::roundToInt (step * (float) (index % columns + 1)) - left - Space::s4, tileHeight };
+    }
+
+    juce::Rectangle<int> starBounds (int index) const
+    {
+        const auto tile = tileBounds (index);
+        return { tile.getRight() - 28, tile.getBottom() - 29, 28, 28 }; // off-grid
+    }
+
+    const Item* itemAtIndex (int index) const { return juce::isPositiveAndBelow (index, (int) items.size()) ? &items[(size_t) index] : nullptr; }
+
+    int indexAt (juce::Point<int> position) const
+    {
+        if (position.y < 0 || position.x < 0)
+            return -1;
+        const auto first = position.y / rowStep * columns;
+        for (int i = first; i < juce::jmin (first + columns, (int) items.size()); ++i)
+            if (tileBounds (i).contains (position))
+                return i;
+        return -1;
+    }
+
+    void paintTiles (juce::Graphics& g)
+    {
+        using namespace WindowParts;
+        if (items.empty())
         {
-            const auto& points = *layers[layer];
-            if (points.size() < 2)
+            const auto text = ! search.isEmpty() ? "No tables match \"" + search.getText().trim() + "\"."
+                              : group == favouritesKey ? juce::String ("No favourites yet. Click the star on a table to add it.")
+                                                       : juce::String ("No tables of your own in this patch yet. Load a sound as a table, or edit one.");
+            words (g, text, content.getLocalBounds().withHeight (80), textSize, IlanaTheme::Ui::text3, false, juce::Justification::centred);
+            return;
+        }
+
+        const auto clip = g.getClipBounds();
+        const auto playing = current();
+        for (int i = juce::jmax (0, clip.getY() / rowStep * columns); i < (int) items.size() && tileBounds (i).getY() < clip.getBottom(); ++i)
+        {
+            const auto tile = tileBounds (i);
+            if (! tile.intersects (clip))
                 continue;
+            const auto& item = items[(size_t) i];
+            const auto selected = item.choice == playing;
+            const auto over = i == hovered;
+            const auto fill = selected ? IlanaTheme::Ui::hover : IlanaTheme::Ui::well.interpolatedWith (IlanaTheme::Ui::hover, over ? 0.45f : 0.0f);
+            g.setColour (fill);
+            g.fillRoundedRectangle (tile.toFloat(), 8.0f);
 
-            juce::Path path;
-            for (size_t i = 0; i < points.size(); ++i)
+            const auto picture = tile.withHeight (90).reduced (Space::s8, 0).withTrimmedTop (Space::s12);
+            if (selected)
+                paintStack (g, item.choice, picture.toFloat(), colour, fill);
+            else
+                drawCached (g, item.choice, picture);
+
+            auto foot = tile.withTop (tile.getBottom() - 30).withTrimmedLeft (Space::s8 + 1); // off-grid
+            const auto star = starBounds (i);
+            const auto canStar = tableBrowserSettings() != nullptr && starKey (item).isNotEmpty();
+            words (g, item.name, foot.withRight (canStar ? star.getX() + Space::s4 : tile.getRight() - Space::s8), 15.0f, IlanaTheme::Ui::text, selected);
+            if (canStar)
             {
-                const auto x = area.getX() + area.getWidth() * (float) i / (float) (points.size() - 1);
-                const auto y = area.getCentreY() - juce::jlimit (-1.0f, 1.0f, points[i]) * area.getHeight() * 0.45f;
-                if (i == 0)
-                    path.startNewSubPath (x, y);
-                else
-                    path.lineTo (x, y);
+                const auto starred = isFavourite (item);
+                g.setColour (starred ? favourite : over && overStar ? IlanaTheme::Ui::text : IlanaTheme::Ui::text3.withAlpha (over ? 0.9f : 0.45f));
+                g.fillPath (IlanaIcons::make (starred ? IlanaIcons::Icon::Star : IlanaIcons::Icon::StarOutline, star.toFloat().withSizeKeepingCentre (12.0f, 12.0f)));
             }
-
-            g.setColour (layer == 0 ? colour.withAlpha (0.3f) : colour.withAlpha (bright ? 1.0f : 0.75f));
-            g.strokePath (path, juce::PathStrokeType ((layer == 0 ? 1.0f : 1.6f) * scale));
         }
     }
 
-    void paintWave (juce::Graphics& g, int choice, juce::Rectangle<float> area, bool bright)
+    void paintStack (juce::Graphics& g, int choice, juce::Rectangle<float> area, juce::Colour ink, juce::Colour behind)
     {
         if (choice >= builtInBase())
         {
-            paintBuiltInWave (g, choice - builtInBase(), area, bright);
+            const auto& frames = BuiltInTables::preview (choice - builtInBase()).frames;
+            if (! frames.empty())
+                TableStack::paint (g, area, ink, behind, [&] (int layer, int point) { return frames[(size_t) layer][(size_t) point]; });
             return;
         }
 
         const auto* table = processorRef.getWavetable (choice);
-
         if (table == nullptr || table->getNumFrames() == 0)
+            WindowParts::words (g, "Empty", area.toNearestInt(), WindowParts::noteSize, IlanaTheme::Ui::text3, false, juce::Justification::centred);
+        else
+            TableStack::paint (g, area, ink, behind, [table] (int layer, int point) { return TableStack::sampleOf (*table, layer, point); });
+    }
+
+    // A tile's grey stack is drawn once and kept while it is near the view, so the list scrolls smoothly.
+    void drawCached (juce::Graphics& g, int choice, juce::Rectangle<int> area)
+    {
+        const auto scale = g.getInternalContext().getPhysicalPixelScaleFactor();
+        if (! juce::approximatelyEqual (scale, cachedScale) || pictures.size() > 120)
         {
-            g.setColour (IlanaTheme::Ui::text3);
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label * scale));
-            g.drawText ("EMPTY", area, juce::Justification::centred);
-            return;
+            pictures.clear();
+            cachedScale = scale;
         }
-
-        // First frame bright, middle frame faint behind it.
-        const int frames[] { table->getNumFrames() / 2, 0 };
-
-        for (int layer = 0; layer < 2; ++layer)
+        auto& picture = pictures[{ choice, area.getWidth() }];
+        if (! picture.isValid())
         {
-            const auto* data = table->getFrameData (0, frames[layer]);
-            juce::Path path;
-
-            for (int i = 0; i <= 96; ++i)
-            {
-                const auto index = juce::jmin (Wavetable::frameSize - 1, i * Wavetable::frameSize / 96);
-                const auto x = area.getX() + area.getWidth() * (float) i / 96.0f;
-                const auto y = area.getCentreY() - juce::jlimit (-1.0f, 1.0f, data[index]) * area.getHeight() * 0.45f;
-
-                if (i == 0)
-                    path.startNewSubPath (x, y);
-                else
-                    path.lineTo (x, y);
-            }
-
-            g.setColour (layer == 0 ? colour.withAlpha (0.3f) : colour.withAlpha (bright ? 1.0f : 0.75f));
-            g.strokePath (path, juce::PathStrokeType ((layer == 0 ? 1.0f : 1.6f) * scale));
+            picture = juce::Image (juce::Image::ARGB, juce::jmax (1, juce::roundToInt ((float) area.getWidth() * scale)),
+                                   juce::jmax (1, juce::roundToInt ((float) area.getHeight() * scale)), true);
+            juce::Graphics pg (picture);
+            pg.addTransform (juce::AffineTransform::scale (scale));
+            paintStack (pg, choice, area.withZeroOrigin().toFloat(), juce::Colour (0xffaab0bb), IlanaTheme::Ui::well);
         }
-    }
-
-    int itemAt (juce::Point<int> position) const
-    {
-        for (const auto& item : items)
-            if (item.bounds.contains (position))
-                return item.choice;
-
-        return -1;
-    }
-
-    bool isFavourite (const juce::String& name) const
-    {
-        return tableBrowserSettings() != nullptr && tableBrowserSettings()->getValue ("tablefav_" + name) == "1";
-    }
-
-    // The star's hit area, in a cell's top right corner (factory tables).
-    juce::Rectangle<int> starBounds (const Item& item) const
-    {
-        if (tableBrowserSettings() == nullptr || item.choice >= TableFactory::getFactoryTableNames().size())
-            return {};
-
-        const auto size = juce::roundToInt (18.0f * scale);
-        return juce::Rectangle<int> (size, size).withPosition (item.bounds.getRight() - size - 3, item.bounds.getY() + 3);
-    }
-
-    juce::String hoveredName() const
-    {
-        for (const auto& item : items)
-            if (item.choice == hovered && hovered >= 0)
-                return item.name;
-
-        return {};
+        g.setOpacity (1.0f);
+        g.drawImage (picture, area.toFloat());
     }
 
     void hoverAt (juce::Point<int> position)
     {
-        const auto choice = itemAt (position);
-        auto star = -1;
-
-        for (const auto& item : items)
-            if (item.choice == choice && starBounds (item).contains (position))
-                star = choice;
-
-        if (choice != hovered || star != hoveredStar)
-        {
-            hovered = choice;
-            hoveredStar = star;
-            content.repaint();
-
-            // HEAR: a short rest on a table plays it.
-            stopTimer();
-            if (audition && choice >= 0 && choice != previewed && star < 0)
-                startTimer (160);
-        }
-    }
-
-    void timerCallback() override
-    {
-        stopTimer();
-
-        if (audition && hovered >= 0 && hovered != previewed)
-            preview (hovered);
-    }
-
-    // Sets the table for a listen (no undo step, no EDITED beyond the
-    // value) and plays a note; the old value is kept to put back.
-    void preview (int choice)
-    {
-        auto* parameter = processorRef.apvts.getParameter (parameterId);
-
-        if (parameter == nullptr)
+        const auto index = indexAt (position);
+        const auto star = index >= 0 && starBounds (index).contains (position);
+        if (index == hovered && star == overStar)
             return;
-
-        if (! hasOriginal)
-        {
-            originalChoice = current();
-            hasOriginal = true;
-        }
-
-        previewed = choice;
-        const auto value = choice;
-
-        if (choice >= builtInBase())
-            BuiltInTables::build (choice - builtInBase()); // ready before the note
-
-        HandEdit::set (*parameter, parameter->convertTo0to1 ((float) value));
-        const auto gen = ++previewGen;
-        previewNoteActive = true;
-        processorRef.triggerPreviewNote (60, true, 0.7f);
-        juce::Component::SafePointer<TableBrowser> safeThis (this);
-        juce::Timer::callAfterDelay (700, [&processor = processorRef, life = processorRef.getLifetime(), safeThis, gen]
-                                     {
-                                         if (const auto alive = life.lock()) // (the plug-in may be gone by now)
-                                         {
-                                             if (safeThis == nullptr || safeThis->previewGen == gen)
-                                             {
-                                                 processor.triggerPreviewNote (60, false);
-                                                 if (safeThis != nullptr)
-                                                     safeThis->previewNoteActive = false;
-                                             }
-                                         }
-                                     });
-        content.repaint();
+        for (const auto each : { hovered, index })
+            if (each >= 0)
+                content.repaint (tileBounds (each));
+        hovered = index;
+        overStar = star;
     }
 
-    // Leaving without picking (or HEAR off) puts the old table back.
-    void restoreOriginal()
+    void clickAt (juce::Point<int> position)
     {
-        if (previewNoteActive)
+        const auto index = indexAt (position);
+        if (index < 0)
+            return;
+        const auto item = items[(size_t) index];
+        const auto key = starKey (item);
+        if (starBounds (index).contains (position) && key.isNotEmpty() && tableBrowserSettings() != nullptr)
         {
-            ++previewGen;
-            previewNoteActive = false;
-            processorRef.triggerPreviewNote (60, false);
+            tableBrowserSettings()->setValue (key, isFavourite (item) ? "0" : "1");
+            tableBrowserSettings()->saveIfNeeded();
+            rebuild();
+            return;
         }
-
-        if (! hasOriginal)
-            return;
-
-        hasOriginal = false;
-        previewed = -1;
-
-        if (auto* parameter = processorRef.apvts.getParameter (parameterId))
-            HandEdit::set (*parameter, parameter->convertTo0to1 ((float) originalChoice));
+        grabKeyboardFocus(); // (the arrows walk the tiles from here)
+        pick (item.choice);
     }
 
-    void pickAt (juce::Point<int> position)
-    {
-        const auto choice = itemAt (position);
-
-        if (choice < 0)
-            return;
-
-        // The star only toggles the favourite.
-        for (const auto& item : items)
-            if (item.choice == choice && starBounds (item).contains (position))
-            {
-                const auto key = "tablefav_" + TableFactory::getFactoryTableNames()[choice];
-                tableBrowserSettings()->setValue (key, isFavourite (TableFactory::getFactoryTableNames()[choice]) ? "0" : "1");
-                tableBrowserSettings()->saveIfNeeded();
-                buildLayout();
-                return;
-            }
-
-        pick (choice);
-    }
+    // ---------------------------------------------------------------- picking and hearing
 
     void pick (int choice)
     {
-        // The pick is the edit: the old value goes back first, so the undo
-        // step records old to new, not the table already being heard.
-        restoreOriginal();
-
         if (choice >= builtInBase())
             BuiltInTables::build (choice - builtInBase()); // ready before the first note
 
-        if (auto* parameter = processorRef.apvts.getParameter (parameterId))
-        {
+        if (auto* parameter = processorRef.apvts.getParameter (parameterId); parameter != nullptr && choice != current())
             processorRef.performEdit (parameter->getName (64), [parameter, choice]
             {
                 parameter->beginChangeGesture();
                 HandEdit::set (*parameter, parameter->convertTo0to1 ((float) choice));
                 parameter->endChangeGesture();
             });
-        }
 
-        if (auto* callOut = findParentComponentOfClass<juce::CallOutBox>())
-            callOut->dismiss();
+        shown = current();
+        content.repaint();
+        if (hearSwitch.getToggleState() && isShowing())
+            playNote();
     }
 
-    IlanaSynthAudioProcessor& processorRef;
-    juce::String parameterId;
-    juce::Colour colour;
-    juce::TextEditor search;
-    juce::Viewport viewport;
-    Content content;
-    std::vector<Item> items;
-    std::vector<Heading> headings;
-    int hovered = -1, hoveredStar = -1, previewed = -1, originalChoice = 0;
-    bool audition = false, hasOriginal = false;
+    void step (int by)
+    {
+        auto index = -1;
+        for (int i = 0; i < (int) items.size(); ++i)
+            if (items[(size_t) i].choice == current())
+                index = i;
+        const auto next = index < 0 ? 0 : index + by;
+        if (! juce::isPositiveAndBelow (next, (int) items.size()))
+            return;
+        pick (items[(size_t) next].choice);
+        showCurrent();
+    }
+
+    // Scrolls until the table that plays is in view.
+    void showCurrent()
+    {
+        for (int i = 0; i < (int) items.size(); ++i)
+            if (items[(size_t) i].choice == current())
+            {
+                const auto tile = tileBounds (i);
+                const auto top = viewport.getViewPositionY(), room = viewport.getViewHeight();
+                if (tile.getY() < top || tile.getBottom() > top + room)
+                    viewport.setViewPosition (0, juce::jmax (0, tile.getY() - (tile.getY() < top ? 0 : room - tile.getHeight())));
+                return;
+            }
+    }
+
+    void playNote()
+    {
+        const auto generation = ++noteGeneration;
+        noteOn = true;
+        processorRef.triggerPreviewNote (60, true, 0.7f);
+        juce::Component::SafePointer<TableBrowser> safeThis (this);
+        juce::Timer::callAfterDelay (700, [safeThis, generation]
+        {
+            if (safeThis != nullptr && safeThis->noteGeneration == generation)
+                safeThis->stopNote();
+        });
+    }
+
+    void stopNote()
+    {
+        ++noteGeneration;
+        if (noteOn)
+            processorRef.triggerPreviewNote (60, false);
+        noteOn = false;
+    }
+
+    // (An undo, a host or the arrows on the page can change the table while the window is open.)
+    void timerCallback() override
+    {
+        if (const auto now = current(); now != shown)
+        {
+            shown = now;
+            content.repaint();
+        }
+    }
+
+    // ---------------------------------------------------------------- closing
+
+    // Escape clears the search first, then closes.
+    void escape()
+    {
+        if (! search.isEmpty())
+            search.setText ({}, true);
+        else
+            close();
+    }
+
+    void closeThen (const std::function<void()>& action)
+    {
+        const auto then = action;
+        close();
+        if (then != nullptr)
+            juce::MessageManager::callAsync (then);
+    }
+
+    void openLibrary()
+    {
+        const auto anchor = libraryButton.getScreenBounds();
+        const auto pickFile = onLibraryPick;
+        juce::Component::SafePointer<juce::Component> host (IlanaTheme::calloutParent (*this));
+        closeThen ([pickFile, anchor, host]
+        {
+            if (host == nullptr || pickFile == nullptr)
+                return;
+            auto files = std::make_shared<std::vector<juce::File>>();
+            juce::PopupMenu menu;
+            buildLibraryMenu (WavetableDoc::getLibraryFolder(), menu, *files);
+            if (files->empty())
+                menu.addItem (-1, "The library is empty: save tables from the wavetable editor to fill it", false);
+            MenuLook::show (menu, IlanaTheme::menuOptions (host.getComponent()).withTargetScreenArea (anchor), [pickFile, files, host] (int result)
+            {
+                if (host != nullptr && result >= libraryItemBase && (size_t) (result - libraryItemBase) < files->size())
+                    pickFile ((*files)[(size_t) (result - libraryItemBase)]);
+            });
+        });
+    }
+
     // The library as nested menus, folders first; every file gets the next id
     // from libraryItemBase, in the order of files.
     static constexpr int libraryItemBase = 1000;
@@ -821,14 +662,23 @@ private:
         }
     }
 
-    juce::TextButton hearButton, loadButton, libraryButton;
-    std::function<void()> onLoad;
+    IlanaSynthAudioProcessor& processorRef;
+    juce::String parameterId;
+    juce::Colour colour;
+    juce::TextEditor search;
+    WindowParts::WordSwitch hearSwitch { "Hear on click" };
+    WindowParts::GlyphButton closeButton { WindowParts::GlyphButton::Glyph::cross, "Close" };
+    WindowParts::TextAction loadButton { "Load a sound as a table..." }, editButton { "Edit this table..." }, libraryButton { "Your library..." };
+    WindowParts::CategoryList groups;
+    juce::Viewport viewport;
+    Content content;
+    std::function<void()> onLoad, onEdit;
     std::function<void (const juce::File&)> onLibraryPick;
-    juce::Rectangle<int> anchor;
-    std::vector<Chip> chips;
-    juce::Rectangle<int> chipRow;
-    float scale = 1.0f;
-    juce::String lastPack;
-    int previewGen = 0;
-    bool previewNoteActive = false;
+    juce::Rectangle<int> searchBox;
+    juce::String group;
+    std::vector<Item> items;
+    int hovered = -1, shown = 0, noteGeneration = 0;
+    bool overStar = false, noteOn = false;
+    std::map<std::pair<int, int>, juce::Image> pictures;
+    float cachedScale = 0.0f;
 };

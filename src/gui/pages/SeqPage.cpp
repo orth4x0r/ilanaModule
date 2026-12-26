@@ -135,7 +135,7 @@ SeqPage::SeqPage (IlanaSynthAudioProcessor& p, Part partIn)
             juce::PopupMenu menu;
             for (int i = 1; i < box->getNumItems(); ++i)
                 menu.addItem (box->getItemId (i), box->getItemText (i), true, box->getSelectedItemIndex() == i);
-            menu.showMenuAsync (IlanaTheme::menuOptions (box.getComponent()).withMinimumWidth (box->getWidth()),
+            MenuLook::show (menu, IlanaTheme::menuOptions (box.getComponent()).withMinimumWidth (box->getWidth()),
                                 [box] (int id)
                                 {
                                     if (id > 0 && box != nullptr)

@@ -5,7 +5,8 @@
 #include <map>
 
 #include "../PluginProcessor.h"
-#include "IlanaLookAndFeel.h"
+#include "WindowParts.h"
+#include "pages/PageLook.h"
 
 // Preset names and the files they live in (UI review 4, V3).
 namespace PresetFiles
@@ -98,7 +99,7 @@ inline juce::File loadedUserPreset (const IlanaSynthAudioProcessor& processor)
 
 // SAVE AS, in the theme: name, category, author, tags and a comment over
 // the whole window (the browser shows them). Tags already in use are offered
-// as chips under the field: a click adds or removes one. A name already
+// as words: a click adds or removes one. A name already
 // used by a user preset asks before overwriting it; a factory preset's name
 // can't be taken (favourites and the browser find presets by name).
 // Characters a file name can't hold will be left out, and a note says which
@@ -110,11 +111,11 @@ public:
     {
         for (auto* field : { &nameField, &tagsField, &authorField, &commentField })
         {
-            field->setFont (juce::Font (IlanaTheme::font (IlanaTheme::TextSize::title)));
-            field->setColour (juce::TextEditor::backgroundColourId, IlanaTheme::Ui::well);
-            field->setColour (juce::TextEditor::outlineColourId, IlanaTheme::Ui::line);
+            for (const auto id : { juce::TextEditor::backgroundColourId, juce::TextEditor::outlineColourId, juce::TextEditor::focusedOutlineColourId, juce::TextEditor::shadowColourId })
+                field->setColour (id, juce::Colours::transparentBlack); // (the wells are the sheet's)
             field->setColour (juce::TextEditor::textColourId, IlanaTheme::Ui::text);
-            field->setIndents (8, 6);
+            field->setFont (juce::Font (IlanaTheme::font (field == &nameField ? 20.6f : WindowParts::textSize, field == &nameField)));
+            field->setIndents (field == &authorField ? 0 : Space::s12, field == &nameField ? 7 : field == &commentField ? Space::s8 : 4);
             field->onReturnKey = [this] { save(); };
             field->onEscapeKey = [this] { cancel(); };
             addAndMakeVisible (field);
@@ -125,22 +126,26 @@ public:
         nameFilter.onRemoved = [this] (const juce::String& removed) { showRemoved (removed); };
         nameField.setInputFilter (&nameFilter, false);
         nameField.onTextChange = [this] { updateNote(); };
-        tagsField.setTextToShowWhenEmpty ("Optional, separated by commas", IlanaTheme::Ui::text3);
+        tagsField.setTextToShowWhenEmpty ("Your own tags, separated by commas", IlanaTheme::Ui::text3);
         tagsField.onTextChange = [this] { repaint(); };
-        authorField.setTextToShowWhenEmpty ("Optional", IlanaTheme::Ui::text3);
-        commentField.setTextToShowWhenEmpty ("Optional: what it is for, how to play it, what the macros do",
+        authorField.setTextToShowWhenEmpty ("your name", IlanaTheme::Ui::text3);
+        commentField.setTextToShowWhenEmpty ("A note: what it is for, what the macros do",
                                              IlanaTheme::Ui::text3);
         commentField.setMultiLine (true, true);
         commentField.setReturnKeyStartsNewLine (false);
-        commentField.setFont (juce::Font (IlanaTheme::font (IlanaTheme::TextSize::body)));
 
         categoryBox.addItemList (IlanaSynthAudioProcessor::getPresetCategoryChoices(), 1);
+        PageLook::styleMenu (categoryBox);
         addAndMakeVisible (categoryBox);
 
         saveButton.onClick = [this] { asking ? finishOverwrite (true) : save(); };
         cancelButton.onClick = [this] { asking ? finishOverwrite (false) : cancel(); };
         addAndMakeVisible (saveButton);
         addAndMakeVisible (cancelButton);
+        crossButton.onClick = cancelButton.onClick;
+        crossButton.setTooltip ("Cancel (Esc)");
+        crossButton.setWantsKeyboardFocus (false); // (Tab reaches Cancel, which is the same)
+        addAndMakeVisible (crossButton);
 
         setWantsKeyboardFocus (true);
         setFocusContainerType (FocusContainerType::keyboardFocusContainer);
@@ -182,6 +187,9 @@ public:
                              false);
         commentField.setText (own ? processorRef.getPresetComment() : juce::String(), false);
         suggestions = suggestedTags();
+        // (The ones it has come first.)
+        const auto has = currentTags();
+        std::stable_partition (suggestions.begin(), suggestions.end(), [&has] (const juce::String& tag) { return has.contains (tag, true); });
         // One way to enter tags: the chips; the text field only behind
         // "type your own" (review 9, V9-30), open already for tags typed
         // before that no chip offers.
@@ -243,7 +251,7 @@ public:
     std::vector<std::pair<juce::Rectangle<int>, juce::String>> getChipBoxes() const { return chipBoxes(); }
 
     // The chip that opens the text field, and whether the field shows.
-    static juce::String typeYourOwnLabel() { return "+  type your own"; }
+    static juce::String typeYourOwnLabel() { return "+ your own"; }
 
     void setTagsFieldOpen (bool open)
     {
@@ -338,109 +346,84 @@ public:
 
     void resized() override
     {
-        auto area = panelBounds().reduced (22, 18);
-        area.removeFromTop (48);
-
-        auto row = [&area] (int height)
-        {
-            auto r = area.removeFromTop (height);
-            area.removeFromTop (8);
-            return r;
-        };
-
-        nameField.setBounds (row (32).withTrimmedLeft (labelWidth));
-        // The note's line under NAME only while there is a note (UI review 31,
+        // The picture's rows (off-grid: its own numbers).
+        const auto panel = panelBounds();
+        auto area = panel.reduced (pad, 0).withTrimmedTop (44);
+        crossButton.setBounds (panel.getRight() - 34, panel.getY() + 9, 24, 24);
+        nameField.setBounds (area.removeFromTop (36));
+        // The note's line under the name only while there is a note (UI review 31,
         // item 10: the empty line left a 28 px hole); the panel grows by it.
-        noteArea = note.isNotEmpty() ? area.removeFromTop (noteHeight).withTrimmedLeft (labelWidth).withHeight (16) : juce::Rectangle<int>();
-        auto second = row (28).withTrimmedLeft (labelWidth);
-        categoryBox.setBounds (second.removeFromLeft (150));
-        second.removeFromLeft (16);
-        authorLabel = second.removeFromLeft (64);
-        authorField.setBounds (second);
-        // Closed, the chips take the field's row as well (three rows of them).
-        const auto tagsRow = row (28).withTrimmedLeft (labelWidth);
-        tagsField.setBounds (tagsRow);
-        chipArea = tagsField.isVisible() ? area.removeFromTop (2 * 20 + 6).withTrimmedLeft (labelWidth)
-                                         : tagsRow.withHeight (28 + 8 + 2 * 20 + 6);
-        if (! tagsField.isVisible())
-            area.removeFromTop (2 * 20 + 6);
-        area.removeFromTop (10);
-        commentField.setBounds (row (54).withTrimmedLeft (labelWidth));
+        noteArea = note.isNotEmpty() ? area.removeFromTop (noteHeight).withTrimmedTop (Space::s4) : juce::Rectangle<int>();
+        area.removeFromTop (Space::s8);
+        auto row = area.removeFromTop (24);
+        row.removeFromLeft (categoryWord);
+        categoryBox.setBounds (row.removeFromLeft (112));
+        authorLabel = row.removeFromLeft (20);
+        authorField.setBounds (row);
+        area.removeFromTop (4);
+        tagsLabel = area.removeFromTop (22);
+        chipArea = area.removeFromTop (chipRows * chipPitch);
+        area.removeFromTop (Space::s8);
+        if (tagsField.isVisible())
+        {
+            tagsField.setBounds (area.removeFromTop (26));
+            area.removeFromTop (Space::s8);
+        }
+        commentField.setBounds (area.removeFromTop (46));
 
-        // (The panel is as tall as its rows, so the buttons sit buttonGap under COMMENT.)
-        auto bottom = panelBounds().reduced (22, 18).removeFromBottom (30);
-        saveButton.setBounds (bottom.removeFromRight (120));
-        bottom.removeFromRight (8);
-        cancelButton.setBounds (bottom.removeFromRight (90));
+        auto keys = panel.reduced (pad, 13).removeFromBottom (28);
+        saveButton.setBounds (keys.removeFromRight (asking ? 104 : 92));
+        keys.removeFromRight (Space::s8);
+        cancelButton.setBounds (keys.removeFromRight (82));
     }
 
     void paint (juce::Graphics& g) override
     {
+        using WindowParts::words;
         g.fillAll (juce::Colours::black.withAlpha (0.55f));
 
-        const auto panel = panelBounds().toFloat();
-        g.setColour (IlanaTheme::Ui::panel);
-        g.fillRoundedRectangle (panel, 10.0f);
-        g.setColour (IlanaTheme::accent().withAlpha (0.6f));
-        g.drawRoundedRectangle (panel.reduced (0.5f), 10.0f, 1.5f);
-
-        auto area = panel.toNearestInt().reduced (22, 18);
-        g.setColour (IlanaTheme::Ui::text);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::large, true));
+        const auto panel = panelBounds();
+        FloatShadow::paintUnder (g, panel.toFloat(), WindowParts::radius);
+        WindowParts::paintCard (g, panel.toFloat());
+        auto area = panel.reduced (pad, 0).withTrimmedTop (Space::s8);
+        words (g, asking ? "Overwrite '" + target.getFileNameWithoutExtension() + "'?" : isEditing() ? juce::String ("Rename or edit info") : juce::String ("Save preset"),
+               area.removeFromTop (28).withTrimmedRight (Space::s24), 19.7f, IlanaTheme::Ui::text, true); // off-grid
 
         if (asking)
         {
-            g.drawText ("Overwrite '" + target.getFileNameWithoutExtension() + "'?", area.removeFromTop (24),
-                        juce::Justification::centredLeft, true);
-            area.removeFromTop (8);
+            area.removeFromTop (Space::s4);
             g.setColour (IlanaTheme::Ui::text2);
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::body));
-            IlanaTheme::drawFitted (g, "A preset with this name already exists. OVERWRITE replaces it with the current patch; "
-                              "CANCEL returns to editing.",
+            g.setFont (IlanaTheme::font (WindowParts::textSize));
+            IlanaTheme::drawFitted (g, "You already have a preset with this name. Overwrite replaces it with the sound you hear now.",
                               area.removeFromTop (overwriteMessageHeight), juce::Justification::topLeft, 2);
             return;
         }
 
-        g.drawText (isEditing() ? "Rename or edit info" : "Save preset as", area.removeFromTop (24), juce::Justification::centredLeft);
-        g.setColour (IlanaTheme::Ui::text3);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label));
-        // The preset's own level (output_trim) goes with it (review 7).
-        g.drawText (juce::String (juce::CharPointer_UTF8 ("To your user preset folder  \xc2\xb7  keeps this preset's level")),
-                    area.removeFromTop (16), juce::Justification::centredLeft);
-        area.removeFromTop (8);
+        g.setColour (IlanaTheme::Ui::well);
+        for (auto* field : std::initializer_list<juce::Component*> { &nameField, &tagsField, &commentField })
+            if (field->isVisible())
+                g.fillRoundedRectangle (field->getBounds().toFloat(), 8.0f);
 
-        g.setColour (IlanaTheme::Ui::text2);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label, true));
-
-        for (auto* field : std::initializer_list<juce::Component*> { &nameField, &categoryBox, &tagsField, &commentField })
-            g.drawText (field == &nameField ? "NAME" : (field == &categoryBox ? "CATEGORY" : (field == &tagsField ? "TAGS" : "COMMENT")),
-                        juce::Rectangle<int> (area.getX(), field->getY(), labelWidth - 8, juce::jmin (28, field->getHeight())),
-                        juce::Justification::centredLeft);
-
-        g.drawText ("AUTHOR", authorLabel, juce::Justification::centredLeft);
+        words (g, "Category", categoryBox.getBounds().withX (area.getX()).withWidth (categoryWord), WindowParts::capsSize, IlanaTheme::Ui::text3);
+        words (g, "By", authorLabel, WindowParts::capsSize, IlanaTheme::Ui::text3);
+        words (g, "Tags", tagsLabel, WindowParts::capsSize, IlanaTheme::Ui::text3);
+        // (The preset's own level goes with it: review 7.)
+        words (g, "Goes to your preset folder", saveButton.getBounds().withLeft (area.getX()).withRight (cancelButton.getX() - Space::s8), 13.7f, IlanaTheme::Ui::text3);
 
         if (note.isNotEmpty())
-        {
-            g.setColour (noteIsWarning ? juce::Colour (0xffffb35c) : IlanaTheme::Ui::text3);
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label));
-            g.drawText (note, noteArea, juce::Justification::centredLeft, true);
-        }
+            words (g, note, noteArea, WindowParts::noteSize, noteIsWarning ? juce::Colour (0xffffb35c) : IlanaTheme::Ui::text2);
 
-        // The tags in use, as chips to click.
+        // The tags in use, as words to click: filled where the preset has them.
         const auto current = currentTags();
-
         for (const auto& [box, tag] : chipBoxes())
         {
-            const auto own = tag == typeYourOwnLabel();
-            const auto on = ! own && current.contains (tag, true);
-            const auto bounds = box.toFloat();
-            g.setColour (on ? IlanaTheme::accent().withAlpha (0.3f) : juce::Colours::white.withAlpha (box == hoveredChip ? 0.1f : 0.04f));
-            g.fillRoundedRectangle (bounds, bounds.getHeight() * 0.5f);
-            g.setColour (on ? IlanaTheme::accent() : IlanaTheme::Ui::line.brighter (0.35f));
-            g.drawRoundedRectangle (bounds.reduced (0.5f), bounds.getHeight() * 0.5f, 1.0f);
-            g.setColour (on ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
-            g.setFont (chipFont());
-            g.drawText (tag, box, juce::Justification::centred);
+            const auto on = tag != typeYourOwnLabel() && current.contains (tag, true);
+            if (on || box == hoveredChip)
+            {
+                g.setColour (on ? IlanaTheme::Ui::hover.brighter (0.05f) : IlanaTheme::Ui::hover.withAlpha (0.5f));
+                g.fillRoundedRectangle (box.toFloat(), 6.0f);
+            }
+            words (g, tag, box, WindowParts::textSize, on || box == hoveredChip ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2, on, juce::Justification::centred);
         }
     }
 
@@ -500,25 +483,23 @@ public:
     }
 
 private:
-    static constexpr int labelWidth = 86;
+    // (off-grid: the picture's numbers)
+    static constexpr int pad = Space::s16, categoryWord = 56, chipRows = 3, chipPitch = 25, chipHeight = 21;
 
     juce::Rectangle<int> panelBounds() const
     {
-        return getLocalBounds().withSizeKeepingCentre (juce::jmin (540, getWidth() - 32), panelHeight());
+        return getLocalBounds().withSizeKeepingCentre (juce::jmin (470, getWidth() - 32), panelHeight());
     }
 
-    // The rows' height (resized), so no band is held for a line that is not
-    // showing: title 48, NAME 40, the note 20 while it shows, CATEGORY 36,
-    // TAGS 36 and its chips 46 + 10, COMMENT 54, then the buttons (UI review 31, item 10).
-    static constexpr int noteHeight = 20, buttonGap = 16, overwriteMessageHeight = 40;
+    // The rows' height (resized), so no band is held for a line that is not showing.
+    static constexpr int noteHeight = 20, overwriteMessageHeight = 40;
     int panelHeight() const
     {
         if (asking)
-            return 18 + 24 + 8 + overwriteMessageHeight + buttonGap + 30 + 18;
-        return 18 + 48 + 40 + (note.isNotEmpty() ? noteHeight : 0) + 36 + 36 + (2 * 20 + 6) + 10 + 54 + buttonGap + 30 + 18;
+            return Space::s8 + 28 + Space::s4 + overwriteMessageHeight + Space::s12 + 28 + 13;
+        return 44 + 36 + (note.isNotEmpty() ? noteHeight : 0) + Space::s8 + 24 + 4 + 22 + chipRows * chipPitch + Space::s8
+               + (tagsFieldOpen ? 26 + Space::s8 : 0) + 46 + Space::s12 + 28 + 13;
     }
-
-    static juce::Font chipFont() { return juce::Font (IlanaTheme::font (IlanaTheme::TextSize::minInteractive, true)); }
 
     juce::StringArray currentTags() const
     {
@@ -574,28 +555,32 @@ private:
         if (asking || chipArea.isEmpty())
             return boxes;
 
-        const auto font = chipFont();
-        // (Clear of an open field whatever the last layout was: V10-11.)
-        auto x = chipArea.getX(), y = tagsField.isVisible() ? juce::jmax (chipArea.getY(), tagsField.getBottom() + 8) : chipArea.getY();
-
+        auto x = chipArea.getX(), y = chipArea.getY();
         auto offered = suggestions;
         if (! tagsField.isVisible())
             offered.add (typeYourOwnLabel());
 
         for (const auto& tag : offered)
         {
-            const auto w = juce::GlyphArrangement::getStringWidthInt (font, tag) + 18;
+            const auto w = WindowParts::textWidth (tag, WindowParts::textSize, true) + Space::s12;
+            const auto last = y + chipPitch >= chipArea.getBottom();
+            // (The last line keeps room for "type your own".)
+            const auto room = last && ! tagsField.isVisible() && tag != typeYourOwnLabel()
+                                  ? WindowParts::textWidth (typeYourOwnLabel(), WindowParts::textSize, true) + Space::s16 : 0;
 
-            if (x + w > chipArea.getRight())
+            if (x + w + room > chipArea.getRight())
             {
+                if (last)
+                {
+                    if (room == 0)
+                        break;
+                    continue;
+                }
                 x = chipArea.getX();
-                y += 26;
-
-                if (y + 20 > chipArea.getBottom())
-                    break;
+                y += chipPitch;
             }
 
-            boxes.push_back ({ { x, y, w, 20 }, tag });
+            boxes.push_back ({ { x, y, w, chipHeight }, tag });
             x += w + 5;
         }
 
@@ -651,10 +636,7 @@ private:
         for (auto* component : std::initializer_list<juce::Component*> { &nameField, &categoryBox, &authorField, &commentField })
             component->setVisible (! asking);
         tagsField.setVisible (! asking && tagsFieldOpen);
-        saveButton.setButtonText (asking ? "OVERWRITE" : "SAVE");
-        cancelButton.setButtonText ("CANCEL");
-        saveButton.setColour (juce::TextButton::buttonColourId, IlanaTheme::accent());
-        saveButton.setColour (juce::TextButton::textColourOffId, IlanaTheme::Ui::header);
+        saveButton.setButtonText (asking ? "Overwrite" : "Save");
 
         if (asking)
             grabKeyboardFocus();
@@ -743,9 +725,10 @@ private:
     NameFilter nameFilter;
     juce::String removedHint;
     juce::StringArray suggestions;
-    juce::Rectangle<int> noteArea, chipArea, authorLabel, hoveredChip;
+    juce::Rectangle<int> noteArea, chipArea, tagsLabel, authorLabel, hoveredChip;
     juce::ComboBox categoryBox;
-    juce::TextButton saveButton { "SAVE" }, cancelButton { "CANCEL" };
+    WindowParts::ActionButton saveButton { "Save", true }, cancelButton { "Cancel" };
+    WindowParts::GlyphButton crossButton { WindowParts::GlyphButton::Glyph::cross, juce::String (juce::CharPointer_UTF8 ("\xc3\x97")) };
     juce::File editing; // the preset showForEdit opened on, until it saves or cancels
     juce::File target;
     juce::String note;

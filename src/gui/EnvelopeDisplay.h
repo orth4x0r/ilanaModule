@@ -71,7 +71,7 @@ public:
 
         // The well frames the plot only; the time ruler sits under it,
         // outside the frame (UI review 7, V7-23).
-        IlanaTheme::paintWell (g, *this, bounds.withTrimmedBottom (slim || rulerInside ? 0.0f : rulerHeight + 2.0f), 6.0f);
+        IlanaTheme::paintWell (g, *this, bounds.withTrimmedBottom (slim ? 0.0f : rulerHeight + 2.0f), 6.0f);
 
         const auto geo = layoutGeometry();
 
@@ -144,7 +144,7 @@ public:
         // hovered.
         const auto tensionPoints = tensionHandlePositions (geo);
 
-        for (int segment = 0; segment < 3 && showHandles && (! slim || isMouseOver() || dragHandle >= 0); ++segment)
+        for (int segment = 0; segment < 3 && showHandles && (! slim || windowed || isMouseOver() || dragHandle >= 0); ++segment)
         {
             const auto& point = tensionPoints[(size_t) segment];
             const auto tensionActive = hoverHandle == firstCurveHandle + segment || dragHandle == firstCurveHandle + segment;
@@ -251,14 +251,14 @@ public:
     // curve, its handles or DELAY, and read as an axis.
     static constexpr float rulerHeight = 14.0f;
 
-    bool slim = false, rulerInside = false;
+    bool slim = false, windowed = false;
     bool handlesOnHover = false;
 
 public:
     // PLAY's graph is a slim strip across the card: no time ruler under it.
     void setSlim (bool shouldBeSlim) { slim = shouldBeSlim; repaint(); }
-    // The pop-up's graph: the ruler inside the frame, along its foot, so the frame takes the whole area (ilana 2026-10-29).
-    void setRulerInside (bool inside) { rulerInside = inside; repaint(); }
+    // The pop-up's graph: the same, with its curve dots always there and its length along the foot.
+    void setWindowed (bool shouldBe) { slim = windowed = shouldBe; repaint(); }
     // PLAY: the handles show only while the pointer is over the graph.
     void setHandlesOnHover (bool shouldBe) { handlesOnHover = shouldBe; setRepaintsOnMouseActivity (shouldBe); repaint(); }
     bool showsHandlesOnHoverOnly() const { return handlesOnHover; }
@@ -267,8 +267,6 @@ public:
     {
         if (slim)
             return getLocalBounds().toFloat().reduced (10.0f, 9.0f);
-        if (rulerInside)
-            return getLocalBounds().toFloat().withTrimmedTop (12.0f).withTrimmedBottom (rulerHeight + 3.0f + 5.0f).reduced (12.0f, 0.0f);
         return getLocalBounds().toFloat().withTrimmedTop (14.0f).withTrimmedBottom (rulerHeight + 2.0f + 8.0f).reduced (12.0f, 0.0f);
     }
 
@@ -678,7 +676,18 @@ private:
         if (slim)
         {
             // (No ruler: the name stands beside its own line, when a tall enough picture has the room, as on FM.)
-            if (getHeight() >= 90 && geo.xR - geo.xS > 60.0f)
+            if (windowed)
+            {
+                const auto whole = readSeconds ("delay") + readSeconds ("attack") + readSeconds ("hold") + readSeconds ("decay") + readSeconds ("release");
+                const auto foot = getLocalBounds().withTrimmedLeft (Space::s24).withRight (juce::roundToInt (geo.xR) - Space::s12)
+                                      .reduced (0, 3).removeFromBottom (14); // off-grid
+                g.setColour (IlanaTheme::Ui::text3);
+                g.setFont (IlanaTheme::font (12.3f));
+                g.drawText ("0 ms", foot, juce::Justification::centredLeft, false);
+                g.drawText (whole < 1.0f ? juce::String (juce::roundToInt (whole * 1000.0f)) + " ms" : juce::String (whole, 1) + " s",
+                            foot, juce::Justification::centredRight, false);
+            }
+            if (getHeight() >= 90 && geo.xR - geo.xS > (windowed ? 120.0f : 60.0f))
             {
                 g.setColour (IlanaTheme::Ui::text3);
                 g.setFont (IlanaTheme::font (12.9f));
@@ -690,7 +699,7 @@ private:
         const auto font = IlanaTheme::font (IlanaTheme::TextSize::tiny);
         g.setFont (font);
         std::vector<juce::Range<float>> labelled;
-        const auto rulerY = (float) getHeight() - rulerHeight - (rulerInside ? 3.0f : 0.0f);
+        const auto rulerY = (float) getHeight() - rulerHeight;
 
         // KEY UP, where the release starts: a dashed line through the plot
         // and its name on the ruler, so the release's "+" times read as

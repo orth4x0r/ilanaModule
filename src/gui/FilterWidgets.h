@@ -320,13 +320,12 @@ public:
     void showMenu()
     {
         juce::Component::SafePointer<FilterTypePicker> safeThis (this);
-        FilterTypes::buildMenu (current, colour)
-            .showMenuAsync (IlanaTheme::menuOptions (this).withMinimumWidth (getWidth()),
-                            [safeThis] (int result)
-                            {
-                                if (safeThis != nullptr && result > 0)
-                                    safeThis->choose (result - 1);
-                            });
+        MenuLook::show (FilterTypes::buildMenu (current, colour), IlanaTheme::menuOptions (this).withMinimumWidth (getWidth()),
+                        [safeThis] (int result)
+                        {
+                            if (safeThis != nullptr && result > 0)
+                                safeThis->choose (result - 1);
+                        });
     }
 
     int getType() const { return current; }
@@ -422,7 +421,7 @@ public:
         }
         juce::Component::SafePointer<FilterCategoryTabs> safeThis (this);
         const auto cell = pillBounds (page).toNearestInt();
-        menu.showMenuAsync (IlanaTheme::menuOptions (this).withTargetScreenArea (localAreaToGlobal (cell)),
+        MenuLook::show (menu, IlanaTheme::menuOptions (this).withTargetScreenArea (localAreaToGlobal (cell)),
                             [safeThis] (int result)
                             {
                                 if (safeThis != nullptr && result > 0 && result - 1 != safeThis->current)

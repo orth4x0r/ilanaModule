@@ -825,7 +825,7 @@ public:
         viaButton.setTooltip ("Via (aux)\nScale this routing by a second source (the mod wheel fading an LFO in, say).");
         viaButton.onClick = [this]
         {
-            via.getRootMenu()->showMenuAsync (IlanaTheme::menuOptions (&viaButton),
+            MenuLook::show (*via.getRootMenu(), IlanaTheme::menuOptions (&viaButton),
                                               [safeThis = juce::Component::SafePointer<MatrixRow> (this)] (int result)
                                               {
                                                   if (safeThis != nullptr && result > 0)
@@ -1061,13 +1061,14 @@ public:
 
         const auto current = polarity.getChoice();
         juce::PopupMenu menu;
-        menu.addItem (1, "Polarity: positive (up)", true, current == 1);
-        menu.addItem (2, "Polarity: negative (down)", true, current == 3);
-        menu.addItem (3, "Polarity: bipolar (both sides)", true, current == 2);
-        menu.addItem (4, "Polarity: auto (the source's range)", true, current == 0);
+        MenuLook::addTitle (menu, "Amount", modSourceColour (source.getSelectedId() - 1), amount.getTextFromValue (amount.getValue()));
+        MenuLook::addHinted (menu, 1, "Up only", "+", true, current == 1);
+        MenuLook::addHinted (menu, 2, "Down only", juce::String::fromUTF8 ("\xe2\x88\x92"), true, current == 3);
+        MenuLook::addHinted (menu, 3, "Both ways", juce::String::fromUTF8 ("\xc2\xb1"), true, current == 2);
+        MenuLook::addHinted (menu, 4, "Auto", "the source's way", true, current == 0);
         menu.addSeparator();
         menu.addItem (5, "Type an amount...");
-        menu.showMenuAsync (IlanaTheme::menuOptions (&amount),
+        MenuLook::show (menu, IlanaTheme::menuOptions (&amount),
                             [safe = juce::Component::SafePointer<MatrixRow> (this)] (int result)
                             {
                                 if (safe == nullptr || result == 0)

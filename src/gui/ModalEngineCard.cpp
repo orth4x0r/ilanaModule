@@ -716,7 +716,7 @@ void ModalEngineCard::setupPartMenu (ComboControl& menu, int slot)
     {
         auto actions = std::make_shared<std::vector<std::function<void()>>>();
         auto popup = partMenu (slot, false, *actions);
-        popup.showMenuAsync (IlanaTheme::menuOptions (box), [actions] (int result)
+        MenuLook::show (popup, IlanaTheme::menuOptions (box), [actions] (int result)
         {
             if (juce::isPositiveAndBelow (result - 1, (int) actions->size()))
                 (*actions)[(size_t) (result - 1)]();
@@ -728,7 +728,7 @@ void ModalEngineCard::showCopyMenu()
 {
     auto actions = std::make_shared<std::vector<std::function<void()>>>();
     auto popup = partMenu (slotOf (editTab), true, *actions);
-    popup.showMenuAsync (IlanaTheme::menuOptions (&copyFrom), [actions] (int result)
+    MenuLook::show (popup, IlanaTheme::menuOptions (&copyFrom), [actions] (int result)
     {
         if (juce::isPositiveAndBelow (result - 1, (int) actions->size()))
             (*actions)[(size_t) (result - 1)]();

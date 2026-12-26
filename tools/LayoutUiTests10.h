@@ -275,8 +275,8 @@ void runLayoutReview10Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudi
         expect (tooBig.isEmpty(), "no card holds a large empty interior at 100 % or 75 %" + (tooBig.isEmpty() ? juce::String() : ": " + tooBig.joinIntoString ("; ")));
     }
 
-    // V10-11: SAVE AS's tag chips clear the tags field above them, with the
-    // field open (tags the chips don't offer) and closed.
+    // V10-11: SAVE AS's tag words and the field for a tag of your own never overlap,
+    // with the field open (tags the words don't offer) and closed.
     {
         loadNamed ("Neuro Wobble");
         editor.savePresetAs();
@@ -289,17 +289,18 @@ void runLayoutReview10Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudi
             overlay.setTagsFieldOpen (open);
             settle (100);
             const auto chips = overlay.getChipBoxes();
-            auto firstTop = 100000;
+            const auto field = overlay.getTagsField().getBounds();
             for (const auto& [box, tag] : chips)
-                firstTop = juce::jmin (firstTop, box.getY());
-            const auto fieldBottom = overlay.getTagsField().getBottom();
-            detail << (open ? " open: chips from " : " closed: chips from ") << firstTop << ", field ends " << fieldBottom << ";";
-            if (open)
-                clear = clear && ! chips.empty() && firstTop - fieldBottom >= 8;
+                if (open && box.intersects (field))
+                {
+                    clear = false;
+                    detail << " " << tag << " " << box.toString() << " over the field " << field.toString() << ";";
+                }
+            clear = clear && ! chips.empty();
         }
         overlay.cancel();
         settle (200);
-        expect (clear, "SAVE AS's tag chips sit at least 8 px under the tags field" + detail);
+        expect (clear, "SAVE AS's tags and the field for your own don't overlap" + detail);
     }
 
     const auto area = [&editor] (juce::Component* c)

@@ -36,8 +36,8 @@ inline void runBrowserAuditionUiTests (IlanaSynthAudioProcessor& processor, Ilan
     juce::TextButton* close = nullptr;
     for (auto* button : buttons)
     {
-        if (button->getButtonText() == "AUTO-PLAY") autoPlay = button;
-        if (button->getButtonText() == "RANDOM PRESET") random = button;
+        if (button->getButtonText() == "Auto-play") autoPlay = button;
+        if (button->getButtonText() == "Random") random = button;
         if (button->getTooltip() == "Close the browser") close = button;
     }
     expect (autoPlay != nullptr && random != nullptr && close != nullptr, "browser audition controls are available");

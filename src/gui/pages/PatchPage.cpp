@@ -76,6 +76,7 @@ FxMiniWindow::FxMiniWindow (IlanaSynthAudioProcessor& p, FxPage& rack, int slotI
 {
     setName ("FX WINDOW " + title); // (the UI test finds it by name)
     constrainer.owner = this;
+    FloatShadow::attach (*this, WindowParts::radius);
     power.setBare (true);
     addAndMakeVisible (power);
     closeButton.setTooltip ("Close this window");

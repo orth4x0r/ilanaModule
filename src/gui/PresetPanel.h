@@ -8,30 +8,25 @@
 #include "../PresetNames.h"
 #include "AnimationUtils.h"
 #include "IlanaLookAndFeel.h"
+#include "PresetColours.h"
+#include "PresetDetails.h"
+#include "WindowParts.h"
 
-// The preset browser. It drops down under the preset name: categories (with
-// counts) on the left, search, filter chips and the list on the right.
+// The preset browser (ilana 2026-12-26, ui-rethink-windows-2026-12-26/1-preset-picker.png): one card over the page area,
+// or (the window key at its top right) a drop-down under the preset name. Categories with their counts on the left,
+// a search and the list in the middle, the preset itself on the right.
 //   click        load the preset and keep browsing
-//   double-click load it and close
+//   double-click load it (and close, as a drop-down)
 //   up / down    step through the list, loading as you go
+//   Space        play C3
 //   Enter        keep the selected preset and close
-//   Esc, or a click anywhere outside, closes
-// Clicking the star on a row makes it a favourite. The list is sorted by
-// name (SORT: by category, or favourites first). "All" is every preset.
-// The 288 DX7 voices sit in the categories of what they sound like (Keys,
-// Bass, Pad...); the DX7 chip shows only them, with a chip per bank (ROM1A,
-// ROM1B..., Dexed's and imported ones). Each preset carries 3-6 descriptive
-// tags (factory ones from tools/tag_presets.py), shown as chips on its row
-// and above the list, where a click filters by them (several narrow it);
-// a tag chip on a row filters too. A row's tooltip names its macros.
-// DOCK opens the browser over the page area instead (the window keeps its
-// size): categories on the left, the list in the middle, and the selected
-// preset's details (author, comment, tags, macros) on the right. The keys
-// are the same (review 7): Enter keeps the preset and closes it, Esc
-// closes it; a click or double-click only loads, and picking a tab closes
-// it too. FLOAT returns it to the drop-down, the cross closes it. A voice a
-// later DX7 cartridge repeats is listed once ("also in ROM4A"), and under
-// its own bank's chip.
+//   Esc closes; so does a click outside the drop-down
+// Clicking the star on a row makes it a favourite. SORT orders the list; BANK shows only the DX7 voices, all of
+// them or one cartridge's (ROM1A, ROM1B..., Dexed's and imported ones): they sit in the categories of what they
+// sound like. Each preset carries 3-6 descriptive tags (factory ones from tools/tag_presets.py), as words on its
+// row and above the list, where a click filters by them (several narrow it); a tag under the pointer on a row
+// filters too. A row's tooltip names its macros. A voice a later DX7 cartridge repeats is listed once ("also in
+// ROM4A"), and under its own bank.
 class PresetPanel : public juce::Component,
                     private juce::ListBoxModel,
                     private juce::KeyListener,
@@ -45,14 +40,7 @@ public:
         Presets::migrateRenamedPresetSettings (settings);
         setWantsKeyboardFocus (true);
 
-        search.setTextToShowWhenEmpty ("Search names, categories, tags and banks", IlanaTheme::Ui::text3);
-        search.setColour (juce::TextEditor::backgroundColourId, juce::Colours::transparentBlack);
-        search.setColour (juce::TextEditor::outlineColourId, juce::Colours::transparentBlack);
-        search.setColour (juce::TextEditor::focusedOutlineColourId, IlanaTheme::accent());
-        search.setColour (juce::TextEditor::textColourId, IlanaTheme::Ui::text);
-        search.setColour (juce::TextEditor::highlightColourId, IlanaTheme::accent().withAlpha (0.35f));
-        search.setFont (juce::Font (IlanaTheme::font (IlanaTheme::TextSize::title)));
-        search.setIndents (26, 5);
+        WindowParts::styleSearch (search, "Search names, tags and banks", IlanaTheme::accent());
         search.onTextChange = [this] { rebuild(); };
         search.onReturnKey = [this] { loadRow (juce::jmax (0, list.getSelectedRow()), true); };
         search.onEscapeKey = [this] { close(); };
@@ -91,11 +79,15 @@ public:
         };
         importButton.setTooltip ("Import a DX7 or Dexed bank (.syx): its voices become your presets, under the DX7 chip");
 
-        for (auto* button : { &surpriseButton, &saveAsButton, &deleteButton, &folderButton, &importButton })
+        for (auto* button : { &surpriseButton, &saveAsButton, &importButton, &folderButton, &deleteButton })
             addAndMakeVisible (button);
 
-        // SAVE AS is the main action; RANDOM PRESET is an ordinary button.
-        saveAsButton.setColour (juce::TextButton::buttonColourId, IlanaTheme::accent().withAlpha (0.35f));
+        surpriseButton.ink = IlanaTheme::Ui::text;
+        surpriseButton.glyph = [] (juce::Graphics& g, juce::Rectangle<float> box, juce::Colour colour)
+        {
+            g.setColour (colour);
+            g.fillPath (IlanaIcons::make (IlanaIcons::Icon::Dice, box));
+        };
         updateDeleteButton();
 
         sortMode = settings != nullptr ? juce::jlimit (0, 3, settings->getIntValue ("presetSort", 0)) : 0;
@@ -103,6 +95,12 @@ public:
         sortButton.onClick = [this] { showSortMenu(); };
         addAndMakeVisible (sortButton);
         updateSortButton();
+        bankButton.setTooltip ("Every preset, or only the DX7 voices (all of them, or one cartridge's)");
+        bankButton.onClick = [this] { showBankMenu(); };
+        addAndMakeVisible (bankButton);
+        starButton.setTooltip ("Favourite (Ctrl+L)");
+        starButton.onClick = [this] { toggleFavourite (shownInDetails()); };
+        addAndMakeVisible (starButton);
 
         chips.onClick = [this] (const juce::String& key) { chipClicked (key); };
         addChildComponent (chips);
@@ -126,8 +124,14 @@ public:
             else if (auditioning && juce::Time::getMillisecondCounter() - auditionStarted >= auditionMs)
                 stopAudition();
         };
+        playButton.glyph = [] (juce::Graphics& g, juce::Rectangle<float> box, juce::Colour colour)
+        {
+            juce::Path triangle;
+            triangle.addTriangle (box.getX() + 1.0f, box.getY(), box.getX() + 1.0f, box.getBottom(), box.getRight(), box.getCentreY());
+            g.setColour (colour);
+            g.fillPath (triangle);
+        };
         addChildComponent (playButton);
-        autoPlayButton.setClickingTogglesState (true);
         autoPlayButton.setToggleState (settings != nullptr && settings->getBoolValue ("presetAutoPlay", false), juce::dontSendNotification);
         autoPlayButton.setTooltip ("Auto-play\nPlay C3 each time you pick a preset.");
         autoPlayButton.onClick = [this]
@@ -141,7 +145,7 @@ public:
 
         closeDockButton.setTooltip ("Close the browser");
         closeDockButton.onClick = [this] { close(); };
-        addChildComponent (closeDockButton);
+        addAndMakeVisible (closeDockButton);
     }
 
     ~PresetPanel() override
@@ -183,7 +187,6 @@ public:
         dockButton.setButtonText (docked ? "FLOAT" : "DOCK");
         dockButton.setTooltip (docked ? "Back to the drop-down under the preset name"
                                       : "Open the browser over the page, with each preset's details, and keep it open while you load");
-        closeDockButton.setVisible (docked);
 
         if (docked)
         {
@@ -454,125 +457,78 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        const auto bounds = getLocalBounds().toFloat();
+        using namespace WindowParts;
+        if (! docked)
+            FloatShadow::paintUnder (g, cardBounds().toFloat(), radius);
+        paintCard (g, cardBounds().toFloat(), false);
 
-        // A deep shadow so the browser floats over the page.
-        for (int i = 0; i < 4 && ! docked; ++i)
-        {
-            g.setColour (juce::Colours::black.withAlpha (0.12f));
-            g.fillRoundedRectangle (bounds.translated (0.0f, 2.0f + (float) i * 2.0f).reduced ((float) (3 - i)), 9.0f);
-        }
+        const auto card = cardBounds();
+        auto title = card.withHeight (34).withTrimmedLeft (Space::s12); // off-grid
+        words (g, "PRESETS", title, titleSize, IlanaTheme::Ui::text, true);
+        words (g, juce::String (filtered.size()) + " of " + juce::String (names.size() - repeatCount()),
+               title.withTrimmedLeft (textWidth ("PRESETS", titleSize, true) + Space::s8), 14.2f, IlanaTheme::Ui::text3);
 
-        IlanaTheme::paintCard (g, bounds, 9.0f, IlanaTheme::accent().withAlpha (docked ? 0.3f : 0.45f));
-
-        auto header = getLocalBounds().reduced (14, 0).removeFromTop (34); // off-grid
-        g.setColour (IlanaTheme::accent());
-        g.fillEllipse ((float) header.getX(), (float) header.getCentreY() - 3.0f, 6.0f, 6.0f);
-        g.setColour (IlanaTheme::Ui::text);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::body, true));
-        g.drawText ("PRESETS", header.withTrimmedLeft (14), juce::Justification::centredLeft); // off-grid
-
-        g.setColour (IlanaTheme::Ui::text3);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label));
-        const auto count = juce::String (filtered.size()) + " of " + juce::String (names.size() - repeatCount());
-        // The same keys docked and floating (review 7).
-        const auto keys = juce::String (juce::CharPointer_UTF8 ("Up/Down browse  \xc2\xb7  Space play  \xc2\xb7  Ctrl+L favourite  \xc2\xb7  Enter keep  \xc2\xb7  Esc close"));
-
-        // One layout floating and docked: the count after the title, the keys
-        // centred (review 11, S11-15).
-        g.drawText (count, header.withTrimmedLeft (84), juce::Justification::centredLeft); // off-grid
-        g.drawText (keys, header.withTrimmedRight (dockButton.getWidth() + (docked ? closeDockButton.getWidth() + 20 : 40)), juce::Justification::centred);
-
-        IlanaTheme::paintRecessedPanel (g, search.getBounds().toFloat().expanded (1.0f), 6.0f);
-
-        // Magnifier in the search box.
-        {
-            const auto box = search.getBounds().toFloat();
-            const auto centre = juce::Point<float> (box.getX() + 13.0f, box.getCentreY() - 1.0f);
-            g.setColour (juce::Colours::white.withAlpha (0.45f));
-            g.drawEllipse (juce::Rectangle<float> (9.0f, 9.0f).withCentre (centre), 1.5f);
-            g.drawLine (centre.x + 3.2f, centre.y + 3.2f, centre.x + 6.5f, centre.y + 6.5f, 1.6f);
-        }
-
-        IlanaTheme::paintRecessedPanel (g, sidebar.getBounds().toFloat().expanded (1.0f), 6.0f);
-        IlanaTheme::paintRecessedPanel (g, listFrame.toFloat(), 6.0f);
+        paintSearch (g, searchBox.toFloat());
 
         if (filtered.isEmpty())
         {
             g.setColour (IlanaTheme::Ui::text3);
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::body));
+            g.setFont (IlanaTheme::font (textSize));
             IlanaTheme::drawFitted (g, filterKey == favouritesKey && search.isEmpty() && selectedTags.isEmpty()
                                   ? juce::String ("No favourites yet. Click the star on a preset to add it.")
                                   : filterKey == recentKey && search.isEmpty() && selectedTags.isEmpty()
                                   ? juce::String ("Nothing loaded from this browser yet.")
-                                  : juce::String ("No presets match. Clear the search or a chip to see more."),
-                              list.getBounds().reduced (Space::s16, 0), juce::Justification::centred, 2);
+                                  : juce::String ("No presets match. Clear the search or a tag to see more."),
+                              list.getBounds().reduced (Space::s16, 0).withHeight (80), juce::Justification::centred, 2); // off-grid
         }
 
-        if (docked || ! detailsArea.isEmpty())
-            paintDetails (g);
+        paintDetails (g);
+
+        paintRule (g, { card.getX() + Space::s12, card.getBottom() - footHeight, card.getWidth() - 2 * Space::s12, 1 });
+        const auto keys = juce::String::fromUTF8 ("\xe2\x86\x91 \xe2\x86\x93 browse    Space play    Enter keep    Esc close");
+        const auto foot = card.withTop (card.getBottom() - footHeight).withTrimmedRight (Space::s12).withLeft (footWordsRight + Space::s16);
+        if (textWidth (keys, noteSize) <= foot.getWidth())
+            words (g, keys, foot, noteSize, IlanaTheme::Ui::text3, false, juce::Justification::centredRight);
     }
 
     void lookAndFeelChanged() override
     {
-        search.setColour (juce::TextEditor::focusedOutlineColourId, IlanaTheme::accent());
         search.setColour (juce::TextEditor::highlightColourId, IlanaTheme::accent().withAlpha (0.35f));
-        saveAsButton.setColour (juce::TextButton::buttonColourId, IlanaTheme::accent().withAlpha (0.35f));
         repaint();
     }
 
+    // The card: the whole panel over the page; as a drop-down it leaves room for its shadow.
+    juce::Rectangle<int> cardBounds() const { return docked ? getLocalBounds() : getLocalBounds().reduced (FloatShadow::reach); }
+
     void resized() override
     {
-        {
-            // The same 28 px as the buttons along the bottom (S15-10).
-            auto header = getLocalBounds().reduced (Space::s12, 0).removeFromTop (34).withSizeKeepingCentre (getWidth() - 24, 28); // off-grid
+        // The picture's columns; a drop-down is narrower and gives them a little less. (off-grid: the picture's own numbers)
+        const auto card = cardBounds();
+        const auto wide = card.getWidth() >= 1000;
+        const auto listLeft = card.getX() + (wide ? 200 : 178);
+        const auto detailsWidth = wide ? 258 : 238;
+        detailsArea = card.withLeft (card.getRight() - detailsWidth);
+        const auto listRight = detailsArea.getX() - Space::s8;
 
-            if (docked)
-            {
-                closeDockButton.setBounds (header.removeFromRight (28)); // off-grid
-                header.removeFromRight (Space::s4);
-            }
+        auto keys = juce::Rectangle<int> (card.getRight() - Space::s8 - 24, card.getY() + 5, 24, 24);
+        closeDockButton.setBounds (keys);
+        dockButton.setBounds (keys.translated (-24, 0));
+        starButton.setBounds (card.getRight() - Space::s8 - 24, card.getY() + PresetDetails::nameTop, 24, 24);
 
-            dockButton.setBounds (header.removeFromRight (64)); // off-grid
-        }
+        searchBox = { listLeft, card.getY() + 6, juce::roundToInt ((float) (listRight - listLeft) * 0.745f), 24 };
+        search.setBounds (searchBox.withTrimmedLeft (28).withTrimmedRight (Space::s4));
+        layoutMenus();
 
-        if (docked)
-        {
-            layoutDocked();
-            return;
-        }
+        sidebar.setBounds (card.getX() + Space::s6, card.getY() + 36, listLeft - card.getX() - 24, card.getHeight() - 36 - footHeight - Space::s8);
 
-        auto area = getLocalBounds().reduced (Space::s12);
-        area.removeFromTop (Space::s24);
-
-        auto footer = area.removeFromBottom (28); // off-grid
-        area.removeFromBottom (Space::s8);
-
-        auto left = area.removeFromLeft (150); // off-grid
-        area.removeFromLeft (10); // off-grid
-        sidebar.setBounds (left.reduced (1));
-
-        // On a wide drop-down the preset's details sit beside the list, as
-        // docked (review 10, S10-5).
-        detailsArea = {};
-        if (getWidth() >= wideWidth)
-        {
-            detailsArea = area.removeFromRight (250); // off-grid
-            area.removeFromRight (10); // off-grid
-        }
-        layoutAudition();
-
-        auto searchRow = area.removeFromTop (30); // off-grid
-        sortButton.setBounds (searchRow.removeFromRight (128).reduced (1, Space::s2)); // off-grid
-        searchRow.removeFromRight (Space::s8);
-        search.setBounds (searchRow.reduced (1));
-        area.removeFromTop (Space::s8);
+        auto area = juce::Rectangle<int> (listLeft, card.getY() + 38, listRight - listLeft, card.getHeight() - 38 - footHeight - Space::s4);
         layoutChips (area);
-        layoutList (area);
+        area.setLeft (listLeft - Space::s6);
+        // (Whole rows only, so the last one is never cut in half.)
+        list.setBounds (area.withHeight (juce::jmax (1, area.getHeight() / rowHeight) * rowHeight));
 
-        surpriseButton.setBounds (footer.removeFromLeft (150).reduced (1, 0)); // off-grid
-        footer.removeFromLeft (10); // off-grid
-        layoutFooter (footer, { &saveAsButton, &deleteButton, &folderButton, &importButton });
+        layoutAudition();
+        layoutFooter();
     }
 
     bool keyPressed (const juce::KeyPress& key) override
@@ -637,6 +593,8 @@ public:
     juce::Rectangle<int> getPlayBounds() const { return playButton.isVisible() ? playButton.getBounds() : juce::Rectangle<int>(); }
     juce::Rectangle<int> getDockBounds() const { return dockButton.getBounds(); }
     juce::Rectangle<int> getFooterButtonBounds() const { return surpriseButton.getBounds(); }
+    juce::Rectangle<int> getBankMenuBounds() const { return bankButton.getBounds(); }
+    juce::String getBankChoice() const { return bankButton.getChoice(); }
 
     // Loads the next (1) or previous (-1) preset of the list shown, leaving
     // the browser open. Also what the arrow keys do wherever focus is.
@@ -696,310 +654,77 @@ private:
        #endif
     }
 
-    static constexpr int rowHeight = 22, wideWidth = 900;
+    static constexpr int rowHeight = 25, footHeight = 28;
 
-    // The list sits in a recessed frame; its height is a whole number of
-    // rows, so the last row is never cut in half (the frame keeps the
-    // spare few pixels under it).
-    void layoutList (juce::Rectangle<int> area)
+    void layoutFooter()
     {
-        listFrame = area.expanded (1);
-        auto inner = area.reduced (1);
-        const auto rows = juce::jmax (1, inner.getHeight() / rowHeight);
-        list.setBounds (inner.withHeight (rows * rowHeight));
+        const auto card = cardBounds();
+        const auto foot = card.withTop (card.getBottom() - footHeight);
+        surpriseButton.setBounds (foot.getX() + Space::s12, foot.getY() + 2, surpriseButton.preferredWidth(), 24); // off-grid
+        auto x = searchBox.getX();
+        for (auto* button : { &saveAsButton, &importButton, &folderButton, &deleteButton })
+        {
+            button->setBounds (x, foot.getY() + 2, button->preferredWidth(), 24); // off-grid
+            if (button != &deleteButton || button->isVisible())
+                x = button->getRight() + 20; // off-grid
+        }
+        footWordsRight = x - 20; // off-grid
     }
 
-    static void layoutFooter (juce::Rectangle<int> footer, std::initializer_list<juce::Button*> buttons)
+    // SORT and BANK stand after the search and move with their words.
+    void layoutMenus()
     {
-        // (The first starts and the last ends on the columns' edges above, 4 px between.)
-        footer = footer.reduced (1, 0); // off-grid
-        const auto count = (int) buttons.size();
-        const auto width = (footer.getWidth() - Space::s4 * (count - 1)) / count;
-        auto left = count;
-        for (auto* button : buttons)
+        auto x = searchBox.getRight() + Space::s24;
+        for (auto* menu : { &sortButton, &bankButton })
         {
-            button->setBounds (--left == 0 ? footer : footer.removeFromLeft (width));
-            footer.removeFromLeft (Space::s4);
+            menu->setBounds (x, searchBox.getY(), menu->preferredWidth(), searchBox.getHeight());
+            x = menu->getRight() + Space::s16;
         }
     }
 
-    void layoutDocked()
+    // The preset the right side shows: the selected one, or the one playing.
+    int shownInDetails() const
     {
-        auto area = getLocalBounds().reduced (Space::s12);
-        area.removeFromTop (26); // off-grid
-
-        auto footer = area.removeFromBottom (28); // off-grid
-        area.removeFromBottom (Space::s8);
-
-        auto left = area.removeFromLeft (170); // off-grid
-        area.removeFromLeft (10); // off-grid
-        sidebar.setBounds (left.reduced (1));
-
-        detailsArea = area.removeFromRight (250); // off-grid
-        area.removeFromRight (10); // off-grid
-        layoutAudition();
-
-        auto searchRow = area.removeFromTop (30); // off-grid
-        sortButton.setBounds (searchRow.removeFromRight (140).reduced (1, Space::s2)); // off-grid
-        searchRow.removeFromRight (Space::s8);
-        search.setBounds (searchRow.reduced (1));
-        area.removeFromTop (Space::s8);
-        layoutChips (area);
-        layoutList (area);
-
-        surpriseButton.setBounds (footer.removeFromLeft (170).reduced (1, 0)); // off-grid
-        footer.removeFromLeft (10); // off-grid
-        layoutFooter (footer, { &saveAsButton, &deleteButton, &folderButton, &importButton });
+        return juce::isPositiveAndBelow (selectedPreset, names.size()) ? selectedPreset : names.indexOf (processorRef.getCurrentPresetName());
     }
 
-    // Docked: the selected preset (or the one playing) in full on the right.
     void paintDetails (juce::Graphics& g)
     {
-        IlanaTheme::paintRecessedPanel (g, detailsArea.toFloat(), 6.0f);
-        const auto index = juce::isPositiveAndBelow (selectedPreset, names.size()) ? selectedPreset
-                                                                                  : names.indexOf (processorRef.getCurrentPresetName());
-
-        auto area = detailsArea.reduced (14, Space::s12); // off-grid
-
-        // The foot: PLAY and AUTO-PLAY.
-        area.removeFromBottom (28 + 8);
-
+        const auto index = shownInDetails();
         if (! juce::isPositiveAndBelow (index, names.size()))
         {
             g.setColour (IlanaTheme::Ui::text3);
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::body));
-            IlanaTheme::drawFitted (g, "Pick a preset to see who made it, its tags and what its macros do.", area,
-                              juce::Justification::centredTop, 3);
+            g.setFont (IlanaTheme::font (WindowParts::textSize));
+            IlanaTheme::drawFitted (g, "Pick a preset to see who made it, what it runs through and what its macros do.",
+                                    detailsArea.reduced (Space::s16).withTrimmedTop (PresetDetails::nameTop).withHeight (80), juce::Justification::centredTop, 3); // off-grid
             return;
         }
 
-        const auto colour = categoryColour (categories[index]);
-        g.setColour (IlanaTheme::Ui::text);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::large, true));
-        {
-            const juce::Font titleFont (IlanaTheme::font (IlanaTheme::TextSize::large, true));
-            const auto oneLine = juce::GlyphArrangement::getStringWidthInt (titleFont, shownNames[index]) <= area.getWidth();
-            IlanaTheme::drawFitted (g, shownNames[index], area.removeFromTop (oneLine ? 26 : 46), juce::Justification::topLeft, 2);
-        }
-
-        {
-            auto line = area.removeFromTop (20); // off-grid
-            // (A preset named for its own category, like Init, doesn't say it twice.)
-            const auto category = categories[index].equalsIgnoreCase (shownNames[index]) ? juce::String() : categories[index].toUpperCase();
-            const auto text = isUserPreset (index) ? juce::String (juce::CharPointer_UTF8 ("USER")) + (category.isNotEmpty() ? juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  ")) + category : juce::String())
-                                                   : category;
-            g.setColour (colour);
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label, true));
-            g.drawText (text, line, juce::Justification::centredLeft);
-
-            if (banks[index].isNotEmpty())
-            {
-                g.setColour (IlanaTheme::Ui::text3);
-                g.drawText ("DX7  " + banks[index], line, juce::Justification::centredRight);
-            }
-        }
-
-        if (! alsoIn[(size_t) index].isEmpty())
-        {
-            g.setColour (IlanaTheme::Ui::text3);
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label));
-            IlanaTheme::drawFitted (g, "Also in " + alsoIn[(size_t) index].joinIntoString (", "), area.removeFromTop (18), // off-grid
-                              juce::Justification::centredLeft, 1);
-        }
-
+        PresetDetails::Facts facts;
         const auto& info = infoFor (index);
-        area.removeFromTop (Space::s6);
-
-        if (info.author.isNotEmpty())
-        {
-            g.setColour (IlanaTheme::Ui::text2);
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::body));
-            g.drawText ("by " + info.author, area.removeFromTop (18), juce::Justification::centredLeft, true); // off-grid
-        }
-
-        if (info.comment.isNotEmpty())
-        {
-            area.removeFromTop (Space::s4);
-            g.setColour (IlanaTheme::Ui::text2);
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label));
-            IlanaTheme::drawFitted (g, info.comment, area.removeFromTop (64), juce::Justification::topLeft, 4); // off-grid
-        }
-
-        const auto heading = [&g, &area] (const juce::String& text)
-        {
-            area.removeFromTop (10); // off-grid
-            g.setColour (IlanaTheme::Ui::text3);
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
-            g.drawText (text, area.removeFromTop (Space::s16), juce::Justification::centredLeft);
-        };
-
-        if (! tagLists[(size_t) index].isEmpty())
-        {
-            heading ("TAGS");
-            const auto font = tagChipFont();
-            auto x = area.getX(), y = area.getY();
-
-            for (const auto& tag : tagLists[(size_t) index])
-            {
-                const auto w = juce::GlyphArrangement::getStringWidthInt (font, tag) + 16;
-
-                if (x > area.getX() && x + w > area.getRight())
-                {
-                    x = area.getX();
-                    y += 24;
-                }
-
-                paintTagChip (g, juce::Rectangle<int> (x, y, w, 20).toFloat(), tag, selectedTags.contains (tag, true));
-                x += w + 5;
-            }
-
-            area.setTop (y + 24);
-        }
-
-        // The macros that have a name (all eight on the loaded preset),
-        // each with its number.
-        const auto macros = macroListFor (index, names[index] == processorRef.getCurrentPresetName());
-        auto named = 0;
-
-        for (const auto& macro : macros)
-            named += macro.isNotEmpty() ? 1 : 0;
-
-        // The oscillators and their types, read from the patch (the preset
-        // is loaded when picked).
-        if (names[index] == processorRef.getCurrentPresetName() && area.getHeight() > 60)
-        {
-            juce::StringArray lines;
-
-            for (int osc = 0; osc < OscillatorIds::count; ++osc)
-            {
-                if (! processorRef.isOscillatorShown (osc))
-                    continue;
-
-                const auto* mode = processorRef.apvts.getRawParameterValue (juce::String (OscillatorIds::prefixes[(size_t) osc]) + "_mode");
-                const auto type = juce::jlimit (0, OscMode::count - 1, mode != nullptr ? (int) mode->load() : 0);
-                const auto* on = processorRef.apvts.getRawParameterValue (juce::String (OscillatorIds::prefixes[(size_t) osc]) + "_on");
-                const auto off = on != nullptr && on->load() < 0.5f;
-                lines.add ("OSC " + juce::String (osc + 1) + "|" + juce::String (OscMode::names[(size_t) type])
-                           + (off ? juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  Off")) : juce::String()));
-            }
-
-            if (! lines.isEmpty())
-            {
-                heading ("OSCILLATORS");
-                g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label));
-
-                for (const auto& entry : lines)
-                {
-                    if (area.getHeight() < 18 + 18)
-                        break;
-
-                    auto line = area.removeFromTop (18); // off-grid
-                    g.setColour (IlanaTheme::Ui::text3);
-                    g.drawText (entry.upToFirstOccurrenceOf ("|", false, false), line.removeFromLeft (46), juce::Justification::centredLeft); // off-grid
-                    g.setColour (IlanaTheme::Ui::text2);
-                    IlanaTheme::drawFitted (g, entry.fromFirstOccurrenceOf ("|", false, false), line, juce::Justification::centredLeft, 1);
-                }
-            }
-        }
-
-        if (named == 0 && area.getHeight() >= 16 + 10 + 18)
-        {
-            heading ("MACROS");
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label));
-            g.setColour (IlanaTheme::Ui::text3);
-            g.drawText ("None named", area.removeFromTop (18), juce::Justification::centredLeft); // off-grid
-        }
-
-        if (named > 0 && area.getHeight() >= 16 + 10 + 18)
-        {
-            heading ("MACROS");
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label));
-
-            for (int m = 0; m < macros.size(); ++m)
-            {
-                if (macros[m].isEmpty())
-                    continue;
-
-                if (area.getHeight() < 18)
-                    break;
-
-                auto line = area.removeFromTop (18); // off-grid
-                g.setColour (IlanaTheme::Ui::text3);
-                g.drawText (juce::String (m + 1), line.removeFromLeft (Space::s16), juce::Justification::centredLeft);
-                g.setColour (IlanaTheme::Ui::text2);
-                IlanaTheme::drawFitted (g, macros[m], line, juce::Justification::centredLeft, 1);
-            }
-        }
-
-        // What else the loaded patch runs: its filters and its effects in rack order (UI review 28: the pane stood
-        // half empty under OSCILLATORS on a patch with no named macros).
-        if (names[index] == processorRef.getCurrentPresetName())
-        {
-            const auto text = [this] (const juce::String& id)
-            {
-                auto* parameter = processorRef.apvts.getParameter (id);
-                return parameter != nullptr ? parameter->getCurrentValueAsText() : juce::String();
-            };
-            const auto value = [this] (const juce::String& id)
-            {
-                const auto* raw = processorRef.apvts.getRawParameterValue (id);
-                return raw != nullptr ? raw->load() : 0.0f;
-            };
-            const auto rows = [&] (const juce::String& title, const juce::StringArray& lines)
-            {
-                if (lines.isEmpty() || area.getHeight() < 16 + 10 + 18 + 18)
-                    return;
-                heading (title);
-                g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label));
-                for (const auto& entry : lines)
-                {
-                    if (area.getHeight() < 18 + 18)
-                        break;
-                    auto line = area.removeFromTop (18); // off-grid
-                    g.setColour (IlanaTheme::Ui::text3);
-                    // (A line with no name of its own, "None" or "1 route", starts at the left edge like "None named".)
-                    if (! entry.startsWithChar ('|'))
-                        g.drawText (entry.upToFirstOccurrenceOf ("|", false, false), line.removeFromLeft (46), juce::Justification::centredLeft); // off-grid
-                    g.setColour (entry == "|None" ? IlanaTheme::Ui::text3 : IlanaTheme::Ui::text2);
-                    IlanaTheme::drawFitted (g, entry.fromFirstOccurrenceOf ("|", false, false), line, juce::Justification::centredLeft, 1);
-                }
-            };
-
-            const auto dot = juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  "));
-            rows ("FILTERS", { "F1|" + text ("f1_type"),
-                               "F2|" + text ("f2_type") + dot + (value ("filters_parallel") > 0.5f ? "Parallel" : "Serial") });
-
-            juce::StringArray effects;
-            for (int slot = 1; slot <= IlanaSynthAudioProcessor::numFxSlots; ++slot)
-            {
-                const auto id = "fx_slot" + juce::String (slot);
-                if (juce::roundToInt (value (id)) > 0)
-                    effects.add (juce::String (effects.size() + 1) + "|" + text (id)
-                                 + (value (id + "_bypass") > 0.5f ? dot + "Bypassed" : juce::String()));
-            }
-            rows ("EFFECTS", effects.isEmpty() ? juce::StringArray { "|None" } : effects);
-
-            auto routeCount = 0;
-            for (int slot = 0; slot < Mod::maxSlots; ++slot)
-                routeCount += processorRef.readModSlot (slot).source != Mod::Source::None ? 1 : 0;
-            rows ("MODULATION", { "|" + juce::String (routeCount) + (routeCount == 1 ? " route" : " routes") });
-        }
+        facts.name = shownNames[index];
+        facts.loaded = names[index] == processorRef.getCurrentPresetName();
+        // (A preset named for its own category, like Init, doesn't say it twice.)
+        facts.category = categories[index] == "User" ? juce::String ("Mine") : categories[index].equalsIgnoreCase (shownNames[index]) ? juce::String() : categories[index];
+        facts.colour = categories[index] == "User" ? IlanaTheme::Ui::text : categoryColour (categories[index]);
+        facts.author = info.author;
+        facts.comment = info.comment;
+        facts.bank = banks[index];
+        facts.alsoIn = alsoIn[(size_t) index].joinIntoString (", ");
+        facts.tags = tagLists[(size_t) index];
+        facts.macros = macroListFor (index, facts.loaded);
+        PresetDetails::paint (g, processorRef, facts, detailsArea, playButton.getY() - Space::s8);
     }
 
-    // PLAY and AUTO-PLAY sit at the foot of the details (S15-1).
+    // PLAY C3 and Auto-play sit at the foot of the details (S15-1).
     void layoutAudition()
     {
-        const auto show = ! detailsArea.isEmpty();
-        playButton.setVisible (show);
-        autoPlayButton.setVisible (show);
-
-        if (! show)
-            return;
-
-        auto foot = detailsArea.reduced (14, Space::s12).removeFromBottom (28); // off-grid
-        autoPlayButton.setBounds (foot.removeFromRight (juce::jmin (112, foot.getWidth() / 2)));
-        foot.removeFromRight (Space::s6);
-        playButton.setBounds (foot);
+        playButton.setVisible (true);
+        autoPlayButton.setVisible (true);
+        auto foot = juce::Rectangle<int> (detailsArea.getX() + PresetDetails::inset, detailsArea.getBottom() - footHeight - 50, // off-grid
+                                          detailsArea.getWidth() - PresetDetails::inset - PresetDetails::right, 30); // off-grid
+        autoPlayButton.setBounds (foot.removeFromRight (autoPlayButton.preferredWidth()));
+        playButton.setBounds (foot.withWidth (juce::jmin (122, foot.getWidth() - Space::s12))); // off-grid
     }
 
     static constexpr int auditionNote = 60, auditionMs = 1000;
@@ -1007,135 +732,21 @@ private:
     juce::uint32 auditionStarted = 0;
     int auditionGeneration = 0;
     unsigned loadGeneration = 0;
-    juce::TextButton playButton { "PLAY C3" };
-    juce::TextButton autoPlayButton { "AUTO-PLAY" };
+    WindowParts::ActionButton playButton { "Play C3", true };
+    WindowParts::WordSwitch autoPlayButton { "Auto-play" };
 
     bool docked = false;
-    juce::TextButton dockButton { "DOCK" };
-    juce::TextButton closeDockButton { juce::String (juce::CharPointer_UTF8 ("\xc3\x97")) };
+    WindowParts::GlyphButton dockButton { WindowParts::GlyphButton::Glyph::window, "DOCK" };
+    WindowParts::GlyphButton closeDockButton { WindowParts::GlyphButton::Glyph::cross, juce::String (juce::CharPointer_UTF8 ("\xc3\x97")) };
+    WindowParts::GlyphButton starButton { WindowParts::GlyphButton::Glyph::star, "Favourite" };
 
     static constexpr const char* favouritesKey = "*fav";
     static constexpr const char* recentKey = "*recent";
     static constexpr const char* userKey = "*user";
 
-    // The category column.
-    class Sidebar : public juce::Component
-    {
-    public:
-        struct Entry
-        {
-            juce::String key, label;
-            int count = 0;
-            juce::Colour colour;
-            bool gapBefore = false;
-        };
-
-        std::vector<Entry> entries;
-        juce::String selected;
-        std::function<void (const juce::String&)> onSelect;
-
-        void paint (juce::Graphics& g) override
-        {
-            for (size_t i = 0; i < entries.size(); ++i)
-            {
-                const auto& entry = entries[i];
-                const auto row = rowBounds ((int) i).toFloat();
-                const auto isSelected = entry.key == selected;
-
-                if (isSelected)
-                {
-                    g.setColour (IlanaTheme::accent().withAlpha (0.22f));
-                    g.fillRoundedRectangle (row, 5.0f);
-                    g.setColour (IlanaTheme::accent());
-                    g.fillRoundedRectangle (row.withWidth (3.0f).reduced (0.0f, 4.0f), 1.5f);
-                }
-                else if ((int) i == hovered)
-                {
-                    g.setColour (juce::Colours::white.withAlpha (0.06f));
-                    g.fillRoundedRectangle (row, 5.0f);
-                }
-
-                auto text = row.reduced (10.0f, 0.0f);
-
-                if (entry.colour != juce::Colour())
-                {
-                    g.setColour (entry.colour.withAlpha (isSelected ? 1.0f : 0.75f));
-                    g.fillEllipse (text.getX(), text.getCentreY() - 3.0f, 6.0f, 6.0f);
-                }
-
-                text.removeFromLeft (14.0f);
-                g.setColour (juce::Colours::white.withAlpha (isSelected ? 0.95f : 0.72f));
-                g.setFont (IlanaTheme::font (IlanaTheme::TextSize::body, isSelected));
-                g.drawText (entry.label, text, juce::Justification::centredLeft);
-
-                g.setColour (IlanaTheme::Ui::text3);
-                g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label));
-                g.drawText (juce::String (entry.count), text, juce::Justification::centredRight);
-            }
-        }
-
-        void mouseMove (const juce::MouseEvent& event) override { setHovered (rowAt (event.y)); }
-        void mouseExit (const juce::MouseEvent&) override { setHovered (-1); }
-
-        void mouseDown (const juce::MouseEvent& event) override
-        {
-            const auto row = rowAt (event.y);
-
-            if (juce::isPositiveAndBelow (row, (int) entries.size()))
-            {
-                selected = entries[(size_t) row].key;
-                repaint();
-
-                if (onSelect != nullptr)
-                    onSelect (selected);
-            }
-        }
-
-    private:
-        static constexpr int rowHeight = 24;
-        static constexpr int gap = 9; // off-grid
-
-        juce::Rectangle<int> rowBounds (int index) const
-        {
-            auto y = 4;
-
-            for (int i = 0; i <= index && i < (int) entries.size(); ++i)
-            {
-                if (entries[(size_t) i].gapBefore)
-                    y += gap;
-
-                if (i < index)
-                    y += rowHeight;
-            }
-
-            return { 4, y, getWidth() - 8, rowHeight - 2 };
-        }
-
-        int rowAt (int y) const
-        {
-            for (int i = 0; i < (int) entries.size(); ++i)
-                if (rowBounds (i).expanded (0, 1).contains (getWidth() / 2, y))
-                    return i;
-
-            return -1;
-        }
-
-        void setHovered (int row)
-        {
-            if (row != hovered)
-            {
-                hovered = row;
-                repaint();
-            }
-        }
-
-        int hovered = -1;
-    };
-
-    // The filter chips above the list, in groups: the DX7 chip, then its
-    // banks while it is on, then (on a line of their own) the tags of the
-    // presets shown (most used first). Tags keep to one line; the "+N" chip
-    // opens the rest, "Fewer" folds them again.
+    // The tags of the presets shown, most used first, as words above the list: a click filters by one (the grey
+    // key with a cross; another click lets go). They keep to one line; "+ N" opens the rest, "Fewer" folds them
+    // again. The entries also hold the DX7 pack and its banks, which the BANK menu shows.
     class ChipRow : public juce::Component
     {
     public:
@@ -1146,97 +757,56 @@ private:
             juce::String key, label;
             bool selected = false;
             Kind kind = tag;
-            juce::Colour colour;
         };
 
         std::vector<Entry> entries;
         bool expanded = false;
         std::function<void (const juce::String&)> onClick;
         static constexpr const char* moreKey = "*more";
-        // The banks fold into one BANK chip that opens a menu (review 9,
-        // S9-8: four rows of chips above eleven rows of list).
-        static constexpr const char* bankKey = "*bank";
+
+        bool hasTags() const
+        {
+            return std::any_of (entries.begin(), entries.end(), [] (const auto& entry) { return entry.kind == tag; });
+        }
 
         int getPreferredHeight (int width) const
         {
-            const auto boxes = layout (width);
             auto bottom = 0;
-
-            for (const auto& box : boxes)
+            for (const auto& box : layout (width))
                 bottom = juce::jmax (bottom, box.bounds.getBottom());
-
             return bottom;
         }
 
-        // Where a chip is drawn (empty when it isn't), for the UI test.
+        // Where a tag is drawn (empty when it isn't), for the UI test.
         juce::Rectangle<int> getChipBounds (const juce::String& key) const
         {
             for (const auto& box : layout (getWidth()))
                 if (box.key == key)
                     return box.bounds;
-
             return {};
         }
 
         void paint (juce::Graphics& g) override
         {
             const auto boxes = layout (getWidth());
-            g.setFont (font());
-
-            // The DX7 pack and its banks are a source filter, not a tag
-            // (S15-11): named, and ruled off from the tags under them.
-            if (hasSourceLabel())
-            {
-                g.setColour (IlanaTheme::Ui::text3);
-                g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
-                g.drawText ("SOURCE", juce::Rectangle<int> (0, 0, sourceLabelWidth - 4, chipHeight), juce::Justification::centredLeft);
-                g.setFont (font());
-
-                for (const auto& box : boxes)
-                    if (box.entry != nullptr && box.entry->kind == tag && box.bounds.getY() > 0)
-                    {
-                        g.setColour (IlanaTheme::Ui::line);
-                        g.fillRect (0, box.bounds.getY() - sourceRuleGap / 2 - 1, getWidth(), 1);
-                        break;
-                    }
-            }
-
             for (size_t i = 0; i < boxes.size(); ++i)
             {
                 const auto& box = boxes[i];
-                const auto bounds = box.bounds.toFloat();
-                const auto hover = (int) i == hovered;
-
-                if (box.entry == nullptr)
+                const auto over = (int) i == hovered;
+                if (box.selected || over)
                 {
-                    // "+N" / "Fewer": a chip that opens or folds the rest
-                    // (review 7: it was bare text), not a filter.
-                    g.setColour (juce::Colours::white.withAlpha (hover ? 0.12f : 0.06f));
-                    g.fillRoundedRectangle (bounds, bounds.getHeight() * 0.5f);
-                    g.setColour (IlanaTheme::Ui::line.brighter (hover ? 0.6f : 0.3f));
-                    g.drawRoundedRectangle (bounds.reduced (0.5f), bounds.getHeight() * 0.5f, 1.0f);
-                    g.setColour (hover ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
-                    g.drawText (box.label, box.bounds, juce::Justification::centred);
-                    continue;
+                    g.setColour (IlanaTheme::Ui::hover.withAlpha (box.selected ? 0.85f : 0.4f));
+                    g.fillRoundedRectangle (box.bounds.toFloat(), 6.0f);
                 }
-
-                const auto& entry = *box.entry;
-                const auto tint = entry.colour != juce::Colour() ? entry.colour : IlanaTheme::accent();
-
-                if (box.dividerBefore)
+                WindowParts::words (g, box.label, box.bounds.withTrimmedLeft (pad), textSize,
+                                    box.selected || over ? IlanaTheme::Ui::text : box.key == moreKey ? IlanaTheme::Ui::text3 : IlanaTheme::Ui::text2, box.selected);
+                if (box.selected)
                 {
-                    g.setColour (IlanaTheme::Ui::line.brighter (0.4f));
-                    g.fillRect (juce::Rectangle<float> (1.0f, bounds.getHeight() - 6.0f).withCentre ({ bounds.getX() - 6.0f, bounds.getCentreY() }));
+                    const auto c = juce::Point<float> ((float) box.bounds.getRight() - 10.5f, (float) box.bounds.getCentreY());
+                    g.setColour (IlanaTheme::Ui::text2);
+                    g.drawLine ({ c.translated (-3.0f, -3.0f), c.translated (3.0f, 3.0f) }, 1.4f);
+                    g.drawLine ({ c.translated (-3.0f, 3.0f), c.translated (3.0f, -3.0f) }, 1.4f);
                 }
-
-                const auto isBankChip = box.key == bankKey;
-                const auto selected = isBankChip ? box.bankPicked : entry.selected;
-                g.setColour (selected ? tint.withAlpha (0.3f) : juce::Colours::white.withAlpha (hover ? 0.1f : 0.04f));
-                g.fillRoundedRectangle (bounds, bounds.getHeight() * 0.5f);
-                g.setColour (selected ? tint : (entry.kind == tag ? IlanaTheme::Ui::line.brighter (0.3f) : tint.withAlpha (0.55f)));
-                g.drawRoundedRectangle (bounds.reduced (0.5f), bounds.getHeight() * 0.5f, 1.0f);
-                g.setColour (selected ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
-                g.drawText (isBankChip ? box.label : entry.label, box.bounds, juce::Justification::centred);
             }
         }
 
@@ -1246,165 +816,67 @@ private:
         void mouseDown (const juce::MouseEvent& event) override
         {
             const auto boxes = layout (getWidth());
-            const auto chip = chipAt (event.getPosition());
-
-            if (chip >= 0 && onClick != nullptr)
+            if (const auto chip = chipAt (event.getPosition()); chip >= 0 && onClick != nullptr)
                 onClick (boxes[(size_t) chip].key);
         }
 
     private:
-        static constexpr int chipHeight = 22, gap = 5, groupGap = 13, sourceLabelWidth = 56, sourceRuleGap = 10;
-
-        bool hasSourceRow() const { return ! entries.empty() && entries.front().kind == source; }
-        // The lone DX7 chip (no banks showing) starts the tag row instead of a row of its own.
-        bool sourceJoinsTags() const
-        {
-            if (! hasSourceRow())
-                return false;
-
-            for (const auto& entry : entries)
-                if (entry.kind == bank)
-                    return false;
-
-            return true;
-        }
-        bool hasSourceLabel() const { return hasSourceRow() && ! sourceJoinsTags(); }
-
-        static juce::Font font() { return juce::Font (IlanaTheme::font (IlanaTheme::TextSize::minInteractive, true)); }
+        static constexpr int height = 20, gap = 3, pad = 7; // off-grid
+        static constexpr float textSize = 14.2f;
 
         struct Box
         {
             juce::Rectangle<int> bounds;
             juce::String key, label;
-            const Entry* entry = nullptr;
-            bool dividerBefore = false, bankPicked = false;
+            bool selected = false;
         };
 
+        // (The first word starts on the list's edge: its box may stand out to the left of it.)
         std::vector<Box> layout (int width) const
         {
             std::vector<Box> boxes;
-            const auto f = font();
-            const auto widthOf = [&f, width] (const juce::String& text)
+            const auto widthOf = [width] (const juce::String& text, bool selected)
             {
-                return juce::jmin (width, juce::GlyphArrangement::getStringWidthInt (f, text) + 20);
+                return juce::jmin (width, WindowParts::textWidth (text, textSize, selected) + (selected ? 2 * pad + 14 : 2 * pad)); // off-grid
+            };
+            auto left = (int) std::count_if (entries.begin(), entries.end(), [] (const auto& entry) { return entry.kind == tag; });
+            auto x = 0, y = 0;
+            const auto place = [&] (const juce::String& key, const juce::String& label, bool selected)
+            {
+                const auto w = widthOf (label, selected);
+                if (x > 0 && x + w > width)
+                {
+                    x = 0;
+                    y += height + gap;
+                }
+                boxes.push_back ({ { x, y, w, height }, key, label, selected });
+                x += w + gap;
             };
 
-            // "SOURCE" before the pack chip: the first row is not tags.
-            auto x = hasSourceLabel() ? sourceLabelWidth - gap : 0, y = 0;
-            auto previousKind = -1;
-            auto tagCount = 0;
-
-            for (const auto& entry : entries)
-                tagCount += entry.kind == tag ? 1 : 0;
-
-            auto tagsPlaced = 0;
-
-            auto bankChipPlaced = false;
-
             for (const auto& entry : entries)
             {
-                // The banks are one chip, "BANK" or the bank picked.
-                if (entry.kind == bank)
-                {
-                    if (bankChipPlaced)
-                        continue;
-
-                    bankChipPlaced = true;
-                    auto picked = juce::String();
-                    for (const auto& other : entries)
-                        if (other.kind == bank && other.selected)
-                            picked = other.label;
-
-                    const auto label = (picked.isEmpty() ? juce::String ("BANK") : picked) + juce::String (juce::CharPointer_UTF8 ("  \xe2\x96\xbe"));
-                    const auto bankW = widthOf (label);
-                    auto bankX = x + (x > 0 ? (previousKind != (int) bank ? groupGap : gap) : 0);
-
-                    if (bankX + bankW > width && x > 0)
-                    {
-                        x = 0;
-                        y += chipHeight + gap;
-                        bankX = 0;
-                    }
-
-                    boxes.push_back ({ { bankX, y, bankW, chipHeight }, bankKey, label, &entry, previousKind >= 0 && bankX > 0, picked.isNotEmpty() });
-                    x = bankX + bankW;
-                    previousKind = (int) bank;
+                if (entry.kind != tag)
                     continue;
-                }
-
-                const auto w = widthOf (entry.label);
-                const auto newGroup = previousKind >= 0 && previousKind != (int) entry.kind;
-
-                // The tags get a line of their own under the DX7 and bank
-                // chips (review 7: one row mixed the two).
-                if (entry.kind == tag && newGroup && x > 0 && ! sourceJoinsTags())
+                const auto more = "+ " + juce::String (left);
+                if (! expanded && ! entry.selected && x + widthOf (entry.label, false) + (left > 1 ? gap + widthOf (more, false) : 0) > width)
                 {
-                    x = 0;
-                    y += chipHeight + (hasSourceLabel() ? sourceRuleGap : gap);
+                    place (moreKey, more, false);
+                    return boxes;
                 }
-
-                auto startX = x + (x > 0 ? (newGroup ? groupGap : gap) : 0);
-
-                if (entry.kind == tag && ! expanded)
-                {
-                    // Folded: the tags stay on the line they start on, with
-                    // room kept for "+N" while more are left.
-                    const auto left = tagCount - tagsPlaced - 1;
-                    const auto moreWidth = left > 0 ? widthOf ("+" + juce::String (left)) + gap : 0;
-
-                    if (startX + w + moreWidth > width)
-                    {
-                        const auto label = "+" + juce::String (tagCount - tagsPlaced);
-                        const auto moreW = widthOf (label);
-
-                        if (startX + moreW > width)
-                        {
-                            startX = 0;
-                            y += chipHeight + gap;
-                        }
-
-                        boxes.push_back ({ { startX, y, moreW, chipHeight }, moreKey, label, nullptr, false });
-                        return boxes;
-                    }
-                }
-                else if (startX + w > width && x > 0)
-                {
-                    x = 0;
-                    y += chipHeight + gap;
-                    startX = 0;
-                }
-
-                boxes.push_back ({ { startX, y, w, chipHeight }, entry.key, entry.label, &entry, newGroup && startX > 0 });
-                x = startX + w;
-                previousKind = (int) entry.kind;
-                tagsPlaced += entry.kind == tag ? 1 : 0;
+                place (entry.key, entry.label, entry.selected);
+                --left;
             }
-
-            if (expanded && tagCount > 0)
-            {
-                const auto w = widthOf ("Fewer");
-                auto startX = x + gap;
-
-                if (startX + w > width)
-                {
-                    startX = 0;
-                    y += chipHeight + gap;
-                }
-
-                boxes.push_back ({ { startX, y, w, chipHeight }, moreKey, "Fewer", nullptr, false });
-            }
-
+            if (expanded && ! boxes.empty())
+                place (moreKey, "Fewer", false);
             return boxes;
         }
 
         int chipAt (juce::Point<int> position) const
         {
             const auto boxes = layout (getWidth());
-
             for (size_t i = 0; i < boxes.size(); ++i)
                 if (boxes[i].bounds.contains (position))
                     return (int) i;
-
             return -1;
         }
 
@@ -1420,69 +892,17 @@ private:
         int hovered = -1;
     };
 
-    static juce::Colour categoryColour (const juce::String& category)
-    {
-        if (category == "Bass") return juce::Colour (0xffff6b4a);
-        if (category == "Lead") return juce::Colour (0xff5b8cff);
-        if (category == "Brass") return juce::Colour (0xffe8b04a);
-        if (category == "Wind") return juce::Colour (0xff7fc8d8);
-        if (category == "Pluck") return juce::Colour (0xffffd447);
-        if (category == "Pad") return juce::Colour (0xffb28aff);
-        if (category == "Drone") return juce::Colour (0xff6fe3c1);
-        if (category == "FX") return juce::Colour (0xffe3a56f);
-        if (category == "Keys") return juce::Colour (0xff8fd14f);
-        if (category == "Chords") return juce::Colour (0xff4fd1a5);
-        if (category == "Arp") return juce::Colour (0xffff7ac6);
-        if (category == "Drums") return juce::Colour (0xffc9ced6);
-        if (category == "Generative") return juce::Colour (0xff4fc3ff);
-        return IlanaTheme::Ui::text2;
-    }
-
-    // The DX7's membrane-panel red, for the DX7 chip and bank text.
-    static juce::Colour dx7Colour() { return juce::Colour (0xffd9765f); }
+    static juce::Colour categoryColour (const juce::String& category) { return PresetColours::of (category); }
 
     static bool isFavouriteName (juce::PropertiesFile* settingsFile, const juce::String& name)
     {
         return settingsFile != nullptr && settingsFile->getValue ("fav_" + name, "0") == "1";
     }
 
-    static void drawStar (juce::Graphics& g, juce::Point<float> centre, float radius, juce::Colour colour, bool filled)
+    static void drawStar (juce::Graphics& g, juce::Point<float> centre, juce::Colour colour, bool filled)
     {
-        juce::Path star;
-
-        for (int i = 0; i < 10; ++i)
-        {
-            const auto angle = juce::MathConstants<float>::pi * (float) i / 5.0f - juce::MathConstants<float>::halfPi;
-            const auto r = i % 2 == 0 ? radius : radius * 0.45f;
-            const juce::Point<float> point (centre.x + std::cos (angle) * r, centre.y + std::sin (angle) * r);
-
-            if (i == 0)
-                star.startNewSubPath (point);
-            else
-                star.lineTo (point);
-        }
-
-        star.closeSubPath();
         g.setColour (colour);
-
-        if (filled)
-            g.fillPath (star);
-        else
-            g.strokePath (star, juce::PathStrokeType (1.1f));
-    }
-
-    // Tag chips filter when clicked, so their text is interactive size.
-    static juce::Font tagChipFont() { return juce::Font (IlanaTheme::font (IlanaTheme::TextSize::minInteractive)); }
-
-    static void paintTagChip (juce::Graphics& g, juce::Rectangle<float> box, const juce::String& text, bool selected)
-    {
-        g.setColour (selected ? IlanaTheme::accent().withAlpha (0.28f) : juce::Colours::white.withAlpha (0.045f));
-        g.fillRoundedRectangle (box, box.getHeight() * 0.5f);
-        g.setColour (selected ? IlanaTheme::accent() : IlanaTheme::Ui::line.brighter (0.35f));
-        g.drawRoundedRectangle (box.reduced (0.5f), box.getHeight() * 0.5f, 1.0f);
-        g.setColour (selected ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
-        g.setFont (tagChipFont());
-        g.drawText (text, box.toNearestInt(), juce::Justification::centred);
+        g.fillPath (IlanaIcons::make (filled ? IlanaIcons::Icon::Star : IlanaIcons::Icon::StarOutline, juce::Rectangle<float> (13.0f, 13.0f).withCentre (centre)));
     }
 
     void rebuildSidebar()
@@ -1516,17 +936,17 @@ private:
             users += isUserPreset (i) ? 1 : 0;
         }
 
-        std::vector<Sidebar::Entry> entries;
-        entries.push_back ({ "", "All", names.size() - repeatCount(), IlanaTheme::accent(), false });
-        entries.push_back ({ favouritesKey, "Favourites", favourites, juce::Colour (0xffffd447), false });
-        entries.push_back ({ userKey, "User", users, juce::Colours::white.withAlpha (0.6f), false });
+        std::vector<WindowParts::CategoryList::Entry> entries;
+        entries.push_back ({ "", "All", names.size() - repeatCount(), {}, false });
+        entries.push_back ({ favouritesKey, "Favourites", favourites, WindowParts::favourite, false, true });
+        entries.push_back ({ userKey, "Mine", users, IlanaTheme::Ui::text, false });
         {
             // The last presets loaded from this browser (review 11, S11-8).
             auto recent = 0;
             const auto list = recentNames();
             for (int i = 0; i < names.size(); ++i)
                 recent += list.contains (names[i]) ? 1 : 0;
-            entries.push_back ({ recentKey, "Recent", recent, juce::Colour (0xff7fd1ff), false });
+            entries.push_back ({ recentKey, "Recent", recent, IlanaTheme::Ui::text3, false });
         }
 
         auto first = true;
@@ -1619,94 +1039,57 @@ private:
 
     int getNumRows() override { return filtered.size(); }
 
-    // Where a row's tag chips go: after the name (and its bank), at most
-    // three, as many as fit before the category pill.
-    std::vector<std::pair<juce::Rectangle<float>, juce::String>> rowTagBoxes (int presetIndex, int width, int height) const
-    {
-        std::vector<std::pair<juce::Rectangle<float>, juce::String>> boxes;
-
-        if (! juce::isPositiveAndBelow (presetIndex, names.size()))
-            return boxes;
-
-        const auto layout = rowLayout (presetIndex, width);
-        const auto font = tagChipFont();
-        auto x = (float) layout.tagsLeft;
-
-        for (const auto& tag : tagLists[(size_t) presetIndex])
-        {
-            if (boxes.size() >= 3)
-                break;
-
-            const auto w = (float) juce::GlyphArrangement::getStringWidthInt (font, tag) + 16.0f;
-
-            if (x + w > (float) layout.tagsRight)
-                break;
-
-            boxes.push_back ({ { x, (float) height * 0.5f - 9.5f, w, 19.0f }, tag });
-            x += w + 4.0f;
-        }
-
-        return boxes;
-    }
-
-    struct RowLayout
-    {
-        int nameRight = 0, bankLeft = 0, tagsLeft = 0, tagsRight = 0;
-        juce::Rectangle<int> author; // empty unless the list is wide (review 9, S9-23)
-        juce::Rectangle<float> pill;
-        juce::String pillText;
-    };
+    // A row's columns, on the picture's edges: the star, the name (and a DX7 voice's bank, or "mine"), the tags, then
+    // the category with its dot. (off-grid: the picture's own numbers)
+    static constexpr int nameLeft = 32, categoryWidth = 74;
+    static constexpr float nameSize = 17.0f, tagSize = 13.7f;
 
     // A DX7 voice's bank beside its name: only while the name is shared by
-    // voices of several banks, and no bank chip is on.
-    bool showsBankText (int presetIndex) const
+    // voices of several banks, and no bank is picked. Your own say so.
+    juce::String noteFor (int presetIndex) const
     {
-        return banks[presetIndex].isNotEmpty() && bankFilter.isEmpty()
-               && sharedNames.contains (shownNames[presetIndex].toLowerCase());
+        if (banks[presetIndex].isNotEmpty() && bankFilter.isEmpty() && sharedNames.contains (shownNames[presetIndex].toLowerCase()))
+            return banks[presetIndex];
+        return isUserPreset (presetIndex) && filterKey != userKey && categories[presetIndex] != "User" ? juce::String ("mine") : juce::String();
     }
+
+    struct RowLayout { int nameRight = 0, noteRight = 0, tagsLeft = 0, tagsRight = 0; };
 
     RowLayout rowLayout (int presetIndex, int width) const
     {
         RowLayout layout;
-        const auto isUser = isUserPreset (presetIndex);
-        auto pillText = categories[presetIndex].toUpperCase();
-
-        if (isUser)
-            pillText = pillText.isEmpty() || pillText == "USER" ? juce::String ("USER")
-                                                                : juce::String (juce::CharPointer_UTF8 ("USER \xc2\xb7 ")) + pillText;
-
-        const juce::Font pillFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
-        const auto pillWidth = pillText.isEmpty() ? 0.0f : (float) juce::GlyphArrangement::getStringWidthInt (pillFont, pillText) + 16.0f;
-        layout.pill = { (float) width - pillWidth - 10.0f, 0.0f, pillWidth, 16.0f };
-        layout.pillText = pillText;
-
-        const juce::Font nameFont (IlanaTheme::font (IlanaTheme::TextSize::title, true));
-        const auto nameWidth = juce::GlyphArrangement::getStringWidthInt (nameFont, shownNames[presetIndex]);
+        layout.tagsRight = width - categoryWidth - Space::s8;
+        const auto note = noteFor (presetIndex);
+        const auto noteWidth = note.isEmpty() ? 0 : WindowParts::textWidth (note, tagSize) + Space::s8;
+        layout.nameRight = juce::jmin (nameLeft + WindowParts::textWidth (shownNames[presetIndex], nameSize, true), layout.tagsRight - noteWidth);
+        layout.noteRight = layout.nameRight + noteWidth;
         // Names share one column so the tags line up (long names push them).
-        const auto column = docked ? 300 : 230;
-        layout.nameRight = juce::jmin (32 + nameWidth, width - (int) pillWidth - 30);
-        layout.bankLeft = layout.nameRight + 8;
-        auto after = layout.nameRight;
-
-        // The bank only where the name alone is ambiguous (the same voice in
-        // two cartridges); otherwise it is in the tooltip (review 9, S9-24).
-        if (showsBankText (presetIndex))
-        {
-            const juce::Font bankFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
-            after = layout.bankLeft + juce::GlyphArrangement::getStringWidthInt (bankFont, banks[presetIndex]);
-        }
-
-        layout.tagsLeft = juce::jmax (after + 14, column);
-        layout.tagsRight = (int) layout.pill.getX() - 10;
-
-        // Who made it, in a column of its own while the list is wide.
-        if (width >= 760)
-        {
-            layout.author = juce::Rectangle<int> (layout.tagsRight - 96, 0, 96, 28);
-            layout.tagsRight -= 104;
-        }
-
+        layout.tagsLeft = juce::jmax (layout.noteRight + Space::s12, juce::roundToInt ((float) width * 0.375f));
         return layout;
+    }
+
+    // Where a row's tags go: as many as fit before the category.
+    std::vector<std::pair<juce::Rectangle<float>, juce::String>> rowTagBoxes (int presetIndex, int width, int height) const
+    {
+        std::vector<std::pair<juce::Rectangle<float>, juce::String>> boxes;
+        if (! juce::isPositiveAndBelow (presetIndex, names.size()))
+            return boxes;
+
+        const auto layout = rowLayout (presetIndex, width);
+        auto x = layout.tagsLeft;
+        // (The tags being filtered by come first: they are why the row is here.)
+        auto ordered = selectedTags;
+        ordered.addArray (tagLists[(size_t) presetIndex]);
+        ordered.removeDuplicates (true);
+        for (const auto& tag : ordered)
+        {
+            const auto w = WindowParts::textWidth (tag, tagSize);
+            if (x + w > layout.tagsRight)
+                break;
+            boxes.push_back ({ juce::Rectangle<int> (x, 0, w, height).toFloat(), tag });
+            x += w + 7;
+        }
+        return boxes;
     }
 
     void paintListBoxItem (int row, juce::Graphics& g, int width, int height, bool selected) override
@@ -1714,80 +1097,47 @@ private:
         if (! juce::isPositiveAndBelow (row, filtered.size()))
             return;
 
+        using WindowParts::words;
         const auto presetIndex = filtered[row];
-        const auto rowBounds = juce::Rectangle<float> (3.0f, 1.0f, (float) width - 6.0f, (float) height - 2.0f);
         const auto name = names[presetIndex];
         const auto isCurrent = name == processorRef.getCurrentPresetName();
+        const auto lit = selected || isCurrent;
 
-        if (selected)
+        if (lit || row == hoveredRow)
         {
-            juce::ColourGradient selection (IlanaTheme::accent().withAlpha (0.30f), 0.0f, 0.0f,
-                                            IlanaTheme::accent().withAlpha (0.10f), (float) width, 0.0f, false);
-            g.setGradientFill (selection);
-            g.fillRoundedRectangle (rowBounds, 5.0f);
-        }
-        else if (row == hoveredRow)
-        {
-            g.setColour (juce::Colours::white.withAlpha (0.06f));
-            g.fillRoundedRectangle (rowBounds, 5.0f);
+            g.setColour (IlanaTheme::Ui::hover.withAlpha (lit ? 0.85f : 0.4f));
+            g.fillRoundedRectangle (juce::Rectangle<int> (width, height).toFloat().reduced (0.0f, 0.7f), 7.0f);
         }
 
-        if (isCurrent)
-        {
-            g.setColour (IlanaTheme::accent());
-            g.fillRoundedRectangle (rowBounds.withWidth (3.0f).reduced (0.0f, 4.0f), 1.5f);
-        }
-
-        const auto favourite = isFavouriteName (settings, name);
-
-        // Every row shows its star (a click on it toggles the favourite).
-        if (favourite)
-            drawStar (g, { 17.0f, (float) height * 0.5f }, 5.5f, juce::Colour (0xffffd447), true);
+        // The star: yours always, an empty one where a click would add it.
+        if (isFavouriteName (settings, name))
+            drawStar (g, { 14.5f, (float) height * 0.5f }, WindowParts::favourite, true);
+        else if (lit || row == hoveredRow)
+            drawStar (g, { 14.5f, (float) height * 0.5f }, row == hoveredRow && hoveredX < 30 ? IlanaTheme::Ui::text : IlanaTheme::Ui::text3, false);
         else
-            drawStar (g, { 17.0f, (float) height * 0.5f }, 5.5f,
-                      juce::Colours::white.withAlpha (row == hoveredRow && hoveredX < 30 ? 0.75f : (row == hoveredRow ? 0.4f : 0.18f)), false);
+            drawStar (g, { 14.5f, (float) height * 0.5f }, juce::Colours::white.withAlpha (0.12f), false);
 
         const auto layout = rowLayout (presetIndex, width);
+        words (g, shownNames[presetIndex], { nameLeft, 0, layout.nameRight - nameLeft, height }, nameSize, IlanaTheme::Ui::text, lit);
+        if (const auto note = noteFor (presetIndex); note.isNotEmpty())
+            words (g, note, { layout.nameRight + Space::s8, 1, layout.noteRight - layout.nameRight - Space::s8, height }, tagSize, IlanaTheme::Ui::text3);
 
-        g.setColour (juce::Colours::white.withAlpha (selected || isCurrent ? 0.97f : 0.8f));
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::title, isCurrent));
-        g.drawText (shownNames[presetIndex], juce::Rectangle<int> (32, 0, layout.nameRight - 32, height), juce::Justification::centredLeft, true);
-
-        // A DX7 voice's bank, dim beside its name (in text3, not the DX7
-        // red: review 7), and not at all while its bank chip is on.
-        if (showsBankText (presetIndex))
+        const auto overTag = row == hoveredRow ? tagAt (row, hoveredX) : juce::String();
+        for (const auto& [box, tag] : rowTagBoxes (presetIndex, width, height))
         {
-            const auto shared = sharedNames.contains (shownNames[presetIndex].toLowerCase());
-            g.setColour (selected || shared ? IlanaTheme::Ui::text2 : IlanaTheme::Ui::text3);
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
-            g.drawText (banks[presetIndex], juce::Rectangle<int> (layout.bankLeft, 0, 80, height), juce::Justification::centredLeft);
+            if (tag == overTag)
+            {
+                g.setColour (IlanaTheme::Ui::text.withAlpha (0.12f));
+                g.fillRoundedRectangle (box.withSizeKeepingCentre (box.getWidth() + 8.0f, 18.0f), 5.0f);
+            }
+            words (g, tag, box.toNearestInt(), tagSize, tag == overTag ? IlanaTheme::Ui::text : lit ? IlanaTheme::Ui::text2 : IlanaTheme::Ui::text3);
         }
 
-        // The tag chips only on the row you point at, the selected and the loaded
-        // one, or while a tag filters the list: the list rests on names, a star
-        // and the category pill (review 12, S12-6).
-        if (selected || isCurrent || row == hoveredRow || ! selectedTags.isEmpty())
-            for (const auto& [box, tag] : rowTagBoxes (presetIndex, width, height))
-                paintTagChip (g, box, tag, selectedTags.contains (tag, true));
-
-        if (! layout.author.isEmpty())
-        {
-            g.setColour (IlanaTheme::Ui::text3);
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny));
-            g.drawText (infoFor (presetIndex).author, layout.author.withHeight (height), juce::Justification::centredRight, true);
-        }
-
-        if (layout.pillText.isEmpty())
-            return;
-
-        const auto colour = isUserPreset (presetIndex) && categories[presetIndex] == "User" ? IlanaTheme::Ui::text2
-                                                                                           : categoryColour (categories[presetIndex]);
-        const auto pill = layout.pill.withY ((float) height * 0.5f - 8.0f);
-        g.setColour (colour.withAlpha (selected ? 0.30f : 0.16f));
-        g.fillRoundedRectangle (pill, 8.0f);
-        g.setColour (colour.withAlpha (selected ? 1.0f : 0.85f));
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
-        g.drawText (layout.pillText, pill.toNearestInt(), juce::Justification::centred);
+        const auto own = categories[presetIndex] == "User";
+        auto category = juce::Rectangle<int> (width - categoryWidth, 0, categoryWidth, height);
+        g.setColour (own ? IlanaTheme::Ui::text : categoryColour (categories[presetIndex]));
+        g.fillEllipse (category.removeFromLeft (13).toFloat().withTrimmedRight (6.0f).withSizeKeepingCentre (6.4f, 6.4f));
+        words (g, own ? juce::String ("Mine") : categories[presetIndex], category, 14.2f, IlanaTheme::Ui::text2);
     }
 
     // Hovering a row names its macros (and its author's comment).
@@ -1853,10 +1203,6 @@ private:
             return {};
 
         const auto presetIndex = filtered[row];
-        const auto isCurrent = names[presetIndex] == processorRef.getCurrentPresetName();
-        if (! (list.isRowSelected (row) || isCurrent || row == hoveredRow || ! selectedTags.isEmpty()))
-            return {};
-
         for (const auto& [box, tag] : rowTagBoxes (presetIndex, list.getVisibleRowWidth(), list.getRowHeight()))
             if (box.getX() <= (float) x && (float) x < box.getRight())
                 return tag;
@@ -2069,6 +1415,7 @@ private:
         if (onFavouriteChanged != nullptr)
             onFavouriteChanged();
 
+        updateDeleteButton(); // (and the details' star)
         rebuildSidebar();
 
         if (filterKey == favouritesKey)
@@ -2087,6 +1434,7 @@ private:
         const auto favourite = isFavouriteName (settings, name);
 
         juce::PopupMenu menu;
+        MenuLook::addTitle (menu, name, categoryColour (categories[presetIndex]));
         menu.addItem (1, "Load");
         menu.addItem (2, favourite ? "Remove from favourites" : "Add to favourites");
 
@@ -2098,7 +1446,7 @@ private:
 
         juce::Component::SafePointer<PresetPanel> safeThis (this);
 
-        menu.showMenuAsync (IlanaTheme::menuOptions (&list),
+        MenuLook::show (menu, IlanaTheme::menuOptions (&list),
                             [safeThis, presetIndex] (int result)
                             {
                                 if (safeThis == nullptr || result == 0)
@@ -2256,11 +1604,11 @@ private:
 
         if (dx7Count > 0)
         {
-            entries.push_back ({ "pack:dx7", "DX7  " + juce::String (dx7Count), dx7Only, ChipRow::source, dx7Colour() });
+            entries.push_back ({ "pack:dx7", "DX7  " + juce::String (dx7Count), dx7Only, ChipRow::source });
 
             if (dx7Only)
                 for (const auto& bank : seenBanks)
-                    entries.push_back ({ "bank:" + bank, bank, bank == bankFilter, ChipRow::bank, dx7Colour() });
+                    entries.push_back ({ "bank:" + bank, bank, bank == bankFilter, ChipRow::bank });
         }
 
         std::map<juce::String, int> counts;
@@ -2316,11 +1664,12 @@ private:
         });
 
         for (const auto& [tag, count] : ranked)
-            entries.push_back ({ "tag:" + tag, tag, selectedTags.contains (tag, true), ChipRow::tag, {} });
+            entries.push_back ({ "tag:" + tag, tag, selectedTags.contains (tag, true), ChipRow::tag });
 
         const auto oldHeight = chips.isVisible() ? chips.getHeight() : -1;
         chips.entries = std::move (entries);
-        chips.setVisible (! chips.entries.empty());
+        chips.setVisible (chips.hasTags());
+        updateBankButton();
         chips.repaint();
 
         if (oldHeight != (chips.isVisible() ? chips.getPreferredHeight (chips.getWidth()) : -1))
@@ -2334,12 +1683,6 @@ private:
             chips.expanded = ! chips.expanded;
             resized();
             chips.repaint();
-            return;
-        }
-
-        if (key == ChipRow::bankKey)
-        {
-            showBankMenu();
             return;
         }
 
@@ -2366,36 +1709,39 @@ private:
         rebuild();
     }
 
-    // BANK: the DX7 banks in a menu, the one picked ticked (picking it again,
-    // or ALL BANKS, shows every bank).
+    // BANK: every preset, the DX7 voices, or one cartridge's.
     void showBankMenu()
     {
+        juce::StringArray listed;
+        for (const auto& bank : banks)
+            if (bank.isNotEmpty())
+                listed.addIfNotAlreadyThere (bank);
+        listed.sortNatural();
+
         juce::PopupMenu menu;
-        menu.addItem (1, "All banks", true, bankFilter.isEmpty());
-        menu.addSeparator();
-        juce::StringArray keys;
+        MenuLook::addTitle (menu, "Bank", IlanaTheme::Ui::text);
+        menu.addItem (1, "All presets", true, ! dx7Only);
+        menu.addItem (2, "DX7 voices", ! listed.isEmpty(), dx7Only && bankFilter.isEmpty());
+        if (! listed.isEmpty())
+            menu.addSeparator();
+        for (int i = 0; i < listed.size(); ++i)
+            menu.addItem (3 + i, listed[i], true, dx7Only && bankFilter == listed[i]);
 
-        for (const auto& entry : chips.entries)
-            if (entry.kind == ChipRow::bank)
-            {
-                keys.add (entry.key);
-                menu.addItem (1 + keys.size(), entry.label, true, entry.selected);
-            }
+        MenuLook::show (menu, IlanaTheme::menuOptions (&bankButton),
+                        [safeThis = juce::Component::SafePointer<PresetPanel> (this), listed] (int result)
+                        {
+                            if (safeThis == nullptr || result <= 0)
+                                return;
+                            safeThis->dx7Only = result > 1;
+                            safeThis->bankFilter = result > 2 ? listed[result - 3] : juce::String();
+                            safeThis->rebuild();
+                        });
+    }
 
-        menu.showMenuAsync (IlanaTheme::menuOptions (&chips),
-                            [safeThis = juce::Component::SafePointer<PresetPanel> (this), keys] (int result)
-                            {
-                                if (safeThis == nullptr || result <= 0)
-                                    return;
-
-                                if (result == 1)
-                                {
-                                    safeThis->bankFilter = {};
-                                    safeThis->rebuild();
-                                }
-                                else
-                                    safeThis->chipClicked (keys[result - 2]);
-                            });
+    void updateBankButton()
+    {
+        bankButton.setChoice (! dx7Only ? juce::String ("All") : bankFilter.isEmpty() ? juce::String ("DX7") : bankFilter);
+        layoutMenus();
     }
 
     // The chips above the list, wrapping onto more lines when they need to.
@@ -2407,6 +1753,7 @@ private:
         const auto height = chips.getPreferredHeight (area.getWidth());
         chips.setBounds (area.removeFromTop (height));
         area.removeFromTop (Space::s6);
+        chips.setBounds (chips.getBounds().translated (0, 1));
     }
 
     void sortFiltered()
@@ -2459,19 +1806,21 @@ private:
 
     void updateSortButton()
     {
-        static const char* labels[] { "SORT: NAME", "SORT: CATEGORY", "SORT: FAVOURITES", "SORT: RECENT" };
-        sortButton.setButtonText (juce::String (labels[sortMode]) + juce::String (juce::CharPointer_UTF8 ("  \xe2\x96\xbe")));
+        static const char* labels[] { "Name", "Category", "Favourites", "Recent" };
+        sortButton.setChoice (labels[sortMode]);
+        layoutMenus();
     }
 
     void showSortMenu()
     {
         juce::PopupMenu menu;
+        MenuLook::addTitle (menu, "Sort", IlanaTheme::Ui::text);
         menu.addItem (1, "Name (A-Z)", true, sortMode == sortByName);
         menu.addItem (2, "Category, then name", true, sortMode == sortByCategory);
         menu.addItem (3, "Favourites first", true, sortMode == sortFavouritesFirst);
         menu.addItem (4, "Recently loaded first", true, sortMode == sortRecentFirst);
 
-        menu.showMenuAsync (IlanaTheme::menuOptions (&sortButton),
+        MenuLook::show (menu, IlanaTheme::menuOptions (&sortButton),
                             [safeThis = juce::Component::SafePointer<PresetPanel> (this)] (int result)
                             {
                                 if (safeThis != nullptr && result > 0)
@@ -2593,7 +1942,7 @@ private:
                                  ? list.getRowContainingPosition (relative.x, relative.y)
                                  : -1;
 
-        if (hovered != hoveredRow || (hovered >= 0 && (relative.x < 30) != (hoveredX < 30)))
+        if (hovered != hoveredRow || (hovered >= 0 && ((relative.x < 30) != (hoveredX < 30) || tagAt (hovered, relative.x) != tagAt (hovered, hoveredX))))
         {
             hoveredRow = hovered;
             hoveredX = relative.x;
@@ -2634,8 +1983,11 @@ private:
     {
         const auto canDelete = juce::isPositiveAndBelow (selectedPreset, names.size()) && isUserPreset (selectedPreset);
         deleteButton.setEnabled (canDelete);
+        deleteButton.setVisible (canDelete); // (only your own presets have it)
+        layoutFooter();
+        starButton.setToggleState (juce::isPositiveAndBelow (shownInDetails(), names.size()) && isFavouriteName (settings, names[shownInDetails()]), juce::dontSendNotification);
         deleteButton.setTooltip (canDelete ? "Move '" + names[selectedPreset] + "' to the " + binName()
-                                           : juce::String ("Delete\nDELETE is for your own presets; factory presets can't be deleted. Select one of your own (User) to delete it."));
+                                           : juce::String ("Delete\nDelete is for your own presets; factory presets can't be deleted. Select one of your own (User) to delete it."));
         repaint (detailsArea);
     }
 
@@ -2659,15 +2011,12 @@ private:
     std::map<int, IlanaSynthAudioProcessor::PresetInfo> infoCache;
     juce::Array<int> filtered;
     juce::TextEditor search;
-    Sidebar sidebar;
+    WindowParts::CategoryList sidebar;
     juce::ListBox list { "presets", this };
-    juce::Rectangle<int> listFrame, detailsArea;
-    juce::TextButton surpriseButton { "RANDOM PRESET" };
-    juce::TextButton saveAsButton { "SAVE AS" };
-    juce::TextButton deleteButton { "DELETE" };
-    juce::TextButton folderButton { "FOLDER" };
-    juce::TextButton importButton { "IMPORT .SYX" };
-    juce::TextButton sortButton;
+    juce::Rectangle<int> searchBox, detailsArea;
+    int footWordsRight = 0;
+    WindowParts::TextAction surpriseButton { "Random" }, saveAsButton { "Save as..." }, importButton { "Import .syx..." }, folderButton { "Open folder" }, deleteButton { "Delete..." };
+    WindowParts::QuietMenu sortButton { "Sort" }, bankButton { "Bank" };
     ChipRow chips;
     int sortMode = sortByName;
     bool dx7Only = false;

@@ -142,19 +142,6 @@ public:
         }
     }
 
-    // How the routing's polarity reads in a menu: up, down, both ways, or
-    // the source's own range.
-    static juce::String polaritySymbol (const ModDotStrip::Dot& dot)
-    {
-        switch ((Mod::Polarity) dot.polarity)
-        {
-            case Mod::Polarity::Unipolar: return "+";
-            case Mod::Polarity::Negative: return juce::String (juce::CharPointer_UTF8 ("\xe2\x88\x92"));
-            case Mod::Polarity::Bipolar:  return juce::String (juce::CharPointer_UTF8 ("\xc2\xb1"));
-            default:                      return dot.bipolar ? juce::String (juce::CharPointer_UTF8 ("\xc2\xb1")) : "+";
-        }
-    }
-
     // "Modulate with": LFOs, envelopes, macros and the rest, by their
     // ModNames names (the UI test reads it).
     juce::PopupMenu buildModulateWithMenu() const
@@ -202,17 +189,22 @@ public:
     }
 
     // The right-click menu (the snapshot tool draws it offscreen: a real
-    // menu window can't open under its X server).
+    // menu window can't open under its X server): the knob's name and value, what
+    // moves it, then the value's own actions (ui-rethink-windows-2026-12-26).
     // `extraMenu`: items the knob's owner puts first in its right-click menu,
     // with their own actions (the PATCH tab's effect windows: assign to an LFO box).
-    juce::PopupMenu buildModMenu (const std::function<void (juce::PopupMenu&)>& extraMenu) const
+    juce::PopupMenu buildModMenu (const std::function<void (juce::PopupMenu&)>& extraMenu, juce::Colour colour) const
     {
         juce::PopupMenu menu;
 
+        if (parameter != nullptr)
+            MenuLook::addTitle (menu, parameter->getName (40), colour, parameter->getCurrentValueAsText());
+
         if (extraMenu)
         {
+            const auto before = menu.getNumItems();
             extraMenu (menu);
-            if (menu.getNumItems() > 0)
+            if (menu.getNumItems() > before)
                 menu.addSeparator();
         }
 
@@ -221,39 +213,32 @@ public:
 
         if (destination() != 0)
         {
-            menu.addSubMenu ("Modulate with", buildModulateWithMenu());
-
-            if (! routings.empty())
+            // Each routing into the knob, with its dot, depth and amount: its polarity, stereo, amount,
+            // bypass and remove (the ring's own menu), so none of it needs the thin ring or the MATRIX.
+            for (size_t i = 0; i < routings.size() && i < (size_t) maxRouteSubmenus; ++i)
             {
-                // Each routing into the knob: its polarity, stereo, amount,
-                // bypass and remove (the ring's own menu), so none of it
-                // needs the thin ring or the MATRIX.
-                for (size_t i = 0; i < routings.size() && i < (size_t) maxRouteSubmenus; ++i)
-                {
-                    const auto& dot = routings[i];
-                    juce::PopupMenu routeMenu;
-                    ModDotStrip::addRouteItems (routeMenu, dot, routeMenuBase + (int) i * routeMenuStride, false);
-                    menu.addSubMenu (ModNames::source (dot.source, processor) + "  " + polaritySymbol (dot) + " "
-                                         + juce::String (Mod::shownPercent (dot.depth, dot.bipolar)) + "%"
-                                         + (dot.bypass ? "  (bypassed)" : ""),
-                                     routeMenu, true, nullptr, false, 0);
-                }
-
-                menu.addItem (1000, "Clear all modulation to this knob");
+                const auto& dot = routings[i];
+                const auto name = ModNames::source (dot.source, processor);
+                const auto dotColour = modSourceColour (dot.source).withMultipliedAlpha (dot.bypass ? 0.35f : 1.0f);
+                juce::PopupMenu routeMenu;
+                MenuLook::addTitle (routeMenu, name, modSourceColour (dot.source), ModDotStrip::amountText (dot));
+                ModDotStrip::addRouteItems (routeMenu, dot, routeMenuBase + (int) i * routeMenuStride, false);
+                MenuLook::addSubMenu (menu, name, routeMenu, dot.bypass ? juce::String ("off") : ModDotStrip::amountText (dot),
+                                      MenuLook::routeMark (dotColour, dot.depth, dot.bipolar));
             }
+
+            MenuLook::addSubMenu (menu, "Add modulation", buildModulateWithMenu(), {}, MenuLook::strongMark());
+            if (! routings.empty())
+                menu.addItem (1000, "Clear all modulation");
 
             menu.addSeparator();
         }
 
-        if (parameter != nullptr)
-            menu.addItem (2000, "Reset to default  (double-click)");
-
         menu.addItem (3500, juce::String (juce::CharPointer_UTF8 ("Type a value\xe2\x80\xa6")));
-        menu.addSeparator();
+        if (parameter != nullptr)
+            MenuLook::addHinted (menu, 2000, "Reset", "double-click");
         menu.addItem (3000, "Copy value");
-
-        if (knobClipboard().isNotEmpty())
-            menu.addItem (3001, "Paste value");
+        menu.addItem (3001, "Paste value", knobClipboard().isNotEmpty());
 
         const auto isMacro = parameterId.startsWith ("macro") && ! parameterId.containsChar ('_');
 

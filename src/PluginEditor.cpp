@@ -173,7 +173,6 @@ public:
                 onDockChange (docked);
         };
 
-        closeButton.setButtonText (juce::String (juce::CharPointer_UTF8 ("\xc3\x97")));
         closeButton.setTooltip ("Close the scope (or click its button in the top bar again)");
         closeButton.onClick = [this]
         {
@@ -181,7 +180,6 @@ public:
                 onClose();
         };
 
-        windowButton.setButtonText ("WINDOW");
         windowButton.setTooltip ("Open the scope in its own window, beside the synth: it covers no page");
         windowButton.onClick = [this]
         {
@@ -203,7 +201,7 @@ public:
     void setDocked (bool shouldDock)
     {
         docked = shouldDock;
-        dockButton.setButtonText (docked ? "FLOAT" : "DOCK");
+        dockButton.setButtonText (docked ? "Float" : "Dock");
         dockButton.setTooltip (docked ? "A small panel over the page instead, that you can drag"
                                       : "Fill the page area with the scope");
         resized();
@@ -218,62 +216,46 @@ public:
         pageArea = area;
 
         if (docked)
-            return area.reduced (2, 0).withTrimmedBottom (2);
+            return area.withTrimmedTop (PageLook::topGap).withTrimmedBottom (PageLook::footGap);
 
         const auto size = juce::Point<int> (juce::jmin (floatingWidth, area.getWidth() - 16), juce::jmin (floatingHeight, area.getHeight() - 16));
 
         if (! placed)
-            topLeft = { area.getRight() - 8 - size.x, area.getBottom() - 8 - size.y };
+            topLeft = { area.getRight() - size.x, area.getBottom() - size.y };
 
         return constrain ({ topLeft.x, topLeft.y, size.x, size.y });
     }
 
     void paint (juce::Graphics& g) override
     {
-        const auto bounds = getLocalBounds().toFloat().reduced (docked ? 0.0f : 4.0f);
-
-        // Floating: a soft dark shadow under it, so the cards it covers
-        // read as behind it rather than cut off.
+        const auto card = getLocalBounds().reduced (docked ? 0 : FloatShadow::reach).toFloat();
         if (! docked)
-        {
-            for (int ring = 4; ring >= 1; --ring)
-            {
-                g.setColour (juce::Colours::black.withAlpha (0.12f));
-                g.fillRoundedRectangle (bounds.expanded ((float) ring).translated (0.0f, 2.0f), 8.0f + (float) ring);
-            }
-        }
-
-        // The browser's card and title: an accent dot, then the name.
-        IlanaTheme::paintCard (g, bounds, 9.0f, IlanaTheme::accent().withAlpha (docked ? 0.3f : 0.45f));
-
-        auto header = bounds.toNearestInt().reduced (14, 0).removeFromTop (34);
-        g.setColour (IlanaTheme::accent());
-        g.fillEllipse ((float) header.getX(), (float) header.getCentreY() - 3.0f, 6.0f, 6.0f);
-        g.setColour (IlanaTheme::Ui::text);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::body, true));
-        g.drawText ("SCOPE", header.withTrimmedLeft (14), juce::Justification::centredLeft);
+            FloatShadow::paintUnder (g, card, WindowParts::radius);
+        WindowParts::paintCard (g, card, ! docked);
+        WindowParts::words (g, "SCOPE", card.toNearestInt().withHeight (titleHeight).withTrimmedLeft (Space::s12), WindowParts::titleSize, IlanaTheme::Ui::text, true);
     }
 
     void resized() override
     {
-        auto area = getLocalBounds().reduced (docked ? 0 : 4);
-        auto header = area.removeFromTop (34).reduced (12, 0).withSizeKeepingCentre (area.getWidth() - 24, 20);
-        closeButton.setBounds (header.removeFromRight (22));
-        header.removeFromRight (4);
-        dockButton.setBounds (header.removeFromRight (56));
-        header.removeFromRight (4);
-        windowButton.setBounds (header.removeFromRight (64));
-        scope.setBounds (area.reduced (8, 0).withTrimmedBottom (8));
+        auto area = getLocalBounds().reduced (docked ? 0 : FloatShadow::reach);
+        auto header = area.removeFromTop (titleHeight).withTrimmedRight (Space::s8);
+        closeButton.setBounds (header.removeFromRight (24).withSizeKeepingCentre (24, 24));
+        for (auto* button : { &dockButton, &windowButton })
+        {
+            header.removeFromRight (Space::s12);
+            button->setBounds (header.removeFromRight (button->preferredWidth()));
+        }
+        scope.setBounds (area.reduced (Space::s8, 0).withTrimmedBottom (Space::s8));
     }
 
     void mouseMove (const juce::MouseEvent& event) override
     {
-        setMouseCursor (! docked && event.y < 34 ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+        setMouseCursor (! docked && event.y < FloatShadow::reach + titleHeight ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
     }
 
     void mouseDown (const juce::MouseEvent& event) override
     {
-        dragging = ! docked && event.y < 34;
+        dragging = ! docked && event.y < FloatShadow::reach + titleHeight;
         dragStart = getPosition();
     }
 
@@ -291,7 +273,7 @@ public:
     void mouseUp (const juce::MouseEvent&) override { dragging = false; }
 
 private:
-    static constexpr int floatingWidth = 440, floatingHeight = 300;
+    static constexpr int titleHeight = 36, floatingWidth = 440 + 2 * FloatShadow::reach, floatingHeight = 300 + 2 * FloatShadow::reach; // off-grid
 
     juce::Rectangle<int> constrain (juce::Rectangle<int> bounds) const
     {
@@ -299,7 +281,8 @@ private:
     }
 
     ScopeDisplay scope;
-    juce::TextButton windowButton, dockButton, closeButton;
+    WindowParts::TextAction windowButton { "Own window" }, dockButton { "Float" };
+    WindowParts::GlyphButton closeButton { WindowParts::GlyphButton::Glyph::cross, "Close" };
     juce::Rectangle<int> pageArea;
     juce::Point<int> topLeft, dragStart;
     bool docked = true, placed = false, dragging = false;
@@ -319,7 +302,7 @@ public:
         setLookAndFeel (&look);
         setOpaque (true);
         addAndMakeVisible (scope);
-        constrainer.setSizeLimits (320, 200, 1800, 1200);
+        constrainer.setSizeLimits (430, 220, 1800, 1200);
         centreWithSize (560, 340);
         addToDesktop (juce::ComponentPeer::windowHasTitleBar | juce::ComponentPeer::windowIsResizable
                       | juce::ComponentPeer::windowHasCloseButton | juce::ComponentPeer::windowAppearsOnTaskbar);
@@ -748,7 +731,7 @@ IlanaSynthAudioProcessorEditor::IlanaSynthAudioProcessorEditor (IlanaSynthAudioP
         juce::PopupMenu menu;
         menu.addItem (1, "Copy A to B");
         menu.addItem (2, "Copy B to A", ! showingA || slotB.isValid()); // (B is empty until the first flip)
-        menu.showMenuAsync (IlanaTheme::menuOptions (&abButton),
+        MenuLook::show (menu, IlanaTheme::menuOptions (&abButton),
                             [safeThis = juce::Component::SafePointer<IlanaSynthAudioProcessorEditor> (this)] (int result)
                             {
                                 if (safeThis != nullptr && result > 0)
@@ -915,7 +898,7 @@ IlanaSynthAudioProcessorEditor::IlanaSynthAudioProcessorEditor (IlanaSynthAudioP
     frameSource = std::make_unique<IlanaAnim::FrameClock::Source> (*this);
     animator.onFrame = [this] { animate(); };
 
-    presetDocked = settings->getBoolValue ("presetBrowserDocked", false);
+    presetDocked = settings->getBoolValue ("presetBrowserOverPage", true);
 
     applyUiZoom ((float) settings->getDoubleValue ("uiZoom", 1.0));
 
@@ -1054,7 +1037,8 @@ void IlanaSynthAudioProcessorEditor::openWavetableEditor (int slot, juce::Colour
             safe->closeWavetableEditor();
     };
     content.addAndMakeVisible (*wavetableEditor);
-    wavetableEditor->setBounds (content.getLocalBounds().reduced (24, 62));
+    FloatShadow::attach (*wavetableEditor, WindowParts::radius);
+    wavetableEditor->setBounds (IlanaTheme::windowArea (content));
     wavetableEditor->grabKeyboardFocus();
 }
 
@@ -1079,7 +1063,8 @@ void IlanaSynthAudioProcessorEditor::openZoneEditor (int oscIndex, juce::Colour 
             safe->closeZoneEditor();
     };
     content.addAndMakeVisible (*zoneEditor);
-    zoneEditor->setBounds (content.getLocalBounds().reduced (24, 62));
+    FloatShadow::attach (*zoneEditor, WindowParts::radius);
+    zoneEditor->setBounds (IlanaTheme::windowArea (content));
     zoneEditor->grabKeyboardFocus();
 }
 
@@ -1136,7 +1121,8 @@ void IlanaSynthAudioProcessorEditor::openSampleBrowser (int oscIndex, std::funct
             safe->closeSampleBrowser();
     };
     content.addAndMakeVisible (*sampleBrowser);
-    sampleBrowser->setBounds (content.getLocalBounds().reduced (24, 62));
+    FloatShadow::attach (*sampleBrowser, WindowParts::radius);
+    sampleBrowser->setBounds (IlanaTheme::windowArea (content));
     sampleBrowser->grabKeyboardFocus();
 }
 
@@ -1490,38 +1476,46 @@ std::unique_ptr<ModSourceChip> IlanaSynthAudioProcessorEditor::makeSourceChip (i
 void IlanaSynthAudioProcessorEditor::showSourceMenu (juce::Component& target, int source)
 {
     const auto slots = modSlotsUsing (processorRef, { (Mod::Source) source });
-    juce::PopupMenu menu, matrixRows;
-    menu.addSectionHeader (ModNames::source (source, &processorRef));
-    // (UI review 31, item 26: no drag from the dock up to the knob.)
-    menu.addItem (3000, "Assign by clicking a knob");
-    menu.addSeparator();
-
-    if (slots.empty())
-        menu.addItem (-1, "Drives nothing yet: drag it onto a knob", false);
+    juce::PopupMenu menu;
+    const auto colour = modSourceColour (source);
+    MenuLook::addTitle (menu, ModNames::source (source, &processorRef), colour,
+                        slots.empty() ? juce::String ("no targets") : juce::String ((int) slots.size()) + (slots.size() == 1 ? " target" : " targets"));
 
     for (const auto slot : slots)
     {
         const auto routing = processorRef.readModSlot (slot);
         const auto via = routing.source != (Mod::Source) source;
-        const auto label = ModNames::destination (routing.destination)
-                           + (via ? juce::String ("  (as VIA)") : "  (" + juce::String (Mod::shownPercent (routing.depth, Mod::isBipolarRoute (routing))) + "%)");
-        menu.addItem (1 + slot, "Remove from " + label);
-        matrixRows.addItem (1001 + slot, label);
+        const auto name = ModNames::destination (routing.destination);
+        const auto bipolar = Mod::isBipolarRoute (routing);
+        const auto amount = via ? juce::String ("VIA") : MenuLook::amountText (Mod::shownPercent (routing.depth, bipolar), bipolar);
+        juce::PopupMenu route;
+        MenuLook::addTitle (route, name, colour, amount);
+        if (ModNames::openMatrixRow() != nullptr)
+            route.addItem (1001 + slot, "Show in the matrix");
+        route.addItem (1 + slot, "Remove");
+        MenuLook::addSubMenu (menu, name, route, amount, MenuLook::dotMark (colour.withMultipliedAlpha (routing.bypass ? 0.35f : 1.0f)));
     }
 
-    if (slots.size() > 1)
+    if (! slots.empty())
+        menu.addSeparator();
+    // (UI review 31, item 26: no drag from the dock up to the knob.)
+    juce::PopupMenu::Item send ("Send to a knob...");
+    send.itemID = 3000;
+    send.shortcutKeyDescription = "click it";
+    send.image = MenuLook::strongMark();
+    menu.addItem (std::move (send));
+    if (const auto lfo = Mod::lfoIndexFor ((Mod::Source) source); lfo >= 0)
+        ModuleMenu::addItems (menu, processorRef, ModuleMenu::Kind::Lfo, lfo);
+    else if (const auto env = SourceEditor::envelopeOf (source); env >= 0)
+        ModuleMenu::addItems (menu, processorRef, ModuleMenu::Kind::Envelope, env);
+
+    if (! slots.empty())
     {
         menu.addSeparator();
-        menu.addItem (2000, "Remove all " + juce::String ((int) slots.size()) + " routes");
+        menu.addItem (2000, slots.size() == 1 ? juce::String ("Remove its target") : "Remove all " + juce::String ((int) slots.size()) + " targets");
     }
 
-    if (! slots.empty() && ModNames::openMatrixRow() != nullptr)
-    {
-        menu.addSeparator();
-        menu.addSubMenu ("Show in the matrix", matrixRows);
-    }
-
-    menu.showMenuAsync (IlanaTheme::menuOptions (&target),
+    MenuLook::show (menu, IlanaTheme::menuOptions (&target),
                         [safeThis = juce::Component::SafePointer<IlanaSynthAudioProcessorEditor> (this), source] (int result)
                         {
                             if (safeThis == nullptr || result <= 0)
@@ -1765,7 +1759,7 @@ void IlanaSynthAudioProcessorEditor::showChipPicker()
     if (envelopes.getNumItems() > 0)
         menu.addSubMenu ("Envelopes", envelopes);
 
-    menu.showMenuAsync (IlanaTheme::menuOptions (&moreChipsButton),
+    MenuLook::show (menu, IlanaTheme::menuOptions (&moreChipsButton),
                         [safeThis = juce::Component::SafePointer<IlanaSynthAudioProcessorEditor> (this)] (int result)
                         {
                             if (safeThis != nullptr && result > 0)
@@ -2199,9 +2193,10 @@ void IlanaSynthAudioProcessorEditor::resized()
         scopePanel->setBounds (panel->placeIn (pageArea()));
     }
 
+    IlanaTheme::setWindowArea (content, pageArea().withTrimmedTop (PageLook::topGap).withTrimmedBottom (PageLook::footGap));
     if (presetDockShown && presetPanel != nullptr)
     {
-        presetPanel->setBounds (pageArea().reduced (2, 0).withTrimmedBottom (2));
+        presetPanel->setBounds (pageArea().withTrimmedTop (PageLook::topGap).withTrimmedBottom (PageLook::footGap));
         presetPanel->toFront (false);
     }
 
@@ -2993,7 +2988,7 @@ void IlanaSynthAudioProcessorEditor::showUndoResult (const std::vector<float>& b
 
     const auto verb = juce::String (redo ? "Redid " : "Undid ");
     const auto again = [this, redo] { undoOrRedo (! redo); };
-    const auto oppositeKey = juce::String (redo ? "UNDO" : "REDO");
+    const auto oppositeKey = juce::String (redo ? "Undo" : "Redo");
 
     if (changed.empty())
     {
@@ -3061,7 +3056,7 @@ void IlanaSynthAudioProcessorEditor::showUndoResult (const std::vector<float>& b
                 if (auto* holder = sections[s]->getPage (page); holder != nullptr && holder->isParentOf (firstKnob))
                 {
                     note << " on " << tabs.getTabNames()[(int) s];
-                    key = "SHOW";
+                    key = "Show";
                     action = [safeThis = juce::Component::SafePointer<IlanaSynthAudioProcessorEditor> (this), id = sections[s]->getPageId (page),
                               knob = juce::Component::SafePointer<KnobControl> (firstKnob)]
                     {

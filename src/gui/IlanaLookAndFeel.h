@@ -4,6 +4,8 @@
 
 #include "MenuParent.h"
 #include "SubmenuPlacement.h"
+#include "MenuLook.h"
+#include "FloatShadow.h"
 
 #include "AnimationUtils.h"
 #include "../SectionColours.h"
@@ -1292,9 +1294,7 @@ public:
 
     juce::Font getPopupMenuFont() override
     {
-        // The body size, like the values and buttons it sits over (was the sheet's 15.7-unit select text,
-        // which read about 25 % bigger than the page once Live stopped shrinking menus: Fable, 2026-11-24).
-        return juce::Font (IlanaTheme::font (IlanaTheme::TextSize::body));
+        return juce::Font (IlanaTheme::font (menuText));
     }
 
     juce::Font getLabelFont (juce::Label& label) override
@@ -1927,7 +1927,7 @@ public:
         if (button.getToggleState() && button.isEnabled())
         {
             g.setColour (offText.interpolatedWith (IlanaTheme::Ui::text, lit));
-            IlanaTheme::drawButtonWords (g, button.getButtonText(), button.getLocalBounds().reduced (4, 2));
+            IlanaTheme::drawButtonWords (g, button.getButtonText(), button.getLocalBounds().reduced (Space::s4, Space::s2));
             return;
         }
 
@@ -2180,18 +2180,22 @@ public:
         }
     }
 
-    // The component sheet's menu (.menu): ink 3 with an ink 5 rim, 7 px
-    // corners and 5 px of padding; 22 px rows (UI polish 2026-11-25) whose highlight (mouse or
-    // keys) is a rounded accent tint with its text in the light accent;
-    // section names in small tracked t3 caps; hairline separators; ticks
-    // in the accent. Every menu draws through here: the editor makes this
-    // look the process default while it is open (DefaultLookAndFeelScope),
-    // as a menu shown on the desktop never asks its target for one.
+    // The menu (ilana 2026-12-26, ui-rethink-windows-2026-12-26/2-right-click-menus.png): a raised ground with no
+    // outline over a soft shadow; whose menu it is first, in its own colour; a neutral highlight; the ticked row
+    // bold with an accent tick; a routing's dot and depth on its row (MenuLook::Mark). Every menu draws through
+    // here: the editor makes this look the process default while it is open (DefaultLookAndFeelScope), as a menu
+    // shown on the desktop never asks its target for one.
     static constexpr int menuBorder = 5;
-    static constexpr int menuRowHeight = 22;
+    static constexpr int menuRowHeight = 23;
     static constexpr int menuSeparatorHeight = 9;
     static constexpr int menuSectionHeight = 22;
-    static constexpr float menuRadius = 7.0f;
+    static constexpr int menuTitleHeight = 28;
+    static constexpr int menuPad = 7;       // a row's edge to its words
+    static constexpr int menuTickColumn = 15; // more, where a row of the menu is ticked
+    static constexpr float menuRadius = 10.0f;
+    static constexpr float menuText = 15.3f;
+
+    static juce::Font menuTitleFont() { return juce::Font (IlanaTheme::font (16.4f, true)); }
 
     static juce::Font menuSectionFont()
     {
@@ -2201,7 +2205,11 @@ public:
     int getPopupMenuBorderSize() override { return menuBorder; }
 
     // A submenu drops down from the row that opened it (SubmenuPlacement.h).
-    void preparePopupMenuWindow (juce::Component& window) override { SubmenuPlacement::place (window, menuBorder); }
+    void preparePopupMenuWindow (juce::Component& window) override
+    {
+        SubmenuPlacement::place (window, menuBorder);
+        FloatShadow::attach (window, menuRadius);
+    }
 
     // A ComboBox's own list opens where every other menu does: inside the
     // editor (IlanaTheme::menuOptions). JUCE builds a combo's options itself,
@@ -2228,14 +2236,21 @@ public:
         // A combo's menu asks for rows its box's height; the sheet's rows
         // are 26 px whatever opened them.
         idealHeight = juce::jmax (menuRowHeight, standardMenuItemHeight);
-        // 10 px padding, the tick column and its gap, the text, then room
-        // for a submenu's chevron and the right padding.
-        idealWidth = juce::GlyphArrangement::getStringWidthInt (getPopupMenuFont(), text) + 10 + 18 + 32;
+        // (The bold weight: a ticked row is drawn in it. Then the tick column and a submenu's chevron.)
+        idealWidth = juce::GlyphArrangement::getStringWidthInt (getPopupMenuFont().boldened(), text) + 2 * menuPad + menuTickColumn + 18;
     }
 
     void getIdealPopupMenuSectionHeaderSizeWithOptions (const juce::String& text, int, int& idealWidth, int& idealHeight,
                                                         const juce::PopupMenu::Options&) override
     {
+        if (MenuLook::isTitle (text))
+        {
+            const auto title = MenuLook::decode (text);
+            idealHeight = menuTitleHeight;
+            idealWidth = juce::GlyphArrangement::getStringWidthInt (menuTitleFont(), title.name) + 2 * menuPad + 4
+                         + (title.value.isEmpty() ? 0 : juce::GlyphArrangement::getStringWidthInt (menuTitleFont(), title.value) + 24);
+            return;
+        }
         idealHeight = menuSectionHeight;
         idealWidth = juce::GlyphArrangement::getStringWidthInt (menuSectionFont(), text.toUpperCase()) + 24;
     }
@@ -2251,8 +2266,6 @@ public:
 
         g.setColour (IlanaTheme::Ui::raised);
         g.fillRoundedRectangle (bounds, menuRadius);
-        g.setColour (IlanaTheme::Ui::hover);
-        g.drawRoundedRectangle (bounds.reduced (0.5f), menuRadius - 0.5f, 1.0f);
     }
 
     void drawPopupMenuUpDownArrow (juce::Graphics& g, int width, int height, bool isScrollUpArrow) override
@@ -2281,85 +2294,123 @@ public:
 
         if (isSeparator)
         {
-            g.setColour (Ui::line);
-            g.fillRect (area.withSizeKeepingCentre (area.getWidth(), 1));
+            g.setColour (Ui::hover);
+            g.fillRect (area.withSizeKeepingCentre (area.getWidth() - 2 * menuPad, 1));
             return;
         }
 
-        const auto row = area.toFloat();
+        const auto* mark = dynamic_cast<const MenuLook::Mark*> (icon);
         const auto lit = isHighlighted && isActive;
+        const auto strong = isTicked || (mark != nullptr && (mark->strong || mark->bar));
 
         if (lit)
         {
-            g.setColour (accent().withAlpha (0.15f));
-            g.fillRoundedRectangle (row, 6.0f);
+            g.setColour (Ui::hover);
+            g.fillRoundedRectangle (area.toFloat(), 6.0f);
         }
 
-        auto colour = textColour != nullptr ? *textColour : Ui::text;
-        if (lit)
-            colour = accentText();
-        if (! isActive)
-            colour = Ui::text3;
-
-        auto r = area.reduced (10, 0);
+        const auto colour = ! isActive ? Ui::text3 : textColour != nullptr ? *textColour : Ui::text;
+        auto r = area.reduced (menuPad, 0);
         auto shown = getPopupMenuFont();
         shown = shown.withHeight (juce::jmin (shown.getHeight(), (float) area.getHeight() / 1.3f));
 
-        // The tick column, then an 8 px gap.
-        const auto tickArea = r.removeFromLeft (10).toFloat();
-        r.removeFromLeft (8);
-
-        if (icon != nullptr)
+        const auto hasDot = mark != nullptr && ! mark->dot.isTransparent();
+        if (hasDot || mark == nullptr || ! mark->plain)
         {
-            icon->drawWithin (g, tickArea.withSizeKeepingCentre (12.0f, 12.0f),
-                              juce::RectanglePlacement::centred | juce::RectanglePlacement::onlyReduceInSize, 1.0f);
-        }
-        else if (isTicked)
-        {
-            const auto box = tickArea.withSizeKeepingCentre (9.0f, 8.0f);
-            juce::Path tick;
-            tick.startNewSubPath (box.getX(), box.getCentreY());
-            tick.lineTo (box.getX() + box.getWidth() * 0.38f, box.getBottom());
-            tick.lineTo (box.getRight(), box.getY());
-            g.setColour (isActive ? accent() : Ui::text3);
-            g.strokePath (tick, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            const auto lead = r.removeFromLeft (menuTickColumn).toFloat().withWidth (9.0f);
+            if (hasDot)
+            {
+                g.setColour (mark->dot.withMultipliedAlpha (isActive ? 1.0f : 0.5f));
+                g.fillEllipse (lead.withSizeKeepingCentre (7.5f, 7.5f));
+            }
+            else if (icon != nullptr && mark == nullptr)
+            {
+                icon->drawWithin (g, lead.withSizeKeepingCentre (12.0f, 12.0f),
+                                  juce::RectanglePlacement::centred | juce::RectanglePlacement::onlyReduceInSize, 1.0f);
+            }
+            else if (isTicked)
+            {
+                const auto box = lead.withSizeKeepingCentre (9.0f, 8.0f);
+                juce::Path tick;
+                tick.startNewSubPath (box.getX(), box.getCentreY());
+                tick.lineTo (box.getX() + box.getWidth() * 0.38f, box.getBottom());
+                tick.lineTo (box.getRight(), box.getY());
+                g.setColour (isActive ? accent() : Ui::text3);
+                g.strokePath (tick, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            }
         }
 
         if (hasSubMenu)
         {
-            // A chevron, as the sheet's "›".
-            const auto arrowArea = r.removeFromRight (10).toFloat();
-            const auto x = arrowArea.getCentreX() - 1.5f;
+            const auto arrowArea = r.removeFromRight (Space::s6).toFloat();
+            const auto x = arrowArea.getRight() - 4.5f;
             const auto cy = arrowArea.getCentreY();
             juce::Path arrow;
-            arrow.startNewSubPath (x, cy - 3.5f);
-            arrow.lineTo (x + 3.5f, cy);
-            arrow.lineTo (x, cy + 3.5f);
-            g.setColour (lit ? accentText() : Ui::text3);
+            arrow.startNewSubPath (x, cy - 4.0f);
+            arrow.lineTo (x + 4.0f, cy);
+            arrow.lineTo (x, cy + 4.0f);
+            g.setColour (lit ? Ui::text : Ui::text2);
             g.strokePath (arrow, juce::PathStrokeType (1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-            r.removeFromRight (6);
+            r.removeFromRight (Space::s8);
         }
 
         if (shortcutKeyText.isNotEmpty())
         {
-            const auto keyFont = shown.withHeight (shown.getHeight() * 0.88f);
+            // A routing's amount is a value (bold); any other note beside a row is a quiet hint.
+            const auto amount = hasDot;
+            const auto keyFont = amount ? shown.boldened() : shown.withHeight (shown.getHeight() * 0.9f);
             const auto keyWidth = juce::GlyphArrangement::getStringWidthInt (keyFont, shortcutKeyText) + 2;
-            g.setColour (Ui::text3);
+            g.setColour (amount && isActive ? Ui::text : Ui::text3);
             g.setFont (keyFont);
-            g.drawText (shortcutKeyText, r.removeFromRight (keyWidth), juce::Justification::centredRight, false);
-            r.removeFromRight (12);
+            g.drawText (shortcutKeyText, r.removeFromRight (amount ? juce::jmax (36, keyWidth) : keyWidth), juce::Justification::centredRight, false); // off-grid
+            r.removeFromRight (10);
+        }
+
+        if (mark != nullptr && mark->bar && r.getWidth() > 66 + juce::GlyphArrangement::getStringWidthInt (shown, text))
+        {
+            const auto track = r.removeFromRight (58).toFloat().withSizeKeepingCentre (58.0f, 4.0f); // off-grid
+            r.removeFromRight (Space::s8);
+            g.setColour (Ui::text.withAlpha (0.14f));
+            g.fillRoundedRectangle (track, 2.0f);
+            const auto depth = juce::jlimit (-1.0f, 1.0f, mark->depth);
+            const auto half = track.getWidth() * 0.5f;
+            const auto reach = juce::jmax (1.6f, std::abs (depth) * half);
+            g.setColour (mark->dot.withMultipliedAlpha (isActive ? 1.0f : 0.5f));
+            g.fillRoundedRectangle (mark->bipolar ? track.withSizeKeepingCentre (reach * 2.0f, 4.0f)
+                                                  : track.withX (track.getCentreX() - (depth < 0.0f ? reach : 0.0f)).withWidth (reach), 2.0f);
         }
 
         g.setColour (colour);
-        g.setFont (shown);
-        IlanaTheme::drawFitted (g, text, r, juce::Justification::centredLeft, 1);
+        IlanaTheme::drawFitted (withFont (g, strong && ! hasDot ? shown.boldened() : shown), text, r, juce::Justification::centredLeft, 1);
+    }
+
+    static juce::Graphics& withFont (juce::Graphics& g, const juce::Font& font)
+    {
+        g.setFont (font);
+        return g;
     }
 
     void drawPopupMenuSectionHeader (juce::Graphics& g, const juce::Rectangle<int>& area, const juce::String& sectionName) override
     {
+        if (MenuLook::isTitle (sectionName))
+        {
+            const auto title = MenuLook::decode (sectionName);
+            auto line = area.reduced (menuPad, 0);
+            g.setFont (menuTitleFont());
+            if (title.value.isNotEmpty())
+            {
+                g.setColour (IlanaTheme::Ui::text);
+                g.drawText (title.value, line.removeFromRight (juce::GlyphArrangement::getStringWidthInt (menuTitleFont(), title.value) + 2),
+                            juce::Justification::centredRight, false);
+                line.removeFromRight (Space::s12);
+            }
+            g.setColour (title.colour);
+            IlanaTheme::drawFitted (g, title.name, line, juce::Justification::centredLeft, 1);
+            return;
+        }
         g.setFont (menuSectionFont());
         g.setColour (IlanaTheme::Ui::text3);
-        g.drawText (sectionName.toUpperCase(), area.reduced (10, 0).withTrimmedTop (8).withTrimmedBottom (4),
+        g.drawText (sectionName.toUpperCase(), area.reduced (menuPad, 0).withTrimmedTop (Space::s8).withTrimmedBottom (Space::s4),
                     juce::Justification::centredLeft, true);
     }
 
@@ -2420,10 +2471,8 @@ public:
         if (alert.isOpaque())
             g.fillAll (Ui::header);
 
-        g.setColour (Ui::panel);
-        g.fillRoundedRectangle (bounds, 14.0f);
-        g.setColour (accent().withAlpha (0.5f));
-        g.drawRoundedRectangle (bounds.reduced (0.5f), 13.5f, 1.0f);
+        g.setColour (Ui::panel.interpolatedWith (Ui::raised, 0.55f)); // (WindowParts::paintCard's)
+        g.fillRoundedRectangle (bounds, 11.0f);
 
         auto iconSpace = 0;
 
@@ -2461,10 +2510,8 @@ public:
 
         g.setColour (juce::Colours::black);
         g.drawImageAt (cachedImage, 0, 0);
-        g.setColour (IlanaTheme::Ui::raised);
+        g.setColour (IlanaTheme::Ui::panel.interpolatedWith (IlanaTheme::Ui::raised, 0.55f)); // (WindowParts::paintCard's)
         g.fillPath (path);
-        g.setColour (IlanaTheme::Ui::hover);
-        g.strokePath (path, juce::PathStrokeType (1.0f));
     }
 
     float getCallOutBoxCornerSize (const juce::CallOutBox&) override { return menuRadius; }
@@ -2570,8 +2617,8 @@ public:
         juce::ignoreUnused (icon, dcc);
         row.removeFromLeft (10);
         g.setColour (isDirectory ? Ui::text3 : (isItemSelected ? accent() : Ui::text3).withAlpha (0.8f));
-        g.fillEllipse (row.removeFromLeft (6).toFloat().withSizeKeepingCentre (6.0f, 6.0f));
-        row.removeFromLeft (8);
+        g.fillEllipse (row.removeFromLeft (Space::s6).toFloat().withSizeKeepingCentre (6.0f, 6.0f));
+        row.removeFromLeft (Space::s8);
 
         g.setFont (font (TextSize::body));
         g.setColour (isItemSelected ? accentText() : Ui::text);
