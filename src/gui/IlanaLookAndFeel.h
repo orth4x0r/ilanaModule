@@ -2366,7 +2366,7 @@ public:
             r.removeFromRight (10);
         }
 
-        if (mark != nullptr && mark->bar)
+        if (mark != nullptr && mark->bar && r.getWidth() > 66 + juce::GlyphArrangement::getStringWidthInt (shown, text))
         {
             const auto track = r.removeFromRight (58).toFloat().withSizeKeepingCentre (58.0f, 4.0f); // off-grid
             r.removeFromRight (8);

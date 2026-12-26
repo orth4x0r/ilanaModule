@@ -7,7 +7,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
-#include "IlanaLookAndFeel.h"
+#include "WindowParts.h"
 
 class UndoToast : public juce::Component,
                   private juce::Timer
@@ -18,7 +18,7 @@ public:
 
     UndoToast()
     {
-        undoButton.setButtonText ("UNDO");
+        undoButton.setButtonText ("Undo");
        #if JUCE_MAC
         undoButton.setTooltip ("Undo this step (Cmd+Z)");
        #else
@@ -50,7 +50,7 @@ public:
 
     void show (const juce::String& step)
     {
-        undoButton.setButtonText ("UNDO");
+        undoButton.setButtonText ("Undo");
        #if JUCE_MAC
         undoButton.setTooltip ("Undo this step (Cmd+Z)");
        #else
@@ -66,8 +66,8 @@ public:
     void showNote (const juce::String& note, const juce::String& buttonText, std::function<void()> buttonAction)
     {
         undoButton.setButtonText (buttonText);
-        undoButton.setTooltip (buttonText == "SHOW" ? "Show the page this knob is on"
-                                                    : buttonText == "REDO" ? "Redo it" : "Undo it again");
+        undoButton.setTooltip (buttonText == "Show" ? "Show the page this knob is on"
+                                                    : buttonText == "Redo" ? "Redo it" : "Undo it again");
         action = std::move (buttonAction);
         showText (note, noteMs);
     }
@@ -89,7 +89,9 @@ private:
     void showText (const juce::String& step, int milliseconds)
     {
         text = step;
-        undoButton.setColour (juce::TextButton::textColourOffId, IlanaTheme::accent()); // (the theme's, now)
+        undoButton.ink = IlanaTheme::accent(); // (the theme's, now)
+        if (! std::exchange (hasShadow, getParentComponent() != nullptr))
+            FloatShadow::attach (*this, WindowParts::radius);
         setSize (preferredWidth(), height);
         resized();
         setVisible (true);
@@ -111,34 +113,29 @@ public:
 
     int preferredWidth() const
     {
-        const auto textWidth = juce::GlyphArrangement::getStringWidthInt (IlanaTheme::font (IlanaTheme::TextSize::body), text);
-        return juce::jlimit (200, 560, 16 + textWidth + 16 + buttonWidth + 5);
+        const auto textWidth = juce::GlyphArrangement::getStringWidthInt (IlanaTheme::font (textSize), text);
+        return juce::jlimit (200, 560, 14 + textWidth + Space::s24 + buttonWidth() + 14);
     }
 
     void resized() override
     {
-        undoButton.setBounds (getLocalBounds().removeFromRight (buttonWidth + 5).reduced (0, 5).withTrimmedRight (5));
+        undoButton.setBounds (getLocalBounds().removeFromRight (buttonWidth() + 14).withTrimmedRight (14));
     }
 
     void paint (juce::Graphics& g) override
     {
-        const auto box = getLocalBounds().toFloat().reduced (0.5f);
-        g.setColour (IlanaTheme::Ui::raised);
-        g.fillRoundedRectangle (box, 8.0f);
-        g.setColour (IlanaTheme::Ui::line.brighter (0.2f));
-        g.drawRoundedRectangle (box, 8.0f, 1.0f);
-
-        g.setColour (IlanaTheme::Ui::text);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::body));
-        g.drawText (text, getLocalBounds().withTrimmedLeft (16).withTrimmedRight (buttonWidth + 16), juce::Justification::centredLeft, true);
+        WindowParts::paintCard (g, getLocalBounds().toFloat());
+        WindowParts::words (g, text, getLocalBounds().withTrimmedLeft (14).withTrimmedRight (buttonWidth() + Space::s16), textSize, IlanaTheme::Ui::text); // off-grid
     }
 
 private:
-    static constexpr int buttonWidth = 72;
+    static constexpr float textSize = 15.0f;
+    int buttonWidth() const { return undoButton.preferredWidth(); }
 
     void timerCallback() override { hide(); }
 
-    juce::TextButton undoButton;
+    WindowParts::TextAction undoButton { "Undo", 15.3f, true };
+    bool hasShadow = false;
     juce::String text;
     std::function<void()> action;
 };

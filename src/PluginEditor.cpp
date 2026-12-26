@@ -2209,7 +2209,7 @@ void IlanaSynthAudioProcessorEditor::resized()
 
     if (presetDockShown && presetPanel != nullptr)
     {
-        presetPanel->setBounds (PageLook::cards (pageArea()));
+        presetPanel->setBounds (pageArea().withTrimmedTop (PageLook::topGap).withTrimmedBottom (PageLook::footGap));
         presetPanel->toFront (false);
     }
 
@@ -3001,7 +3001,7 @@ void IlanaSynthAudioProcessorEditor::showUndoResult (const std::vector<float>& b
 
     const auto verb = juce::String (redo ? "Redid " : "Undid ");
     const auto again = [this, redo] { undoOrRedo (! redo); };
-    const auto oppositeKey = juce::String (redo ? "UNDO" : "REDO");
+    const auto oppositeKey = juce::String (redo ? "Undo" : "Redo");
 
     if (changed.empty())
     {
@@ -3069,7 +3069,7 @@ void IlanaSynthAudioProcessorEditor::showUndoResult (const std::vector<float>& b
                 if (auto* holder = sections[s]->getPage (page); holder != nullptr && holder->isParentOf (firstKnob))
                 {
                     note << " on " << tabs.getTabNames()[(int) s];
-                    key = "SHOW";
+                    key = "Show";
                     action = [safeThis = juce::Component::SafePointer<IlanaSynthAudioProcessorEditor> (this), id = sections[s]->getPageId (page),
                               knob = juce::Component::SafePointer<KnobControl> (firstKnob)]
                     {

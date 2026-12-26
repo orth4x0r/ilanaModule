@@ -531,11 +531,8 @@ void runGlobalReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudio
         juce::StringArray texts;
         for (auto* button : buttons)
             texts.add (button->getButtonText());
-        std::vector<juce::ToggleButton*> ticks;
-        findAll<juce::ToggleButton> (overlay, ticks);
-        expect (texts.contains ("LOAD ANYWAY") && texts.contains ("SAVE AND LOAD") && texts.contains ("CANCEL")
-                    && ! ticks.empty() && ticks.front()->getButtonText() == "Don't show this again",
-                "the confirm's buttons are upper case and its tick reads as the tour's (" + texts.joinIntoString (", ") + ")");
+        expect (texts.contains ("Load anyway") && texts.contains ("Save and load") && texts.contains ("Cancel") && texts.contains ("Stop asking"),
+                "the confirm's buttons and its Stop asking switch read as sentences do (" + texts.joinIntoString (", ") + ")");
         overlay.finish (false);
     }
 

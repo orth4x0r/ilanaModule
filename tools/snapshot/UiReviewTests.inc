@@ -537,9 +537,9 @@ void runSmallThingsTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioPr
         // (Usability flair pass 1: the undo then says what it changed. CUTOFF
         // isn't on the open page here, so the key is SHOW, which opens it.)
         const auto key = toast->getUndoButton().getButtonText();
-        expect (toast->isVisible() && toast->getText().startsWith ("Undid CUTOFF") && (key == "REDO" || key == "SHOW"),
+        expect (toast->isVisible() && toast->getText().startsWith ("Undid CUTOFF") && (key == "Redo" || key == "Show"),
                 "the undo says what it changed ('" + toast->getText() + "', " + key + ")");
-        if (key == "SHOW")
+        if (key == "Show")
         {
             toast->getUndoButton().triggerClick();
             settle (400);

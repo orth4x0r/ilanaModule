@@ -901,7 +901,7 @@ void IlanaSynthAudioProcessorEditor::setPresetDockShown (bool shown)
 
     if (shown)
     {
-        presetPanel->setBounds (PageLook::cards (pageArea()));
+        presetPanel->setBounds (pageArea().withTrimmedTop (PageLook::topGap).withTrimmedBottom (PageLook::footGap));
         presetPanel->open();
     }
 
@@ -1049,7 +1049,7 @@ void IlanaSynthAudioProcessorEditor::importSyxFile (const juce::File& file)
 
     confirmOverlay.ask (count > 0 ? "Imported " + bank : juce::String ("Nothing imported"),
                         count > 0 ? juce::String (count) + (count == 1 ? " DX7 voice is" : " DX7 voices are")
-                                        + " now your presets, filed by sound with the bank " + bank + " under the browser's DX7 chip."
+                                        + " now your presets, filed by sound with the bank " + bank + " under the browser's Bank menu."
                                   : message,
                         choices,
                         [safeThis = juce::Component::SafePointer<IlanaSynthAudioProcessorEditor> (this), count, bank] (bool show, bool)

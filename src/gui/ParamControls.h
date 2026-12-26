@@ -2878,7 +2878,7 @@ private:
         auto menu = buildModMenu();
         juce::Component::SafePointer<KnobControl> safeThis (this);
 
-        MenuLook::show (menu, IlanaTheme::menuOptions (this).withMinimumWidth (modRouting.routings.empty() ? 170 : 226),
+        MenuLook::show (menu, IlanaTheme::menuOptions (this).withMinimumWidth (modRouting.routings.empty() ? 170 : 240),
                             [safeThis, routes = modRouting.routings] (int result)
                             {
                                 if (safeThis == nullptr || result == 0)

@@ -113,11 +113,11 @@ private:
 class TextAction : public juce::TextButton
 {
 public:
-    explicit TextAction (const juce::String& text = {}, float fontSize = textSize) : juce::TextButton (text), size (fontSize) {}
+    explicit TextAction (const juce::String& text = {}, float fontSize = textSize, bool isBold = false) : juce::TextButton (text), size (fontSize), bold (isBold) {}
 
     std::function<void (juce::Graphics&, juce::Rectangle<float>, juce::Colour)> glyph;
     juce::Colour ink { IlanaTheme::Ui::text2 };
-    int preferredWidth() const { return textWidth (getButtonText(), size) + (glyph != nullptr ? glyphRoom : 0) + 2; }
+    int preferredWidth() const { return textWidth (getButtonText(), size, bold) + (glyph != nullptr ? glyphRoom : 0) + 2; }
 
     void paintButton (juce::Graphics& g, bool over, bool) override
     {
@@ -125,12 +125,13 @@ public:
         auto area = getLocalBounds();
         if (glyph != nullptr)
             glyph (g, area.removeFromLeft (glyphRoom).toFloat().withSizeKeepingCentre (12.0f, 12.0f).translated (-2.5f, 0.0f), colour);
-        words (g, getButtonText(), area, size, colour);
+        words (g, getButtonText(), area, size, colour, bold);
     }
 
 private:
     static constexpr int glyphRoom = 17;
     float size;
+    bool bold;
 };
 
 // A window's own small keys at its top right. The text stays the button's name (keyboard, tests, readers).
@@ -207,7 +208,7 @@ private:
 class WordSwitch : public juce::TextButton
 {
 public:
-    explicit WordSwitch (const juce::String& text = {}) : juce::TextButton (text) { setClickingTogglesState (true); }
+    explicit WordSwitch (const juce::String& text = {}, bool wordsAfter = false) : juce::TextButton (text), after (wordsAfter) { setClickingTogglesState (true); }
 
     static constexpr int switchWidth = 21, switchHeight = 12;
     int preferredWidth() const { return textWidth (getButtonText(), textSize) + 10 + switchWidth; }
@@ -215,12 +216,13 @@ public:
     void paintButton (juce::Graphics& g, bool over, bool) override
     {
         auto area = getLocalBounds();
-        const auto knob = area.removeFromRight (switchWidth).toFloat().withSizeKeepingCentre ((float) switchWidth, (float) switchHeight);
+        const auto knob = (after ? area.removeFromLeft (switchWidth) : area.removeFromRight (switchWidth)).toFloat().withSizeKeepingCentre ((float) switchWidth, (float) switchHeight);
         IlanaTheme::paintSwitch (g, knob, IlanaTheme::fade (*this, 0, getToggleState() ? 1.0f : 0.0f), IlanaTheme::accent(), over ? 1.0f : 0.0f);
-        words (g, getButtonText(), area.withTrimmedRight (Space::s8), textSize, over || hasKeyboardFocus (false) ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2, false,
-               wordsAtRight ? juce::Justification::centredRight : juce::Justification::centredLeft);
+        words (g, getButtonText(), after ? area.withTrimmedLeft (Space::s8) : area.withTrimmedRight (Space::s8), textSize, over || hasKeyboardFocus (false) ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
     }
-    bool wordsAtRight = false;
+
+private:
+    bool after = false;
 };
 
 // The groups down a browser's left side: a dot in each one's colour, its name, how many it holds.

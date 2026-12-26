@@ -224,7 +224,7 @@ inline void paint (juce::Graphics& g, const IlanaSynthAudioProcessor& processor,
             if (! room (16))
                 break;
             words (g, tag, { tagX, y, juce::jmin (w, width), 16 }, textSize, Ui::text2);
-            tagX += w + 9;
+            tagX += w + 7;
         }
         y += 26;
     }

@@ -66,8 +66,8 @@ inline void runDialogUiTests (IlanaSynthAudioProcessor& processor, IlanaSynthAud
     shot ("dialog-save-custom-tags.png");
 
     auto* category = findChild<juce::ComboBox> (sheet);
-    auto* cancel = buttonNamed (sheet, "CANCEL");
-    auto* saveButton = buttonNamed (sheet, "SAVE");
+    auto* cancel = buttonNamed (sheet, "Cancel");
+    auto* saveButton = buttonNamed (sheet, "Save");
     const std::vector<juce::Component*> order { &sheet.getNameField(), category, &sheet.getAuthorField(),
                                              &sheet.getTagsField(), &sheet.getCommentField(), cancel, saveButton };
     auto forward = true;
@@ -119,15 +119,15 @@ inline void runDialogUiTests (IlanaSynthAudioProcessor& processor, IlanaSynthAud
     {
         auto answered = false, accepted = false, alternative = false;
         ConfirmOverlay::Choices choices;
-        choices.confirmText = "LOAD ANYWAY";
-        choices.alternativeText = "SAVE AND LOAD";
+        choices.confirmText = "Load anyway";
+        choices.alternativeText = "Save and load";
         choices.onAlternative = [&] { alternative = true; };
         confirm->ask ("Replace edited patch?", "Save the current patch before loading another preset.", choices,
                       [&] (bool yes, bool) { answered = true; accepted = yes; });
-        auto* tick = findChild<juce::ToggleButton> (*confirm);
-        auto* cancelConfirm = buttonNamed (*confirm, "CANCEL");
-        auto* saveAndLoad = buttonNamed (*confirm, "SAVE AND LOAD");
-        auto* loadAnyway = buttonNamed (*confirm, "LOAD ANYWAY");
+        auto* tick = buttonNamed (*confirm, "Stop asking");
+        auto* cancelConfirm = buttonNamed (*confirm, "Cancel");
+        auto* saveAndLoad = buttonNamed (*confirm, "Save and load");
+        auto* loadAnyway = buttonNamed (*confirm, "Load anyway");
         const std::vector<juce::Component*> confirmOrder { tick, cancelConfirm, saveAndLoad, loadAnyway };
         auto staysInside = true;
         for (auto* expected : confirmOrder)

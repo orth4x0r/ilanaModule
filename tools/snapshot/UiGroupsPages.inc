@@ -909,7 +909,7 @@ void uiGroup_UNDO_DRAWN (UiCtx& ctx)
             // UI review 6: one dirty state. If the dialog asks, the header
             // says EDITED; and it offers to save first.
             expect (pages->isEditedBadgeShown(), "when the dialog asks, the header's EDITED badge shows");
-            expect (confirm->hasAlternative() && confirm->getAlternativeText() == "SAVE AS... AND LOAD",
+            expect (confirm->hasAlternative() && confirm->getAlternativeText() == "Save as... and load",
                     "the dialog offers Save as and load on a factory preset (" + confirm->getAlternativeText() + ")");
 
             // Save and load on a factory preset opens Save As; cancelling

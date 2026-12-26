@@ -1102,7 +1102,7 @@ private:
             if (x + w > layout.tagsRight)
                 break;
             boxes.push_back ({ juce::Rectangle<int> (x, 0, w, height).toFloat(), tag });
-            x += w + 8;
+            x += w + 7;
         }
         return boxes;
     }

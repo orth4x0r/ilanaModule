@@ -1222,7 +1222,7 @@ int main (int argc, char** argv)
             for (juce::PopupMenu::MenuItemIterator it (menu); it.next();)
                 if (it.getItem().subMenu != nullptr && sub.getNumItems() == 0)
                     sub = *it.getItem().subMenu;
-            writePng (renderMenuSheet (lf, { { menu, 0 }, { sub, 1 } }, scale), "widgets-knob-menu.png");
+            writePng (renderMenuSheet (lf, { { menu, 0 }, { sub, 1 } }, scale, 240), "widgets-knob-menu.png");
 
             // The same menu with a routing's submenu open (its polarity).
             juce::PopupMenu route;
@@ -1237,7 +1237,7 @@ int main (int argc, char** argv)
                             break;
                         }
             if (route.getNumItems() > 0)
-                writePng (renderMenuSheet (lf, { { menu, routeRow }, { route, -1 } }, scale), "widgets-knob-route-menu.png");
+                writePng (renderMenuSheet (lf, { { menu, routeRow }, { route, -1 } }, scale, 240), "widgets-knob-route-menu.png");
         }
 
         std::vector<juce::ComboBox*> combos;
@@ -2481,6 +2481,15 @@ int main (int argc, char** argv)
             settle (500);
             if (auto* panel = findChild<PresetPanel> (*editor); panel != nullptr && panel->onDockRequest != nullptr)
             {
+                panel->onDockRequest (true);
+                panel->selectFilter ("Bass");
+                panel->clickChip ("tag:Gritty");
+                settle (400);
+                save (*editor, outDir.getChildFile ("t2-browser-bass.png"));
+                panel->onDockRequest (false);
+                settle (500);
+                save (*editor, outDir.getChildFile ("t2-browser-bass-floating.png"));
+                panel->clickChip ("tag:Gritty");
                 panel->selectFilter ("");
                 panel->clickChip ("pack:dx7");
                 panel->clickChip ("bank:ROM1A");
