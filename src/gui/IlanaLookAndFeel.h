@@ -1927,7 +1927,7 @@ public:
         if (button.getToggleState() && button.isEnabled())
         {
             g.setColour (offText.interpolatedWith (IlanaTheme::Ui::text, lit));
-            IlanaTheme::drawButtonWords (g, button.getButtonText(), button.getLocalBounds().reduced (4, 2));
+            IlanaTheme::drawButtonWords (g, button.getButtonText(), button.getLocalBounds().reduced (Space::s4, Space::s2));
             return;
         }
 
@@ -2342,7 +2342,7 @@ public:
 
         if (hasSubMenu)
         {
-            const auto arrowArea = r.removeFromRight (6).toFloat();
+            const auto arrowArea = r.removeFromRight (Space::s6).toFloat();
             const auto x = arrowArea.getRight() - 4.5f;
             const auto cy = arrowArea.getCentreY();
             juce::Path arrow;
@@ -2351,7 +2351,7 @@ public:
             arrow.lineTo (x, cy + 4.0f);
             g.setColour (lit ? Ui::text : Ui::text2);
             g.strokePath (arrow, juce::PathStrokeType (1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-            r.removeFromRight (8);
+            r.removeFromRight (Space::s8);
         }
 
         if (shortcutKeyText.isNotEmpty())
@@ -2369,7 +2369,7 @@ public:
         if (mark != nullptr && mark->bar && r.getWidth() > 66 + juce::GlyphArrangement::getStringWidthInt (shown, text))
         {
             const auto track = r.removeFromRight (58).toFloat().withSizeKeepingCentre (58.0f, 4.0f); // off-grid
-            r.removeFromRight (8);
+            r.removeFromRight (Space::s8);
             g.setColour (Ui::text.withAlpha (0.14f));
             g.fillRoundedRectangle (track, 2.0f);
             const auto depth = juce::jlimit (-1.0f, 1.0f, mark->depth);
@@ -2402,7 +2402,7 @@ public:
                 g.setColour (IlanaTheme::Ui::text);
                 g.drawText (title.value, line.removeFromRight (juce::GlyphArrangement::getStringWidthInt (menuTitleFont(), title.value) + 2),
                             juce::Justification::centredRight, false);
-                line.removeFromRight (12);
+                line.removeFromRight (Space::s12);
             }
             g.setColour (title.colour);
             IlanaTheme::drawFitted (g, title.name, line, juce::Justification::centredLeft, 1);
@@ -2410,7 +2410,7 @@ public:
         }
         g.setFont (menuSectionFont());
         g.setColour (IlanaTheme::Ui::text3);
-        g.drawText (sectionName.toUpperCase(), area.reduced (menuPad, 0).withTrimmedTop (8).withTrimmedBottom (4),
+        g.drawText (sectionName.toUpperCase(), area.reduced (menuPad, 0).withTrimmedTop (Space::s8).withTrimmedBottom (Space::s4),
                     juce::Justification::centredLeft, true);
     }
 
@@ -2619,8 +2619,8 @@ public:
         juce::ignoreUnused (icon, dcc);
         row.removeFromLeft (10);
         g.setColour (isDirectory ? Ui::text3 : (isItemSelected ? accent() : Ui::text3).withAlpha (0.8f));
-        g.fillEllipse (row.removeFromLeft (6).toFloat().withSizeKeepingCentre (6.0f, 6.0f));
-        row.removeFromLeft (8);
+        g.fillEllipse (row.removeFromLeft (Space::s6).toFloat().withSizeKeepingCentre (6.0f, 6.0f));
+        row.removeFromLeft (Space::s8);
 
         g.setFont (font (TextSize::body));
         g.setColour (isItemSelected ? accentText() : Ui::text);

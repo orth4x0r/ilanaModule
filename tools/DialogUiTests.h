@@ -128,7 +128,7 @@ inline void runDialogUiTests (IlanaSynthAudioProcessor& processor, IlanaSynthAud
         auto* cancelConfirm = buttonNamed (*confirm, "Cancel");
         auto* saveAndLoad = buttonNamed (*confirm, "Save and load");
         auto* loadAnyway = buttonNamed (*confirm, "Load anyway");
-        const std::vector<juce::Component*> confirmOrder { tick, cancelConfirm, saveAndLoad, loadAnyway };
+        const std::vector<juce::Component*> confirmOrder { tick, cancelConfirm, loadAnyway, saveAndLoad };
         auto staysInside = true;
         for (auto* expected : confirmOrder)
         {
@@ -138,7 +138,7 @@ inline void runDialogUiTests (IlanaSynthAudioProcessor& processor, IlanaSynthAud
         press (tab);
         const auto wraps = tick != nullptr && tick->hasKeyboardFocus (true);
         press (backTab);
-        expect (staysInside && wraps && loadAnyway != nullptr && loadAnyway->hasKeyboardFocus (true),
+        expect (staysInside && wraps && saveAndLoad != nullptr && saveAndLoad->hasKeyboardFocus (true),
                 "confirmation Tab reaches all choices and wraps in both directions");
         shot ("dialog-confirm.png");
         confirm->grabKeyboardFocus();

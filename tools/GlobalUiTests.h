@@ -642,24 +642,22 @@ void runGlobalReview8Tests (IlanaSynthAudioProcessor& processor, IlanaSynthAudio
 
         if (panel != nullptr && panel->isOpen())
         {
+            // (The DX7 voices and their cartridges are the header's Bank menu since 2026-12-26.)
             panel->selectFilter ("");
             settle (100);
-            if (! panel->getChipKeys().contains ("bank:ROM1A"))
-                panel->clickChip ("pack:dx7");
+            const auto all = panel->getListedNames().size();
+            panel->showDx7Bank ({});
             settle (100);
-            const auto plain = panel->getChipLabel ("pack:dx7");
-            panel->clickChip ("bank:ROM1A");
+            const auto voices = panel->getListedNames().size();
+            const auto every = panel->getBankChoice();
+            panel->showDx7Bank ("ROM1A");
             settle (100);
-            const auto banked = panel->getChipLabel ("pack:dx7");
-            // The banks are one BANK chip (review 9, S9-8), on the DX7
-            // chip's line, not nine chips over up to four rows.
-            const auto dx7Line = panel->getChipBounds ("pack:dx7").getY();
-            const auto bankChip = panel->getChipBounds ("*bank");
-            expect (plain.isNotEmpty() && plain == banked && ! bankChip.isEmpty() && bankChip.getY() == dx7Line
-                        && panel->getChipBounds ("bank:DEXED01").isEmpty(),
-                    "the DX7 chip counts the same with a bank picked ('" + plain + "', '" + banked + "'), and the banks are one BANK chip on its line ("
-                        + panel->getChipBounds ("pack:dx7").toString() + ", " + bankChip.toString() + " in "
-                        + juce::String (panel->getChipRowWidth()) + " px)");
+            const auto cartridge = panel->getListedNames().size();
+            const auto menu = panel->getBankMenuBounds();
+            expect (all > voices && voices > cartridge && cartridge > 0 && every != panel->getBankChoice() && panel->getBankChoice().contains ("ROM1A")
+                        && ! menu.isEmpty() && menu.getBottom() < panel->getListBounds().getY(),
+                    "the browser's Bank menu narrows the list to the DX7 voices, then to one cartridge (" + juce::String (all) + ", " + juce::String (voices)
+                        + ", " + juce::String (cartridge) + "; '" + every + "', '" + panel->getBankChoice() + "')");
             panel->clickChip ("bank:ROM1A");
             panel->clickChip ("pack:dx7");
             settle (100);

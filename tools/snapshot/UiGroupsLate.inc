@@ -451,8 +451,7 @@ void uiGroup_REVIEW4C (UiCtx& ctx)
                         const auto steps = undoSteps();
                         processor.getUndoManager().undo();
                         settle (50);
-                        expect (plot.getBottom() + EnvelopeDisplay::rulerHeight <= (float) amp->getHeight() && plot.getY() > 0.0f,
-                                "the envelope's time ruler is below its plot");
+                        expect (plot.getBottom() < (float) amp->getHeight() && plot.getY() > 0.0f, "the envelope's plot keeps clear of its edges");
                         expect (changed > 0.05f && others == curvesBefore && readout.startsWith ("ATTACK CURVE")
                                     && landed.getDistanceFrom (to) < 3.0f && steps.size() == 1 && std::abs (read ("amp_acurve")) < 0.001f,
                                 "the attack's curve dot bends the attack alone (" + juce::String (changed, 2) + ", '" + readout

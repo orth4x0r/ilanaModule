@@ -125,7 +125,7 @@ inline void paint (juce::Graphics& g, const IlanaSynthAudioProcessor& processor,
     const auto x = card.getX() + inset, width = card.getWidth() - inset - right;
     const auto line = [&] (int y, int height) { return juce::Rectangle<int> (x, card.getY() + y, width, height); };
 
-    words (g, facts.name, line (nameTop, 24).withTrimmedRight (24), 23.0f, Ui::text, true);
+    words (g, facts.name, line (nameTop, 24).withTrimmedRight (Space::s24), 23.0f, Ui::text, true);
     {
         auto under = line (nameTop + 26, 16);
         words (g, facts.category, under, 15.0f, facts.colour, true);

@@ -688,7 +688,7 @@ void uiGroup_M5_PAGES (UiCtx& ctx)
                     std::vector<juce::TextButton*> modeButtons;
                     findAll<juce::TextButton> (*tableEditor, modeButtons);
                     for (auto* button : modeButtons)
-                        if (button->getButtonText() == "SPECTRUM")
+                        if (button->getButtonText() == "Harmonics")
                             button->triggerClick();
                     settle (50);
                     {
@@ -1864,8 +1864,8 @@ void uiGroup_LFO_CARD (UiCtx& ctx)
         findAll<juce::TextButton> (lfoRoot, buttons);
         auto fireShown = false;
         for (auto* button : buttons)
-            fireShown = fireShown || (button->getButtonText() == "FIRE" && button->isVisible());
-        expect (fireShown, "the card has a FIRE button");
+            fireShown = fireShown || (button->getButtonText() == "Fire" && button->isVisible());
+        expect (fireShown, "the card has a Fire button");
 
         setShape (LfoSimShapes::Bounce);
         settle (300);
@@ -1931,7 +1931,7 @@ void uiGroup_LFO_CARD (UiCtx& ctx)
                         && onNote.contains ("OUT 2") && onNote.length() < 48,
                     "an LFO's caption says where it runs and when it restarts, the same words for plain and simulated shapes ('"
                         + plainCaption + "' / '" + onNote + "' / '" + free + "')");
-            expect (plainSwitch == "RETRIG" && simSwitch == "VOICE",
+            expect (plainSwitch == "Retrig" && simSwitch == "Voice",
                     "the run switch reads RETRIG on a plain shape and VOICE on a simulated one, beside its TRIGGER ('" + plainSwitch
                         + "' / '" + simSwitch + "')");
             settle (200);

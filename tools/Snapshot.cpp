@@ -292,6 +292,7 @@ void closeSourcePopover (IlanaSynthAudioProcessorEditor& editor)
 #include "WorkflowUiTests.h"
 #include "BrowserAuditionUiTests.h"
 #include "DialogUiTests.h"
+#include "WindowUiTests.h"
 #include "FxLfoUiTests.h"
 #include "KnobGeometryUiTests.h"
 #include "FxCarouselUiTests.h"
@@ -395,6 +396,7 @@ const UiGroup uiGroups[] = {
             runBrowserAuditionUiTests (ctx.processor, *ctx.pages);
             runDialogUiTests (ctx.processor, *ctx.pages);
         } },
+    { "WINDOWS", [] (UiCtx& ctx) { runWindowUiTests (ctx.processor, *ctx.pages); } },
     { "FL", uiGroup_FL },
     { "FC", uiGroup_FC },
     { "POPUP_STACK", uiGroup_POPUP_STACK },

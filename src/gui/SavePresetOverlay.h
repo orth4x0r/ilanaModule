@@ -144,6 +144,7 @@ public:
         addAndMakeVisible (cancelButton);
         crossButton.onClick = cancelButton.onClick;
         crossButton.setTooltip ("Cancel (Esc)");
+        crossButton.setWantsKeyboardFocus (false); // (Tab reaches Cancel, which is the same)
         addAndMakeVisible (crossButton);
 
         setWantsKeyboardFocus (true);
