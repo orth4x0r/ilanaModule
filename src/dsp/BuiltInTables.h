@@ -38,10 +38,11 @@ namespace BuiltInTables
     // The table at the synth's frame size.
     bool load (int index, WavetableDoc& doc);
 
-    // Two frames (the loudest one, then the first) at 96 points, for a card's picture.
+    // Twelve frames across the table, the first one first, as loud as it plays: for the browser's pictures.
     struct Preview
     {
-        std::vector<float> first, middle;
+        static constexpr int layers = 12, points = 97;
+        std::vector<std::vector<float>> frames; // (empty when the table can't be read)
     };
     const Preview& preview (int index);
 }

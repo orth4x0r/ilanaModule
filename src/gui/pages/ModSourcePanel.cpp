@@ -93,6 +93,10 @@ void SourceRouteList::setCollapsed (bool shouldCollapse)
 
 void SourceRouteList::paint (juce::Graphics& g)
 {
+    if (bare)
+        WindowParts::paintRule (g, getLocalBounds().reduced (14, 0)); // off-grid
+    else
+    {
     const auto bounds = getLocalBounds().toFloat();
     g.setColour (IlanaTheme::Ui::well);
     g.fillRoundedRectangle (bounds, 8.0f);
@@ -105,8 +109,10 @@ void SourceRouteList::paint (juce::Graphics& g)
     const auto caret = juce::String::fromUTF8 (collapsed ? "\xe2\x96\xb8  " : "\xe2\x96\xbe  ");
     g.drawText (caret + "DRIVES", header, juce::Justification::centredLeft);
     g.setColour (IlanaTheme::Ui::text3);
+    g.drawText (juce::String ((int) slots.size()) + (slots.size() == 1 ? " ROUTE" : " ROUTES"), header, juce::Justification::centredRight);
+    }
     const auto count = (int) slots.size();
-    g.drawText (juce::String (count) + (count == 1 ? " ROUTE" : " ROUTES"), header, juce::Justification::centredRight);
+    const auto textSize = bare ? WindowParts::textSize : IlanaTheme::TextSize::label;
 
     if (collapsed)
         return;
@@ -141,8 +147,8 @@ void SourceRouteList::paint (juce::Graphics& g)
 
         auto cells = area;
         const auto name = cells.removeFromLeft (nameWidth (area));
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label));
-        g.setColour (tint);
+        g.setFont (IlanaTheme::font (textSize));
+        g.setColour (bare ? (live ? IlanaTheme::Ui::text : IlanaTheme::Ui::text3) : tint);
         IlanaTheme::drawFitted (g, prefix + ModNames::destination (routing.destination, processorRef), name.withTrimmedRight (Space::s8),
                                 juce::Justification::centredLeft, 1);
         if (hot && hoverName)
@@ -150,8 +156,8 @@ void SourceRouteList::paint (juce::Graphics& g)
 
         const auto depth = juce::roundToInt (routing.depth * 100.0f);
         g.setColour (live ? IlanaTheme::Ui::text : IlanaTheme::Ui::text3);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label, true));
-        g.drawText (routing.bypass ? juce::String ("OFF") : (depth > 0 ? "+" : "") + juce::String (depth) + "%", cells.removeFromRight (valueWidth),
+        g.setFont (IlanaTheme::font (textSize, true));
+        g.drawText (routing.bypass ? juce::String (bare ? "Off" : "OFF") : (depth > 0 ? "+" : "") + juce::String (depth) + "%", cells.removeFromRight (valueWidth),
                     juce::Justification::centredRight);
 
         // The depth as a bar from the centre: right for positive, left
@@ -252,7 +258,8 @@ void SourceRouteList::mouseDoubleClick (const juce::MouseEvent& event)
 
 juce::Rectangle<int> SourceRouteList::rowArea (int row) const
 {
-    return { 10, headerHeight + 4 + row * rowHeight, getWidth() - 20, rowHeight };
+    const auto side = bare ? 14 : 10; // off-grid
+    return { side, top() + (bare ? 6 : 4) + row * step(), getWidth() - 2 * side, step() }; // off-grid
 }
 
 juce::Rectangle<int> SourceRouteList::barArea (juce::Rectangle<int> row) const
@@ -292,10 +299,11 @@ void SourceRouteList::showMenu (int slot)
     const auto routing = processorRef.readModSlot (slot);
     const auto stereoAllowed = Mod::canBeStereoAnywhere (routing.destination);
     juce::PopupMenu menu;
-    menu.addSectionHeader (ModNames::destination (routing.destination, processorRef));
-    menu.addItem (11, "Unipolar", true, routing.polarity == Mod::Polarity::Unipolar);
-    menu.addItem (12, "Negative", true, routing.polarity == Mod::Polarity::Negative);
-    menu.addItem (13, "Bipolar", true, routing.polarity == Mod::Polarity::Bipolar);
+    MenuLook::addTitle (menu, ModNames::destination (routing.destination, processorRef), modSourceColour ((int) routing.source),
+                        MenuLook::amountText (Mod::shownPercent (routing.depth, Mod::isBipolarRoute (routing)), Mod::isBipolarRoute (routing)));
+    menu.addItem (11, "Up only", true, routing.polarity == Mod::Polarity::Unipolar);
+    menu.addItem (12, "Down only", true, routing.polarity == Mod::Polarity::Negative);
+    menu.addItem (13, "Both ways", true, routing.polarity == Mod::Polarity::Bipolar);
     menu.addItem (14, "Auto", true, routing.polarity == Mod::Polarity::Natural);
     menu.addSeparator();
     menu.addItem (15, "Stereo", stereoAllowed, routing.stereo && stereoAllowed);
@@ -304,7 +312,7 @@ void SourceRouteList::showMenu (int slot)
     menu.addItem (2, "Open in MATRIX");
     menu.addItem (3, "Remove");
     juce::Component::SafePointer<SourceRouteList> safeThis (this);
-    menu.showMenuAsync (IlanaTheme::menuOptions (this), [safeThis, slot, bypass = routing.bypass, stereo = routing.stereo] (int result)
+    MenuLook::show (menu, IlanaTheme::menuOptions (this), [safeThis, slot, bypass = routing.bypass, stereo = routing.stereo] (int result)
     {
         if (safeThis == nullptr || result <= 0)
             return;
@@ -344,7 +352,7 @@ void SourceRouteList::refresh (bool force)
         const auto countChanged = next.size() != slots.size();
         slots = std::move (next);
         longestName = 0;
-        const auto font = juce::Font (IlanaTheme::font (IlanaTheme::TextSize::label));
+        const auto font = juce::Font (IlanaTheme::font (bare ? WindowParts::textSize : IlanaTheme::TextSize::label));
         for (const auto slot : slots)
         {
             const auto routing = processorRef.readModSlot (slot);
@@ -748,15 +756,21 @@ SourcePopover::SourcePopover (IlanaSynthAudioProcessor& p, juce::PropertiesFile&
     // The assignment bars wait behind DRIVES, as on PLAY.
     editor.setRoutesFolded (true);
     addAndMakeVisible (editor);
+    routes.setBare();
     routes.setCollapsed (true);
-    routes.onCollapsedChange = [this] (bool) { if (onSizeChanged != nullptr) onSizeChanged(); };
-    routes.onRoutesChanged = [this] { if (! routes.isCollapsed() && onSizeChanged != nullptr) onSizeChanged(); };
+    targets.setName ("PLAY targets");
+    targets.setTooltip ("What this source moves\nOpens the list: drag a bar for a target's depth, click its name for its row in MATRIX.");
+    targets.onClick = [this] { if (kind != Kind::other) routes.setCollapsed (! routes.isCollapsed()); };
+    addAndMakeVisible (targets);
+    routes.onCollapsedChange = [this] (bool) { resized(); if (onSizeChanged != nullptr) onSizeChanged(); };
+    routes.onRoutesChanged = [this] { refreshTargets(); if (! routes.isCollapsed() && onSizeChanged != nullptr) onSizeChanged(); };
     addChildComponent (routes);
     closeButton.setButtonText (juce::String (juce::CharPointer_UTF8 ("\xc3\x97")));
     closeButton.setTooltip ("Close (Escape, or click the source's chip again)");
     closeButton.onClick = [this] { if (onClose != nullptr) onClose(); };
     addAndMakeVisible (closeButton);
     setWantsKeyboardFocus (true);
+    FloatShadow::attach (*this, WindowParts::radius);
 }
 
 void SourcePopover::setSource (int newSource)
@@ -813,23 +827,29 @@ void SourcePopover::setSource (int newSource)
     routes.setSource (source, modSourceColour (source));
     if (kind == Kind::other)
         routes.setCollapsed (false);
+    refreshTargets();
     resized();
     repaint();
 }
 
+// "3 targets" on the title line, in the source's colour; the picture's words for what DRIVES counted.
+void SourcePopover::refreshTargets()
+{
+    const auto count = modRouteCount (processorRef, source);
+    targets.setButtonText (count == 0 ? juce::String ("no targets") : juce::String (count) + (count == 1 ? " target" : " targets"));
+    targets.ink = count == 0 ? IlanaTheme::Ui::text3 : modSourceColour (source);
+    targets.repaint();
+    resized();
+}
+
 juce::Point<int> SourcePopover::preferredSize () const
 {
+    using namespace WindowLook::Popup;
     if (kind == Kind::other)
-        return { 2 * padding + preferredWidth,
-                 2 * padding + compactHeader + compactTop + describeHeight + routesGap + SourceValueBar::height + routesGap + routesHeight() + compactInset };
-    const auto opPitch = kind == Kind::envelope && source == (int) Mod::Source::OpPitchEnv;
-    const auto opLfo = source == (int) Mod::Source::OpLfo;
-    const auto editorHeight = opPitch ? OperatorEnvEditor::compactHeight : kind == Kind::lfo ? (lfoSection != nullptr ? lfoSection->compactHeight() : 120) : EnvSection::compactHeight;
-    const auto width = opPitch ? 2 * compactInset + operatorGraphWidth + OperatorEnvEditor::compactGap + OperatorEnvEditor::compactColumn
-                     : opLfo   ? 2 * compactInset + operatorGraphWidth + OperatorLfoEditor::compactGap + OperatorLfoEditor::compactColumn
-                     : kind == Kind::lfo ? lfoCardWidth + (lfoSection != nullptr && lfoSection->compactWantsWideGraph() ? lfoWideExtra : 0) : envCardWidth;
-    return { 2 * padding + width,
-             2 * padding + compactHeader + compactTop + editorHeight + routesGap + routesHeight() + compactInset };
+        return { preferredWidth, headerHeight + describeHeight + SourceValueBar::height + Space::s8 + routesHeight() };
+    const auto isLfo = kind == Kind::lfo && lfoSection != nullptr;
+    return { isLfo && lfoSection->compactWantsWideGraph() ? wideWidth : width,
+             headerHeight + (isLfo ? lfoSection->compactHeight() : EnvSection::compactHeight) + routesHeight() };
 }
 
 juce::Rectangle<int> SourcePopover::placeIn (juce::Rectangle<int> area, juce::Rectangle<int> chip)
@@ -844,60 +864,45 @@ juce::Rectangle<int> SourcePopover::placeIn (juce::Rectangle<int> area, juce::Re
 
 void SourcePopover::paint (juce::Graphics& g)
 {
-    const auto bounds = getLocalBounds().toFloat().reduced ((float) padding);
-    for (int ring = 5; ring >= 1; --ring)
-    {
-        g.setColour (juce::Colours::black.withAlpha (0.13f));
-        g.fillRoundedRectangle (bounds.expanded ((float) ring).translated (0.0f, 3.0f), 10.0f + (float) ring);
-    }
-    const auto colour = modSourceColour (source);
-    IlanaTheme::paintCard (g, bounds, 10.0f, colour.withAlpha (0.55f));
-
-    auto header = bounds.toNearestInt().reduced (10, 0).removeFromTop (compactHeader); // off-grid
-    const auto count = modRouteCount (processorRef, source);
-    const auto lfo = Mod::lfoIndexFor ((Mod::Source) source);
-    // (Compact, DRIVES counts the routes: the header says what the source is doing.)
-    const auto caption = kind == Kind::envelope ? juce::String ("drag the graph or the knobs")
-                         : kind == Kind::lfo && lfo >= 0 ? LfoShapeMenu::runCaption (processorRef, lfo)
-                         : count == 0 ? juce::String ("drag its chip onto a knob") : juce::String (count) + (count == 1 ? " route" : " routes");
-    IlanaTheme::paintCardHeader (g, header, ModNames::sourceUpper (source, &processorRef), caption, colour,
-                                 kind == Kind::lfo ? 212 : kind == Kind::other ? 30 : 200); // (an LFO's SHAPE sits right of it)
+    WindowParts::paintCard (g, getLocalBounds().toFloat());
+    WindowParts::words (g, ModNames::sourceUpper (source, &processorRef), { WindowLook::Popup::edge, 0, getWidth() / 2, headerHeight }, WindowParts::titleSize,
+                        modSourceColour (source), true);
 
     if (kind == Kind::other && ! describeArea.isEmpty())
     {
         g.setColour (IlanaTheme::Ui::text2);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label));
-        IlanaTheme::drawFitted (g, SourceEditor::describe (source), describeArea, juce::Justification::centredLeft, 2);
+        g.setFont (IlanaTheme::font (WindowParts::textSize));
+        IlanaTheme::drawFitted (g, SourceEditor::describe (source), describeArea, juce::Justification::topLeft, 2);
     }
 }
 
 void SourcePopover::resized ()
 {
-    auto area = getLocalBounds().reduced (padding);
-    // One title (the pop-up's), then the editor and DRIVES as one line under it.
-    const auto header = area.removeFromTop (compactHeader);
-    closeButton.setBounds (juce::Rectangle<int> (18, 18).withCentre ({ header.getRight() - 6 - 9, header.getCentreY() }));
-    auto body = area.reduced (compactInset, 0).withTrimmedBottom (compactInset).withTrimmedTop (compactTop);
-    routes.setBounds (body.removeFromBottom (routesHeight()));
-    body.removeFromBottom (routesGap);
+    using WindowLook::Popup::edge;
+    auto area = getLocalBounds();
+    closeButton.setBounds (area.getRight() - 34, headerHeight / 2 - 12, 24, 24); // off-grid
+    targets.setBounds (closeButton.getX() - Space::s4 - targets.preferredWidth(), headerHeight / 2 - 10, targets.preferredWidth(), 20); // off-grid
+    routes.setBounds (area.removeFromBottom (routesHeight()));
     describeArea = {};
     if (kind == Kind::other)
     {
-        valueBar.setBounds (body.removeFromBottom (SourceValueBar::height));
-        body.removeFromBottom (routesGap);
-        describeArea = body.withTrimmedLeft (Space::s2);
+        area = area.withTrimmedTop (headerHeight).reduced (edge, 0).withTrimmedBottom (Space::s8);
+        valueBar.setBounds (area.removeFromBottom (SourceValueBar::height));
+        describeArea = area;
         return;
     }
-    // (ilana's layout, 2026-10-29: the LFO's SHAPE sits in the title row, right of the caption; the envelope's
-    // graph starts a little higher than its knobs.)
+    // (SHAPE, GRID and OP PITCH's tabs stand on the title line, after the name.)
+    const auto left = edge + WindowParts::textWidth (ModNames::sourceUpper (source, &processorRef), WindowParts::titleSize, true) + Space::s16;
     if (kind == Kind::lfo && lfoSection != nullptr)
     {
-        const auto skip = body.getY() - header.getY();
-        lfoSection->setCompactTitleRow (skip, header.getHeight(), body.getRight() - closeButton.getX() + 6);
-        lfoSection->setBounds (body.withTop (header.getY()));
+        lfoSection->setTitleRow (headerHeight, left);
+        lfoSection->setBounds (area);
     }
     if (kind == Kind::envelope && envSection != nullptr)
-        envSection->setBounds (body.withTop (body.getY() - EnvSection::compactGraphRise));
+    {
+        envSection->setTitleRow (headerHeight, left);
+        envSection->setBounds (area);
+    }
 }
 
 void SourcePopover::mouseMove (const juce::MouseEvent& event)
@@ -935,7 +940,7 @@ bool SourcePopover::keyPressed (const juce::KeyPress& key)
 
 int SourcePopover::routesHeight () const
 {
-    return routes.isCollapsed() ? SourceRouteList::headerHeight + 6 : juce::jmin (200, routes.getIdealHeight());
+    return routes.isCollapsed() ? 0 : juce::jmin (200, routes.getIdealHeight());
 }
 
 SourceTab::SourceTab (IlanaSynthAudioProcessor& p, int sourceIndex)
@@ -1309,7 +1314,7 @@ void ModulationCard::showAddMenu ()
     if (envelopes.getNumItems() > 0)
         menu.addSubMenu ("Envelopes", envelopes);
     juce::Component::SafePointer<ModulationCard> safeThis (this);
-    menu.showMenuAsync (IlanaTheme::menuOptions (&addTab), [safeThis] (int result)
+    MenuLook::show (menu, IlanaTheme::menuOptions (&addTab), [safeThis] (int result)
     {
         if (safeThis == nullptr || result <= 0)
             return;
@@ -1328,7 +1333,7 @@ void ModulationCard::showMoreMenu ()
     for (size_t i = 0; i < hiddenSources.size(); ++i)
         menu.addItem ((int) i + 1, sourceTabName (hiddenSources[i], processorRef), true, hiddenSources[i] == selected);
     juce::Component::SafePointer<ModulationCard> safeThis (this);
-    menu.showMenuAsync (IlanaTheme::menuOptions (&moreTab), [safeThis] (int result)
+    MenuLook::show (menu, IlanaTheme::menuOptions (&moreTab), [safeThis] (int result)
     {
         if (safeThis != nullptr && juce::isPositiveAndNotGreaterThan (result, (int) safeThis->hiddenSources.size()) && result > 0)
             safeThis->select (safeThis->hiddenSources[(size_t) result - 1]);

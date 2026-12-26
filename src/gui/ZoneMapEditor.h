@@ -13,6 +13,8 @@
 #include "../dsp/SamplePlayer.h"
 #include "IlanaLookAndFeel.h"
 #include "ParamControls.h"
+#include "WindowParts.h"
+#include "pages/PageLook.h"
 
 // Roadmap step 36: the zone map. A modal overlay (shown like WavetableEditor)
 // that edits the zones of one oscillator's multisample: keys run across
@@ -40,19 +42,18 @@ public:
           colour (colourIn),
           prefix (OscillatorIds::prefixes[(size_t) juce::jlimit (0, OscillatorIds::count - 1, oscIndex)])
     {
-        for (auto* button : { &closeButton, &auditionButton, &deleteButton, &reverseButton, &addButton, &fitButton })
+        for (auto* button : std::initializer_list<juce::Component*> { &closeButton, &auditionButton, &deleteButton, &reverseButton, &addButton, &fitButton })
             addAndMakeVisible (*button);
 
-        // The map opens on the keys in use (an octave either side); ALL KEYS
+        // The map opens on the keys in use (an octave either side); off
         // shows the whole keyboard. A sliced sample fills the map instead of
         // a stripe a few keys wide.
-        fitButton.setClickingTogglesState (true);
+        fitButton.onColour = reverseButton.onColour = colour;
         fitButton.setToggleState (true, juce::dontSendNotification);
-        fitButton.setTooltip ("FIT shows the keys the zones use, an octave either side; off shows all 128 keys");
+        fitButton.setTooltip ("Only the keys in use\nThe map shows the keys the zones use, an octave either side; off shows all 128 keys.");
         fitButton.onClick = [this] { fitView(); repaint(); };
 
         // Step 32: a zone (a slice) played backwards on its own.
-        reverseButton.setClickingTogglesState (true);
         reverseButton.setTooltip ("Play the selected zone backwards (on top of the card's REVERSE)");
         reverseButton.onClick = [this]
         {
@@ -71,7 +72,7 @@ public:
             else
                 stopPreview();
         };
-        closeButton.setTooltip ("Close the zone map (Escape)");
+        closeButton.setTooltip ("Close (Esc)");
         auditionButton.setTooltip ("Hold to hear the selected zone at its root note");
         deleteButton.setTooltip ("Remove the selected zone (Delete)");
         addButton.setTooltip ("Add an audio file as a zone: over the selected zone's keys, or over the free keys around middle C");
@@ -81,10 +82,10 @@ public:
             field->owner = this;
             addAndMakeVisible (*field);
         }
-        keysField.name = "KEYS";
-        velocityField.name = "VELOCITY";
-        rootField.name = "ROOT";
-        levelField.name = "LEVEL";
+        keysField.name = "Keys";
+        velocityField.name = "Velocity";
+        rootField.name = "Root";
+        levelField.name = "Level";
 
         rootField.setTooltip ("The note the sample plays at its own pitch. Drag or scroll for a semitone, hold Shift for cents, double-click to type a note");
         levelField.setTooltip ("This zone's level in dB. Drag or scroll, hold Shift for fine steps, double-click to type");
@@ -134,17 +135,19 @@ public:
 
         if (hasParameter (prefix + "_sample_unmapped"))
         {
-            unmappedControl = std::make_unique<ComboControl> (state, prefix + "_sample_unmapped", "OUTSIDE ZONES");
+            unmappedControl = std::make_unique<ComboControl> (state, prefix + "_sample_unmapped", "Outside the zones");
+            PageLook::styleMenu (*unmappedControl);
             addAndMakeVisible (*unmappedControl);
         }
         if (hasParameter (prefix + "_sample_round_robin"))
         {
-            roundRobinControl = std::make_unique<ComboControl> (state, prefix + "_sample_round_robin", "ROUND ROBIN");
+            roundRobinControl = std::make_unique<ComboControl> (state, prefix + "_sample_round_robin", "Round robin");
+            PageLook::styleMenu (*roundRobinControl);
             addAndMakeVisible (*roundRobinControl);
         }
         if (hasParameter (prefix + "_sample_vel_blend"))
         {
-            blendControl = std::make_unique<KnobControl> (state, prefix + "_sample_vel_blend", "VELOCITY BLEND", colour, false);
+            blendControl = std::make_unique<KnobControl> (state, prefix + "_sample_vel_blend", "Velocity blend", colour, false);
             blendControl->setInlineKnob (true);
             addAndMakeVisible (*blendControl);
         }
@@ -176,69 +179,57 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        const auto bounds = getLocalBounds().toFloat();
-        g.setColour (juce::Colour (0xf0101014));
-        g.fillRoundedRectangle (bounds, 8.0f);
-        IlanaTheme::paintCard (g, bounds.reduced (2.0f), 8.0f, colour);
-
+        using namespace WindowParts;
+        paintCard (g, getLocalBounds().toFloat(), false);
+        const auto title = juce::Rectangle<int> (Space::s12, 0, fitButton.getX() - Space::s24, 36);
+        words (g, "ZONES", title, titleSize, colour, true);
         const auto dot = juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 "));
-        g.setColour (colour);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::title, true));
-        const auto title = juce::String ("ZONES") + dot + "OSC " + juce::String (osc + 1) + dot + sampleName;
-        IlanaTheme::drawFitted (g, title, titleArea, juce::Justification::centredLeft, 1);
+        words (g, "for OSC " + juce::String (osc + 1) + (sampleName.isNotEmpty() ? dot + sampleName : juce::String()),
+               title.withTrimmedLeft (textWidth ("ZONES", titleSize, true) + Space::s8), 14.2f, IlanaTheme::Ui::text3);
 
-        g.setColour (IlanaTheme::Ui::text3);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label));
-        IlanaTheme::drawFitted (g, "Drag edges to resize, drag a box to move it, drop audio files on the map to add zones",
-                                hintArea, juce::Justification::centredRight, 2);
-
-        IlanaTheme::paintWell (g, wellBounds, 6.0f);
+        paintWell (g, wellBounds);
         paintMap (g);
+
+        paintRule (g, { Space::s12, getHeight() - footHeight, getWidth() - 2 * Space::s12, 1 });
+        words (g, "Drag a box or its edges. Drop audio files on the map to add zones.", hintArea, noteSize, IlanaTheme::Ui::text3, false, juce::Justification::centredRight);
     }
 
     void resized() override
     {
-        const auto gap = 10;
-        auto area = getLocalBounds().reduced (14, 10);
+        closeButton.setBounds (getWidth() - 32, 5, 24, 24); // off-grid
+        const auto fitWidth = fitButton.preferredWidth();
+        fitButton.setBounds (closeButton.getX() - Space::s12 - fitWidth, 6, fitWidth, 22);
 
-        auto header = area.removeFromTop (30);
-        closeButton.setBounds (header.removeFromRight (70).reduced (2));
-        header.removeFromRight (gap);
-        fitButton.setBounds (header.removeFromRight (70).reduced (2));
-        header.removeFromRight (gap);
-        titleArea = header.removeFromLeft (juce::jmax (170, header.getWidth() * 2 / 5));
-        hintArea = header;
-        area.removeFromTop (gap);
+        auto area = getLocalBounds().reduced (Space::s12, 0).withTrimmedTop (36);
 
-        // The controls: a row of readouts and buttons, and a row of the
-        // three parameters. Every cell is one control high (13 name + 24 box).
-        const auto cell = 37;
-        const auto hasParameters = unmappedControl != nullptr || roundRobinControl != nullptr || blendControl != nullptr;
+        // The foot: what plays outside the zones, how alternates and layers go.
+        auto foot = area.removeFromBottom (footHeight).withTrimmedTop (1);
+        for (auto* menu : { unmappedControl.get(), roundRobinControl.get() })
+            if (menu != nullptr)
+            {
+                const auto width = PageLook::menuWidth (menu->getComboBox());
+                menu->setBounds (foot.removeFromLeft (width).withSizeKeepingCentre (width, 22)); // off-grid
+                foot.removeFromLeft (Space::s24);
+            }
+        if (blendControl != nullptr)
+            blendControl->setBounds (foot.removeFromLeft (150).withSizeKeepingCentre (150, 32)); // off-grid
+        hintArea = foot.withTrimmedLeft (Space::s16);
 
-        juce::Rectangle<int> parameterRow;
-        if (hasParameters)
-        {
-            parameterRow = area.removeFromBottom (cell);
-            area.removeFromBottom (gap);
-        }
-
-        auto row1 = area.removeFromBottom (cell);
-        area.removeFromBottom (gap);
-
-        const auto room = row1.getWidth() - gap * 6;
-        const auto fieldWidth = juce::roundToInt ((float) room * 0.14f);
+        // The zone picked: its numbers, then what to do with it.
+        auto row = area.removeFromBottom (52).withSizeKeepingCentre (area.getWidth(), 28); // off-grid
+        addButton.setBounds (row.removeFromRight (126));
+        row.removeFromRight (Space::s16);
         for (auto* field : { &keysField, &velocityField, &rootField, &levelField })
         {
-            field->setBounds (row1.removeFromLeft (fieldWidth));
-            row1.removeFromLeft (gap);
+            field->setBounds (row.removeFromLeft (field == &keysField || field == &velocityField ? 142 : 124)); // off-grid
+            row.removeFromLeft (Space::s8);
         }
-        auditionButton.setBounds (row1.removeFromLeft (juce::roundToInt ((float) room * 0.11f)).removeFromBottom (24));
-        row1.removeFromLeft (gap);
-        deleteButton.setBounds (row1.removeFromLeft (juce::roundToInt ((float) room * 0.09f)).removeFromBottom (24));
-        row1.removeFromLeft (gap);
-        reverseButton.setBounds (row1.removeFromLeft (juce::roundToInt ((float) room * 0.10f)).removeFromBottom (24));
-        row1.removeFromLeft (gap);
-        addButton.setBounds (row1.removeFromBottom (24));
+        row.removeFromLeft (Space::s8);
+        auditionButton.setBounds (row.removeFromLeft (64)); // off-grid
+        row.removeFromLeft (Space::s16);
+        reverseButton.setBounds (row.removeFromLeft (reverseButton.preferredWidth()));
+        row.removeFromLeft (Space::s24);
+        deleteButton.setBounds (row.removeFromLeft (deleteButton.preferredWidth()));
 
         // The map and its keyboard strip share one well.
         wellBounds = area.toFloat();
@@ -247,19 +238,6 @@ public:
         inner.removeFromBottom (4.0f);
         mapBounds = inner;
         stripBounds = stripBounds.withX (mapBounds.getX()).withWidth (mapBounds.getWidth());
-
-        // (The three parameters on the readouts' columns, UI review 31, item 22: OUTSIDE ZONES under KEYS, ROUND ROBIN
-        // under VELOCITY, VELOCITY BLEND under ROOT and LEVEL; two menus of 560 px held "Nearest Zone" and "Off".)
-        const auto column = [&parameterRow] (const juce::Component& above, const juce::Component* last = nullptr)
-        {
-            return parameterRow.withX (above.getX()).withWidth ((last != nullptr ? last->getRight() : above.getRight()) - above.getX());
-        };
-        if (unmappedControl != nullptr)
-            unmappedControl->setBounds (column (keysField));
-        if (roundRobinControl != nullptr)
-            roundRobinControl->setBounds (column (velocityField));
-        if (blendControl != nullptr)
-            blendControl->setBounds (column (rootField, &levelField));
     }
 
     // ---------------------------------------------------------------- mouse
@@ -504,8 +482,7 @@ private:
 
     // ---------------------------------------------------------------- field
 
-    // A caption over a value box: the same name style as ComboControl, so a
-    // row of fields and menus reads as one row. ROOT and LEVEL adjust by drag,
+    // A number of the zone picked: its name, then its value, on one dark field. ROOT and LEVEL adjust by drag,
     // wheel and typing.
     struct Field : juce::Component, juce::SettableTooltipClient
     {
@@ -519,14 +496,8 @@ private:
 
         Field()
         {
-            editor.setJustification (juce::Justification::centredLeft);
-            editor.setFont (IlanaTheme::font (IlanaTheme::TextSize::body, false, true));
-            editor.setIndents (8, 0);
+            WindowParts::styleField (editor);
             editor.setBorder ({ 0, 0, 0, 0 });
-            editor.setColour (juce::TextEditor::backgroundColourId, IlanaTheme::Ui::well);
-            editor.setColour (juce::TextEditor::textColourId, IlanaTheme::Ui::text);
-            editor.setColour (juce::TextEditor::outlineColourId, juce::Colours::transparentBlack);
-            editor.setColour (juce::TextEditor::focusedOutlineColourId, juce::Colours::transparentBlack);
             editor.onReturnKey = [this] { finishEditing (true); };
             editor.onEscapeKey = [this] { finishEditing (false); };
             editor.onFocusLost = [this] { finishEditing (false); };
@@ -541,25 +512,17 @@ private:
             repaint();
         }
 
-        juce::Rectangle<int> boxBounds() const { return getLocalBounds().withTrimmedTop (13); }
+        juce::Rectangle<int> boxBounds() const { return getLocalBounds().withTrimmedLeft (WindowParts::textWidth (name, WindowParts::noteSize) + Space::s8); }
 
         void resized() override { editor.setBounds (boxBounds()); }
 
         void paint (juce::Graphics& g) override
         {
-            g.setColour (IlanaTheme::Ui::text3);
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label, true).withKerningFactor (0.07f));
-            g.drawText (name, getLocalBounds().removeFromTop (13).withTrimmedLeft (4), juce::Justification::centredLeft, false);
-
-            const auto box = boxBounds().toFloat();
-            const auto live = text.isNotEmpty();
-            g.setColour (IlanaTheme::Ui::raised);
-            g.fillRoundedRectangle (box, IlanaLookAndFeel::buttonRadius (box.getHeight()));
-            g.setColour (adjustable && isMouseOver() ? IlanaTheme::Ui::hover : IlanaTheme::Ui::line);
-            g.drawRoundedRectangle (box.reduced (0.5f), IlanaLookAndFeel::buttonRadius (box.getHeight()), 1.0f);
-            g.setColour (live ? IlanaTheme::Ui::text : IlanaTheme::Ui::text3);
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::body, false, true));
-            IlanaTheme::drawFitted (g, live ? text : juce::String ("-"), boxBounds().reduced (8, 0), juce::Justification::centredLeft, 1);
+            g.setColour (IlanaTheme::Ui::well.interpolatedWith (IlanaTheme::Ui::hover, adjustable && isMouseOver() ? 0.5f : 0.0f));
+            g.fillRoundedRectangle (getLocalBounds().toFloat(), 7.0f);
+            WindowParts::words (g, name, getLocalBounds().withTrimmedLeft (Space::s8), WindowParts::noteSize, IlanaTheme::Ui::text3);
+            WindowParts::words (g, text.isNotEmpty() ? text : juce::String ("-"), boxBounds().withTrimmedLeft (Space::s8).withTrimmedRight (Space::s4),
+                                WindowParts::textSize, text.isNotEmpty() ? IlanaTheme::Ui::text : IlanaTheme::Ui::text3);
         }
 
         void mouseEnter (const juce::MouseEvent&) override { repaint(); }
@@ -1181,13 +1144,15 @@ private:
 
     std::unique_ptr<juce::FileChooser> chooser;
 
-    juce::Rectangle<int> titleArea, hintArea;
+    static constexpr int footHeight = 36; // off-grid
+    juce::Rectangle<int> hintArea;
     juce::Rectangle<float> wellBounds, mapBounds, stripBounds;
 
     int viewLo = 0, viewHi = 127;
-    juce::TextButton fitButton { "FIT" };
-    juce::TextButton closeButton { "CLOSE" }, auditionButton { "AUDITION" }, deleteButton { "DELETE" }, reverseButton { "REVERSE" },
-        addButton { "ADD SAMPLE..." };
+    WindowParts::GlyphButton closeButton { WindowParts::GlyphButton::Glyph::cross, "Close" };
+    WindowParts::WordSwitch fitButton { "Only the keys in use" }, reverseButton { "Reverse" };
+    WindowParts::ActionButton auditionButton { "Hear" }, addButton { "Add samples...", true };
+    WindowParts::TextAction deleteButton { "Delete this zone" };
     Field keysField, velocityField, rootField, levelField;
     std::unique_ptr<ComboControl> unmappedControl, roundRobinControl;
     std::unique_ptr<KnobControl> blendControl;

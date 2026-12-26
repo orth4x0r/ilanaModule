@@ -223,7 +223,7 @@ private:
         juce::PopupMenu menu;
         for (int i = 0; i < labels.size(); ++i)
             menu.addItem (i + 1, labels[i], true, values[(size_t) i] == current);
-        menu.showMenuAsync (IlanaTheme::menuOptions (this), [safe = juce::Component::SafePointer<WordMenu> (this)] (int result)
+        MenuLook::show (menu, IlanaTheme::menuOptions (this), [safe = juce::Component::SafePointer<WordMenu> (this)] (int result)
         {
             if (safe != nullptr && result > 0)
                 safe->pick (result - 1);

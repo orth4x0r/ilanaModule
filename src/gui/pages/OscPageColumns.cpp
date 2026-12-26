@@ -467,7 +467,9 @@ void OscPage::layoutColumn (CardGeometry& card)
     }
     else
     {
-        big (osc.semi, 0, y + knobRow1 + lower);
+        // (A wavetable tuned as a ratio or in Hz has no SEMI: what tunes it stands there. An operator's is under its picture.)
+        const auto tuning = card.kind == Kind::wavetable ? OscRole::tuning (processorRef, index) : OscTuning::Semitones;
+        big (tuning == OscTuning::Ratio ? osc.ratio : tuning == OscTuning::Fixed ? osc.fixedHz : osc.semi, 0, y + knobRow1 + lower);
         big (osc.fine, 1, y + knobRow1 + lower);
         big (osc.pan, 2, y + knobRow1 + lower);
         big (level, 3, y + knobRow1 + lower);
@@ -555,7 +557,7 @@ void OscPage::showAddMenu()
     for (const auto mode : OscRole::modeMenuOrder())
         menu.addItem (mode + 1, OscRole::modeName (mode));
     juce::Component::SafePointer<OscPage> safe (this);
-    menu.showMenuAsync (menuOptions (&plusButton), [safe] (int result)
+    MenuLook::show (menu, menuOptions (&plusButton), [safe] (int result)
     {
         if (safe != nullptr && result > 0)
             safe->addOscillatorOfType (result - 1);
@@ -603,7 +605,7 @@ void OscPage::addColumnItems (juce::PopupMenu& menu, int index)
                     });
             });
         }
-        menu.addSubMenu (current.isNotEmpty() ? title + ": " + current : title, list);
+        MenuLook::addSubMenu (menu, title, list, current);
     };
     const auto namesOf = [] (ComboControl& control)
     {
@@ -626,7 +628,18 @@ void OscPage::addColumnItems (juce::PopupMenu& menu, int index)
     if (kind != Kind::live)
         choices ("Unison mode", prefix + "_uni_mode", namesOf (osc.uniMode), idsOf (osc.uniMode));
     if (kind == Kind::wavetable)
+    {
         choices ("Between frames", prefix + "_frame_blend", namesOf (osc.frameBlend), idsOf (osc.frameBlend));
+        choices ("Tuning", prefix + "_tune", namesOf (osc.tune), idsOf (osc.tune));
+        // (The picture's own views: 2D and 3D are on it too.)
+        const auto& wave = waveDisplay (index);
+        static const char* const names[] { "2D", "3D", "Spectrum" };
+        juce::PopupMenu views;
+        for (int view = 0; view < 3; ++view)
+            views.addItem (names[view], view != 1 || wave.canShowFrames(), wave.getColumnView() == view,
+                           [safe, index, view] { if (safe != nullptr) safe->waveDisplay (index).setColumnView (view); });
+        MenuLook::addSubMenu (menu, "Picture", views, names[juce::jlimit (0, 2, wave.getColumnView())]);
+    }
     menu.addSeparator();
 
     if (kind == Kind::wavetable)

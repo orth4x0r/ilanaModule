@@ -4,6 +4,7 @@
 
 #include "FilterWidgets.h"
 #include "IlanaLookAndFeel.h"
+#include "WindowParts.h"
 #include "../PluginProcessor.h"
 #include "../SectionColours.h"
 
@@ -62,7 +63,7 @@ class SectionColourPicker : public juce::Component
 {
 public:
     SectionColourPicker (IlanaSynthAudioProcessor& p, int keyIn, const juce::String& nameIn)
-        : processorRef (p), key (keyIn), name (nameIn.toUpperCase()), defaultColour (SectionColours::standard (keyIn))
+        : processorRef (p), key (keyIn), name (nameIn), defaultColour (SectionColours::standard (keyIn))
     {
         setSize (columns * (swatch + gap) - gap + 2 * pad, titleHeight + 2 * (swatch + gap) + resetHeight + 2 * pad);
         setMouseCursor (juce::MouseCursor::PointingHandCursor);
@@ -93,9 +94,9 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        g.setColour (IlanaTheme::Ui::text2);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true).withKerningFactor (0.1f));
-        g.drawText (name + " COLOUR", juce::Rectangle<int> (pad, pad, getWidth() - 2 * pad, titleHeight - 6), juce::Justification::centredLeft, false);
+        const juce::Rectangle<int> title (pad, pad - 4, getWidth() - 2 * pad, titleHeight); // off-grid
+        WindowParts::words (g, name, title, 15.3f, SectionColours::current (key), true);
+        WindowParts::words (g, "colour", title.withTrimmedLeft (WindowParts::textWidth (name, 15.3f, true) + Space::s6), WindowParts::noteSize, IlanaTheme::Ui::text3);
 
         const auto current = processorRef.getSectionColour (key);
 
@@ -114,16 +115,12 @@ public:
         }
 
         const auto reset = resetBounds();
-        g.setColour (IlanaTheme::Ui::line);
-        g.fillRect (reset.withHeight (1));
-        g.setColour (hovered == resetIndex ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::body));
-        g.drawText ("Reset to default", reset.withTrimmedLeft (18), juce::Justification::centredLeft, false);
+        WindowParts::paintRule (g, reset);
+        WindowParts::words (g, "Reset to default", reset.withTrimmedLeft (18), WindowParts::textSize, hovered == resetIndex ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2); // off-grid
         g.setColour (defaultColour);
         g.fillEllipse (juce::Rectangle<float> (10.0f, 10.0f).withCentre ({ (float) reset.getX() + 5.0f, (float) reset.getCentreY() + 0.5f }));
-        g.setColour (current == 0 ? IlanaTheme::Ui::text2 : IlanaTheme::Ui::text3);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny));
-        g.drawText (current == 0 ? "in use" : "", reset, juce::Justification::centredRight, false);
+        if (current == 0)
+            WindowParts::words (g, "in use", reset, WindowParts::noteSize, IlanaTheme::Ui::text3, false, juce::Justification::centredRight);
     }
 
     void mouseMove (const juce::MouseEvent& event) override { setHovered (indexAt (event.getPosition())); }

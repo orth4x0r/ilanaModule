@@ -945,14 +945,14 @@ int runVulkanLive (const juce::File& outDir)
             settle (400);
             settleFrames();
             auto* modal = juce::Component::getCurrentlyModalComponent();
-            auto* callOut = dynamic_cast<juce::CallOutBox*> (modal);
-            check (callOut != nullptr && callOut->isVisible(), "the TABLE browser opens");
-            check (callOut != nullptr && callOut->getParentComponent() == editor.get(),
+            auto* tables = dynamic_cast<TableBrowser*> (modal);
+            check (tables != nullptr && tables->isVisible(), "the TABLE browser opens");
+            check (tables != nullptr && tables->getParentComponent() == editor.get(),
                    "the TABLE browser opens inside the editor (the canvas draws it)");
             if (auto* now = shell->getVulkanAttachment())
                 writePng (now->readback(), outDir.getChildFile ("vk-table-browser.png"));
-            if (callOut != nullptr)
-                callOut->dismiss();
+            if (tables != nullptr)
+                tables->close();
             settle (300);
         }
     }

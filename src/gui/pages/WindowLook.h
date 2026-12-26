@@ -5,6 +5,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "../ParamControls.h"
+#include "../WindowParts.h"
 #include "PageLook.h"
 
 namespace WindowLook
@@ -13,14 +14,7 @@ inline constexpr int width = 330, title = 34, display = 96, line = 26, dial = 44
 
 inline void paint (juce::Graphics& g, juce::Rectangle<int> bounds, const juce::String& name, juce::Colour colour)
 {
-    // (It floats over the canvas: a shadow and a hairline, where the pages' cards have neither.)
-    const auto card = bounds.toFloat().reduced (1.0f);
-    g.setColour (juce::Colours::black.withAlpha (0.45f));
-    g.fillRoundedRectangle (card.translated (0.0f, 2.0f), PageLook::radius);
-    g.setColour (IlanaTheme::Ui::panel);
-    g.fillRoundedRectangle (card, PageLook::radius);
-    g.setColour (IlanaTheme::Ui::line);
-    g.drawRoundedRectangle (card, PageLook::radius, 1.0f);
+    WindowParts::paintCard (g, bounds.toFloat());
     g.setColour (colour);
     g.setFont (IlanaTheme::font (PageLook::titleSize, true));
     IlanaTheme::drawFitted (g, name, bounds.withHeight (title).withTrimmedLeft (PageLook::inset).withTrimmedRight (80), juce::Justification::centredLeft, 1); // off-grid
@@ -76,4 +70,20 @@ inline int layout (const std::vector<juce::Component*>& items, int top)
     }
     return area.getY() - top;
 }
+
+// The pop-ups a source's chip opens (AMP ENV, LFO 1, OP PITCH...), as in ilana's pictures of 2026-12-26: the name, its
+// menus and what it moves on the title line, the graph from edge to edge, then one row of knobs. (off-grid: the
+// pictures' numbers)
+namespace Popup
+{
+inline constexpr int width = 490, wideWidth = 700, graph = 106, tallGraph = 170, knobBand = 86, line = 32, edge = 14, dial = 36;
+
+inline void style (KnobControl& knob) { PageLook::styleDial (knob, dial, 15.2f, 12.6f); }
+
+// Knobs in a row from the left edge, `pitch` apart; the band starts at `top`.
+inline void placeKnob (KnobControl& knob, int index, int pitch, int top)
+{
+    PageLook::placeDial (knob, 34 + index * pitch, top + 34, dial, pitch - 2);
+}
+} // namespace Popup
 } // namespace WindowLook
