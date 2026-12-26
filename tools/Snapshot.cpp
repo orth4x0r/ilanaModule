@@ -922,7 +922,7 @@ int main (int argc, char** argv)
                 const auto& item = items[i];
                 const juce::Rectangle<int> row (border, y, width - 2 * border, heights[i]);
                 if (item.header)
-                    lf.drawPopupMenuSectionHeader (g, row, item.text);
+                    lf.drawPopupMenuSectionHeader (g, row.reduced (border, 0), item.text);
                 else
                     lf.drawPopupMenuItem (g, row, item.separator, true, item.highlighted, item.ticked, item.sub, item.text, {}, nullptr, nullptr);
                 y += heights[i];
