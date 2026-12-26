@@ -4,6 +4,7 @@
 
 #include "../PluginProcessor.h"
 #include "IlanaLookAndFeel.h"
+#include "WindowParts.h"
 #include "ModNames.h"
 #include "AnimationUtils.h"
 
@@ -31,12 +32,10 @@ public:
                     "Right-click for shapes. Esc cancels a drag. The value shows while you drag.");
         setWantsKeyboardFocus (true);
 
-        shapesButton.setButtonText (juce::String::fromUTF8 ("SHAPES  \xe2\x96\xbe"));
         shapesButton.setTooltip ("Curve presets, flip and reverse");
         shapesButton.onClick = [this] { showMenu (&shapesButton); };
         addAndMakeVisible (shapesButton);
 
-        closeButton.setButtonText (juce::String::fromUTF8 ("\xc3\x97"));
         closeButton.setTooltip ("Close the remap editor");
         closeButton.onClick = [this]
         {
@@ -83,7 +82,7 @@ public:
         if (closeButton.isVisible() || onClose != nullptr)
             closeButton.setBounds (top.removeFromRight (22));
         top.removeFromRight (4);
-        shapesButton.setBounds (top.removeFromRight (78));
+        shapesButton.setBounds (top.removeFromRight (shapesButton.preferredWidth()));
     }
 
     // Replaces the curve with one of the presets (SHAPES, or the matrix's
@@ -136,13 +135,11 @@ public:
         auto bounds = getLocalBounds().toFloat();
         g.setColour (IlanaTheme::Ui::panel);
         g.fillRoundedRectangle (bounds, 11.0f);
-        g.setColour (IlanaTheme::Ui::text2);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label, true));
-        IlanaTheme::drawFitted (g, "REMAP  " + titleText(), bounds.removeFromTop (22.0f).reduced (6.0f, 0.0f).toNearestInt(),
-                          juce::Justification::centredLeft, 1);
+        WindowParts::words (g, "Remap  " + titleText(), bounds.removeFromTop (22.0f).reduced (6.0f, 0.0f).toNearestInt().withRight (shapesButton.getX() - Space::s8),
+                            WindowParts::noteSize, IlanaTheme::Ui::text2);
 
         const auto plot = plotArea();
-        IlanaTheme::paintWell (g, plot.expanded (6.0f), 5.0f);
+        WindowParts::paintWell (g, plot.expanded (6.0f), 6.0f);
 
         // Quarter grid.
         g.setColour (juce::Colours::white.withAlpha (0.06f));
@@ -224,20 +221,20 @@ public:
         if (dragPoint >= 0 && dragPoint < (int) curve.points.size())
         {
             const auto& point = curve.points[(size_t) dragPoint];
-            paintReadout (g, pointToScreen (point), "IN " + juce::String (juce::roundToInt (point.x * 100.0f)) + "%  OUT "
+            paintReadout (g, pointToScreen (point), "In " + juce::String (juce::roundToInt (point.x * 100.0f)) + "%  Out "
                                                         + (point.y >= 0.0f ? "+" : "") + juce::String (point.y, 2), plot);
         }
         else if (dragTension >= 0 && dragTension + 1 < (int) curve.points.size())
         {
             const auto tension = curve.points[(size_t) dragTension].tension;
-            paintReadout (g, tensionHandle (dragTension), "CURVE  " + juce::String (tension >= 0.0f ? "+" : "") + juce::String (tension, 2), plot);
+            paintReadout (g, tensionHandle (dragTension), "Curve  " + juce::String (tension >= 0.0f ? "+" : "") + juce::String (tension, 2), plot);
         }
 
         // Axis ends, inside the plot's corners (outside they stood on the well's rim): the source's range left to right, what it sends bottom to top.
         g.setColour (IlanaTheme::Ui::text3);
         g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny));
-        g.drawText ("IN", juce::Rectangle<float> (plot.getRight() - 33.0f, plot.getBottom() - 12.0f, 30.0f, 10.0f), juce::Justification::centredRight);
-        g.drawText ("OUT", juce::Rectangle<float> (plot.getX() + 3.0f, plot.getY() + 2.0f, 30.0f, 10.0f), juce::Justification::centredLeft);
+        g.drawText ("In", juce::Rectangle<float> (plot.getRight() - 33.0f, plot.getBottom() - 12.0f, 30.0f, 10.0f), juce::Justification::centredRight);
+        g.drawText ("Out", juce::Rectangle<float> (plot.getX() + 3.0f, plot.getY() + 2.0f, 30.0f, 10.0f), juce::Justification::centredLeft);
     }
 
     // The title names the routing by what it joins ("REMAP  ·  LFO 1 →
@@ -544,7 +541,8 @@ private:
     float dragStartTension = 0.0f;
     float liveInput = -1.0f;
     juce::String titleSuffix;
-    juce::TextButton shapesButton, closeButton;
+    WindowParts::TextAction shapesButton { "Shapes..." };
+    WindowParts::GlyphButton closeButton { WindowParts::GlyphButton::Glyph::cross, "Close" };
     std::function<void()> onClose;
 };
 
@@ -568,7 +566,7 @@ public:
         auto bounds = getLocalBounds().toFloat();
         const auto nameArea = bounds.removeFromBottom (15.0f);
         const auto plot = bounds.reduced (2.0f);
-        IlanaTheme::paintWell (g, plot, 4.0f);
+        WindowParts::paintWell (g, plot, 5.0f);
         if (highlighted || down)
         {
             g.setColour (colour.withAlpha (down ? 0.25f : 0.12f));
@@ -593,8 +591,8 @@ public:
 
         g.setColour (highlighted || down ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
         g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label));
-        // (A narrow tile, at 75 % with the dock open, takes the last word: "EASE OUT" reads "OUT".)
-        auto name = RemapEditor::getShortShapeNames()[shapeIndex].toUpperCase();
+        // (A narrow tile, at 75 % with the dock open, takes the last word: "Ease out" reads "out".)
+        auto name = RemapEditor::getShortShapeNames()[shapeIndex];
         if (juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), name) > nameArea.getWidth() - 2.0f)
             name = name.fromLastOccurrenceOf (" ", false, false);
         IlanaTheme::drawFitted (g, name, nameArea.toNearestInt(), juce::Justification::centred, 1);

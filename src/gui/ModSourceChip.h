@@ -4,6 +4,7 @@
 
 #include "AnimationUtils.h"
 #include "IlanaLookAndFeel.h"
+#include "WindowParts.h"
 #include "ModNames.h"
 #include "ParamControls.h"
 
@@ -484,6 +485,8 @@ class ModSourceTray : public juce::Component,
                       private IlanaAnim::FrameTimer
 {
 public:
+    ModSourceTray() { FloatShadow::attach (*this, WindowParts::radius); }
+
     std::function<std::unique_ptr<ModSourceChip> (int source)> makeChip;
 
     void openFor (ModSourceGroupChip& groupChip)
@@ -527,13 +530,7 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        const auto bounds = getLocalBounds().toFloat().reduced (1.0f);
-        g.setColour (juce::Colours::black.withAlpha (0.28f));
-        g.fillRoundedRectangle (bounds.translated (0.0f, 2.0f), 7.0f);
-        g.setColour (IlanaTheme::Ui::panel);
-        g.fillRoundedRectangle (bounds, 7.0f);
-        g.setColour (IlanaTheme::Ui::line);
-        g.drawRoundedRectangle (bounds, 7.0f, 1.0f);
+        WindowParts::paintCard (g, getLocalBounds().toFloat());
     }
 
 private:
@@ -558,7 +555,7 @@ private:
         const auto anchor = parent->getLocalArea (owner.getComponent(), owner->getLocalBounds());
         // Over its chip, starting at the chip's left edge (V7-6), kept on screen.
         const auto x = juce::jlimit (6, juce::jmax (6, parent->getWidth() - width - 6), anchor.getX() - pad);
-        setBounds (x, anchor.getY() - height - 3, width, height);
+        setBounds (x, anchor.getY() - height - Space::s6, width, height);
 
         for (int i = 0; i < (int) chips.size(); ++i)
             chips[(size_t) i]->setBounds (pad + (i % perRow) * chipWidth, pad + (i / perRow) * chipHeight, chipWidth, chipHeight);

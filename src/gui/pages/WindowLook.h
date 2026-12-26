@@ -5,6 +5,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "../ParamControls.h"
+#include "../WindowParts.h"
 #include "PageLook.h"
 
 namespace WindowLook
@@ -13,14 +14,7 @@ inline constexpr int width = 330, title = 34, display = 96, line = 26, dial = 44
 
 inline void paint (juce::Graphics& g, juce::Rectangle<int> bounds, const juce::String& name, juce::Colour colour)
 {
-    // (It floats over the canvas: a shadow and a hairline, where the pages' cards have neither.)
-    const auto card = bounds.toFloat().reduced (1.0f);
-    g.setColour (juce::Colours::black.withAlpha (0.45f));
-    g.fillRoundedRectangle (card.translated (0.0f, 2.0f), PageLook::radius);
-    g.setColour (IlanaTheme::Ui::panel);
-    g.fillRoundedRectangle (card, PageLook::radius);
-    g.setColour (IlanaTheme::Ui::line);
-    g.drawRoundedRectangle (card, PageLook::radius, 1.0f);
+    WindowParts::paintCard (g, bounds.toFloat());
     g.setColour (colour);
     g.setFont (IlanaTheme::font (PageLook::titleSize, true));
     IlanaTheme::drawFitted (g, name, bounds.withHeight (title).withTrimmedLeft (PageLook::inset).withTrimmedRight (80), juce::Justification::centredLeft, 1); // off-grid

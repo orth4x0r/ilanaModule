@@ -1110,12 +1110,12 @@ int main (int argc, char** argv)
                 }
             return false;
         };
-        clickButton (*editor, "EDIT TABLE");
+        pages->openWavetableEditor (0, IlanaTheme::oscColour (0));
         settle (400);
         if (auto* tableEditor = pages->getWavetableEditor())
         {
-            for (const auto& [button, name] : { std::pair<const char*, const char*> { "DRAW", "draw" },
-                                                { "SPECTRUM", "spectrum" }, { "FORMULA", "formula" } })
+            for (const auto& [button, name] : { std::pair<const char*, const char*> { "Draw", "draw" },
+                                                { "Harmonics", "spectrum" }, { "Formula", "formula" } })
             {
                 clickButton (*tableEditor, button);
                 settle (300);

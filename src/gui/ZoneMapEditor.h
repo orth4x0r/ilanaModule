@@ -212,7 +212,7 @@ public:
                 foot.removeFromLeft (Space::s24);
             }
         if (blendControl != nullptr)
-            blendControl->setBounds (foot.removeFromLeft (190).withSizeKeepingCentre (190, 24)); // off-grid
+            blendControl->setBounds (foot.removeFromLeft (150).withSizeKeepingCentre (150, 32)); // off-grid
         hintArea = foot.withTrimmedLeft (Space::s16);
 
         // The zone picked: its numbers, then what to do with it.

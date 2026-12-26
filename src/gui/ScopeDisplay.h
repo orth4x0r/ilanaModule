@@ -12,6 +12,7 @@
 #include "DisplayStyle.h"
 #include "IlanaLookAndFeel.h"
 #include "AnimationUtils.h"
+#include "WindowParts.h"
 
 // A spectrum on a log-frequency axis (20 Hz to 20 kHz), one value per pixel
 // column, from an FFT's bins (shared by the scope and the PLAY page's view).
@@ -84,7 +85,6 @@ public:
         setTooltip ("Scope\nClick to cycle scope, spectrum and split view.  Click a meter (L or R) to solo that channel; "
                     "click the peak numbers or CLIP to reset them.");
 
-        holdButton.setClickingTogglesState (true);
         holdButton.setTooltip ("Freeze\nHold the picture still to look at it.");
         holdButton.onClick = [this]
         {
@@ -92,7 +92,6 @@ public:
             repaint();
         };
 
-        peakButton.setClickingTogglesState (true);
         peakButton.setToggleState (true, juce::dontSendNotification);
         peakButton.setTooltip ("Peak hold\nThe level meters keep their peaks for a moment.");
         peakButton.onClick = [this]
@@ -105,7 +104,7 @@ public:
         addAndMakeVisible (peakButton);
 
         // View: waveform, spectrum, or both stacked.
-        const char* const viewNames[] { "WAVE", "SPEC", "BOTH" };
+        const char* const viewNames[] { "Wave", "Spectrum", "Both" };
 
         for (int i = 0; i < 3; ++i)
         {
@@ -113,7 +112,6 @@ public:
             button.setButtonText (viewNames[i]);
             button.setClickingTogglesState (true);
             button.setRadioGroupId (4711);
-            IlanaTheme::makePill (button, IlanaTheme::accent());
             button.onClick = [this, i]
             {
                 if (viewButtons[(size_t) i].getToggleState())
@@ -143,15 +141,18 @@ public:
     {
         // The view on the left, the options packed from the right; neither
         // runs into the other at the panel's size.
-        auto row = juce::Rectangle<int> (52, 7, getWidth() - 60, 18);
+        auto row = juce::Rectangle<int> (Space::s8, Space::s6, getWidth() - 2 * Space::s8 - 2, 22);
 
-        for (int i = 0; i < 3; ++i)
-            viewButtons[(size_t) i].setBounds (row.removeFromLeft (52).withTrimmedRight (i < 2 ? 4 : 0));
-
-        row.removeFromLeft (8);
-        peakButton.setBounds (row.removeFromRight (84));
-        row.removeFromRight (4);
-        holdButton.setBounds (row.removeFromRight (66));
+        for (auto& button : viewButtons)
+        {
+            button.setBounds (row.removeFromLeft (button.preferredWidth()));
+            row.removeFromLeft (Space::s2);
+        }
+        for (auto* button : { &peakButton, &holdButton })
+        {
+            button->setBounds (row.removeFromRight (button->preferredWidth()));
+            row.removeFromRight (Space::s12);
+        }
     }
 
     void paint (juce::Graphics& g) override
@@ -166,10 +167,10 @@ public:
 
         const auto bounds = getLocalBounds().toFloat();
 
-        IlanaTheme::paintWell (g, bounds, 6.0f);
+        WindowParts::paintWell (g, bounds);
 
         auto area = bounds.reduced (10.0f);
-        auto meterArea = area.removeFromRight ((float) meterWidth).withTrimmedTop (22.0f);
+        auto meterArea = area.removeFromRight ((float) meterWidth).withTrimmedTop (26.0f);
         area.removeFromRight (10.0f);
 
         if (! hold)
@@ -211,7 +212,7 @@ public:
             scopeGain = IlanaAnim::approach (scopeGain, targetGain, 0.15f, paintTicks);
         }
 
-        area.removeFromTop (18.0f);
+        area.removeFromTop (22.0f);
 
         if (viewMode == 1)
         {
@@ -231,20 +232,13 @@ public:
         }
 
         drawMeter (g, meterArea);
-
-        g.setColour (IlanaTheme::Ui::text3);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label, true));
-        g.drawText (hold ? "FROZEN" : "VIEW",
-                    getLocalBounds().reduced (12, 8), juce::Justification::topLeft);
-
-        IlanaTheme::paintGlassOverlay (g, bounds, 6.0f);
     }
 
     void mouseDown (const juce::MouseEvent& event) override
     {
         // The clip light and peak numbers reset; a meter's bar solos its
         // channel; the main area toggles scope/spectrum.
-        const auto layout = meterLayout (getLocalBounds().toFloat().reduced (10.0f).removeFromRight ((float) meterWidth).withTrimmedTop (22.0f));
+        const auto layout = meterLayout (getLocalBounds().toFloat().reduced (10.0f).removeFromRight ((float) meterWidth).withTrimmedTop (26.0f));
         const auto position = event.position;
 
         if (layout.clip.getUnion (layout.numbers[0]).getUnion (layout.numbers[1]).contains (position))
@@ -725,8 +719,7 @@ private:
 
     IlanaSynthAudioProcessor& processorRef;
     juce::dsp::FFT fft;
-    juce::TextButton holdButton { "FREEZE" };
-    juce::TextButton peakButton { "PEAK HOLD" };
+    WindowParts::WordSwitch holdButton { "Freeze" }, peakButton { "Peak hold" };
     std::vector<float> scopeSamplesL, scopeSamplesR, windowBuffer;
     std::vector<std::complex<float>> fftInput, fftOutput;
     std::vector<float> spectrumSmoothed;
@@ -752,7 +745,7 @@ private:
     std::array<float, 2> heldPeak {}; // the loudest peak since the last reset
     bool clipped = false;
     int viewMode = 2; // 0 scope, 1 spectrum, 2 both
-    std::array<juce::TextButton, 3> viewButtons;
+    std::array<WindowParts::WordTab, 3> viewButtons;
     bool hold = false;
     struct GlowPicture { juce::Path path; double time = 0.0; };
     mutable std::array<std::vector<GlowPicture>, 2> afterglow; // (drawn and kept from the const wave painter)

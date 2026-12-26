@@ -173,7 +173,6 @@ public:
                 onDockChange (docked);
         };
 
-        closeButton.setButtonText (juce::String (juce::CharPointer_UTF8 ("\xc3\x97")));
         closeButton.setTooltip ("Close the scope (or click its button in the top bar again)");
         closeButton.onClick = [this]
         {
@@ -181,7 +180,6 @@ public:
                 onClose();
         };
 
-        windowButton.setButtonText ("WINDOW");
         windowButton.setTooltip ("Open the scope in its own window, beside the synth: it covers no page");
         windowButton.onClick = [this]
         {
@@ -203,7 +201,7 @@ public:
     void setDocked (bool shouldDock)
     {
         docked = shouldDock;
-        dockButton.setButtonText (docked ? "FLOAT" : "DOCK");
+        dockButton.setButtonText (docked ? "Float" : "Dock");
         dockButton.setTooltip (docked ? "A small panel over the page instead, that you can drag"
                                       : "Fill the page area with the scope");
         resized();
@@ -218,62 +216,46 @@ public:
         pageArea = area;
 
         if (docked)
-            return area.reduced (2, 0).withTrimmedBottom (2);
+            return area.withTrimmedTop (PageLook::topGap).withTrimmedBottom (PageLook::footGap);
 
         const auto size = juce::Point<int> (juce::jmin (floatingWidth, area.getWidth() - 16), juce::jmin (floatingHeight, area.getHeight() - 16));
 
         if (! placed)
-            topLeft = { area.getRight() - 8 - size.x, area.getBottom() - 8 - size.y };
+            topLeft = { area.getRight() - size.x, area.getBottom() - size.y };
 
         return constrain ({ topLeft.x, topLeft.y, size.x, size.y });
     }
 
     void paint (juce::Graphics& g) override
     {
-        const auto bounds = getLocalBounds().toFloat().reduced (docked ? 0.0f : 4.0f);
-
-        // Floating: a soft dark shadow under it, so the cards it covers
-        // read as behind it rather than cut off.
+        const auto card = getLocalBounds().reduced (docked ? 0 : FloatShadow::reach).toFloat();
         if (! docked)
-        {
-            for (int ring = 4; ring >= 1; --ring)
-            {
-                g.setColour (juce::Colours::black.withAlpha (0.12f));
-                g.fillRoundedRectangle (bounds.expanded ((float) ring).translated (0.0f, 2.0f), 8.0f + (float) ring);
-            }
-        }
-
-        // The browser's card and title: an accent dot, then the name.
-        IlanaTheme::paintCard (g, bounds, 9.0f, IlanaTheme::accent().withAlpha (docked ? 0.3f : 0.45f));
-
-        auto header = bounds.toNearestInt().reduced (14, 0).removeFromTop (34);
-        g.setColour (IlanaTheme::accent());
-        g.fillEllipse ((float) header.getX(), (float) header.getCentreY() - 3.0f, 6.0f, 6.0f);
-        g.setColour (IlanaTheme::Ui::text);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::body, true));
-        g.drawText ("SCOPE", header.withTrimmedLeft (14), juce::Justification::centredLeft);
+            FloatShadow::paintUnder (g, card, WindowParts::radius);
+        WindowParts::paintCard (g, card, ! docked);
+        WindowParts::words (g, "SCOPE", card.toNearestInt().withHeight (titleHeight).withTrimmedLeft (Space::s12), WindowParts::titleSize, IlanaTheme::Ui::text, true);
     }
 
     void resized() override
     {
-        auto area = getLocalBounds().reduced (docked ? 0 : 4);
-        auto header = area.removeFromTop (34).reduced (12, 0).withSizeKeepingCentre (area.getWidth() - 24, 20);
-        closeButton.setBounds (header.removeFromRight (22));
-        header.removeFromRight (4);
-        dockButton.setBounds (header.removeFromRight (56));
-        header.removeFromRight (4);
-        windowButton.setBounds (header.removeFromRight (64));
-        scope.setBounds (area.reduced (8, 0).withTrimmedBottom (8));
+        auto area = getLocalBounds().reduced (docked ? 0 : FloatShadow::reach);
+        auto header = area.removeFromTop (titleHeight).withTrimmedRight (Space::s8);
+        closeButton.setBounds (header.removeFromRight (24).withSizeKeepingCentre (24, 24));
+        for (auto* button : { &dockButton, &windowButton })
+        {
+            header.removeFromRight (Space::s12);
+            button->setBounds (header.removeFromRight (button->preferredWidth()));
+        }
+        scope.setBounds (area.reduced (Space::s8, 0).withTrimmedBottom (Space::s8));
     }
 
     void mouseMove (const juce::MouseEvent& event) override
     {
-        setMouseCursor (! docked && event.y < 34 ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+        setMouseCursor (! docked && event.y < FloatShadow::reach + titleHeight ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
     }
 
     void mouseDown (const juce::MouseEvent& event) override
     {
-        dragging = ! docked && event.y < 34;
+        dragging = ! docked && event.y < FloatShadow::reach + titleHeight;
         dragStart = getPosition();
     }
 
@@ -291,7 +273,7 @@ public:
     void mouseUp (const juce::MouseEvent&) override { dragging = false; }
 
 private:
-    static constexpr int floatingWidth = 440, floatingHeight = 300;
+    static constexpr int titleHeight = 36, floatingWidth = 440 + 2 * FloatShadow::reach, floatingHeight = 300 + 2 * FloatShadow::reach; // off-grid
 
     juce::Rectangle<int> constrain (juce::Rectangle<int> bounds) const
     {
@@ -299,7 +281,8 @@ private:
     }
 
     ScopeDisplay scope;
-    juce::TextButton windowButton, dockButton, closeButton;
+    WindowParts::TextAction windowButton { "Own window" }, dockButton { "Float" };
+    WindowParts::GlyphButton closeButton { WindowParts::GlyphButton::Glyph::cross, "Close" };
     juce::Rectangle<int> pageArea;
     juce::Point<int> topLeft, dragStart;
     bool docked = true, placed = false, dragging = false;
@@ -319,7 +302,7 @@ public:
         setLookAndFeel (&look);
         setOpaque (true);
         addAndMakeVisible (scope);
-        constrainer.setSizeLimits (320, 200, 1800, 1200);
+        constrainer.setSizeLimits (430, 220, 1800, 1200);
         centreWithSize (560, 340);
         addToDesktop (juce::ComponentPeer::windowHasTitleBar | juce::ComponentPeer::windowIsResizable
                       | juce::ComponentPeer::windowHasCloseButton | juce::ComponentPeer::windowAppearsOnTaskbar);

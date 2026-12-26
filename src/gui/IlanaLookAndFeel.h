@@ -2512,10 +2512,8 @@ public:
 
         g.setColour (juce::Colours::black);
         g.drawImageAt (cachedImage, 0, 0);
-        g.setColour (IlanaTheme::Ui::raised);
+        g.setColour (IlanaTheme::Ui::panel.interpolatedWith (IlanaTheme::Ui::raised, 0.55f)); // (WindowParts::paintCard's)
         g.fillPath (path);
-        g.setColour (IlanaTheme::Ui::hover);
-        g.strokePath (path, juce::PathStrokeType (1.0f));
     }
 
     float getCallOutBoxCornerSize (const juce::CallOutBox&) override { return menuRadius; }
