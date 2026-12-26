@@ -10,6 +10,7 @@
 #include "PinStyle.h"
 
 #include "gui/IlanaLookAndFeel.h"
+#include "gui/MenuLook.h"
 
 #include <algorithm>
 #include <cmath>
@@ -792,7 +793,7 @@ void Canvas::showKnobMenu (int fromId, const std::string& fromPort, int toId, st
     if (v == nullptr) return;
     const auto& k = v->getKind();
     juce::PopupMenu m;
-    m.addSectionHeader ("MOVES WHICH KNOB?");
+    m.addSectionHeader ("Moves which knob?");
     // The ones on the card first, the rest in a menu of their own.
     const auto shown = v->visibleParams();
     juce::PopupMenu rest;
@@ -804,7 +805,7 @@ void Canvas::showKnobMenu (int fromId, const std::string& fromPort, int toId, st
     }
     if (rest.getNumItems() > 0) m.addSubMenu ("More", rest);
     juce::Component::SafePointer<Canvas> safe (this);
-    m.showMenuAsync (menuOptions (this).withMousePosition(), [safe, fromId, fromPort, toId, lifted, kind = &k] (int r)
+    MenuLook::show (m, menuOptions (this).withMousePosition(), [safe, fromId, fromPort, toId, lifted, kind = &k] (int r)
     {
         if (safe != nullptr && r > 0) safe->plugHeld (lifted, fromId, fromPort, toId, "param:" + kind->params[(size_t) (r - 1)].id);
     });

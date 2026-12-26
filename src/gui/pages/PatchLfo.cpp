@@ -269,6 +269,7 @@ FxLfoWindow::FxLfoWindow (IlanaSynthAudioProcessor& p, int lfoId)
 {
     setName ("FX WINDOW " + fxLfoName (lfoId)); // (the UI test finds it by name)
     constrainer.owner = this;
+    FloatShadow::attach (*this, WindowParts::radius);
     closeButton.setTooltip ("Close this window");
     closeButton.onClick = [this] { if (onClose) onClose (*this); };
     addAndMakeVisible (closeButton);

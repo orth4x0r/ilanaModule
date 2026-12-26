@@ -35,7 +35,7 @@ struct PresetEntry
     {
         return source == o.source && source != Source::none && (source == Source::factory ? index == o.index : file == o.file);
     }
-    // FACTORY, MY PATCHES, ILANASYNTH PRESETS.
+    // Factory, Mine, ilanaSynth presets.
     static juce::String sectionName (Source s);
 };
 

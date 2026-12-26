@@ -11,10 +11,11 @@
 #include "../dsp/OscillatorIds.h"
 #include "IlanaLookAndFeel.h"
 #include "SampleBrowserModel.h"
+#include "WindowParts.h"
 
 // Roadmap step 42: the sample browser. A modal overlay (shown like the zone
 // map and the wavetable editor) for one oscillator. The left column holds the
-// places: FAVOURITES, RECENT, the Music, Documents and Desktop folders and any
+// places: Favourites, Recent, the Music, Documents and Desktop folders and any
 // folder added with ADD FOLDER. The main list is the folder shown (subfolders
 // first, then the audio files) or the favourites or recent files; the search
 // box narrows it, the star on a row toggles its favourite, a click previews
@@ -42,8 +43,7 @@ public:
           osc (juce::jlimit (0, OscillatorIds::count - 1, oscIndex)),
           colour (colourIn),
           settings (settingsIn),
-          loadFile (std::move (loadIn)),
-          places (*this)
+          loadFile (std::move (loadIn))
     {
         if (settings != nullptr)
         {
@@ -64,16 +64,9 @@ public:
         if (SampleBrowserModel::dropMissing (recent))
             saveList ("sampleRecent", recent);
 
-        search.setTextToShowWhenEmpty ("Search this list", IlanaTheme::Ui::text3);
-        search.setColour (juce::TextEditor::backgroundColourId, IlanaTheme::Ui::well);
-        search.setColour (juce::TextEditor::outlineColourId, IlanaTheme::Ui::line);
-        search.setColour (juce::TextEditor::focusedOutlineColourId, colour.withAlpha (0.6f));
-        search.setColour (juce::TextEditor::textColourId, IlanaTheme::Ui::text);
-        search.setFont (juce::Font (IlanaTheme::font (IlanaTheme::TextSize::body)));
-        search.setIndents (8, 5);
+        WindowParts::styleSearch (search, "Search this list", colour);
         search.onTextChange = [this] { refresh(); };
         search.onEscapeKey = [this] { escape(); };
-        search.onFocusLost = [this] { repaint (search.getBounds()); };
         search.addKeyListener (this);
         addAndMakeVisible (search);
 
@@ -85,19 +78,19 @@ public:
         list.addKeyListener (this);
         list.addMouseListener (this, true);
         addAndMakeVisible (list);
-        placesView.setViewedComponent (&places, false);
-        placesView.setScrollBarsShown (true, false);
-        placesView.setScrollBarThickness (8);
-        addAndMakeVisible (placesView);
+        places.marks = false;
+        places.onSelect = [this] (const juce::String& key) { showPlace (key.getIntValue()); };
+        places.onMenu = [this] (const juce::String& key) { removePlaceMenu (key.getIntValue()); };
+        addAndMakeVisible (places);
 
-        for (auto* button : { &closeButton, &upButton, &addFolderButton, &previewButton, &loadButton })
+        for (auto* button : std::initializer_list<juce::Component*> { &closeButton, &upButton, &addFolderButton, &previewButton, &loadButton })
             addAndMakeVisible (*button);
+        previewButton.onColour = colour;
 
         closeButton.onClick = [this] { close(); };
         upButton.onClick = [this] { goUp(); };
         addFolderButton.onClick = [this] { chooseFolder(); };
         loadButton.onClick = [this] { activate (list.getSelectedRow()); };
-        previewButton.setClickingTogglesState (true);
         previewButton.setToggleState (previewOn, juce::dontSendNotification);
         previewButton.onClick = [this]
         {
@@ -113,10 +106,10 @@ public:
                 stopPreview();
         };
 
-        closeButton.setTooltip ("Close the sample browser (Escape)");
+        closeButton.setTooltip ("Close (Esc)");
         upButton.setTooltip ("Go to the folder that holds this one (Backspace)");
         addFolderButton.setTooltip ("Add a folder to the places on the left");
-        previewButton.setTooltip ("Preview\nOn: selecting a sample plays it, matched to the same level as every other preview.");
+        previewButton.setTooltip ("Hear on click\nSelecting a sample plays it, matched to the same level as every other preview.");
         loadButton.setTooltip ("Load the selected sample into this oscillator (double click or Return)");
 
         setWantsKeyboardFocus (true);
@@ -144,117 +137,62 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        const auto bounds = getLocalBounds().toFloat();
-        g.setColour (juce::Colour (0xf0101014));
-        g.fillRoundedRectangle (bounds, 8.0f);
-        IlanaTheme::paintCard (g, bounds.reduced (2.0f), 8.0f, colour);
+        using namespace WindowParts;
+        paintCard (g, getLocalBounds().toFloat(), false);
+        const juce::Rectangle<int> title (Space::s12, 0, 180, 36);
+        words (g, "SAMPLES", title, titleSize, colour, true);
+        words (g, "for OSC " + juce::String (osc + 1), title.withTrimmedLeft (textWidth ("SAMPLES", titleSize, true) + Space::s8), 14.2f, IlanaTheme::Ui::text3);
+        paintSearch (g, searchBox.toFloat());
 
-        g.setColour (colour);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::title, true));
-        const auto dot = juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 "));
-        IlanaTheme::drawFitted (g, juce::String ("SAMPLE BROWSER") + dot + "OSC " + juce::String (osc + 1), titleArea,
-                                juce::Justification::centredLeft, 1);
-
-        g.setColour (IlanaTheme::Ui::text3);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::label));
-        IlanaTheme::drawFitted (g, "Click to hear a sample, double click or Return to load it, the star adds it to your favourites",
-                                hintArea, juce::Justification::centredRight, 2);
-
-        IlanaTheme::paintWell (g, placesWell, 6.0f);
-        IlanaTheme::paintWell (g, listWell, 6.0f);
+        paintWell (g, listWell.toFloat());
 
         // Where we are: the path as links to each folder, or the list's name.
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::body));
         if (view != View::folder)
-        {
-            g.setColour (IlanaTheme::Ui::text);
-            g.drawText (view == View::favourites ? "FAVOURITES" : "RECENT", crumbArea, juce::Justification::centredLeft);
-        }
+            words (g, view == View::favourites ? "Favourites" : "Recent", crumbArea, textSize, IlanaTheme::Ui::text);
         else
         {
+            g.setFont (IlanaTheme::font (textSize));
             for (size_t i = 0; i < crumbs.size(); ++i)
             {
-                const auto last = i + 1 == crumbs.size();
-                g.setColour (last ? IlanaTheme::Ui::text : (hoveredCrumb == (int) i ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2));
+                g.setColour (i + 1 == crumbs.size() || hoveredCrumb == (int) i ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
                 g.drawText (crumbs[i].text, crumbs[i].bounds, juce::Justification::centredLeft);
             }
         }
 
-        g.setColour (IlanaTheme::Ui::text2);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::body));
-        IlanaTheme::drawFitted (g, levelNote, noteArea, juce::Justification::centredLeft, 1);
-    }
-
-    void paintOverChildren (juce::Graphics& g) override
-    {
-        // The box's own hint hides while it has the keyboard focus, and it
-        // has the focus the moment the browser opens, so it read as an empty
-        // gold outline (review 21): draw the hint ourselves in that case.
-        if (search.getText().isEmpty() && search.hasKeyboardFocus (false))
-        {
-            g.setColour (IlanaTheme::Ui::text3);
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::body));
-            g.drawText ("Search this list", search.getBounds().withTrimmedLeft (9), juce::Justification::centredLeft);
-        }
+        paintRule (g, { Space::s12, getHeight() - footHeight, getWidth() - 2 * Space::s12, 1 });
+        words (g, levelNote.isNotEmpty() ? levelNote : juce::String ("Double click or Enter loads a sample"), noteArea, noteSize, IlanaTheme::Ui::text3, false, juce::Justification::centredRight);
 
         if (! rows.empty())
             return;
-
-        juce::String text;
-        const auto filtering = search.getText().trim().isNotEmpty();
-
-        if (filtering)
-            text = "Nothing here matches \"" + search.getText().trim() + "\".";
-        else if (view == View::favourites)
-            text = "No favourites yet. Click the star on a sample to add it.";
-        else if (view == View::recent)
-            text = "No recent samples yet. Samples you load from here appear in this list.";
-        else
-            text = "This folder holds no folders or audio files.";
-
-        g.setColour (IlanaTheme::Ui::text3);
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::body));
-        g.drawText (text, listWell.toNearestInt().withHeight (80), juce::Justification::centred);
+        const auto wanted = search.getText().trim();
+        words (g, wanted.isNotEmpty() ? "Nothing here matches \"" + wanted + "\"."
+                  : view == View::favourites ? juce::String ("No favourites yet. Click the star on a sample to add it.")
+                  : view == View::recent ? juce::String ("No recent samples yet. Samples you load from here appear in this list.")
+                                         : juce::String ("This folder holds no folders or audio files."),
+               listWell.withHeight (80), textSize, IlanaTheme::Ui::text3, false, juce::Justification::centred);
     }
 
     void resized() override
     {
-        const auto gap = 10;
-        auto area = getLocalBounds().reduced (14, 10);
+        // (The wavetable browser's columns. off-grid: the picture's own numbers)
+        const auto side = 196, right = getWidth() - Space::s12;
+        closeButton.setBounds (getWidth() - 32, 5, 24, 24);
+        const auto hearWidth = previewButton.preferredWidth();
+        previewButton.setBounds (closeButton.getX() - Space::s12 - hearWidth, 6, hearWidth, 22);
+        searchBox = { side + 4, 6, juce::jmin (420, previewButton.getX() - side - Space::s16), 24 };
+        search.setBounds (searchBox.withTrimmedLeft (28).withTrimmedRight (Space::s4));
 
-        auto header = area.removeFromTop (30);
-        closeButton.setBounds (header.removeFromRight (70).reduced (2));
-        header.removeFromRight (gap);
-        titleArea = header.removeFromLeft (juce::jmax (170, header.getWidth() * 2 / 5));
-        hintArea = header;
-        area.removeFromTop (gap);
+        const auto foot = getHeight() - footHeight;
+        places.setBounds (Space::s6, 34, 178, foot - 34 - Space::s8);
 
-        auto footer = area.removeFromBottom (30);
-        area.removeFromBottom (gap);
-        previewButton.setBounds (footer.removeFromLeft (100).reduced (0, 2));
-        footer.removeFromLeft (gap);
-        loadButton.setBounds (footer.removeFromRight (90).reduced (0, 2));
-        footer.removeFromRight (gap);
-        noteArea = footer;
+        upButton.setBounds (right - upButton.preferredWidth(), 36, upButton.preferredWidth(), 24);
+        crumbArea = { side + 4, 36, upButton.getX() - side - Space::s16, 24 };
+        listWell = { side, 64, right - side, foot - 64 - Space::s8 };
+        list.setBounds (listWell.reduced (Space::s4));
 
-        auto left = area.removeFromLeft (190);
-        area.removeFromLeft (gap);
-        addFolderButton.setBounds (left.removeFromBottom (30).reduced (0, 2));
-        left.removeFromBottom (gap);
-        placesWell = left.toFloat();
-        placesView.setBounds (left.reduced (2));
-        layoutPlaces();
-
-        auto bar = area.removeFromTop (30);
-        area.removeFromTop (gap);
-        upButton.setBounds (bar.removeFromLeft (100).reduced (0, 2));
-        bar.removeFromLeft (gap);
-        search.setBounds (bar.removeFromRight (juce::jlimit (160, 260, bar.getWidth() / 3)).reduced (0, 2));
-        bar.removeFromRight (gap);
-        crumbArea = bar;
-
-        listWell = area.toFloat();
-        list.setBounds (area.reduced (2));
+        addFolderButton.setBounds (Space::s12, foot + 1, addFolderButton.preferredWidth(), footHeight - 1);
+        loadButton.setBounds (right - 76, foot + 6, 76, footHeight - 12);
+        noteArea = juce::Rectangle<int> (side, foot + 1, loadButton.getX() - Space::s16 - side, footHeight - 1);
         layoutCrumbs();
     }
 
@@ -336,71 +274,36 @@ public:
             return;
 
         const auto& entry = rows[(size_t) row];
-        const auto rowBounds = juce::Rectangle<float> (3.0f, 1.0f, (float) width - 6.0f, (float) height - 2.0f);
-        const auto missing = entry.missing;
+        const auto over = row == hoveredRow;
 
-        if (selected)
+        if (selected || over)
         {
-            juce::ColourGradient selection (IlanaTheme::accent().withAlpha (0.30f), 0.0f, 0.0f,
-                                            IlanaTheme::accent().withAlpha (0.10f), (float) width, 0.0f, false);
-            g.setGradientFill (selection);
-            g.fillRoundedRectangle (rowBounds, 5.0f);
-        }
-        else if (row == hoveredRow)
-        {
-            g.setColour (juce::Colours::white.withAlpha (0.06f));
-            g.fillRoundedRectangle (rowBounds, 5.0f);
+            g.setColour (IlanaTheme::Ui::hover.withAlpha (selected ? 0.85f : 0.4f));
+            g.fillRoundedRectangle (juce::Rectangle<int> (width, height).reduced (0, 1).toFloat(), 6.5f);
         }
 
-        const auto centre = juce::Point<float> (17.0f, (float) height * 0.5f);
-
+        const auto mark = juce::Rectangle<float> (13.0f, 13.0f).withCentre ({ 16.0f, (float) height * 0.5f });
         if (entry.isFolder)
-        {
-            // A folder glyph where a file has its star.
-            g.setColour (IlanaTheme::Ui::text2);
-            g.fillRoundedRectangle (centre.x - 7.0f, centre.y - 4.0f, 14.0f, 9.5f, 1.5f);
-            g.fillRoundedRectangle (centre.x - 7.0f, centre.y - 6.0f, 6.0f, 3.0f, 1.0f);
-        }
+            drawFolder (g, mark.getCentre(), 6.0f, IlanaTheme::Ui::text2); // (where a file has its star)
         else
         {
-            const auto favourite = favourites.contains (SampleBrowserModel::toPortablePath (entry.file));
-            drawStar (g, centre, 5.5f, favourite ? juce::Colour (0xffffd447)
-                                                  : juce::Colours::white.withAlpha (row == hoveredRow && hoveredX < 30 ? 0.75f
-                                                                                    : (row == hoveredRow ? 0.4f : 0.18f)),
-                      favourite);
+            const auto starred = favourites.contains (SampleBrowserModel::toPortablePath (entry.file));
+            g.setColour (starred ? WindowParts::favourite : IlanaTheme::Ui::text3.withAlpha (over && hoveredX < 30 ? 1.0f : over ? 0.8f : 0.45f));
+            g.fillPath (IlanaIcons::make (starred ? IlanaIcons::Icon::Star : IlanaIcons::Icon::StarOutline, mark));
         }
 
-        auto nameRight = width - 12;
-
+        auto line = juce::Rectangle<int> (width, height).withTrimmedLeft (32).withTrimmedRight (Space::s12);
         if (! entry.isFolder)
         {
-            // The kind of file as a pill, at the right.
-            const auto text = entry.file.getFileExtension().removeCharacters (".").toUpperCase();
-            const auto pillWidth = juce::GlyphArrangement::getStringWidthInt (juce::Font (IlanaTheme::font (IlanaTheme::TextSize::tiny, true)), text) + 14;
-            const auto pill = juce::Rectangle<float> ((float) width - 12.0f - (float) pillWidth, (float) height * 0.5f - 8.0f, (float) pillWidth, 16.0f);
-            g.setColour (colour.withAlpha (selected ? 0.30f : 0.16f));
-            g.fillRoundedRectangle (pill, 8.0f);
-            g.setColour (colour.withAlpha (selected ? 1.0f : 0.85f));
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
-            g.drawText (text, pill.toNearestInt(), juce::Justification::centred);
-            nameRight = (int) pill.getX() - 10;
-
+            WindowParts::words (g, entry.file.getFileExtension().removeCharacters (".").toUpperCase(), line.removeFromRight (44),
+                                WindowParts::noteSize, IlanaTheme::Ui::text3, false, juce::Justification::centredRight);
             // Favourites and recent files say which folder they are in.
-            if (view != View::folder && width > 420)
-            {
-                const auto where = entry.file.getParentDirectory().getFileName();
-                const auto whereWidth = juce::jmin (nameRight / 3, 180);
-                g.setColour (IlanaTheme::Ui::text3);
-                g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny));
-                g.drawText (where, juce::Rectangle<int> (nameRight - whereWidth, 0, whereWidth, height), juce::Justification::centredRight, true);
-                nameRight -= whereWidth + 10;
-            }
+            if (view != View::folder)
+                WindowParts::words (g, entry.file.getParentDirectory().getFileName(), line.removeFromRight (juce::jmin (line.getWidth() / 3, 220)),
+                                    WindowParts::noteSize, IlanaTheme::Ui::text3);
         }
-
-        g.setColour (missing ? IlanaTheme::Ui::text3 : juce::Colours::white.withAlpha (selected ? 0.97f : 0.8f));
-        g.setFont (IlanaTheme::font (IlanaTheme::TextSize::title));
-        g.drawText (entry.isFolder ? entry.file.getFileName() : entry.file.getFileNameWithoutExtension(),
-                    juce::Rectangle<int> (32, 0, juce::jmax (20, nameRight - 32), height), juce::Justification::centredLeft, true);
+        WindowParts::words (g, entry.isFolder ? entry.file.getFileName() : entry.file.getFileNameWithoutExtension(), line, 15.3f,
+                            entry.missing ? IlanaTheme::Ui::text3 : selected ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2, selected);
     }
 
     void listBoxItemClicked (int row, const juce::MouseEvent& event) override
@@ -431,7 +334,7 @@ public:
     }
 
 private:
-    static constexpr int rowHeight = 28;
+    static constexpr int rowHeight = 26, footHeight = 36; // off-grid
 
     struct Place
     {
@@ -449,108 +352,6 @@ private:
         juce::Rectangle<int> bounds;
     };
 
-    // The places column: rows like the list's, under a small heading.
-    struct PlacesList : public juce::Component,
-                        public juce::TooltipClient
-    {
-        explicit PlacesList (SampleBrowser& ownerIn) : owner (ownerIn) {}
-
-        static constexpr int headingHeight = 26;
-
-        int rowAt (int y) const
-        {
-            const auto row = (y - headingHeight) / rowHeight;
-            return y >= headingHeight && row < (int) owner.placeList.size() ? row : -1;
-        }
-
-        void paint (juce::Graphics& g) override
-        {
-            g.setColour (IlanaTheme::Ui::text3);
-            g.setFont (IlanaTheme::font (IlanaTheme::TextSize::tiny, true));
-            g.drawText ("PLACES", juce::Rectangle<int> (10, 0, getWidth() - 20, headingHeight), juce::Justification::centredLeft);
-
-            for (int i = 0; i < (int) owner.placeList.size(); ++i)
-            {
-                const auto& place = owner.placeList[(size_t) i];
-                const auto bounds = juce::Rectangle<float> (3.0f, (float) (headingHeight + i * rowHeight) + 1.0f,
-                                                            (float) getWidth() - 6.0f, (float) rowHeight - 2.0f);
-                const auto current = owner.isCurrentPlace (place);
-
-                if (current)
-                {
-                    juce::ColourGradient selection (IlanaTheme::accent().withAlpha (0.30f), 0.0f, 0.0f,
-                                                    IlanaTheme::accent().withAlpha (0.10f), (float) getWidth(), 0.0f, false);
-                    g.setGradientFill (selection);
-                    g.fillRoundedRectangle (bounds, 5.0f);
-                }
-                else if (i == hovered)
-                {
-                    g.setColour (juce::Colours::white.withAlpha (0.06f));
-                    g.fillRoundedRectangle (bounds, 5.0f);
-                }
-
-                // Every place has an icon and every label starts on one left
-                // edge (FAVOURITES used to sit 18 px right of the others).
-                const juce::Point<float> icon { bounds.getX() + 14.0f, bounds.getCentreY() };
-                if (place.kind == View::favourites)
-                    SampleBrowser::drawStar (g, icon, 5.5f, juce::Colour (0xffffd447), true);
-                else if (place.kind == View::recent)
-                    SampleBrowser::drawClock (g, icon, 5.5f, current ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
-                else
-                    SampleBrowser::drawFolder (g, icon, 6.0f, current ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
-
-                g.setColour (current ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
-                g.setFont (IlanaTheme::font (IlanaTheme::TextSize::body, current));
-                g.drawText (place.label, bounds.toNearestInt().withTrimmedLeft (30).withTrimmedRight (8),
-                            juce::Justification::centredLeft, true);
-            }
-        }
-
-        void mouseMove (const juce::MouseEvent& event) override
-        {
-            const auto row = rowAt (event.y);
-            if (row != hovered)
-            {
-                hovered = row;
-                repaint();
-            }
-        }
-
-        void mouseExit (const juce::MouseEvent&) override
-        {
-            hovered = -1;
-            repaint();
-        }
-
-        void mouseUp (const juce::MouseEvent& event) override
-        {
-            const auto row = rowAt (event.y);
-            if (row < 0)
-                return;
-
-            if (event.mods.isPopupMenu())
-            {
-                owner.removePlaceMenu (row);
-                return;
-            }
-
-            owner.showPlace (row);
-        }
-
-        juce::String getTooltip() override
-        {
-            if (! juce::isPositiveAndBelow (hovered, (int) owner.placeList.size()))
-                return {};
-
-            const auto& place = owner.placeList[(size_t) hovered];
-            return place.removable ? place.folder.getFullPathName() + "\nRight click to remove this folder from the places"
-                                   : place.folder.getFullPathName();
-        }
-
-        SampleBrowser& owner;
-        int hovered = -1;
-    };
-
     struct Row
     {
         juce::File file;
@@ -558,45 +359,12 @@ private:
         bool missing = false;
     };
 
-    static void drawClock (juce::Graphics& g, juce::Point<float> centre, float radius, juce::Colour colour)
-    {
-        g.setColour (colour);
-        g.drawEllipse (juce::Rectangle<float> (radius * 2.0f, radius * 2.0f).withCentre (centre), 1.3f);
-        g.drawLine (centre.x, centre.y, centre.x, centre.y - radius * 0.65f, 1.3f);
-        g.drawLine (centre.x, centre.y, centre.x + radius * 0.5f, centre.y, 1.3f);
-    }
-
     static void drawFolder (juce::Graphics& g, juce::Point<float> centre, float radius, juce::Colour colour)
     {
         const auto body = juce::Rectangle<float> (radius * 2.0f, radius * 1.5f).withCentre (centre.translated (0.0f, radius * 0.1f));
         g.setColour (colour.withAlpha (0.85f));
         g.fillRoundedRectangle (body.withTrimmedTop (radius * 0.3f), 1.5f);
         g.fillRoundedRectangle (body.withWidth (radius * 0.9f).withHeight (radius * 0.6f), 1.0f);
-    }
-
-    static void drawStar (juce::Graphics& g, juce::Point<float> centre, float radius, juce::Colour starColour, bool filled)
-    {
-        juce::Path star;
-
-        for (int i = 0; i < 10; ++i)
-        {
-            const auto angle = juce::MathConstants<float>::pi * (float) i / 5.0f - juce::MathConstants<float>::halfPi;
-            const auto r = i % 2 == 0 ? radius : radius * 0.45f;
-            const juce::Point<float> point (centre.x + std::cos (angle) * r, centre.y + std::sin (angle) * r);
-
-            if (i == 0)
-                star.startNewSubPath (point);
-            else
-                star.lineTo (point);
-        }
-
-        star.closeSubPath();
-        g.setColour (starColour);
-
-        if (filled)
-            g.fillPath (star);
-        else
-            g.strokePath (star, juce::PathStrokeType (1.1f));
     }
 
     bool isCurrentPlace (const Place& place) const
@@ -610,13 +378,13 @@ private:
     void rebuildPlaces()
     {
         placeList.clear();
-        placeList.push_back ({ View::favourites, "FAVOURITES", {}, false, {} });
-        placeList.push_back ({ View::recent, "RECENT", {}, false, {} });
+        placeList.push_back ({ View::favourites, "Favourites", {}, false, {} });
+        placeList.push_back ({ View::recent, "Recent", {}, false, {} });
 
         const std::pair<const char*, juce::File::SpecialLocationType> systemFolders[] {
-            { "MUSIC", juce::File::userMusicDirectory },
-            { "DOCUMENTS", juce::File::userDocumentsDirectory },
-            { "DESKTOP", juce::File::userDesktopDirectory } };
+            { "Music", juce::File::userMusicDirectory },
+            { "Documents", juce::File::userDocumentsDirectory },
+            { "Desktop", juce::File::userDesktopDirectory } };
 
         for (const auto& [label, type] : systemFolders)
         {
@@ -632,14 +400,23 @@ private:
                 placeList.push_back ({ View::folder, directory.getFileName(), directory, true, stored });
         }
 
-        layoutPlaces();
-        places.repaint();
+        places.entries.clear();
+        for (size_t i = 0; i < placeList.size(); ++i)
+        {
+            const auto& place = placeList[i];
+            places.entries.push_back ({ juce::String (i), place.label, -1, {}, i == 2, false,
+                                        place.folder.getFullPathName() + (place.removable ? "\nRight-click to remove this folder from the places" : "") });
+        }
+        markPlace();
     }
 
-    void layoutPlaces()
+    void markPlace()
     {
-        places.setSize (placesView.getMaximumVisibleWidth(),
-                        juce::jmax (placesView.getHeight(), PlacesList::headingHeight + (int) placeList.size() * rowHeight));
+        places.selected = "-";
+        for (size_t i = 0; i < placeList.size(); ++i)
+            if (isCurrentPlace (placeList[i]))
+                places.selected = juce::String (i);
+        places.repaint();
     }
 
     void showPlace (int index)
@@ -666,9 +443,9 @@ private:
             return;
 
         juce::PopupMenu menu;
-        menu.addItem (1, "Remove Folder From Places");
+        menu.addItem (1, "Remove this folder from the places");
         const auto stored = placeList[(size_t) index].stored;
-        menu.showMenuAsync (IlanaTheme::menuOptions (&places),
+        MenuLook::show (menu, IlanaTheme::menuOptions (&places),
                             [safe = juce::Component::SafePointer<SampleBrowser> (this), stored] (int result)
                             {
                                 if (safe == nullptr || result != 1)
@@ -779,7 +556,7 @@ private:
         loadButton.setEnabled (false);
         setLevelNote ({});
         layoutCrumbs();
-        places.repaint();
+        markPlace();
         repaint();
     }
 
@@ -792,7 +569,7 @@ private:
         if (view != View::folder)
             return;
 
-        const juce::Font font (IlanaTheme::font (IlanaTheme::TextSize::body));
+        const juce::Font font (IlanaTheme::font (WindowParts::textSize));
         const auto separator = juce::String (juce::CharPointer_UTF8 (" \xe2\x80\xba "));
         std::vector<Crumb> chain;
 
@@ -1033,7 +810,6 @@ private:
             if (safe != nullptr && safe->isShowing())
             {
                 safe->search.grabKeyboardFocus();
-                safe->repaint (safe->search.getBounds());
             }
         });
     }
@@ -1054,13 +830,13 @@ private:
     int hoveredRow = -1, hoveredX = 0, hoveredCrumb = -1;
     juce::String levelNote;
 
-    PlacesList places;
-    juce::Viewport placesView;
+    WindowParts::CategoryList places;
     juce::ListBox list { "samples", this };
     juce::TextEditor search;
-    juce::TextButton closeButton { "CLOSE" }, upButton { "FOLDER UP" }, addFolderButton { "ADD FOLDER..." },
-        previewButton { "PREVIEW" }, loadButton { "LOAD" };
+    WindowParts::GlyphButton closeButton { WindowParts::GlyphButton::Glyph::cross, "Close" };
+    WindowParts::TextAction upButton { "Folder up" }, addFolderButton { "Add a folder..." };
+    WindowParts::WordSwitch previewButton { "Hear on click" };
+    WindowParts::ActionButton loadButton { "Load", true };
     std::unique_ptr<juce::FileChooser> folderChooser;
-    juce::Rectangle<int> titleArea, hintArea, crumbArea, noteArea;
-    juce::Rectangle<float> placesWell, listWell;
+    juce::Rectangle<int> searchBox, crumbArea, noteArea, listWell;
 };

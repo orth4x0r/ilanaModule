@@ -40,6 +40,7 @@ The rules every page follows, so a control looks and reads the same wherever it 
 - Every tab is one page (PLAY, VECTOR, MATRIX, FM, SEQ, FX, PATCH, and INPUT on the effect build); the old PHYSICAL, OSC, FILTER, ENV / LFO and MOD tabs were folded into PLAY and the source pop-ups. The tabs stand in the one top bar, left of the preset (2026-12-23).
 
 ## PLAY, "Side by side" (ilana's pick, 2026-12-23)
+- An oscillator picture always shows its `2D | 3D` switch (ilana 2026-12-26: "2d view for oscillators is gone"); the choice is kept per oscillator in the settings. A view or a tool never hides until the mouse is over it.
 - One column per oscillator, three in view; a fourth brings the slider under them. Nothing folds and no column shrinks. The column shows what is played most; the rest is in its "..." menu and under "All controls" (one wide card over the page, `OscFullView`).
 - A stage that is off is a quiet "+ Warp" link; picking from its list turns it on and the link becomes the menu.
 - Cards are a plain panel with no outline; a picture runs edge to edge. Menus in a card are bare words with a chevron.
@@ -54,9 +55,15 @@ The rules every page follows, so a control looks and reads the same wherever it 
 - An effect's small picture is `FxGlyphs`, the same on FX, PATCH and the "Add effect" list.
 - Compare with the picture at the picture's own sound before calling a page done.
 
+## Windows, pop-ups and menus (ilana's "Build all of it, both synths", 2026-12-26)
+- A window is a plain card with a soft shadow (`FloatShadow`) and no outline: its name at the left, its few words and a cross at the right. Its parts come from `WindowParts`: one filled button for the main action, plain words for the rest, a switch after its words, dark wells for fields.
+- A browser (presets, wavetables, samples) or an editor (zones, wavetable) stands over the page at `IlanaTheme::windowArea`, under the title row; groups with their counts go down the left side. Escape, the cross and a press outside close it.
+- A right-click menu opens with what was clicked, in its own colour, and its value at the right (`MenuLook::addTitle`). What it holds reads "name, amount"; each item is a sentence-case word, a shortcut or a value stands quietly at the right. Open menus with `MenuLook::show`, which drops empty sections and doubled lines.
+- After a rethink of the look, list every page, window, pop-up and menu, and every control that only showed on hover, before calling it done.
+
 ## Vocabulary: one name for one thing (UI review 10, I10-3, I10-13)
-- **RANDOMISE** (the dice): scramble the parameters. The header's dice menu randomises the patch or a part of it; the FX page's dice (tooltip "Randomise FX") the chain. **RANDOM PRESET** (the browser) is a different action: it loads an existing preset from the list shown.
-- **SAVE** is the patch (header SAVE, SAVE AS in the browser); **SAVE CHAIN / LOAD CHAIN** is the FX chain's file. A button that writes or reads a chain says CHAIN.
+- **RANDOMISE** (the dice): scramble the parameters. The header's dice menu randomises the patch or a part of it; the FX page's dice (tooltip "Randomise FX") the chain. **Random** (the preset browser) is a different action: it loads an existing preset from the list shown.
+- **SAVE** is the patch (header SAVE, "Save as..." in the browser); **SAVE CHAIN / LOAD CHAIN** is the FX chain's file. A button that writes or reads a chain says CHAIN.
 - **KEYBOARD** is the on-screen keyboard (the header button); **KEYS** is the SEQ chain's input node only (the preset category is a browser filter, not a control). The OSC strip's acoustic-keys tab is **SOUNDBOARD** and its drone strings **STRINGS**, the nouns the signal flow uses.
 - **VOICE** is how notes are shared out (mode, voices, bend, glide) and lives in one place: the bottom bar. The header's VOICES count and the settings menu's "Voice mode (bottom bar)..." open its mode menu; there is no second menu. **UNISON** is the oscillator's stack of detuned copies only (its card's row); the spread, phase and drift every voice shares sit beside the voice settings in the same VOICE tab (review 14, V14-9).
 - A DX7 operator shows one level, **OUTPUT**. The oscillator's own level into the voice is **VOICE LEVEL** (OSC page, WAVE row).
@@ -64,4 +71,4 @@ The rules every page follows, so a control looks and reads the same wherever it 
 - Oscillator pickers are `OscPicker` everywhere (a coloured dot and "OSC n", the number alone when the header is tight); no page draws its own.
 - A menu beside a switch lists only what is on: the "Off" choice stays in the parameter (indices never change) but the switch is the only off; while the switch is off the menu reads the choice it will bring back.
 - **Operator** is a kind of oscillator (like WAVETABLE or SAMPLE), never a second name: a DX7 operator is **OSC n** on every page, "OSC n . OPERATOR" on FM's card, and the OSC picker's tag is always the engine (WAVETABLE, OPERATOR, SAMPLE...); the role (OUT, MOD -> 2) is in the tab's tooltip and the FM pill (review 13, I13-1, I13-2).
-- **Patch** is the sound you are editing ("New patch", "Random patch", "replace an edited patch"); **preset** is the saved file ("Save preset as", RANDOM PRESET). **Resample** is what the OSC header's RESAMPLE button and menu say; "bounce" is the code's name for it (`Bounce.cpp`) (I13-13, I13-14).
+- **Patch** is the sound you are editing ("New patch", "Random patch", "replace an edited patch"); **preset** is the saved file ("Save preset as", Random). **Resample** is what the OSC header's RESAMPLE button and menu say; "bounce" is the code's name for it (`Bounce.cpp`) (I13-13, I13-14).

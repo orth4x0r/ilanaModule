@@ -10,6 +10,7 @@
 #include "PresetBar.h"
 #include "TopBar.h"
 
+#include "gui/ConfirmOverlay.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 
 class IlanaLookAndFeel;
@@ -70,7 +71,7 @@ public:
     SaveAs savePatchAs (const juce::String& typed, bool replace, juce::String& message);
     // A user patch to the trash (never another list's).
     bool deletePatch (const PresetEntry& entry, juce::String& message);
-    // The browser, a call-out under the bar (saveAs: with the name field open).
+    // The browser, over the page under the bar (saveAs: with the name field open).
     void showPresets (bool saveAs = false);
     PresetBar& getPresetBar() { return presetBar; }
     ModuleProcessor& getModuleProcessor() { return processor; }
@@ -95,13 +96,13 @@ private:
     std::unique_ptr<Canvas> canvas;
     std::unique_ptr<PerformView> perform;
     PresetBar presetBar;
+    ConfirmOverlay questions; // (questions and reports, over the whole window)
     BarButton patchTab { "PATCH", BarButton::Look::tab }, performTab { "PERFORM", BarButton::Look::tab };
     BarButton saveButton { "SAVE", BarButton::Look::filled }, undoButton { "Undo", BarButton::Look::undo }, redoButton { "Redo", BarButton::Look::redo };
     BarButton scenesButton { "SCENES", BarButton::Look::word }, mutateButton { "MUTATE", BarButton::Look::word };
     BarButton zoomButton { "100%", BarButton::Look::menu }, fitButton { "Fit", BarButton::Look::word }, moreButton { "More", BarButton::Look::dots };
     void saveClicked();
     void zoomMenu();
-    void moreMenu();
     void updateHistoryButtons();
     void updateZoomButton();
     void mcpClicked();
@@ -120,6 +121,7 @@ public:
     void showChat (bool open);
     bool isChatOpen() const { return chat != nullptr && chat->isVisible(); }
     ChatPanel& getChat();
+    void moreMenu();
     ChatTab& getChatTab() { return chatTab; }
     static constexpr int chatWidth = 360;
 private:

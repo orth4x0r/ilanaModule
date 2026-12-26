@@ -115,8 +115,8 @@ void runModulationTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioPro
                     "double-clicking the outer ring zeroes LFO 2's depth and keeps the routing");
         }
 
-        // A ring's (or badge's) right-click menu, as Vital's: Unipolar,
-        // Negative, Bipolar, Auto and Stereo; Stereo greyed off the filter
+        // A ring's (or badge's) right-click menu, as Vital's: Up only,
+        // Down only, Both ways, Auto and Stereo; Stereo greyed off the filter
         // cutoffs; each choice is one undo step (ilana, 2026-10-28).
         if (cutoff != nullptr && cutoff->getNumRoutings() == 2)
         {
@@ -133,10 +133,10 @@ void runModulationTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioPro
             };
             const auto items = itemsOf (cutoff->getRouting (0));
             auto named = true;
-            for (const auto* name : { "Unipolar", "Negative", "Bipolar", "Auto", "Stereo", "Type an amount...", "Bypass", "Remove" })
+            for (const auto* name : { "Up only", "Down only", "Both ways", "Auto", "Stereo", "Type an amount...", "Bypass", "Remove" })
                 named = named && items.count (name) == 1;
             expect (named && items.at ("Stereo").isEnabled && items.at ("Auto").isTicked && ! items.at ("Stereo").isTicked,
-                    "a cutoff ring's menu has Unipolar / Negative / Bipolar / Auto / Stereo, Auto ticked, Stereo offered");
+                    "a cutoff ring's menu has Up only / Down only / Both ways / Auto / Stereo, Auto ticked, Stereo offered");
 
             auto& strip = cutoff->getDotStrip();
             clearHistory();

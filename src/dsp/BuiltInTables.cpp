@@ -248,32 +248,14 @@ const BuiltInTables::Preview& BuiltInTables::preview (int index)
             const auto picture = [&] (int frame)
             {
                 const auto stretched = stretchFrame (samples.data() + (size_t) frame * (size_t) entry.frameSize, entry.frameSize);
-                std::vector<float> points (97);
-                for (int i = 0; i <= 96; ++i)
-                    points[(size_t) i] = gain * stretched[(size_t) juce::jmin (Wavetable::frameSize - 1, i * Wavetable::frameSize / 96)];
+                std::vector<float> points ((size_t) Preview::points);
+                for (int i = 0; i < Preview::points; ++i)
+                    points[(size_t) i] = gain * stretched[(size_t) juce::jmin (Wavetable::frameSize - 1, i * Wavetable::frameSize / (Preview::points - 1))];
                 return points;
             };
 
-            // The loudest frame stands for a table that starts quiet.
-            auto loudest = 0;
-            auto loudestEnergy = -1.0;
-            for (int frame = 0; frame < entry.frames; ++frame)
-            {
-                auto energy = 0.0;
-                for (int i = 0; i < entry.frameSize; ++i)
-                {
-                    const auto value = (double) samples[(size_t) frame * (size_t) entry.frameSize + (size_t) i];
-                    energy += value * value;
-                }
-                if (energy > loudestEnergy)
-                {
-                    loudestEnergy = energy;
-                    loudest = frame;
-                }
-            }
-
-            slot->first = picture (0);
-            slot->middle = picture (loudest);
+            for (int layer = 0; layer < Preview::layers; ++layer)
+                slot->frames.push_back (picture (layer * (entry.frames - 1) / (Preview::layers - 1)));
         }
     }
 

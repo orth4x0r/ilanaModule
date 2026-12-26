@@ -262,7 +262,7 @@ public:
         g.setOpacity (juce::jlimit (0.0f, 1.0f, appear));
         g.addTransform (juce::AffineTransform::translation (0.0f, (1.0f - juce::jlimit (0.0f, 1.0f, appear)) * 10.0f));
 
-        IlanaTheme::paintWell (g, bounds.withTrimmedBottom (rulerHeight + 2.0f), 6.0f);
+        IlanaTheme::paintWell (g, *this, bounds.withTrimmedBottom (getProperties().contains ("well") ? 0.0f : rulerHeight + 2.0f), 6.0f);
 
         const auto plot = plotArea();
         const auto centreY = plot.getCentreY();
@@ -362,7 +362,7 @@ private:
             menu.addItem (200 + divisions, divisions == 0 ? juce::String ("Off") : juce::String (divisions) + " columns",
                           true, gridDivisions == divisions);
         juce::Component::SafePointer<MsegEditor> safeThis (this);
-        menu.showMenuAsync (IlanaTheme::menuOptions (this), [safeThis] (int result)
+        MenuLook::show (menu, IlanaTheme::menuOptions (this), [safeThis] (int result)
         {
             if (safeThis != nullptr && result >= 200)
                 safeThis->setGridDivisions (result - 200);
@@ -687,7 +687,7 @@ private:
         menu.addItem (2, "Even timing");
 
         juce::Component::SafePointer<MsegEditor> safeThis (this);
-        menu.showMenuAsync (IlanaTheme::menuOptions (this), [safeThis] (int result)
+        MenuLook::show (menu, IlanaTheme::menuOptions (this), [safeThis] (int result)
         {
             if (safeThis == nullptr || result == 0)
                 return;

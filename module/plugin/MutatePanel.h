@@ -6,6 +6,7 @@
 #pragma once
 
 #include "Canvas.h"
+#include "PanelLook.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -30,11 +31,11 @@ private:
     void commit (juce::Slider& s, float MutateSettings::* field);
     void settings (const std::function<void (MutateSettings&)>& change);
     CanvasHost& host;
-    juce::Label title { {}, "MUTATE" }, amountLabel { {}, "AMOUNT" }, driftLabel { {}, "DRIFT" }, info, driftAmountLabel { {}, "  AMOUNT" }, driftRateLabel { {}, "  RATE" };
+    juce::Label title { {}, "MUTATE" }, amountLabel { {}, "AMOUNT" }, driftLabel { {}, "DRIFT" }, info, driftAmountLabel { {}, "AMOUNT" }, driftRateLabel { {}, "RATE" };
     juce::Slider amount, driftAmount, driftRate;
-    juce::TextButton make { "MAKE 8" }, backButton { "BACK" };
-    juce::ToggleButton drift { "Wander while playing" };
-    juce::OwnedArray<juce::TextButton> picks;
+    WindowParts::ActionButton make { "Make 8", true }, backButton { "Back" };
+    WindowParts::WordSwitch drift { "Wander while playing", true };
+    juce::OwnedArray<WindowParts::WordTab> picks;
     std::vector<Patch> variations;
     std::string original;
     int current = -1;

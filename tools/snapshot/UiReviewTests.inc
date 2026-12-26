@@ -537,9 +537,9 @@ void runSmallThingsTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioPr
         // (Usability flair pass 1: the undo then says what it changed. CUTOFF
         // isn't on the open page here, so the key is SHOW, which opens it.)
         const auto key = toast->getUndoButton().getButtonText();
-        expect (toast->isVisible() && toast->getText().startsWith ("Undid CUTOFF") && (key == "REDO" || key == "SHOW"),
+        expect (toast->isVisible() && toast->getText().startsWith ("Undid CUTOFF") && (key == "Redo" || key == "Show"),
                 "the undo says what it changed ('" + toast->getText() + "', " + key + ")");
-        if (key == "SHOW")
+        if (key == "Show")
         {
             toast->getUndoButton().triggerClick();
             settle (400);
@@ -706,13 +706,13 @@ void runSmallThingsTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioPr
                 for (auto* child : panel->getChildren())
                     if (auto* button = dynamic_cast<juce::TextButton*> (child))
                     {
-                        if (button->getButtonText() == "FLOAT")
+                        if (button->getButtonText() == "Float")
                             floatButton = button;
-                        hasCross = hasCross || button->getButtonText() == juce::String (juce::CharPointer_UTF8 ("\xc3\x97"));
+                        hasCross = hasCross || button->getButtonText() == "Close";
                     }
             const auto dockedBounds = panel != nullptr ? panel->getBounds() : juce::Rectangle<int>();
             expect (boxes.empty() && panel != nullptr && dockedBounds.getWidth() > 900 && dockedBounds.getY() >= 46 && floatButton != nullptr && hasCross,
-                    "the scope docks over the page with FLOAT and a cross, without quality or oversampling controls ("
+                    "the scope docks over the page with Float and a cross, without quality or oversampling controls ("
                         + dockedBounds.toString() + ")");
             if (floatButton != nullptr)
             {
@@ -722,8 +722,8 @@ void runSmallThingsTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioPr
                 const auto dockText = floatButton->getButtonText();
                 floatButton->triggerClick();
                 settle (100);
-                expect (floating.getWidth() < 600 && floating.getY() > 56 && dockText == "DOCK" && panel->getBounds() == dockedBounds,
-                        "FLOAT makes the scope a small panel, DOCK puts it back (" + floating.toString() + ")");
+                expect (floating.getWidth() < 600 && floating.getY() > 56 && dockText == "Dock" && panel->getBounds() == dockedBounds,
+                        "Float makes the scope a small panel, Dock puts it back (" + floating.toString() + ")");
             }
             scope->resetPeaks();
             juce::AudioBuffer<float> audio (2, 512);
@@ -756,7 +756,7 @@ void runSmallThingsTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioPr
         editor.setScopeOpen (false);
         settle (100);
 
-        // WINDOW pops the scope out beside the synth (step 14, S23), so it
+        // Own window pops the scope out beside the synth (step 14, S23), so it
         // covers no page. (A real top-level window can't open under xvfb,
         // which has no window manager: unit-level checks, as for menus.)
         {
@@ -765,11 +765,11 @@ void runSmallThingsTests (IlanaSynthAudioProcessor& processor, IlanaSynthAudioPr
             juce::TextButton* windowButton = nullptr;
             if (auto* shown = findChild<ScopeDisplay> (editor); shown != nullptr && shown->getParentComponent() != nullptr)
                 for (auto* child : shown->getParentComponent()->getChildren())
-                    if (auto* button = dynamic_cast<juce::TextButton*> (child); button != nullptr && button->getButtonText() == "WINDOW")
+                    if (auto* button = dynamic_cast<juce::TextButton*> (child); button != nullptr && button->getButtonText() == "Own window")
                         windowButton = button;
             expect (windowButton != nullptr && visibleInTree (windowButton) && windowButton->getTooltip().contains ("own window"),
-                    "the scope panel has WINDOW, which opens it in its own window");
-            expect (! editor.isScopeWindowOpen(), "the scope opens in the page until WINDOW is clicked");
+                    "the scope panel has Own window, which opens it in its own window");
+            expect (! editor.isScopeWindowOpen(), "the scope opens in the page until that is clicked");
             editor.setScopeOpen (false);
             settle (100);
             expect (! editor.isScopeOpen(), "the scope closes");

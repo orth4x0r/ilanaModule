@@ -101,6 +101,60 @@ inline void runOscSlotUiTests (IlanaSynthAudioProcessor& processor, IlanaSynthAu
     expect (columns, "PLAY shows three columns");
     if (! columns)
         return;
+
+    // 2D | 3D on a column's picture (ilana 2026-12-26, "2d view for oscillators is gone"): each word picks its view, a
+    // click on the picture turns it over, and the choice is there again when the column is made again.
+    {
+        std::vector<WaveDisplay*> waves;
+        findAll<WaveDisplay> (editor, waves);
+        WaveDisplay* wave = nullptr;
+        for (auto* candidate : waves)
+            if (visibleInTree (candidate) && candidate->isColumn() && candidate->getOscIndex() == 0)
+                wave = candidate;
+        expect (wave != nullptr && wave->canShowFrames(), "OSC 1's column shows a table with frames");
+        if (wave != nullptr && wave->canShowFrames())
+        {
+            const auto click = [&] (juce::Point<float> at) { drag (editor, editor.getLocalPoint (wave, at), editor.getLocalPoint (wave, at)); settle (60); };
+            const auto first = wave->getColumnView();
+            juce::StringArray seen;
+            for (const auto threeD : { false, true, false })
+            {
+                click (wave->getColumnViewTarget (threeD));
+                seen.add (juce::String (wave->getColumnView()));
+            }
+            expect (first == 1 && seen.joinIntoString (",") == "0,1,0", "2D and 3D on the picture each pick their view (opened on " + juce::String (first) + ", then " + seen.joinIntoString (",") + ")");
+            wave->setColumn (false);
+            wave->setColumn (true);
+            expect (wave->getColumnView() == 0, "the column opens again on the view it was left on");
+            click (wave->getLocalBounds().toFloat().getCentre());
+            expect (wave->getColumnView() == 1, "a click on the picture turns it from 2D to 3D");
+            wave->setColumnView (2);
+            click (wave->getColumnViewTarget (false));
+            expect (wave->getColumnView() == 0, "from the harmonics, 2D goes to the one cycle");
+            wave->setColumnView (1);
+        }
+    }
+
+    // A wavetable tuned as a ratio shows RATIO where SEMI stood.
+    {
+        const auto tune = [&processor] (float value)
+        {
+            auto* parameter = processor.apvts.getParameter ("osc1_tune");
+            parameter->setValueNotifyingHost (parameter->convertTo0to1 (value));
+            settle (300);
+        };
+        const auto shown = [&editor] (const char* id)
+        {
+            std::vector<KnobControl*> knobs;
+            findAll<KnobControl> (editor, knobs);
+            return std::any_of (knobs.begin(), knobs.end(), [id] (KnobControl* knob) { return knob->getParameterId() == id && visibleInTree (knob); });
+        };
+        tune (1.0f);
+        expect (shown ("osc1_ratio") && ! shown ("osc1_semi"), "tuned as a ratio, OSC 1's column has RATIO in SEMI's place");
+        tune (0.0f);
+        expect (shown ("osc1_semi") && ! shown ("osc1_ratio"), "back on semitones, SEMI is back");
+    }
+
     const auto at = [&] (int osc, float across) // a point on that column's header line, `across` of its width
     {
         const auto card = page->getCardBounds (osc).toFloat();

@@ -174,6 +174,11 @@ public:
     // the frame count at its right, a frame slider along its foot (WaveDisplayColumn.h draws a table so).
     void setColumn (bool shouldBeColumn);
     bool isColumn() const { return column; }
+    // A column's view: 0 the one cycle (2D), 1 every frame (3D), 2 the harmonics. Kept per oscillator in the settings.
+    void setColumnView (int view);
+    int getColumnView() const { return shownViewMode(); }
+    bool canShowFrames() const { return isTableMode() && ! subTableMapping && ! isStaticTable (processorRef.getWavetable (resolveTableIndex())); }
+    juce::Point<float> getColumnViewTarget (bool threeD) const { return columnViewSegment (threeD).getCentre().toFloat(); } // (for the UI tests)
 
     // The trace and the view pills in another colour (colour coding).
     void setTraceColour (juce::Colour colour)
@@ -690,7 +695,7 @@ public:
         juce::PopupMenu menu;
         addSliceItems (menu, -1);
         juce::Component::SafePointer<WaveDisplay> safeThis (this);
-        menu.showMenuAsync (IlanaTheme::menuOptions (&target),
+        MenuLook::show (menu, IlanaTheme::menuOptions (&target),
                             [safeThis] (int result)
                             {
                                 if (safeThis != nullptr && result >= sliceItemBase && result < sliceItemBase + 1000)
@@ -770,7 +775,7 @@ public:
 
         juce::Component::SafePointer<WaveDisplay> safeThis (this);
 
-        menu.showMenuAsync (IlanaTheme::menuOptions (&target),
+        MenuLook::show (menu, IlanaTheme::menuOptions (&target),
                             [safeThis, paramId, presets, slice] (int result)
                             {
                                 if (safeThis == nullptr || result <= 0)
@@ -895,7 +900,10 @@ public:
 
         if ((compact || slim) && dragging && isTableMode() && ! subTableMapping && ! event.mouseWasDraggedSinceMouseDown())
         {
-            stack3d = ! stack3d;
+            if (column)
+                setColumnView (shownViewMode() == 1 ? 0 : 1);
+            else
+                stack3d = ! stack3d;
             updateViewButtons();
             repaint();
         }
@@ -3497,7 +3505,9 @@ private:
             const auto areas = slimAreas();
             const auto at = event.getPosition();
 
-            if (areas.view.contains (at))
+            if (column && areas.view.contains (at))
+                setColumnView (columnViewSegment (true).contains (at) ? 1 : 0);
+            else if (areas.view.contains (at))
             {
                 viewPicked = true;
                 pickedTable = resolveTableIndex();
@@ -3662,6 +3672,8 @@ private:
     void paintColumn (juce::Graphics& g) const;
     void drawColumnStack (juce::Graphics& g, const Wavetable* table, juce::Rectangle<float> plot) const;
     SlimAreas columnAreas() const;
+    juce::Rectangle<int> columnViewSegment (bool threeD) const;
+    juce::String columnViewKey() const { return "oscPicture" + juce::String (oscIndex + 1); }
     bool column = false;
     static constexpr int columnHeader = 24;
     mutable juce::Image stackImage;
@@ -3719,7 +3731,7 @@ private:
     static constexpr const char* tableTooltip =
         "Drag across to scrub the frame.\n"
         "With a WARP chosen, drag up or down for its amount (shift: fine, double-click: zero).\n"
-        "WAVE / 3D / SPEC above it switch the view; the arrows and the name pick the table.\n"
+        "Click it to turn between one cycle (2D) and every frame (3D); the arrows and the name pick the table.\n"
         "Drop a wav to switch this oscillator to Sample.";
     std::unique_ptr<juce::FileChooser> fileChooser;
 };

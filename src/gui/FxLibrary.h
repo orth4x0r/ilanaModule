@@ -7,6 +7,7 @@
 #include "../dsp/airwindows/DelaySync.h"
 #include "FxGlyphs.h"
 #include "IlanaLookAndFeel.h"
+#include "WindowParts.h"
 #include "FxDisplays.h"
 #include "HeaderWidgets.h"
 
@@ -355,7 +356,7 @@ public:
 
     // Called after a pick (the call-out closes itself with it).
     std::function<void()> afterPick;
-    // The REMOVE EFFECT button's action (shown while replacing a slot's effect).
+    // The Remove effect button's action (shown while replacing a slot's effect).
     std::function<void()> onRemove;
     // Called as the view goes (its call-out closed).
     std::function<void()> onGone;
@@ -393,7 +394,7 @@ public:
     }
 
     // Replacing a slot's effect (its type button) rather than adding one:
-    // slot -1 is adding. The slot's own effect shows its badge; REMOVE EFFECT
+    // slot -1 is adding. The slot's own effect shows its badge; Remove effect
     // joins the row under the columns.
     void setReplacing (int slot, int type)
     {
@@ -523,7 +524,7 @@ public:
         }
 
         // The row under the columns: More Airwindows (while a patch uses it),
-        // the AIRWINDOWS legend and, replacing a slot's effect, REMOVE EFFECT.
+        // the AIRWINDOWS legend and, replacing a slot's effect, Remove effect.
         auto footer = juce::Rectangle<int> (area.getX(), *std::max_element (y.begin(), y.end()) - rowGap + footerGap,
                                             area.getWidth(), entryHeight);
         if (removeButton.isVisible())
@@ -554,13 +555,13 @@ private:
     std::function<int (int)> slotOf;
     std::function<void (int)> onPick;
     std::vector<std::unique_ptr<FxLibraryButton>> buttons;
-    juce::TextButton removeButton { "REMOVE EFFECT" };
+    WindowParts::ActionButton removeButton { "Remove effect" };
     std::vector<Heading> headings;
     juce::BorderSize<int> padding;
     int replacingSlot = -1, replacedType = 0;
 };
 
-// The picker's call-out, drawn as the mockup's: ink 3 with an ink 5 edge,
+// The picker's call-out, a plain card with no edge,
 // 12 px corners and a soft shadow (the editor's own look otherwise, so the
 // tooltips and the REMOVE button inside match the page).
 class FxPickerLook : public IlanaLookAndFeel
@@ -572,10 +573,8 @@ public:
     void drawCallOutBoxBackground (juce::CallOutBox&, juce::Graphics& g, const juce::Path& path, juce::Image&) override
     {
         juce::DropShadow (juce::Colours::black.withAlpha (0.6f), 24, { 0, 10 }).drawForPath (g, path);
-        g.setColour (IlanaTheme::Ui::raised);
+        g.setColour (IlanaTheme::Ui::panel); // (the page's cards: the tiles on it are the raised ones)
         g.fillPath (path);
-        g.setColour (IlanaTheme::Ui::hover);
-        g.strokePath (path, juce::PathStrokeType (1.0f));
     }
 };
 

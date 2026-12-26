@@ -8,6 +8,7 @@
 // PopupMenu of the box's items opened inside the editor (IlanaTheme::menuOptions).
 #pragma once
 
+#include "gui/MenuLook.h"
 #include "gui/MenuParent.h"
 #include "gui/OwnMenuBox.h"
 
@@ -25,7 +26,7 @@ public:
             for (juce::PopupMenu::MenuItemIterator it (menu, true); it.next();)
                 if (it.getItem().itemID != 0) it.getItem().isTicked = it.getItem().itemID == selected;
             menu.setLookAndFeel (&getLookAndFeel());
-            menu.showMenuAsync (IlanaTheme::menuOptions (this)
+            MenuLook::show (menu, IlanaTheme::menuOptions (this)
                                     .withMinimumWidth (getWidth())
                                     .withMaximumNumColumns (1)
                                     .withInitiallySelectedItem (selected)

@@ -10,10 +10,11 @@
 
 namespace ilm
 {
-inline juce::MouseEvent handEvent (juce::Component& on, juce::Component& world, juce::Point<float> at, juce::Point<float> downAt)
+inline juce::MouseEvent handEvent (juce::Component& on, juce::Component& world, juce::Point<float> at, juce::Point<float> downAt,
+                                   juce::ModifierKeys mods = juce::ModifierKeys::leftButtonModifier)
 {
     const auto local = on.getLocalPoint (&world, at), localDown = on.getLocalPoint (&world, downAt);
-    return { juce::Desktop::getInstance().getMainMouseSource(), local, juce::ModifierKeys::leftButtonModifier, juce::MouseInputSource::defaultPressure,
+    return { juce::Desktop::getInstance().getMainMouseSource(), local, mods, juce::MouseInputSource::defaultPressure,
              juce::MouseInputSource::defaultOrientation, juce::MouseInputSource::defaultRotation, juce::MouseInputSource::defaultTiltX,
              juce::MouseInputSource::defaultTiltY, &on, &on, juce::Time::getCurrentTime(), localDown, juce::Time::getCurrentTime(), 1, at != downAt };
 }

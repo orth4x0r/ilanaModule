@@ -1,7 +1,10 @@
 #include "GroupView.h"
+#include "NamePanel.h"
 #include "BoxView.h"
 
 #include "gui/IlanaLookAndFeel.h"
+#include "gui/ConfirmOverlay.h"
+#include "gui/MenuLook.h"
 
 namespace ilm
 {
@@ -209,6 +212,10 @@ void GroupView::mouseDoubleClick (const juce::MouseEvent&) { canvas.setFolded (i
 void GroupView::menu()
 {
     juce::PopupMenu m;
+    int boxes = 0;
+    for (const auto& g : canvas.getHost().currentPatch().groups)
+        if (g.id == id) boxes = (int) g.members.size();
+    MenuLook::addTitle (m, juce::String (name), tint, juce::String (boxes) + (boxes == 1 ? " box" : " boxes"));
     m.addItem (1, folded ? "Open" : "Fold");
     m.addItem (2, "Rename...");
     juce::PopupMenu colours;
@@ -229,7 +236,7 @@ void GroupView::menu()
     const bool wasFolded = folded;
     const bool wasSplit = split;
     const auto oldName = name;
-    m.showMenuAsync (IlanaTheme::menuOptions (this).withMousePosition(), [safeCanvas, groupId, wasFolded, wasSplit, oldName, safe] (int r)
+    MenuLook::show (m, IlanaTheme::menuOptions (this).withMousePosition(), [safeCanvas, groupId, wasFolded, wasSplit, oldName, safe] (int r)
     {
         auto* cv = safeCanvas.getComponent();
         if (cv == nullptr) return;
@@ -241,20 +248,18 @@ void GroupView::menu()
         {
             std::string savedAs;
             const bool ok = cv->saveGroupToLibrary (groupId, savedAs);
-            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::NoIcon, ok ? "Saved to the library" : "Not saved",
-                                                    ok ? juce::String ("\"" + savedAs + "\" is in the library under SAVED GROUPS.")
-                                                       : juce::String ("The group could not be written to the Groups folder."));
+            ConfirmOverlay::tell (cv, ok ? "Saved to the library" : "Not saved",
+                                  ok ? juce::String (savedAs) + " is in the library, under Saved groups." : juce::String ("The group could not be written to the Groups folder."));
         }
         if (r == 2 && safe != nullptr)
         {
-            auto* box = new juce::AlertWindow ("Rename group", {}, juce::MessageBoxIconType::NoIcon, safe.getComponent());
-            box->addTextEditor ("name", oldName);
-            box->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
-            box->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-            box->enterModalState (true, juce::ModalCallbackFunction::create ([safeCanvas, groupId, box] (int result)
+            auto* host = IlanaTheme::calloutParent (*safe);
+            auto panel = std::make_unique<NamePanel> ("Rename group", juce::String (oldName), [safeCanvas, groupId] (const juce::String& text)
             {
-                if (result == 1 && safeCanvas != nullptr) safeCanvas->renameGroup (groupId, box->getTextEditorContents ("name").toStdString());
-            }), true);
+                if (safeCanvas != nullptr) safeCanvas->renameGroup (groupId, text.toStdString());
+            });
+            const auto at = host->getLocalArea (safe.getComponent(), safe->getLocalBounds()).getIntersection (host->getLocalBounds());
+            juce::CallOutBox::launchAsynchronously (std::move (panel), at.withHeight (juce::jmin (at.getHeight(), 24)), host);
         }
     });
 }

@@ -688,7 +688,7 @@ void uiGroup_M5_PAGES (UiCtx& ctx)
                     std::vector<juce::TextButton*> modeButtons;
                     findAll<juce::TextButton> (*tableEditor, modeButtons);
                     for (auto* button : modeButtons)
-                        if (button->getButtonText() == "SPECTRUM")
+                        if (button->getButtonText() == "Harmonics")
                             button->triggerClick();
                     settle (50);
                     {
@@ -909,7 +909,7 @@ void uiGroup_UNDO_DRAWN (UiCtx& ctx)
             // UI review 6: one dirty state. If the dialog asks, the header
             // says EDITED; and it offers to save first.
             expect (pages->isEditedBadgeShown(), "when the dialog asks, the header's EDITED badge shows");
-            expect (confirm->hasAlternative() && confirm->getAlternativeText() == "SAVE AS... AND LOAD",
+            expect (confirm->hasAlternative() && confirm->getAlternativeText() == "Save as... and load",
                     "the dialog offers Save as and load on a factory preset (" + confirm->getAlternativeText() + ")");
 
             // Save and load on a factory preset opens Save As; cancelling
@@ -1864,8 +1864,8 @@ void uiGroup_LFO_CARD (UiCtx& ctx)
         findAll<juce::TextButton> (lfoRoot, buttons);
         auto fireShown = false;
         for (auto* button : buttons)
-            fireShown = fireShown || (button->getButtonText() == "FIRE" && button->isVisible());
-        expect (fireShown, "the card has a FIRE button");
+            fireShown = fireShown || (button->getButtonText() == "Fire" && button->isVisible());
+        expect (fireShown, "the card has a Fire button");
 
         setShape (LfoSimShapes::Bounce);
         settle (300);
@@ -1931,7 +1931,7 @@ void uiGroup_LFO_CARD (UiCtx& ctx)
                         && onNote.contains ("OUT 2") && onNote.length() < 48,
                     "an LFO's caption says where it runs and when it restarts, the same words for plain and simulated shapes ('"
                         + plainCaption + "' / '" + onNote + "' / '" + free + "')");
-            expect (plainSwitch == "RETRIG" && simSwitch == "VOICE",
+            expect (plainSwitch == "Retrig" && simSwitch == "Voice",
                     "the run switch reads RETRIG on a plain shape and VOICE on a simulated one, beside its TRIGGER ('" + plainSwitch
                         + "' / '" + simSwitch + "')");
             settle (200);

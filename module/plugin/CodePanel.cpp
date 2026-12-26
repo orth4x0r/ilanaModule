@@ -27,9 +27,9 @@ CodePanel::CodePanel (const std::string& code, std::function<void (const std::st
     editor.setColourScheme (cs);
     editor.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 15.0f, juce::Font::plain));
     editor.setTabSize (4, true);
-    editor.setColour (juce::CodeEditorComponent::backgroundColourId, Ui::panel.darker (0.3f));
+    editor.setColour (juce::CodeEditorComponent::backgroundColourId, Ui::well);
     editor.setColour (juce::CodeEditorComponent::defaultTextColourId, Ui::text);
-    editor.setColour (juce::CodeEditorComponent::lineNumberBackgroundId, Ui::panel.darker (0.4f));
+    editor.setColour (juce::CodeEditorComponent::lineNumberBackgroundId, Ui::well);
     editor.setColour (juce::CodeEditorComponent::lineNumberTextId, Ui::text3);
     editor.setColour (juce::CodeEditorComponent::highlightColourId, accent().withAlpha (0.3f));
     editor.setColour (juce::CaretComponent::caretColourId, accent());
@@ -62,7 +62,7 @@ void CodePanel::timerCallback()
 
 void CodePanel::resized()
 {
-    auto r = getLocalBounds().reduced (10);
+    auto r = getLocalBounds().reduced (Space::s12);
     auto bottom = r.removeFromBottom (34);
     apply.setBounds (bottom.removeFromRight (110).reduced (0, 3));
     r.removeFromBottom (6);
@@ -71,14 +71,14 @@ void CodePanel::resized()
 
 void CodePanel::paint (juce::Graphics& g)
 {
-    g.fillAll (Ui::panel);
-    auto r = getLocalBounds().reduced (10).removeFromBottom (34).withTrimmedRight (120);
+    WindowParts::paintWell (g, editor.getBounds().toFloat().expanded (4.0f));
+    auto r = getLocalBounds().reduced (Space::s12).removeFromBottom (34).withTrimmedRight (120);
     const bool bad = status.startsWith ("ERROR");
     g.setColour (bad ? juce::Colour (0xffff6b6b) : Ui::text3);
-    g.setFont (font (TextSize::label, true));
-    const auto shown = status.isEmpty() ? juce::String ("not applied yet")
-                     : status == "NATIVE" ? juce::String ("COMPILED (native code)")
-                     : status == "INTERP" ? juce::String ("COMPILED (interpreter, native code on the way)")
+    g.setFont (font (WindowParts::textSize));
+    const auto shown = status.isEmpty() ? juce::String ("Not applied yet")
+                     : status == "NATIVE" ? juce::String ("Compiled, native code")
+                     : status == "INTERP" ? juce::String ("Compiled, native code on the way")
                      : status;
     g.drawFittedText (shown, r, juce::Justification::centredLeft, 2);
 }

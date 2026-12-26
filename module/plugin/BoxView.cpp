@@ -11,6 +11,7 @@
 #include "gui/HeldSliderAttachment.h"
 #include "dsp/FmAlgorithms.h"
 #include "gui/IlanaLookAndFeel.h"
+#include "gui/MenuLook.h"
 
 #include <algorithm>
 #include <cmath>
@@ -747,16 +748,17 @@ void BoxView::hiddenMenu()
         };
         return rank (a) < rank (b);
     });
+    MenuLook::addTitle (m, title, tint, juce::String ((int) ids.size()) + " hidden");
     m.addItem (1, "Show all " + juce::String ((int) ids.size()));
     for (size_t i = 0; i < ids.size(); ++i)
     {
         const auto section = sectionOf (*kind, ids[i]);
-        if (section != last) { if (! section.empty()) m.addSectionHeader (juce::String (section).toUpperCase()); else m.addSeparator(); }
+        if (section != last) { if (! section.empty()) m.addSectionHeader (juce::String (section)); else m.addSeparator(); }
         last = section;
         m.addItem (10 + (int) i, juce::String (paramLabel (*kind, kind->paramIndex (ids[i]), valueOf)));
     }
     juce::Component::SafePointer<BoxView> safe (this);
-    m.showMenuAsync (menuOptions (this).withMousePosition(), [safe, ids] (int r)
+    MenuLook::show (m, menuOptions (this).withMousePosition(), [safe, ids] (int r)
     {
         if (safe == nullptr || r <= 0) return;
         if (r == 1) { safe->showEverything(); return; }
@@ -1245,6 +1247,7 @@ void BoxView::mouseUp (const juce::MouseEvent& e)
 void BoxView::boxMenu()
 {
     juce::PopupMenu m;
+    MenuLook::addTitle (m, title, tint, perNote ? "Per note" : "Once");
     if (kind->canSwitch()) m.addItem (1, perNote ? "Run once (summed)" : "Run per note");
     if (! hiddenParams.empty()) m.addItem (8, "Show every control");
     if (! asked.empty()) m.addItem (9, "Hide unused controls");
@@ -1258,7 +1261,7 @@ void BoxView::boxMenu()
         for (int c = 0; c < Capture::numSlots; ++c)
             captures.addItem (200 + c, "Capture " + juce::String (c + 1), true, data == Capture::dataForSlot (c));
         captures.addSeparator();
-        captures.addItem (199, "Off (play the TABLE knob)", Capture::slotFromData (data) >= 0);
+        captures.addItem (199, "Off (the Table knob plays)", Capture::slotFromData (data) >= 0);
         m.addSubMenu ("Play a capture", captures);
     }
     {
@@ -1277,7 +1280,7 @@ void BoxView::boxMenu()
     juce::Component::SafePointer<BoxView> safe (this);
     juce::Component::SafePointer<Canvas> safeCanvas (&canvas); // (the menu may outlive the editor)
     const int boxId = id;
-    m.showMenuAsync (menuOptions (this).withMousePosition(), [safeCanvas, boxId, safe, pickedNow, inGroup] (int r)
+    MenuLook::show (m, menuOptions (this).withMousePosition(), [safeCanvas, boxId, safe, pickedNow, inGroup] (int r)
     {
         auto* cv = safeCanvas.getComponent();
         if (cv == nullptr) return;

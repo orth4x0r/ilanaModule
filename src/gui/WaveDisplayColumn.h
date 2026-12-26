@@ -9,22 +9,46 @@ inline void WaveDisplay::setColumn (bool shouldBeColumn)
         return;
 
     column = shouldBeColumn;
-    // (A column shows the stack of frames; a click on the picture turns it to the one cycle and back.)
-    stack3d = shouldBeColumn;
+    // (A column opens on the view it was left on, the stack of frames the first time.)
+    const auto* settings = tableBrowserSettings();
+    const auto view = ! shouldBeColumn ? 0 : settings != nullptr ? settings->getIntValue (columnViewKey(), 1) : 1;
+    stack3d = view == 1;
+    viewMode = view == 2 ? 2 : 0;
     modeEpoch = ~(juce::uint64) 0;
     resized();
     repaint();
 }
 
-// The name, then ‹ ›; at the right the frame count, and before it (while the mouse is on the picture) the view.
+inline void WaveDisplay::setColumnView (int view)
+{
+    stack3d = view == 1;
+    viewMode = view == 2 ? 2 : 0;
+    if (auto* settings = tableBrowserSettings())
+        settings->setValue (columnViewKey(), juce::jlimit (0, 2, view));
+    updateViewButtons();
+    repaint();
+}
+
+inline juce::Rectangle<int> WaveDisplay::columnViewSegment (bool threeD) const
+{
+    auto area = columnAreas().view;
+    const auto left = area.removeFromLeft (area.getWidth() / 2);
+    return threeD ? area : left;
+}
+
+// The name, then ‹ ›; at the right the frame count, and before it the 2D | 3D switch (a table whose frames differ).
 inline WaveDisplay::SlimAreas WaveDisplay::columnAreas() const
 {
     using namespace IlanaTheme;
     auto line = getLocalBounds().removeFromTop (columnHeader).reduced (Space::s12, 0);
     SlimAreas areas;
     const auto nameW = juce::GlyphArrangement::getStringWidthInt (juce::Font (font (TextSize::body + 1.5f, true)), getTableName()) + 2;
-    line.removeFromRight (56); // off-grid (the frame count)
-    areas.view = line.removeFromRight (34).withSizeKeepingCentre (32, 16); // off-grid
+    if (canShowFrames())
+    {
+        line.removeFromRight (52); // off-grid (the frame count)
+        areas.view = line.removeFromRight (52).withSizeKeepingCentre (52, 18); // off-grid
+        line.removeFromRight (Space::s4);
+    }
     areas.name = line.removeFromLeft (juce::jlimit (0, juce::jmax (0, line.getWidth() - 34), nameW)); // off-grid
     line.removeFromLeft (Space::s4);
     areas.previous = line.removeFromLeft (14); // off-grid
@@ -93,16 +117,21 @@ inline void WaveDisplay::paintColumn (juce::Graphics& g) const
                     countArea, juce::Justification::centredRight, false);
     }
 
-    if (hovered || view == 2)
-    {
-        static const char* const names[] { "WAVE", "3D", "SPEC" };
-        const auto chip = areas.view.toFloat();
-        g.setColour (Ui::raised);
-        g.fillRoundedRectangle (chip, 4.0f);
-        g.setColour (Ui::text2);
-        g.setFont (font (TextSize::tiny));
-        drawFitted (g, names[juce::jlimit (0, 2, view)], areas.view, juce::Justification::centred, 1);
-    }
+    // 2D | 3D, always in sight; the one shown is filled. (The harmonics, from the "..." menu, light neither.)
+    if (moving)
+        for (const auto threeD : { false, true })
+        {
+            const auto segment = columnViewSegment (threeD);
+            const auto on = view == (threeD ? 1 : 0);
+            if (on)
+            {
+                g.setColour (Ui::hover);
+                g.fillRoundedRectangle (segment.toFloat(), 5.0f);
+            }
+            g.setColour (on ? Ui::text : Ui::text2);
+            g.setFont (font (TextSize::minInteractive, on));
+            drawFitted (g, threeD ? "3D" : "2D", segment, juce::Justification::centred, 1);
+        }
 
     // The frame slider: the routes into FRAME lie on it.
     if (moving)

@@ -4,6 +4,7 @@
 
 #include "AnimationUtils.h"
 #include "IlanaLookAndFeel.h"
+#include "WindowParts.h"
 #include "../dsp/FilterUnit.h"
 
 class TutorialOverlay : public juce::Component,
@@ -27,6 +28,7 @@ public:
     {
         static const std::vector<NewFeature> list {
             // (Newest first. UI review 30: the list had stopped at October's work.)
+            { "NEW MENUS + WINDOWS", "MAIN", "The preset picker, the wavetables, the right-click menus and every pop-up in the pages' new look. The wavetables open over the page, and a click plays one." },
             { "SIDE BY SIDE", "MAIN", "PLAY has a column for each oscillator, with a slider under them past three. All controls, in a column's ... menu, opens the rest." },
             { "VITAL + SERUM 2 IMPORT", "MAIN", "The preset menu imports .vital and .SerumPreset files (pick several at once), or drop one on the window." },
             { "MODAL ENGINE", "MAIN", "The Physical card's advanced switch: build an instrument from exciter, string and body parts, the fitted piano and guitar ones included." },
@@ -45,8 +47,8 @@ public:
             { "FRAME BLEND", "MAIN", "In a wavetable's ... menu on PLAY: Crossfade between frames, Spectral (the harmonics glide) or Stepped." },
             { "FULL-RANGE MODULATION", "MATRIX", "A route at 100 % now sweeps the knob's whole range. Old routes were rescaled and sound the same." },
             { "CLICK + LOOSE", "MAIN", "CLICK takes the slap out of a pluck (the EXCITER row); LOOSE, in the dock's STEREO pop-up, detunes every note a little." },
-            { "447 WAVETABLES", "MAIN", "The Surge XT packs are factory tables now; LIBRARY in the table browser loads your own." },
-            { "DX7 BANKS + OPERATOR ENV", "FM", "288 DX7 voices load as normal presets (find them by sound in the browser, or under its DX7 chip); "
+            { "447 WAVETABLES", "MAIN", "The Surge XT packs are factory tables now; Your library, in the wavetables' window, loads your own." },
+            { "DX7 BANKS + OPERATOR ENV", "FM", "288 DX7 voices load as normal presets (find them by sound in the browser, or under Bank); "
                                                 "any oscillator can use the DX7's envelope (ENVELOPE: Operator Env). Import more .syx banks from the browser." },
             { "AIRWINDOWS", "FX", "Airwindows effect modules (their delays sync to tempo), and character filters in the FILTER band's TYPE menu." },
             { juce::String (FilterType::Count) + " FILTERS", "MAIN", "The filter list, grouped by family in the FILTER band's type menu." },
@@ -75,14 +77,11 @@ public:
 
     TutorialOverlay()
     {
-        closeButton.setButtonText ("GOT IT");
         closeButton.onClick = [this] { dismiss(); };
 
-        dontShowAgain.setButtonText ("Don't show this again");
-        // Unticked: GOT IT alone brings the tour back next time; ticking
+        // Unticked: Got it alone brings the tour back next time; ticking
         // it is a choice (UI review 5).
         dontShowAgain.setToggleState (false, juce::dontSendNotification);
-        dontShowAgain.setColour (juce::ToggleButton::textColourId, IlanaTheme::Ui::text2);
 
         addAndMakeVisible (closeButton);
         addAndMakeVisible (dontShowAgain);
@@ -90,7 +89,7 @@ public:
 
     std::function<void (bool dontShowAgain)> onDismiss;
 
-    // GOT IT, or Esc: close, honouring "Don't show this again".
+    // Got it, or Esc: close, honouring "Don't show this again".
     void dismiss()
     {
         const auto dontShow = dontShowAgain.getToggleState();
@@ -159,8 +158,8 @@ public:
     {
         auto area = panelBounds().reduced (28);
         auto bottom = area.removeFromBottom (40);
-        dontShowAgain.setBounds (bottom.removeFromLeft (220).reduced (0, 8).translated (IlanaLookAndFeel::tickBoxInset, 0));
-        closeButton.setBounds (bottom.removeFromRight (140).reduced (0, 2));
+        dontShowAgain.setBounds (bottom.removeFromLeft (dontShowAgain.preferredWidth()).withSizeKeepingCentre (dontShowAgain.preferredWidth(), 24)); // off-grid
+        closeButton.setBounds (bottom.removeFromRight (104).withSizeKeepingCentre (104, 30)); // off-grid
     }
 
     void visibilityChanged() override
@@ -170,11 +169,6 @@ public:
             backdrop = {};
             return;
         }
-
-        // The one button here: solid in the current accent, with white text,
-        // so it reads as the way on.
-        closeButton.setColour (juce::TextButton::buttonColourId, IlanaTheme::accent());
-        closeButton.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
 
         appear = 0.0f;
         newOpen = false;
@@ -213,14 +207,12 @@ public:
                                          panel.getCentreX(), panel.getCentreY()));
             g.setOpacity (juce::jlimit (0.0f, 1.0f, appear * 1.4f));
 
-            g.setColour (IlanaTheme::Ui::panel);
-            g.fillRoundedRectangle (panel, 10.0f);
-            g.setColour (IlanaTheme::accent().withAlpha (0.5f + 0.3f * (1.0f - appear)));
-            g.drawRoundedRectangle (panel.reduced (0.5f), 10.0f, 1.5f);
+            FloatShadow::paintUnder (g, panel, WindowParts::radius);
+            WindowParts::paintCard (g, panel);
 
             auto area = panel.toNearestInt().reduced (28);
 
-            g.setColour (IlanaTheme::accent());
+            g.setColour (IlanaTheme::Ui::text);
             g.setFont (IlanaTheme::font (IlanaTheme::TextSize::hero, true));
             g.drawText ("Welcome to ilanaSynth", area.removeFromTop (34), juce::Justification::centredLeft);
 
@@ -230,7 +222,7 @@ public:
                         area.removeFromTop (18), juce::Justification::centredLeft);
 
             area.removeFromTop (14);
-            area.removeFromBottom (44); // GOT IT and the checkbox
+            area.removeFromBottom (44); // Got it and the switch
 
             // Shortcuts, then what's new, along the bottom; the tips fill the rest.
             auto shortcuts = area.removeFromBottom (18);
@@ -244,7 +236,7 @@ public:
 
             {
                 // A disclosure: the pills are behind it (review 9, S9-20).
-                drawDisclosure (g, newBand.removeFromTop (22), "WHAT'S NEW IN " + juce::String (whatsNewVersion),
+                drawDisclosure (g, newBand.removeFromTop (22), "What's new in " + juce::String (whatsNewVersion),
                                 newOpen ? "click one to open its page" : "click to show", newOpen, headingHover);
 
                 const auto font = IlanaTheme::font (IlanaTheme::TextSize::label, true);
@@ -256,19 +248,15 @@ public:
                     const auto chip = chips[i];
                     const auto hover = (int) i == hoverChip;
 
-                    // Neutral chips with an accent edge (source colours
-                    // mean sources everywhere else); a hovered one lights.
-                    g.setColour (hover ? IlanaTheme::Ui::raised.brighter (0.15f) : IlanaTheme::Ui::raised);
-                    g.fillRoundedRectangle (chip, chip.getHeight() * 0.5f);
-                    g.setColour (IlanaTheme::accent().withAlpha (hover ? 1.0f : 0.6f));
-                    g.drawRoundedRectangle (chip.reduced (0.5f), chip.getHeight() * 0.5f, 1.0f);
+                    g.setColour (IlanaTheme::Ui::hover.withAlpha (hover ? 1.0f : 0.6f));
+                    g.fillRoundedRectangle (chip, 7.0f);
                     g.setColour (IlanaTheme::Ui::text);
                     g.setFont (font);
                     g.drawText (features[i].label, chip, juce::Justification::centred);
                 }
             }
 
-            drawTipColumn (g, area, "START HERE", getTips());
+            drawTipColumn (g, area, "Start here", getTips());
 
             // The shortcuts as key caps and a word each (V12-29); the settings
             // menu, which has no key, is named last.
@@ -288,10 +276,8 @@ public:
                     {
                         const auto width = juce::GlyphArrangement::getStringWidth (capFont, shortcut.keys[k]) + 12.0f;
                         const auto cap = juce::Rectangle<float> (x, cy - 9.0f, width, 18.0f);
-                        g.setColour (IlanaTheme::Ui::raised);
-                        g.fillRoundedRectangle (cap, 4.0f);
-                        g.setColour (IlanaTheme::Ui::line.brighter (0.2f));
-                        g.drawRoundedRectangle (cap.reduced (0.5f), 4.0f, 1.0f);
+                        g.setColour (IlanaTheme::Ui::hover.withAlpha (0.75f));
+                        g.fillRoundedRectangle (cap, 5.0f);
                         g.setColour (IlanaTheme::Ui::text2);
                         g.setFont (capFont);
                         g.drawText (shortcut.keys[k], cap, juce::Justification::centred);
@@ -477,9 +463,9 @@ private:
         else
             triangle.addTriangle (arrow.getX() + 3.0f, arrow.getY() - 1.0f, arrow.getX() + 3.0f, arrow.getBottom() + 1.0f,
                                   arrow.getRight() - 2.0f, arrow.getCentreY());
-        g.setColour (hover ? IlanaTheme::Ui::text : IlanaTheme::accent());
+        g.setColour (hover ? IlanaTheme::Ui::text : IlanaTheme::Ui::text2);
         g.fillPath (triangle);
-        g.setColour (IlanaTheme::accent());
+        g.setColour (IlanaTheme::Ui::text);
         g.setFont (titleFont);
         g.drawText (title, heading.withTrimmedLeft (18), juce::Justification::centredLeft);
         g.setColour (IlanaTheme::Ui::text3);
@@ -493,10 +479,8 @@ private:
         const auto capFont = IlanaTheme::font (IlanaTheme::TextSize::label, true);
         const auto width = juce::GlyphArrangement::getStringWidth (capFont, key) + 12.0f;
         const auto cap = juce::Rectangle<float> (x, cy - 9.0f, width, 18.0f);
-        g.setColour (IlanaTheme::Ui::raised);
-        g.fillRoundedRectangle (cap, 4.0f);
-        g.setColour (IlanaTheme::Ui::line.brighter (0.2f));
-        g.drawRoundedRectangle (cap.reduced (0.5f), 4.0f, 1.0f);
+        g.setColour (IlanaTheme::Ui::hover.withAlpha (0.75f));
+        g.fillRoundedRectangle (cap, 5.0f);
         g.setColour (IlanaTheme::Ui::text2);
         g.setFont (capFont);
         g.drawText (key, cap, juce::Justification::centred);
@@ -507,7 +491,7 @@ private:
     // one column and what each does on one left edge after them.
     void drawMoves (juce::Graphics& g, juce::Rectangle<int> band) const
     {
-        drawDisclosure (g, band.removeFromTop (22), "MOUSE MOVES",
+        drawDisclosure (g, band.removeFromTop (22), "Mouse moves",
                         movesOpen ? "what right-click, double-click and Shift do" : "click to show", movesOpen, movesHover);
 
         if (! movesOpen)
@@ -586,7 +570,7 @@ private:
     static void drawTipColumn (juce::Graphics& g, juce::Rectangle<int> area, const juce::String& heading,
                                const juce::StringArray& tips)
     {
-        g.setColour (IlanaTheme::accent());
+        g.setColour (IlanaTheme::Ui::text);
         g.setFont (IlanaTheme::font (IlanaTheme::TextSize::body, true));
         g.drawText (heading, area.removeFromTop (20), juce::Justification::centredLeft);
 
@@ -630,8 +614,8 @@ private:
         }
     }
 
-    juce::TextButton closeButton;
-    juce::ToggleButton dontShowAgain;
+    WindowParts::ActionButton closeButton { "Got it", true };
+    WindowParts::WordSwitch dontShowAgain { "Don't show this again", true };
     float appear = 0.0f;
     int presetCount = 0;
     int hoverChip = -1;

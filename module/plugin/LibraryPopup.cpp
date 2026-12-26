@@ -2,6 +2,7 @@
 
 #include "BoxView.h"
 #include "gui/IlanaLookAndFeel.h"
+#include "gui/WindowParts.h"
 
 namespace ilm
 {
@@ -10,17 +11,11 @@ using namespace IlanaTheme;
 LibraryPopup::LibraryPopup (std::vector<std::string> savedGroups, std::function<void (const Entry&)> pickFn)
     : saved (std::move (savedGroups)), onPick (std::move (pickFn))
 {
-    search.setTextToShowWhenEmpty ("Search boxes...", Ui::text3);
-    search.setFont (font (TextSize::body));
+    WindowParts::styleSearch (search, "Search boxes", accent());
     search.onTextChange = [this] { setFilter (search.getText()); };
     search.onReturnKey = [this] { pickFirst(); };
     search.addKeyListener (this);
     search.onEscapeKey = [this] { if (auto* parent = findParentComponentOfClass<juce::CallOutBox>()) parent->dismiss(); };
-    search.setColour (juce::TextEditor::backgroundColourId, Ui::raised);
-    search.setColour (juce::TextEditor::outlineColourId, Ui::line);
-    search.setColour (juce::TextEditor::focusedOutlineColourId, accent().withAlpha (0.7f));
-    search.setColour (juce::TextEditor::textColourId, Ui::text);
-    search.setIndents (10, 7);
     addAndMakeVisible (search);
     list.setModel (this);
     list.setRowHeight (rowH);
@@ -131,7 +126,7 @@ void LibraryPopup::pick (const Entry& e)
 void LibraryPopup::resized()
 {
     auto r = getLocalBounds().reduced (6);
-    search.setBounds (r.removeFromTop (30));
+    search.setBounds (r.removeFromTop (30).withTrimmedLeft (28).withTrimmedRight (Space::s4).reduced (0, 3)); // (on the dark field, past its magnifier)
     r.removeFromTop (6);
     if (search.getText().trim().isNotEmpty()) r.removeFromBottom (hintH);
     list.setBounds (r);
@@ -139,17 +134,17 @@ void LibraryPopup::resized()
 
 void LibraryPopup::paint (juce::Graphics& g)
 {
-    g.fillAll (Ui::bg);
+    WindowParts::paintSearch (g, getLocalBounds().reduced (6).removeFromTop (30).toFloat());
     if (search.getText().trim().isEmpty()) return;
     // What Enter does, under the results.
     const auto hint = getLocalBounds().reduced (12, 6).removeFromBottom (hintH - 4);
-    g.setFont (font (TextSize::tiny, true).withKerningFactor (0.06f));
+    g.setFont (font (WindowParts::noteSize));
     g.setColour (Ui::text3);
     const int sel = list.getSelectedRow();
     if (sel < 0 || sel >= (int) entries.size() || entries[(size_t) sel].header)
-        g.drawText ("NOTHING MATCHES", hint, juce::Justification::centredLeft, false);
+        g.drawText ("Nothing matches", hint, juce::Justification::centredLeft, false);
     else
-        g.drawFittedText ("ENTER ADDS " + entries[(size_t) sel].text.toUpperCase() + "     UP / DOWN CHOOSES", hint, juce::Justification::centredLeft, 1, 0.9f);
+        g.drawFittedText ("Enter adds " + entries[(size_t) sel].text + juce::String::fromUTF8 ("    \xe2\x86\x91 \xe2\x86\x93 choose"), hint, juce::Justification::centredLeft, 1, 0.9f);
 }
 
 void LibraryPopup::selectedRowsChanged (int) { repaint(); }
@@ -167,17 +162,17 @@ void LibraryPopup::paintListBoxItem (int row, juce::Graphics& g, int width, int 
     }
     if (selected)
     {
-        g.setColour (accent().withAlpha (0.18f));
-        g.fillRoundedRectangle (juce::Rectangle<float> (2.0f, 1.0f, (float) width - 4.0f, (float) height - 2.0f), 4.0f);
+        g.setColour (Ui::hover.withAlpha (0.85f));
+        g.fillRoundedRectangle (juce::Rectangle<float> (2.0f, 1.0f, (float) width - 4.0f, (float) height - 2.0f), 6.5f);
     }
     // The box's own colour tag, its name, and (on the right) where it lives,
     // so a search result says what kind of box it is.
     const auto* kind = e.kindId.empty() ? nullptr : findKind (e.kindId);
     if (kind != nullptr) paintTag (g, { 14.0f, (float) height * 0.5f }, BoxView::colourFor (*kind));
     // (browsing, the section header above already says it)
-    auto where = search.getText().trim().isEmpty() ? juce::String() : kind != nullptr ? juce::String (kind->group.empty() ? kind->category : kind->group).toUpperCase() : juce::String ("SAVED");
-    g.setFont (font (TextSize::tiny, true).withKerningFactor (0.06f));
-    const int whereW = juce::GlyphArrangement::getStringWidthInt (juce::Font (font (TextSize::tiny, true).withKerningFactor (0.06f)), where) + 4;
+    auto where = search.getText().trim().isEmpty() ? juce::String() : kind != nullptr ? juce::String (kind->group.empty() ? kind->category : kind->group) : juce::String ("Saved");
+    g.setFont (font (WindowParts::noteSize));
+    const int whereW = WindowParts::textWidth (where, WindowParts::noteSize) + 4;
     g.setColour (Ui::text3);
     g.drawText (where, width - 10 - whereW, 0, whereW, height, juce::Justification::centredRight, false);
     g.setColour (Ui::text);

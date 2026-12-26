@@ -292,6 +292,7 @@ void closeSourcePopover (IlanaSynthAudioProcessorEditor& editor)
 #include "WorkflowUiTests.h"
 #include "BrowserAuditionUiTests.h"
 #include "DialogUiTests.h"
+#include "WindowUiTests.h"
 #include "FxLfoUiTests.h"
 #include "KnobGeometryUiTests.h"
 #include "FxCarouselUiTests.h"
@@ -395,6 +396,7 @@ const UiGroup uiGroups[] = {
             runBrowserAuditionUiTests (ctx.processor, *ctx.pages);
             runDialogUiTests (ctx.processor, *ctx.pages);
         } },
+    { "WINDOWS", [] (UiCtx& ctx) { runWindowUiTests (ctx.processor, *ctx.pages); } },
     { "FL", uiGroup_FL },
     { "FC", uiGroup_FC },
     { "POPUP_STACK", uiGroup_POPUP_STACK },
@@ -920,7 +922,7 @@ int main (int argc, char** argv)
                 const auto& item = items[i];
                 const juce::Rectangle<int> row (border, y, width - 2 * border, heights[i]);
                 if (item.header)
-                    lf.drawPopupMenuSectionHeader (g, row, item.text);
+                    lf.drawPopupMenuSectionHeader (g, row.reduced (border, 0), item.text);
                 else
                     lf.drawPopupMenuItem (g, row, item.separator, true, item.highlighted, item.ticked, item.sub, item.text, {}, nullptr, nullptr);
                 y += heights[i];
@@ -1110,12 +1112,12 @@ int main (int argc, char** argv)
                 }
             return false;
         };
-        clickButton (*editor, "EDIT TABLE");
+        pages->openWavetableEditor (0, IlanaTheme::oscColour (0));
         settle (400);
         if (auto* tableEditor = pages->getWavetableEditor())
         {
-            for (const auto& [button, name] : { std::pair<const char*, const char*> { "DRAW", "draw" },
-                                                { "SPECTRUM", "spectrum" }, { "FORMULA", "formula" } })
+            for (const auto& [button, name] : { std::pair<const char*, const char*> { "Draw", "draw" },
+                                                { "Harmonics", "spectrum" }, { "Formula", "formula" } })
             {
                 clickButton (*tableEditor, button);
                 settle (300);
@@ -1222,7 +1224,7 @@ int main (int argc, char** argv)
             for (juce::PopupMenu::MenuItemIterator it (menu); it.next();)
                 if (it.getItem().subMenu != nullptr && sub.getNumItems() == 0)
                     sub = *it.getItem().subMenu;
-            writePng (renderMenuSheet (lf, { { menu, 0 }, { sub, 1 } }, scale), "widgets-knob-menu.png");
+            writePng (renderMenuSheet (lf, { { menu, 0 }, { sub, 1 } }, scale, 240), "widgets-knob-menu.png");
 
             // The same menu with a routing's submenu open (its polarity).
             juce::PopupMenu route;
@@ -1230,14 +1232,14 @@ int main (int argc, char** argv)
             for (juce::PopupMenu::MenuItemIterator it (menu); it.next(); ++row)
                 if (it.getItem().subMenu != nullptr && route.getNumItems() == 0)
                     for (juce::PopupMenu::MenuItemIterator sub2 (*it.getItem().subMenu); sub2.next();)
-                        if (sub2.getItem().text == "Unipolar")
+                        if (sub2.getItem().text == "Up only")
                         {
                             route = *it.getItem().subMenu;
                             routeRow = row;
                             break;
                         }
             if (route.getNumItems() > 0)
-                writePng (renderMenuSheet (lf, { { menu, routeRow }, { route, -1 } }, scale), "widgets-knob-route-menu.png");
+                writePng (renderMenuSheet (lf, { { menu, routeRow }, { route, -1 } }, scale, 240), "widgets-knob-route-menu.png");
         }
 
         std::vector<juce::ComboBox*> combos;
@@ -2481,6 +2483,15 @@ int main (int argc, char** argv)
             settle (500);
             if (auto* panel = findChild<PresetPanel> (*editor); panel != nullptr && panel->onDockRequest != nullptr)
             {
+                panel->onDockRequest (true);
+                panel->selectFilter ("Bass");
+                panel->clickChip ("tag:Gritty");
+                settle (400);
+                save (*editor, outDir.getChildFile ("t2-browser-bass.png"));
+                panel->onDockRequest (false);
+                settle (500);
+                save (*editor, outDir.getChildFile ("t2-browser-bass-floating.png"));
+                panel->clickChip ("tag:Gritty");
                 panel->selectFilter ("");
                 panel->clickChip ("pack:dx7");
                 panel->clickChip ("bank:ROM1A");
@@ -2512,7 +2523,6 @@ int main (int argc, char** argv)
         {
             TableBrowser browser (processor, "osc1_table", IlanaTheme::accent());
             browser.setLookAndFeel (&pages->getLookAndFeel());
-            browser.setSize (912, 576);
             settle (200);
             save (browser, outDir.getChildFile ("t2-table-browser.png"));
         }
@@ -2585,7 +2595,6 @@ int main (int argc, char** argv)
         {
             TableBrowser browser (processor, "osc1_table", IlanaTheme::accent());
             browser.setLookAndFeel (&pages->getLookAndFeel());
-            browser.setSize (912, 576);
             browser.setSearchText ("saw");
             settle (200);
             save (browser, outDir.getChildFile ("extra-table-search.png"));
@@ -2861,7 +2870,6 @@ int main (int argc, char** argv)
     {
         TableBrowser browser (processor, "osc1_table", IlanaTheme::accent());
         browser.setLookAndFeel (&editor->getLookAndFeel());
-        browser.setSize (juce::jmax (740, juce::roundToInt ((float) editor->getWidth() * 0.86f)), juce::jmax (520, juce::roundToInt ((float) editor->getHeight() * 0.8f)));
         settle (200);
         save (browser, outDir.getChildFile ("table-browser.png"));
     }
@@ -2906,13 +2914,13 @@ int main (int argc, char** argv)
         if (pageIds[i] == "MAIN")
             openForPicture (*editor, juce::SystemStats::getEnvironmentVariable ("ILANA_SNAPSHOT_FULL", ""));
         settle (450);
-        // ILANA_SNAPSHOT_3D: the wavetable pictures flipped to their 3D stack.
+        // ILANA_SNAPSHOT_3D: the wavetable pictures flipped to their 3D stack ("0": to the one cycle, 2D).
         if (juce::SystemStats::getEnvironmentVariable ("ILANA_SNAPSHOT_3D", "").isNotEmpty())
         {
             std::vector<WaveDisplay*> pictures;
             findAll<WaveDisplay> (*editor, pictures);
             for (auto* picture : pictures)
-                picture->setStack3d (true);
+                picture->setStack3d (juce::SystemStats::getEnvironmentVariable ("ILANA_SNAPSHOT_3D", "") != "0");
             settle (300);
         }
         const auto stem = juce::String (i + 1).paddedLeft ('0', 2) + "-" + pageIds[i].replaceCharacter ('/', '-');
@@ -3553,19 +3561,13 @@ int main (int argc, char** argv)
     {
         TableBrowser browser (processor, "osc1_table", IlanaTheme::accent());
         browser.setLookAndFeel (&editor->getLookAndFeel());
-        browser.setSize (740, 520);
         settle (100);
         save (browser, outDir.getChildFile ("table-browser.png"));
 
-        // As the oscillator opens it: with LOAD... and LIBRARY.
-        browser.setLoaders ([] {}, [] (const juce::File&) {});
+        // As the oscillator opens it: with its loaders and the wavetable editor.
+        browser.setLoaders ([] {}, [] (const juce::File&) {}, [] {});
         settle (100);
         save (browser, outDir.getChildFile ("table-browser-library.png"));
-
-        // The size it opens at over a 100% editor (see TableBrowser::show).
-        browser.setSize (912, 576);
-        settle (100);
-        save (browser, outDir.getChildFile ("table-browser-editor.png"));
     }
 
     editor.reset();

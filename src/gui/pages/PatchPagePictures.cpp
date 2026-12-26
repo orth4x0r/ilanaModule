@@ -232,7 +232,7 @@ void PatchPage::showOscillatorMenu ()
     for (const auto mode : OscRole::modeMenuOrder())
         menu.addItem (mode + 1, OscRole::modeName (mode));
     juce::Component::SafePointer<PatchPage> safe (this);
-    menu.showMenuAsync (IlanaTheme::menuOptions (&oscLink), [safe] (int result)
+    MenuLook::show (menu, IlanaTheme::menuOptions (&oscLink), [safe] (int result)
     {
         if (safe == nullptr || result <= 0)
             return;

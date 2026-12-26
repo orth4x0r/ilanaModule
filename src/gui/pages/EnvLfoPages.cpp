@@ -131,7 +131,7 @@ OperatorEnvOverview::OperatorEnvOverview (IlanaSynthAudioProcessor& p)
 void OperatorEnvOverview::paint (juce::Graphics& g)
 {
     const auto bounds = getLocalBounds().toFloat();
-    IlanaTheme::paintWell (g, bounds, 6.0f);
+    IlanaTheme::paintWell (g, *this, bounds, 6.0f);
     const auto plot = bounds.reduced (10.0f, 18.0f).withTrimmedTop (4.0f);
     const auto operators = OperatorPool::operatorsOnEnv (processorRef);
 
@@ -285,15 +285,30 @@ void EnvSection::setCompact (bool shouldBeCompact)
 {
     compact = shouldBeCompact;
     opEditor.setCompact (compact);
-    for (auto& unit : units)
-        if (auto* envelope = dynamic_cast<EnvelopeDisplay*> (unit.display))
-            envelope->setRulerInside (compact);
-    for (auto& unit : units)
-        for (auto* knob : unit.knobs)
-            if (auto* dial = dynamic_cast<KnobControl*> (knob))
-                dial->setPackedDial (compact ? compactDial : 0.0f);
+    if (compact)
+        for (auto& unit : units)
+        {
+            unit.display->getProperties().set ("well", "flat");
+            if (auto* envelope = dynamic_cast<EnvelopeDisplay*> (unit.display))
+                envelope->setWindowed (true);
+            for (auto* knob : unit.knobs)
+                if (auto* dial = dynamic_cast<KnobControl*> (knob))
+                    WindowLook::Popup::style (*dial);
+        }
     resized();
     repaint();
+}
+
+void EnvSection::setTitleRow (int row, int left)
+{
+    titleRow = row;
+    opEditor.setTitleRow (row, left);
+    resized();
+}
+
+bool EnvSection::hitTest (int x, int y)
+{
+    return ! compact || y >= titleRow || (selected >= opEnvId && opEditor.hitTest (x, y));
 }
 
 void EnvSection::resized ()
@@ -312,19 +327,11 @@ void EnvSection::resized ()
         panel = {};
         const auto unitIndex = juce::jlimit (0, (int) units.size() - 1, selected);
         auto& unit = units[(size_t) unitIndex];
-        unit.display->setBounds (area.removeFromLeft (area.getWidth() - compactGap - compactKnobsWidth));
-        area.removeFromLeft (compactGap);
-        area.removeFromTop (compactGraphRise);
-        // (The knobs come in the graph's order: DELAY ATTACK HOLD DECAY SUSTAIN RELEASE VEL KEY RATE.)
-        const std::array<size_t, 8> order { 1, 3, 4, 5, 0, 2, 6, 7 };
-        for (size_t i = 0; i < order.size(); ++i)
-            if (order[i] < unit.knobs.size() && unit.knobs[order[i]] != nullptr)
-            {
-                const auto row = (int) i / 4, column = (int) i % 4;
-                const auto cell = juce::Rectangle<int> (area.getX() + column * compactPitch, area.getY() + row * compactRow + (compactRow - (int) compactDial - 10) / 2,
-                                                        compactPitch, (int) compactDial + 10);
-                unit.knobs[order[i]]->setBounds (KnobControl::packedBoundsFor (cell));
-            }
+        area.removeFromTop (titleRow);
+        unit.display->setBounds (area.removeFromTop (WindowLook::Popup::graph));
+        for (size_t i = 0; i < unit.knobs.size(); ++i)
+            if (auto* knob = dynamic_cast<KnobControl*> (unit.knobs[i]))
+                WindowLook::Popup::placeKnob (*knob, (int) i, 60, area.getY());
         return;
     }
 
@@ -455,7 +462,7 @@ ClockShView::ClockShView (IlanaSynthAudioProcessor& p)
 void ClockShView::paint (juce::Graphics& g)
 {
     const auto bounds = getLocalBounds().toFloat();
-    IlanaTheme::paintWell (g, bounds, 6.0f);
+    IlanaTheme::paintWell (g, *this, bounds, 6.0f);
     const auto plot = bounds.reduced (12.0f, 14.0f);
     const auto centreY = plot.getCentreY();
     const auto half = plot.getHeight() * 0.45f;
@@ -563,57 +570,79 @@ LfoSection::~LfoSection ()
     cancelPendingUpdate();
 }
 
+// A switch's name as a word ("RETRIG" on the pages' switches, "Retrig" on the pop-up's).
+static juce::String pillName (ToggleControl& toggle)
+{
+    const auto text = toggle.getButton().getButtonText();
+    return text.substring (0, 1) + text.substring (1).toLowerCase();
+}
+
 void LfoSection::setCompact (bool shouldBeCompact)
 {
     compact = shouldBeCompact;
     opLfoEditor.setCompact (compact);
-    for (auto& display : displays)
-        display->setRulerInside (compact);
-    const auto dial = compact ? compactDial : 0.0f;
+    if (! compact)
+        return;
+    using WindowLook::Popup::style;
+    for (size_t lfo = 0; lfo < displays.size(); ++lfo)
+    {
+        displays[lfo]->setWindowed (true);
+        displays[lfo]->getProperties().set ("well", "flat");
+        displays[lfo]->onGridChanged = [this] { updateVisibility(); };
+    }
+    for (auto* view : std::initializer_list<juce::Component*> { &msegEditor, &clockView })
+        view->getProperties().set ("well", "flat");
+    gridMenu.setTooltip ("Grid\nThe columns a dragged point snaps to, and the paint brush.");
+    gridMenu.onClick = [this]
+    {
+        if (juce::isPositiveAndBelow (selected, (int) displays.size()))
+            displays[(size_t) selected]->openGridMenu (gridMenu);
+    };
+    addChildComponent (gridMenu);
     for (size_t lfo = 0; lfo < controlsList.size(); ++lfo)
     {
         auto& c = *controlsList[lfo];
-        for (auto* menu : { &c.shape, &c.trigger, &c.axis })
-            menu->setPackedMenu (compact);
-        if (compact)
-            c.fire.getProperties().set ("packedButton", true); // (the size of the switches above it)
-        c.rate.getRateKnob().setPackedDial (dial);
-        c.rate.getRateKnob().setPackedValueRoom (compact ? 12 : 0);
-        c.rate.getDivisionKnob().setPackedDial (dial);
-        for (auto* knob : { &c.phase, &c.physA, &c.physB, &c.smooth, &c.stereo, &c.seed })
-            knob->setPackedDial (dial);
+        for (const auto& [menu, name] : { std::pair { &c.shape, "" }, std::pair { &c.trigger, "Trigger" }, std::pair { &c.axis, "Axis" } })
+        {
+            PageLook::styleMenu (*menu);
+            menu->getComboBox().getProperties().set ("textPrefix", name);
+        }
+        for (auto* knob : { &c.rate.getRateKnob(), &c.rate.getDivisionKnob(), &c.phase, &c.physA, &c.physB, &c.smooth, &c.stereo, &c.seed })
+            style (*knob);
         for (auto& knob : c.sim)
-            knob->setPackedDial (dial);
-        if (compact && pills.size() <= lfo)
+            style (*knob);
+        if (pills.size() <= lfo)
         {
             std::array<std::unique_ptr<PillToggle>, 5> row;
             ToggleControl* toggles[] { &c.sync, &c.retrig, &c.key, &c.loop, &c.kick };
             for (size_t i = 0; i < row.size(); ++i)
             {
-                row[i] = std::make_unique<PillToggle> (processorRef.apvts, toggles[i]->getParameterId(), toggles[i]->getButton().getButtonText(),
+                row[i] = std::make_unique<PillToggle> (processorRef.apvts, toggles[i]->getParameterId(), pillName (*toggles[i]),
                                                        lfoColour ((int) lfo), toggles[i]->getButton().getTooltip());
+                row[i]->setQuiet (15.0f);
                 addChildComponent (*row[i]);
             }
             pills.push_back (std::move (row));
         }
     }
-    msegRate.setPackedDial (dial);
-    msegLoop.setPackedName (compact ? ToggleControl::NamePlace::right : ToggleControl::NamePlace::none);
-    clockDiv.setPackedMenu (compact);
+    style (msegRate);
+    msegLoop.setPackedName (ToggleControl::NamePlace::leftFlush);
+    msegLoop.setFlushNameSize (PageLook::noteSize);
+    PageLook::styleMenu (clockDiv);
     updateVisibility();
 }
 
 int LfoSection::compactHeight () const
 {
+    using namespace WindowLook::Popup;
     if (selected == opLfoId)
-        return titleSkip > 0 ? OperatorLfoEditor::compactHeightInTitle : OperatorLfoEditor::compactHeight;
+        return graph + knobBand;
     if (selected == msegId)
-        return compactRowsTop (2) + compactRow;
+        return tallGraph + knobBand;
     if (selected == clockId)
-        return 72;
-    const auto shape = shapeOf (selected);
-    const auto simulated = LfoSimShapes::isSim (shape);
-    return compactRowsTop (simulated ? 3 : 2) + compactRow * ((compactKnobs (selected).size() + 3) / 4);
+        return graph;
+    const auto rows = ((int) compactKnobs (selected).size() + 7) / 8;
+    return (compactWantsWideGraph() ? tallGraph : graph) + (switchesInline() ? 0 : line) + knobBand + (rows - 1) * 66;
 }
 
 bool LfoSection::compactWantsWideGraph () const
@@ -626,20 +655,24 @@ bool LfoSection::compactWantsWideGraph () const
     return shape >= 6 && shape <= 8;
 }
 
-void LfoSection::setCompactTitleRow (int skip, int row, int rightInset)
+bool LfoSection::switchesInline() const
 {
-    titleSkip = skip;
+    return ! juce::isPositiveAndBelow (selected, IlanaSynthAudioProcessor::numLfos)
+           || (! LfoSimShapes::isSim (shapeOf (selected)) && compactKnobs (selected).size() <= 5);
+}
+
+void LfoSection::setTitleRow (int row, int left)
+{
     titleRow = row;
-    titleRightInset = rightInset;
-    opLfoEditor.setCompactTitleRow (skip, row, rightInset);
+    titleLeft = left;
+    opLfoEditor.setTitleRow (row, left);
     resized();
 }
 
 bool LfoSection::hitTest (int x, int y)
 {
-    if (titleSkip <= 0 || y >= titleSkip)
+    if (! compact || y >= titleRow)
         return true;
-    // (A child's own hit test counts: OP LFO's editor reaches up over the row too, with only its SHAPE there.)
     for (auto* child : getChildren())
         if (child->isVisible() && child->getBounds().contains (x, y) && child->hitTest (x - child->getX(), y - child->getY()))
             return true;
@@ -867,100 +900,76 @@ std::vector<juce::Component*> LfoSection::compactKnobs (int lfo) const
 
 void LfoSection::layoutCompact (juce::Rectangle<int> area)
 {
+    using namespace WindowLook::Popup;
     panel = {};
     infoArea = {};
-    const auto title = area.removeFromTop (titleSkip).withHeight (titleRow);
-    auto column = area.removeFromRight (compactColumn);
-    area.removeFromRight (compactGap);
-    const auto line = [&column] (int index)
-    {
-        return juce::Rectangle<int> (column.getX(), column.getY() + index * (compactLine + compactLineGap), column.getWidth(), compactLine);
-    };
-    const auto inTitle = titleSkip > 0;
-    const auto placeKnobs = [&column, inTitle] (const std::vector<juce::Component*>& knobs, int top)
-    {
-        // (SHAPE in the title row: fewer than four knobs share the column's width.)
-        const auto pitch = inTitle && ! knobs.empty() && knobs.size() < 4 ? column.getWidth() / (int) knobs.size() : compactPitch;
-        for (size_t i = 0; i < knobs.size(); ++i)
-        {
-            const auto row = (int) i / 4, slot = (int) i % 4;
-            const juce::Rectangle<int> cell (column.getX() + slot * pitch, column.getY() + top + row * compactRow + (compactRow - (int) compactDial - 10) / 2,
-                                             pitch, (int) compactDial + 10);
-            knobs[i]->setBounds (KnobControl::packedBoundsFor (cell));
-        }
-    };
+    const auto title = area.removeFromTop (titleRow);
+    const auto inTitle = [&title] (juce::Component& item, int x, int width) { item.setBounds (x, title.getCentreY() - 11, width, 22); };
 
     if (selected == msegId)
     {
-        msegEditor.setBounds (area);
-        msegMove.setBounds (line (0));
-        msegLoop.setBounds (line (1));
-        placeKnobs ({ &msegRate }, compactRowsTop (2));
+        msegEditor.setBounds (area.removeFromTop (tallGraph));
+        placeKnob (msegRate, 0, 66, area.getY());
+        msegLoop.setBounds (92, area.getY() + 23, 72, 22);
+        msegMove.setBounds (getWidth() - edge - 150, area.getY() + 20, 150, 28);
         return;
     }
     if (selected == clockId)
     {
-        clockView.setBounds (area);
-        clockDiv.setBounds (line (0));
+        inTitle (clockDiv, titleLeft, IlanaLookAndFeel::bareNaturalWidth (clockDiv.getComboBox()));
+        clockView.setBounds (area.removeFromTop (graph));
         return;
     }
 
     const auto index = juce::jlimit (0, (int) displays.size() - 1, selected);
-    const auto shape = shapeOf (index);
-    const auto simulated = LfoSimShapes::isSim (shape);
-    displays[(size_t) index]->setBounds (area);
+    const auto simulated = LfoSimShapes::isSim (shapeOf (index));
     auto& c = *controlsList[(size_t) index];
-    if (inTitle)
+    displays[(size_t) index]->setBounds (area.removeFromTop (compactWantsWideGraph() ? tallGraph : graph));
+    const auto shapeWidth = IlanaLookAndFeel::bareNaturalWidth (c.shape.getComboBox());
+    inTitle (c.shape, titleLeft, shapeWidth);
+    inTitle (gridMenu, titleLeft + shapeWidth + Space::s16, gridMenu.preferredWidth());
+
+    const auto knobs = compactKnobs (index);
+    const auto beside = switchesInline();
+    auto switches = beside ? juce::Rectangle<int>() : area.removeFromTop (line).withTrimmedTop (Space::s8);
+    const auto pitch = knobs.size() <= 3 ? 66 : knobs.size() <= 5 && beside ? 56 : 60;
+    for (size_t i = 0; i < knobs.size(); ++i)
     {
-        // (The switches and knobs centred beside the graph, no empty tail under them.)
-        const auto used = compactRowsTop (simulated ? 2 : 1) + compactRow * (((int) compactKnobs (index).size() + 3) / 4);
-        column.removeFromTop (juce::jmax (0, (column.getHeight() - used) / 2));
+        const auto row = (int) i / 8, column = (int) i % 8;
+        auto* knob = i == 0 ? &c.rate.getRateKnob() : dynamic_cast<KnobControl*> (knobs[i]);
+        if (knob != nullptr)
+            placeKnob (*knob, column, pitch, area.getY() + row * 66);
     }
-    // (In the title row, SHAPE is as wide as the column and ends clear of the close button.)
-    const auto lines = inTitle ? 0 : 1;
-    c.shape.setBounds (inTitle ? juce::Rectangle<int> (title.getRight() - titleRightInset - compactColumn, title.getCentreY() - compactLine / 2, compactColumn, compactLine)
-                               : line (0));
+    c.rate.matchBounds();
 
     if ((size_t) index < pills.size())
     {
-        std::vector<PillToggle*> shown;
+        // (After three knobs, where the picture has them.)
+        auto x = beside ? juce::jmax (226, 34 + (int) (knobs.size() - 1) * pitch + 30) : edge - Space::s4;
+        const auto y = beside ? area.getY() + 22 : switches.getY();
         for (auto& pill : pills[(size_t) index])
             if (pill->isVisible())
-                shown.push_back (pill.get());
-        // Packed from the left, or (SHAPE in the title row) one row of buttons filling the column, as on
-        // PLAY's LFO card: centred word-wide over the knobs, RETRIG and KEY read as SMOOTH's and START's
-        // names (UI review 27).
-        const auto share = shown.empty() ? 0 : (column.getWidth() + 4) / (int) shown.size();
-        auto x = column.getX();
-        for (size_t i = 0; i < shown.size(); ++i)
-        {
-            const auto textW = (int) std::ceil (shown[i]->textWidth()) + 8;
-            const auto fill = inTitle && textW <= share - 4;
-            const auto left = fill ? column.getX() + (int) i * share : x;
-            const auto width = fill ? share - 4 : textW;
-            shown[i]->setBounds ({ left, line (lines).getY(), width, compactLine });
-            x = left + width + 2;
-        }
+            {
+                pill->setBounds (x, y, pill->quietWidth(), 24);
+                x = pill->getRight() + Space::s4;
+            }
     }
 
     if (simulated)
     {
-        labelSimulated (c, shape);
-        auto third = line (lines + 1);
-        c.fire.setBounds (third.removeFromRight (40));
-        third.removeFromRight (6);
-        if (LfoSimInfo::get (shape).usesAxis)
+        labelSimulated (c, shapeOf (index));
+        auto right = switches.withTrimmedRight (edge);
+        c.fire.setBounds (right.removeFromRight (56));
+        right.removeFromRight (Space::s12);
+        const auto place = [&right] (ComboControl& menu)
         {
-            c.trigger.setBounds (third.removeFromLeft ((third.getWidth() - 4) / 2));
-            third.removeFromLeft (4);
-            c.axis.setBounds (third);
-        }
-        else
-            c.trigger.setBounds (third);
+            menu.setBounds (right.removeFromRight (IlanaLookAndFeel::bareNaturalWidth (menu.getComboBox())));
+            right.removeFromRight (Space::s12);
+        };
+        if (LfoSimInfo::get (shapeOf (index)).usesAxis)
+            place (c.axis);
+        place (c.trigger);
     }
-
-    placeKnobs (compactKnobs (index), compactRowsTop ((simulated ? 3 : 2) - (inTitle ? 1 : 0)));
-    c.rate.matchBounds();
 }
 
 void LfoSection::labelRunSwitch (ToggleControl& toggle, bool simulated)
@@ -1340,12 +1349,17 @@ void LfoSection::updateVisibility ()
             for (size_t i = 0; i < 5; ++i)
             {
                 pills[(size_t) lfo][i]->setVisible (toggles[i]->isVisible());
-                pills[(size_t) lfo][i]->setText (toggles[i]->getButton().getButtonText());
+                pills[(size_t) lfo][i]->setText (pillName (*toggles[i]));
                 pills[(size_t) lfo][i]->setTooltip (toggles[i]->getButton().getTooltip());
                 toggles[i]->setVisible (false);
             }
         }
     }
+
+    const auto grid = compact && juce::isPositiveAndBelow (selected, (int) displays.size()) && displays[(size_t) selected]->usesGrid();
+    gridMenu.setVisible (grid);
+    if (grid)
+        gridMenu.setChoice (displays[(size_t) selected]->getGridChoice());
 
     resized();
     repaint();

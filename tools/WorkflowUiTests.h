@@ -151,8 +151,8 @@ inline void runWorkflowUiTests (IlanaSynthAudioProcessor& processor, IlanaSynthA
             const auto menu = knob->buildModMenu();
             for (juce::PopupMenu::MenuItemIterator it (menu); it.next();)
                 items.add (it.getItem().text);
-            expect (items.contains (juce::String (juce::CharPointer_UTF8 ("Type a value\xe2\x80\xa6"))) && items.contains ("Reset to default  (double-click)"),
-                    "the knob's menu offers Type a value... and names the double-click reset (" + items.joinIntoString (" | ") + ")");
+            expect (items.contains (juce::String (juce::CharPointer_UTF8 ("Type a value\xe2\x80\xa6"))) && items.contains ("Reset") && MenuLook::isTitle (items[0]),
+                    "the knob's menu opens with the knob's name and offers Type a value... and Reset (" + items.joinIntoString (" | ") + ")");
 
             // Each routing into the knob has its own submenu in the knob's
             // menu: polarity, stereo, amount, bypass, remove (no ring or
@@ -170,7 +170,7 @@ inline void runWorkflowUiTests (IlanaSynthAudioProcessor& processor, IlanaSynthA
                         routeItems.add (sub.getItem().text);
                         routeIds = routeIds && (sub.getItem().itemID == 0 || sub.getItem().itemID >= 7000);
                     }
-            expect (routeIds && routeItems.contains ("Unipolar") && routeItems.contains ("Negative") && routeItems.contains ("Bipolar")
+            expect (routeIds && routeItems.contains ("Up only") && routeItems.contains ("Down only") && routeItems.contains ("Both ways")
                         && routeItems.contains ("Auto") && routeItems.contains ("Remove"),
                     "the knob's menu has the LFO 1 routing's polarity choices (" + routeItems.joinIntoString (" | ") + ")");
             processor.clearModSlotsForTarget ((int) Mod::Destination::Filter1Cutoff);

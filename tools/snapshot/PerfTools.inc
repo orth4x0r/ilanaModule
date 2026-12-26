@@ -1107,6 +1107,7 @@ static juce::Image renderMenuSheet (juce::LookAndFeel& lf, std::vector<std::pair
 
     for (auto& [menu, lit] : menus)
     {
+        MenuLook::tidy (menu);
         std::vector<Row> list;
         auto width = minWidth, height = 2 * border;
         for (juce::PopupMenu::MenuItemIterator it (menu); it.next();)
@@ -1152,7 +1153,7 @@ static juce::Image renderMenuSheet (juce::LookAndFeel& lf, std::vector<std::pair
             const auto& [item, h] = rows[m][i];
             const juce::Rectangle<int> row (border, y, sizes[m].x - 2 * border, h);
             if (item.isSectionHeader)
-                lf.drawPopupMenuSectionHeader (g, row, item.text);
+                lf.drawPopupMenuSectionHeader (g, row.reduced (border, 0), item.text); // (as JUCE's menu window insets it)
             else
                 lf.drawPopupMenuItem (g, row, item.isSeparator, item.isEnabled, (int) i == menus[m].second, item.isTicked,
                                       item.subMenu != nullptr, item.text, item.shortcutKeyDescription, item.image.get(),

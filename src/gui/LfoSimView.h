@@ -342,9 +342,9 @@ private:
             }
             case Pendulum:
             {
-                const auto pivot = juce::Point<float> (box.getCentreX(), box.getY() + 12.0f);
-                // (Short enough that a full sideways swing stays inside the box.)
-                const auto length = juce::jmax (20.0f, juce::jmin (box.getHeight() - 30.0f, box.getWidth() * 0.5f - 12.0f));
+                const auto pivot = box.getCentre();
+                // (In the middle, and short enough that it can go all the way round inside the box.)
+                const auto length = juce::jmax (12.0f, juce::jmin (box.getHeight(), box.getWidth()) * 0.5f - 11.0f);
                 juce::Graphics::ScopedSaveState keepInside (g);
                 g.reduceClipRegion (box.getSmallestIntegerContainer());
                 const auto angle = (float) st[0];

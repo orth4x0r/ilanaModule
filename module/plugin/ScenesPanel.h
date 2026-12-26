@@ -6,6 +6,7 @@
 #pragma once
 
 #include "Canvas.h"
+#include "PanelLook.h"
 #include "PressCombo.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -35,9 +36,9 @@ private:
     void edit (const std::function<void (Patch&)>& change, const juce::String& what);
     CanvasHost& host;
     juce::Label title { {}, "SCENES" };
-    juce::TextButton storeButton { "+ STORE SCENE" }, addStepButton { "+ STEP" };
+    WindowParts::TextAction storeButton { "+ Store scene" }, addStepButton { "+ Step" };
     PressCombo source;
-    juce::ToggleButton loop { "Loop" };
+    WindowParts::WordSwitch loop { "Loop" };
     juce::Label sourceLabel { {}, "PLAYED BY" }, timelineLabel { {}, "TIMELINE" };
     juce::OwnedArray<juce::Component> rows;
 };
