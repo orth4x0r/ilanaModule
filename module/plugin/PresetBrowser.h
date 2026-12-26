@@ -63,6 +63,7 @@ public:
     bool handleKey (const juce::KeyPress& key) { return keyPressed (key, &search); } // (as the search field passes it on)
 
     void resized() override;
+    void parentHierarchyChanged() override;
     void paint (juce::Graphics&) override;
     void inputAttemptWhenModal() override { close(); }
 

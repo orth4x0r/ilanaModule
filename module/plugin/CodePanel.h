@@ -1,5 +1,5 @@
 // ilanaModule step 2b: the CODE box's editor. Faust source in a code editor,
-// APPLY (or Ctrl+Enter) compiles it into the box; the box's status (COMPILED,
+// Apply (or Ctrl+Enter) compiles it into the box; the box's status (COMPILED,
 // or Faust's error) shows under the text.
 #pragma once
 
@@ -27,7 +27,7 @@ private:
     juce::CodeDocument document;
     juce::CPlusPlusCodeTokeniser tokeniser; // close enough for Faust's operators and comments
     juce::CodeEditorComponent editor { document, &tokeniser };
-    WindowParts::ActionButton apply { "APPLY" };
+    WindowParts::ActionButton apply { "Apply" };
     std::function<void (const std::string&)> onApply;
     std::function<std::string()> getStatus;
     juce::String status;

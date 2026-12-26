@@ -29,6 +29,8 @@ inline void note (juce::Label& l)
     l.setBorderSize ({});
     l.setJustificationType (juce::Justification::topLeft);
 }
+// A drop-down on the card: a step lighter than the card, as the plain buttons are.
+inline void menu (juce::ComboBox& box) { box.setColour (juce::ComboBox::backgroundColourId, IlanaTheme::Ui::hover.withAlpha (0.75f)); }
 // A slider whose value ends on the panel's right edge.
 inline void slider (juce::Slider& s, int valueW = 72)
 {

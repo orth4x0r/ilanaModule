@@ -22,6 +22,7 @@ CableToolsPanel::CableToolsPanel (CanvasHost& h, const Cable& cable) : host (h),
     PanelLook::title (title, fromKind != nullptr ? BoxView::colourFor (*fromKind) : Ui::text);
     for (auto* l : { &gainLabel, &polarityLabel, &curveLabel, &quantizeLabel, &slewLabel, &delayLabel }) PanelLook::name (*l);
     PanelLook::note (info);
+    for (auto* c : { &polarity, &quantize }) PanelLook::menu (*c);
 
     for (auto* s : { &gain, &curve, &slew, &delay })
     {
@@ -72,7 +73,7 @@ CableToolsPanel::CableToolsPanel (CanvasHost& h, const Cable& cable) : host (h),
         addAndMakeVisible (*c);
     for (auto& c : patch.cables)
         if (c.sameEnds (cable)) { readFrom (c); break; }
-    setSize (420, 268);
+    setSize (420, 258);
 }
 
 void CableToolsPanel::readFrom (const Cable& c)

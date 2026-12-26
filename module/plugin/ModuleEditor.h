@@ -103,7 +103,6 @@ private:
     BarButton zoomButton { "100%", BarButton::Look::menu }, fitButton { "Fit", BarButton::Look::word }, moreButton { "More", BarButton::Look::dots };
     void saveClicked();
     void zoomMenu();
-    void moreMenu();
     void updateHistoryButtons();
     void updateZoomButton();
     void mcpClicked();
@@ -122,6 +121,7 @@ public:
     void showChat (bool open);
     bool isChatOpen() const { return chat != nullptr && chat->isVisible(); }
     ChatPanel& getChat();
+    void moreMenu();
     ChatTab& getChatTab() { return chatTab; }
     static constexpr int chatWidth = 360;
 private:

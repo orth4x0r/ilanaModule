@@ -54,7 +54,7 @@ MutatePanel::MutatePanel (CanvasHost& h) : host (h)
         b->onClick = [this, i] { audition (i); };
         addAndMakeVisible (b);
     }
-    setSize (420, 270);
+    setSize (420, 244);
 }
 
 void MutatePanel::updateInfo()

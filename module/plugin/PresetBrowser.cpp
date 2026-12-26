@@ -157,7 +157,14 @@ PresetBrowser::PresetBrowser (ModuleEditor& e) : editor (e)
     setStatus ({});
 }
 
-PresetBrowser::~PresetBrowser() { list.setModel (nullptr); }
+PresetBrowser::~PresetBrowser()
+{
+    list.setModel (nullptr);
+    editor.getChatTab().setAlpha (1.0f);
+}
+
+// (The CLAUDE tab's edge would stick out beside the window: away while it is open.)
+void PresetBrowser::parentHierarchyChanged() { editor.getChatTab().setAlpha (getParentComponent() == &editor ? 0.0f : 1.0f); }
 
 void PresetBrowser::show (ModuleEditor& editor, bool saveAs)
 {
@@ -573,7 +580,7 @@ void PresetBrowser::paintListBoxItem (int row, juce::Graphics& g, int width, int
     words (g, categoryOf (e), category, 14.2f, Ui::text2);
     const int nameW = juce::jmin (line.getWidth(), 200);
     words (g, e.name, line.removeFromLeft (nameW), 16.0f, Ui::text, lit);
-    line.removeFromLeft (Space::s12);
+    line = line.withTrimmedLeft (Space::s12).withTrimmedRight (Space::s16);
     // (Whole tags only.)
     juce::String shown;
     for (const auto& tag : juce::StringArray::fromTokens (e.tags, ",", {}))

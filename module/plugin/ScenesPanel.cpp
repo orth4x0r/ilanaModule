@@ -78,6 +78,7 @@ struct StepRow : juce::Component
         if (pick < 0) { bars.addItem (juce::String (storedBars) + " bars", ownLength); pick = ownLength - 1; }
         bars.setSelectedId (pick + 1, juce::dontSendNotification);
         glide.setToggleState (st.glide, juce::dontSendNotification);
+        for (auto* c : { &scene, &bars }) PanelLook::menu (*c);
         for (auto* c : std::initializer_list<juce::Component*> { &scene, &bars, &glide, &del }) addAndMakeVisible (*c);
         glide.setTooltip ("Morph into the next step's scene over this step (a build)");
     }
@@ -107,6 +108,7 @@ ScenesPanel::ScenesPanel (CanvasHost& h) : host (h)
 {
     PanelLook::title (title);
     for (auto* l : { &sourceLabel, &timelineLabel }) PanelLook::name (*l);
+    PanelLook::menu (source);
     for (auto* c : std::initializer_list<juce::Component*> { &title, &storeButton, &addStepButton, &source, &loop, &sourceLabel, &timelineLabel })
         addAndMakeVisible (*c);
     source.addItem ("Off (the patch's own knobs)", 1);
@@ -206,7 +208,8 @@ void ScenesPanel::refresh()
     for (auto* c : std::initializer_list<juce::Component*> { &timelineLabel, &addStepButton, &loop }) c->setVisible (timeline);
     for (int i = (int) p.scenes.size(); i < rows.size(); ++i) rows[i]->setVisible (timeline);
     const int stepRows = timeline ? (int) ctl.steps.size() + 2 : 0;
-    setSize (width, 16 + 28 + ((int) p.scenes.size() + 1) * rowH + 2 * rowH + stepRows * rowH + 16);
+    // (resized()'s own sum: heading, scenes, + Store scene, what plays them, then the timeline)
+    setSize (width, 2 * Space::s12 + 24 + 4 + Space::s12 + ((int) p.scenes.size() + 2) * rowH + (timeline ? 8 + stepRows * rowH : 0) + Space::s6);
     resized();
 }
 

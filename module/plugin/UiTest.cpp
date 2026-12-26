@@ -25,6 +25,7 @@
 #include "compiler/Split.h"
 #include "compiler/Jit.h"
 #include "Module.h"
+#include "gui/ConfirmOverlay.h"
 #include "HandsTest.h"
 #include "MonkeyTest.h"
 
@@ -1736,6 +1737,26 @@ int main (int argc, char** argv)
         check (sp.getEngine().meter (vca, Meter::left) > 0.001f && sp.getEngine().meter (out, Meter::right) > 0.001f && sp.getEngine().meter (filter, Meter::left) == 0.0f,
                "SNAP: AMP and OUT show the level that comes out");
         snapshot (*ed, folder, "33-snap-together");
+        {
+            // The right-click menus open inside the window: a box's, the cable's between two boxes, the "..." menu.
+            auto picture = [&] (const std::function<void()>& open, const juce::String& name)
+            {
+                // (Looked at at once: a menu closes itself in a program that isn't in front, as under xvfb.)
+                const int before = ed->getNumChildComponents();
+                open();
+                check (ed->getNumChildComponents() > before, "MENUS: opens inside the window (" + name.toStdString() + ")");
+                snapshot (*ed, folder, name);
+                juce::ModalComponentManager::getInstance()->cancelAllModalComponents();
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+            };
+            const auto right = juce::ModifierKeys (juce::ModifierKeys::rightButtonModifier);
+            auto& world = canvas.getWorld();
+            auto on = [&] (juce::Component& c, juce::Point<float> at) { return [&c, &world, at, right] { c.mouseDown (handEvent (c, world, at, at, right)); }; };
+            picture (on (*boxView (filter), card (filter).getTopLeft() + juce::Point<float> (20.0f, 12.0f)), "33a-box-menu");
+            picture (on (canvas, { card (vca).getX(), card (vca).getY() + 14.0f }), "33b-cable-menu");
+            picture ([&] { ed->moreMenu(); }, "33c-more-menu");
+            picture ([&] { ConfirmOverlay::tell (ed.get(), "Couldn't import Neuro Wobble", "The file isn't an ilanaSynth preset."); }, "33d-report");
+        }
 
         Patch round;
         check (Patch::fromJson (sp.getPatch().toJson(), round, error) && round.find (lfo)->snapTo == fenv && round.find (lfo)->snapBelow && round.toJson() == sp.getPatch().toJson(),
