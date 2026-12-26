@@ -1,10 +1,12 @@
 # libfaust for ilanaModule's compiler (step 2) and the step 0 proof.
 # Sets ILM_FAUST_FOUND, ILANA_FAUST_INCLUDE, ILANA_FAUST_LINK.
 #   Linux:   tools/module-proof/build-libfaust.sh  (builds ext/faust from source)
-#   Windows: tools/module-proof/get-faust.ps1      (the official Faust install, ext\faust-win)
+#   Windows: tools/build-module.ps1                 (the official Faust install, ext\faust-win)
 #   macOS:   tools/build-module-mac.sh             (the official Faust dmg, ext/faust-mac)
 # then configure with -DILANA_FAUST_DIR=<that folder>.
-include_guard(GLOBAL)
+# No include_guard: the engine and the plugin are sibling folders and each
+# needs these (plain, folder-scoped) variables. A global guard left the plugin
+# without the compiler while the engine's tests had it.
 set(ILANA_FAUST_DIR "" CACHE PATH "Faust install or source+build folder (has include/ or architecture/, and lib/)")
 set(ILM_FAUST_FOUND FALSE)
 if (ILANA_FAUST_DIR)

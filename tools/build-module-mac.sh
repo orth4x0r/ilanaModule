@@ -47,7 +47,7 @@ command -v ninja >/dev/null && gen=(-G Ninja)
 cmake -B build-module "${gen[@]}" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="$arch" \
       -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DILANA_CLAP=OFF -DILANA_FAUST_DIR="$faustDir"
 cmake --build build-module --config Release --parallel \
-      --target ilanaModule_VST3 ilanaModule_AU ilanaModule_Standalone ilanaModuleUiTest ilanaModuleEngineTest
+      --target ilanaModule_VST3 ilanaModule_AU ilanaModule_Standalone ilanaModuleUiTest ilanaModuleEngineTest ilanaModulePluginTest
 
 export ILM_FAUST_LIB="$faustDir/share/faust"
 ui="$(find build-module -name ilanaModuleUiTest -type f -perm -u+x | head -1)"
@@ -57,6 +57,7 @@ engine="$(find build-module -name ilanaModuleEngineTest -type f -perm -u+x | hea
 
 vst3="$(find build-module -type d -name ilanaModule.vst3 -path '*Release*' | head -1)"
 au="$(find build-module -type d -name ilanaModule.component -path '*Release*' | head -1)"
+"$(find build-module -name ilanaModulePluginTest -type f -perm -u+x | head -1)" "$vst3"   # (the finished plugin has the compiler)
 echo "Built: $vst3"
 echo "Built: $au"
 if [ $install = 1 ]; then

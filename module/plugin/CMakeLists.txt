@@ -71,6 +71,9 @@ if (ILM_FAUST_FOUND) # the compiler (module/engine/compiler)
     target_include_directories(ilanaModule PRIVATE "${ILANA_FAUST_INCLUDE}")
     target_compile_definitions(ilanaModule PRIVATE ILM_FAUST=1)
     target_link_libraries(ilanaModule PRIVATE ${ILANA_FAUST_LINK})
+elseif (ILANA_FAUST_DIR) # asked for: never build a plugin quietly without it
+    message(FATAL_ERROR "ilanaModule: ILANA_FAUST_DIR is '${ILANA_FAUST_DIR}' but the plugin would get no compiler "
+                        "(include: ${ILANA_FAUST_INCLUDE}, lib: ${ILANA_FAUST_LIB})")
 endif()
 
 # The test: the processor and the canvas headless (gestures, undo, state),
@@ -81,3 +84,10 @@ target_include_directories(ilanaModuleUiTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR
 target_compile_definitions(ilanaModuleUiTest PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1 JucePlugin_Name="ilanaModule")
 target_link_libraries(ilanaModuleUiTest PRIVATE ilanaModuleEngine ilanaFonts ilanaModulePresets juce::juce_gui_extra juce::juce_audio_processors)
 ilana_big_stack (ilanaModuleUiTest)
+
+# The built VST3 in a small host: ilanaModulePluginTest <ilanaModule.vst3>.
+# Links none of ilanaModule's own code, so it tests what the plugin was built with.
+juce_add_console_app(ilanaModulePluginTest PRODUCT_NAME "ilanaModulePluginTest")
+target_sources(ilanaModulePluginTest PRIVATE PluginTest.cpp)
+target_compile_definitions(ilanaModulePluginTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1)
+target_link_libraries(ilanaModulePluginTest PRIVATE juce::juce_audio_processors juce::juce_recommended_config_flags)
