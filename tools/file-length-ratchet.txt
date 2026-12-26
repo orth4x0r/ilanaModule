@@ -15,7 +15,7 @@
 2369 src/gui/FxDisplays.h
 2124 src/gui/PatchCableView.h
 2120 src/PluginProcessor.h
-2072 src/gui/PresetPanel.h
+2057 src/gui/PresetPanel.h
 1985 src/processor/FxEngine.cpp
 1886 src/gui/pages/PlayPage.cpp
 1869 src/dsp/KarplusStrong.h

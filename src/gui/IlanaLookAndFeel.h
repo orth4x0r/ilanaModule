@@ -2471,10 +2471,8 @@ public:
         if (alert.isOpaque())
             g.fillAll (Ui::header);
 
-        g.setColour (Ui::panel);
-        g.fillRoundedRectangle (bounds, 14.0f);
-        g.setColour (accent().withAlpha (0.5f));
-        g.drawRoundedRectangle (bounds.reduced (0.5f), 13.5f, 1.0f);
+        g.setColour (Ui::panel.interpolatedWith (Ui::raised, 0.55f)); // (WindowParts::paintCard's)
+        g.fillRoundedRectangle (bounds, 11.0f);
 
         auto iconSpace = 0;
 
