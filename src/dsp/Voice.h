@@ -631,6 +631,15 @@ public:
     // Where an idle voice finds this block's parameters when a note starts on
     // it (the processor copies them into the voices that are sounding only).
     void setParamsSource (const VoiceParams* source) noexcept { paramsSource = source; }
+
+    // Whether a sounding note still plays or fades from a table (SpectralCache::releaseUnheld).
+    bool holdsTable (const Wavetable* table) const noexcept
+    {
+        for (const auto& bank : oscBank)
+            if (bank.holds (table))
+                return true;
+        return false;
+    }
     // The parameters this voice plays with (its per-note knob routes in). Tests only.
     const VoiceParams& paramsForTest() const noexcept { return params; }
     // Fade out over the given samples, then end (a voice over SUSTAIN
