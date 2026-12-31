@@ -156,7 +156,9 @@ private:
             const std::lock_guard<std::mutex> l (lock);
             wanted.erase (std::find (wanted.begin(), wanted.end(), key));
             auto& e = built[key];
-            e.table = std::move (table);
+            // An offline render may have built this copy itself meanwhile and
+            // be reading it (Freeze right after live playing): keep that one.
+            if (e.table == nullptr) e.table = std::move (table);
             e.used = nowMs();
         }
     }

@@ -198,7 +198,8 @@ private:
             const std::lock_guard<std::mutex> l (lock);
             wanted.erase (std::find (wanted.begin(), wanted.end(), t));
             e->used = nowMs();
-            built[t] = std::move (e);
+            // (An offline render may have built it meanwhile and be reading it: keep that one.)
+            if (auto& kept = built[t]; kept == nullptr) kept = std::move (e);
         }
     }
     std::mutex lock;
