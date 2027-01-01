@@ -104,7 +104,7 @@ IlanaSynthAudioProcessor::IlanaSynthAudioProcessor()
     }
 
     undoRecorder.prepare (getParameters());
-    echoGuard.attach (getParameters());
+    echoGuard.attach (*this);
     for (auto* parameter : getParameters())
     {
         parameter->addListener (&paramEpochListener);
@@ -759,6 +759,7 @@ void IlanaSynthAudioProcessor::prepareToPlay (double sampleRate, int samplesPerB
     fxParallelIn.setSize (2, expectedBlockSize, false, true, true);
     fxBranch.setSize (2, expectedBlockSize, false, true, true);
     fxScratch.setSize (2, expectedBlockSize, false, true, true);
+    soundboardDry.setSize (2, expectedBlockSize, false, true, true);
     fxScratchOld.setSize (2, expectedBlockSize, false, true, true);
     fxBand.setSize (2, expectedBlockSize, false, true, true);
 
@@ -2594,11 +2595,14 @@ void IlanaSynthAudioProcessor::processChunk (juce::AudioBuffer<float>& buffer, j
     processAcousticKeys (buffer, midiForSynth);
 
     const auto symOn = getParam ("sym_on") > 0.5f && getParam ("sym_amount") > 0.0f;
-    if (! symOn && sympatheticWasOn)
+    // (Switched, they fade over the block.)
+    sympatheticRamp.begin (symOn ? 1.0f : 0.0f, buffer.getNumSamples());
+    const auto symRuns = symOn || sympatheticRamp.moving();
+    if (! symRuns && sympatheticWasOn)
         sympatheticStrings.reset();   // no stale ringing when switched back on
-    sympatheticWasOn = symOn;
+    sympatheticWasOn = symRuns;
 
-    if (symOn)
+    if (symRuns)
     {
         const char* const noteIds[] { "sym_note1", "sym_note2", "sym_note3", "sym_note4", "sym_note5", "sym_note6" };
         std::array<int, SympatheticStrings::maxStrings> notes {};
@@ -2607,14 +2611,14 @@ void IlanaSynthAudioProcessor::processChunk (juce::AudioBuffer<float>& buffer, j
         sympatheticStrings.setTuning ((int) getParam ("gen_scale"), (int) getParam ("gen_root"),
                                       getParam ("sym_manual") > 0.5f, notes);
         const auto count = (int) getParam ("sym_count");
-        const auto amount = getParam ("sym_amount");
+        sympatheticAmountRamp.begin (getParam ("sym_amount"), buffer.getNumSamples());
         const auto decay = getParam ("sym_decay");
         auto* left = buffer.getWritePointer (0);
         auto* right = buffer.getNumChannels() > 1 ? buffer.getWritePointer (1) : nullptr;
         for (int i = 0; i < buffer.getNumSamples(); ++i)
         {
             const auto input = right != nullptr ? 0.5f * (left[i] + right[i]) : left[i];
-            const auto wet = sympatheticStrings.process (input, count, amount, decay);
+            const auto wet = sympatheticStrings.process (input, count, sympatheticAmountRamp.at (i), decay) * sympatheticRamp.at (i);
             left[i] += wet;
             if (right != nullptr) right[i] += wet;
         }
@@ -2695,16 +2699,21 @@ void IlanaSynthAudioProcessor::processChunk (juce::AudioBuffer<float>& buffer, j
             buffer.applyGain (masterGain);
     }
 
-    if (getParam ("master_clip") > 0.5f)
+    clipRamp.begin (getParam ("master_clip") > 0.5f ? 1.0f : 0.0f, buffer.getNumSamples());
+    if (clipRamp.last > 0.0f || clipRamp.moving())
     {
-        const auto clipGain = juce::Decibels::decibelsToGain (getParam ("master_clip_gain"));
+        clipGainRamp.begin (juce::Decibels::decibelsToGain (getParam ("master_clip_gain")), buffer.getNumSamples());
+        const auto switching = clipRamp.moving();
 
         for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
         {
             auto* data = buffer.getWritePointer (channel);
 
             for (int i = 0; i < buffer.getNumSamples(); ++i)
-                data[i] = std::tanh (data[i] * clipGain);
+            {
+                const auto clipped = std::tanh (data[i] * clipGainRamp.at (i));
+                data[i] = switching ? data[i] + (clipped - data[i]) * clipRamp.at (i) : clipped;
+            }
         }
     }
 

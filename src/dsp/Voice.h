@@ -17,6 +17,8 @@
 #include "Modulation.h"
 #include "Mseg.h"
 #include "OscillatorIds.h"
+#include "KnobGlide.h"
+#include "StepFade.h"
 #include "ResonatorBank.h"
 #include "SpectralCache.h"
 #include "SamplePlayer.h"
@@ -622,6 +624,7 @@ public:
 
     void setParams (const VoiceParams& newParams)
     {
+        soundSwapped = soundSwapped || swapsSound (params, newParams);
         params = newParams;
         updateBend();
         voiceKnobsApplied = false; // fresh knobs: nothing of ours to take back
@@ -967,6 +970,21 @@ private:
     // Filter 2 switched off: its output fades to its input over
     // filterFadeLength samples, then the filter is skipped.
     float filter2BypassMix = 0.0f;
+    // SERIAL (0) / PARALLEL (1): switched under a note, the chain fades from
+    // one to the other over filterSwitchLength samples.
+    static constexpr int filterSwitchLength = 256;
+    float parallelMix = 0.0f, westMix = 0.0f; // (westMix: how much of WEST is heard)
+    // BODY AMOUNT of a material body (0 while it is switched off) and the
+    // VELOCITY gain, eased a sample at a time.
+    KnobGlide<float> bodyAmountNow, ampVelNow;
+    float levelGlideCoefficient = 1.0f;
+
+    // Something picked from a menu under a held note (a warp, a wavetable, a
+    // filter type...) cuts to the new sound: StepFade takes the step out.
+    static bool swapsSound (const VoiceParams& a, const VoiceParams& b);
+    void renderVoice (juce::AudioBuffer<float>& outputBuffer, int startSample, int numSamples);
+    bool soundSwapped = false;
+    StepFade swapFade[2];
     void processFilter2Block (const float* inL, const float* inR, float* outL, float* outR, int n)
     {
         const auto bypassTarget = params.filter2Off ? 1.0f : 0.0f;
@@ -980,7 +998,7 @@ private:
         if (bypassTarget > 0.0f || filter2BypassMix > 0.0f)
             for (int s = 0; s < n; ++s)
             {
-                filter2BypassMix = juce::jlimit (0.0f, 1.0f, filter2BypassMix + (bypassTarget - 0.5f) * (2.0f / (float) filterFadeLength));
+                filter2BypassMix = juce::jlimit (0.0f, 1.0f, filter2BypassMix + (bypassTarget - 0.5f) * (2.0f / (float) filterSwitchLength));
                 outL[s] += (inL[s] - outL[s]) * filter2BypassMix;
                 outR[s] += (inR[s] - outR[s]) * filter2BypassMix;
             }
@@ -1128,6 +1146,7 @@ private:
     juce::SmoothedValue<float> noiseEnableSmooth, subOscColourSmooth;
     NoiseColours::Generator noiseGenerator, fmNoiseGenerator;
     juce::SmoothedValue<float> oscEnableSmooth[VoiceParams::numOscillators];
+    juce::SmoothedValue<float> oscOutSmooth[VoiceParams::numOscillators];
     WavetableOscillator subOsc;
     juce::SmoothedValue<float> subOscLevelSmooth, subOscEnableSmooth;
 
@@ -1197,6 +1216,8 @@ private:
     {
         glideFmAmount, glideFmFeedback, glideRingMod,
         glideCutoff1, glideReso1, glideDrive1, glideCutoff2, glideReso2, glideDrive2,
+        glideBalance, glideMorph1, glideMorph2, glideKeyTrack1, glideKeyTrack2, glideEnv1, glideEnv2,
+        glideBodyOffset, glideBodyKeyTrack, glideBodyMaterial, glideBodySize, glideBodyDecay,
         glideVoiceSpread, glideOscPan, glideOscSpread = glideOscPan + VoiceParams::numOscillators,
         numParamGlides = glideOscSpread + VoiceParams::numOscillators
     };
@@ -1209,6 +1230,9 @@ private:
     // And the block-rate routes into them.
     BlockGlide panModGlide, driveModGlide[2];
     std::array<BlockGlide, VoiceParams::numOscillators> oscPanModGlide {}, spreadModGlide {};
+    // WARP and WARP 2 (the voice's own value: a per-note route moves WARP 2
+    // once a block) and KEY LVL's gain.
+    std::array<BlockGlide, VoiceParams::numOscillators> warpGlide {}, warp2Glide {}, keyLevelGlide {};
     bool paramsFresh = true, glidesSnap = true, glidesMoving = false, pansMoving = false, drivesMoving = false;
     juce::int64 glideClock = 0;
     DriveAmounts drive1Now, drive2Now; // the drives in front of the filters (applyDrives)

@@ -4,6 +4,8 @@
 
 #include <cmath>
 
+#include "KnobGlide.h"
+
 // The tension curve of the attack, decay and release (roadmap step 46,
 // replacing the old progress^exponent bend). A stage's CURVE (-1..1, as
 // the knob and graph show it) becomes a rate k = -CURVE * range, and the
@@ -64,7 +66,11 @@ public:
         float releaseCurve = 0.0f;
     };
 
-    void setSampleRate (double newSampleRate) { sampleRate = juce::jmax (1.0, newSampleRate); }
+    void setSampleRate (double newSampleRate)
+    {
+        sampleRate = juce::jmax (1.0, newSampleRate);
+        sustainCoefficient = KnobGlide<float>::coefficientFor (0.004, sampleRate);
+    }
 
     void setParameters (const Parameters& newParameters)
     {
@@ -73,6 +79,10 @@ public:
         params.decay = juce::jmax (0.0005f, params.decay);
         params.release = juce::jmax (0.0005f, params.release);
         params.sustain = juce::jlimit (0.0f, 1.0f, params.sustain);
+        // SUSTAIN moved (automation, a route) while it is heard eases in
+        // (stepSustain); before that, the note takes it as it is.
+        if (stage != Stage::Decay && stage != Stage::Sustain)
+            sustainNow.snap (params.sustain);
         params.curve = juce::jlimit (-1.0f, 1.0f, params.curve);
         params.delay = juce::jmax (0.0f, params.delay);
         params.hold = juce::jmax (0.0f, params.hold);
@@ -185,7 +195,11 @@ public:
         switch (stage)
         {
             case Stage::Idle:
+                return;
+
             case Stage::Sustain:
+                stepSustain();
+                currentValue = sustainNow.value;
                 return;
 
             case Stage::Delay:
@@ -217,10 +231,11 @@ public:
                 return;
 
             case Stage::Decay:
+                stepSustain();
                 position += 1.0;
                 if (position >= juce::jmax (1.0, (double) params.decay * sampleRate))
                 {
-                    currentValue = params.sustain;
+                    currentValue = sustainNow.value;
                     enter (Stage::Sustain);
                     stale = false;
                     return;
@@ -247,7 +262,10 @@ public:
         stale = false;
         // Held notes spend most of their life here.
         if (stage == Stage::Sustain)
-            return currentValue = params.sustain;
+        {
+            stepSustain();
+            return currentValue = sustainNow.value;
+        }
         if (stage == Stage::Idle)
             return currentValue = 0.0f;
 
@@ -296,25 +314,26 @@ public:
 
             case Stage::Decay:
             {
+                stepSustain();
                 position += 1.0;
                 const auto length = juce::jmax (1.0, (double) params.decay * sampleRate);
 
                 if (position >= length)
                 {
-                    currentValue = params.sustain;
+                    currentValue = sustainNow.value;
                     enter (Stage::Sustain);
                 }
                 else
                 {
-                    currentValue = params.sustain
-                                   + (1.0f - params.sustain) * (float) levelAt (1.0 - position / length, length, decayRate, decayScale, false);
+                    currentValue = sustainNow.value
+                                   + (1.0f - sustainNow.value) * (float) levelAt (1.0 - position / length, length, decayRate, decayScale, false);
                 }
 
                 break;
             }
 
             case Stage::Sustain:
-                currentValue = params.sustain;
+                currentValue = sustainNow.value;
                 break;
 
             case Stage::Release:
@@ -356,6 +375,12 @@ private:
         Sustain,
         Release
     };
+
+    void stepSustain() noexcept
+    {
+        if (sustainNow.moving (params.sustain))
+            sustainNow.step (params.sustain, sustainCoefficient, 1.0e-5f);
+    }
 
     void enter (Stage next)
     {
@@ -405,7 +430,7 @@ private:
         else if (stage == Stage::Decay)
         {
             const auto length = juce::jmax (1.0, (double) params.decay * sampleRate);
-            currentValue = params.sustain + (1.0f - params.sustain) * (float) TensionCurve::shape (1.0 - position / length, decayRate);
+            currentValue = sustainNow.value + (1.0f - sustainNow.value) * (float) TensionCurve::shape (1.0 - position / length, decayRate);
         }
         else if (stage == Stage::Release)
         {
@@ -419,6 +444,8 @@ private:
     double power = 1.0, step = 1.0;
 
     Parameters params;
+    KnobGlide<float> sustainNow { 0.8f, 0.8f };
+    float sustainCoefficient = 0.005f;
     Stage stage = Stage::Idle;
     double sampleRate = 44100.0;
     double position = 0.0;

@@ -1840,6 +1840,9 @@ private:
     PedalResonance pedalResonance;
     MechanicalNoise mechanicalNoise;
     bool keysPedalDown = false, soundboardWasOn = false;
+    bool soundboardWasDense = false;
+    std::array<StepFade, 2> soundboardSwap;
+    juce::AudioBuffer<float> soundboardDry; // the sound without it, while its switch fades
     std::array<bool, 128> pedalHeldNotes {};
     void processAcousticKeys (juce::AudioBuffer<float>& buffer, const juce::MidiBuffer& midi);
 
@@ -1923,9 +1926,9 @@ private:
         DriveMix, CrushMix, CombMix, DelayMix, StutterMix, SmearMix, CompMix, HaasMix, FlangerMix, DimMix, GateMix,
         TapeStopMix, OttMix, WidthMix, ShifterMix, RingMix, OctaverMix, VowelMix, FeedbackMix,
         DriveAmount, FoldAmount, DelayTimeL, DelayTimeR, AmpDrive, AmpLevel, CompMakeup, HaasDelay, TiltLow, TiltHigh,
-        UtilGain, LimitCeiling, Count
+        UtilGain, LimitCeiling, TapsMix, SmearSwitch, KeepDry, Count
     };
-    std::array<BlockRamp, (size_t) numFxSlots> slotBlendRamps;
+    std::array<BlockRamp, (size_t) numFxSlots> slotBlendRamps, slotSoloRamps, fxParallelShares;
     // A slot that is bypassed runs one more block with its wet part ramped
     // to 0 (fxSlotRuns), and is faded back in when it returns; one that was
     // skipped for longer than the longest delay memory starts it empty.
@@ -1936,15 +1939,19 @@ private:
     std::int64_t fxClock = 0; // samples the rack has run (processEffects)
     int fxBlockLength = 0;
     BlockRamp masterRamp;
+    BlockRamp soundboardMixRamp, soundboardToneRamp, sympatheticAmountRamp;
+    BlockRamp clipGainRamp, clipRamp, soundboardRamp, sympatheticRamp; // (the last three: a switch, 0 to 1)
     void resetBlockRamps() noexcept
     {
         resetFxEngineRamps();
-        for (auto& ramp : slotBlendRamps)
-            ramp.reset();
+        for (auto* ramps : { &slotBlendRamps, &slotSoloRamps, &fxParallelShares })
+            for (auto& ramp : *ramps)
+                ramp.reset();
         fxSlotLive.fill (false);
         fxSlotFaded.fill (false);
         fxSlotPrevType.fill (0);
-        masterRamp.reset();
+        for (auto* ramp : { &masterRamp, &clipGainRamp, &clipRamp, &soundboardRamp, &sympatheticRamp, &soundboardMixRamp, &soundboardToneRamp, &sympatheticAmountRamp })
+            ramp->reset();
     }
 
     juce::AudioBuffer<float> fxScratch, fxScratchOld;
@@ -2112,7 +2119,7 @@ private:
     juce::AudioBuffer<float> fxBand;
     // PARALLEL routing: the rack's input, and one branch's copy of it.
     juce::AudioBuffer<float> fxParallelIn, fxBranch;
-    void processSlotBand (int slot, int type, int band, juce::AudioBuffer<float>& buffer, bool solo, float blend, float blendFrom);
+    void processSlotBand (int slot, int type, int band, juce::AudioBuffer<float>& buffer, const BlockRamp& solo, float blend, float blendFrom);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (IlanaSynthAudioProcessor)
 };

@@ -180,9 +180,9 @@ void Voice::updateSubBlock (const float* mods, float filterEnvValue, float filte
                                       ? settings.pdEnvAmount * envelopeValues[juce::jlimit (0, 16, settings.pdEnv - 1)]
                                       : 0.0f;
         const auto warp = settings.pdEnv > 0
-                              ? juce::jlimit (0.0f, 1.0f, settings.warpAmount + mods[(int) warpDestinations[osc]] + envelopeWarp)
-                              : juce::jlimit (0.0f, 1.0f, settings.warpAmount + mods[(int) warpDestinations[osc]]);
-        const auto warp2 = juce::jlimit (0.0f, 1.0f, settings.warpAmount2 + envelopeWarp);
+                              ? juce::jlimit (0.0f, 1.0f, warpGlide[(size_t) osc].value + mods[(int) warpDestinations[osc]] + envelopeWarp)
+                              : juce::jlimit (0.0f, 1.0f, warpGlide[(size_t) osc].value + mods[(int) warpDestinations[osc]]);
+        const auto warp2 = juce::jlimit (0.0f, 1.0f, warp2Glide[(size_t) osc].value + envelopeWarp);
 
         double baseFreq;
 
@@ -218,8 +218,8 @@ void Voice::updateSubBlock (const float* mods, float filterEnvValue, float filte
                                                            * juce::jlimit (500.0, 0.45 * sampleRate, 8.0 * baseFreq)
                                                            / sampleRate));
 
-        oscBank[osc].setWarp (settings.warpMode, warp);
-        oscBank[osc].setWarp2 (settings.warpMode2, warp2);
+        oscBank[osc].setWarp (settings.warpMode, warp, samples);
+        oscBank[osc].setWarp2 (settings.warpMode2, warp2, samples);
         oscBank[osc].setSpreads (settings.frameSpread, settings.warpSpread);
         {
             // Stereo FRAME / WARP routes (2026-10-30): the bank plays its voices apart, one voice as a left / right twin.
@@ -311,6 +311,18 @@ float& Voice::glidedParam (int which) noexcept
         case glideCutoff2:     return params.filter2.cutoffHz;
         case glideReso2:       return params.filter2.resonance;
         case glideDrive2:      return params.filter2.drive;
+        case glideBalance:     return params.filterBalance;
+        case glideMorph1:      return params.filter1.morph;
+        case glideMorph2:      return params.filter2.morph;
+        case glideKeyTrack1:   return params.filter1.keyTrack;
+        case glideKeyTrack2:   return params.filter2.keyTrack;
+        case glideEnv1:        return params.filter1.envAmount;
+        case glideEnv2:        return params.filter2.envAmount;
+        case glideBodyOffset:   return params.resonatorOffset;
+        case glideBodyKeyTrack: return params.resonatorKeytrack;
+        case glideBodyMaterial: return params.bodyMaterial;
+        case glideBodySize:     return params.bodySize;
+        case glideBodyDecay:    return params.resonatorDecay;
         case glideVoiceSpread: return params.voiceSpread;
         default: break;
     }
@@ -371,6 +383,12 @@ void Voice::advanceGlides (int samples)
         oscPanModGlide[(size_t) osc].advance (samples);
         spreadModGlide[(size_t) osc].advance (samples);
         still = still && ! oscPanModGlide[(size_t) osc].moving() && ! spreadModGlide[(size_t) osc].moving();
+        for (auto* glide : { &warpGlide[(size_t) osc], &warp2Glide[(size_t) osc], &keyLevelGlide[(size_t) osc] })
+        {
+            glide->advance (samples);
+            still = still && ! glide->moving();
+        }
+        keyLevelGain[osc] = keyLevelGlide[(size_t) osc].value;
     }
     if (pansMoving)
         updatePans();
@@ -621,25 +639,27 @@ void Voice::tuneBody (double driftedFrequency)
 
     if (params.resonatorOn && params.resonatorAmount + blockMod (D::ResAmount) > 0.001f)
     {
-        const auto offset = juce::jlimit (-24.0f, 24.0f, params.resonatorOffset + blockMod (D::ResOffset) * Mod::Range::resOffsetSemitones);
+        const auto knob = [this] (int which) { return paramGlides[(size_t) which].value; }; // (eased since the last block)
+        const auto keyTrack = knob (glideBodyKeyTrack);
+        const auto offset = juce::jlimit (-24.0f, 24.0f, knob (glideBodyOffset) + blockMod (D::ResOffset) * Mod::Range::resOffsetSemitones);
         if (params.bodyType == 0)
         {
-            resonatorL.setTuning (driftedFrequency, offset, params.resonatorKeytrack);
-            resonatorR.setTuning (driftedFrequency, offset, params.resonatorKeytrack);
+            resonatorL.setTuning (driftedFrequency, offset, keyTrack);
+            resonatorR.setTuning (driftedFrequency, offset, keyTrack);
         }
         else
         {
-            const auto noteHz = (driftedFrequency * (double) params.resonatorKeytrack
-                                 + 220.0 * (1.0 - (double) params.resonatorKeytrack))
+            const auto noteHz = (driftedFrequency * (double) keyTrack
+                                 + 220.0 * (1.0 - (double) keyTrack))
                                 * std::exp2 ((double) offset / 12.0);
-            const auto decay = juce::jlimit (0.0f, 1.0f, params.resonatorDecay + blockMod (D::ResDecay));
+            const auto decay = juce::jlimit (0.0f, 1.0f, knob (glideBodyDecay) + blockMod (D::ResDecay));
             // A fixed-pitch body (the guitar) ignores KEY TRACK and OFFSET; it
             // levels itself on the note actually played.
             const auto fixedPitch = BodyTuning::shapes[(size_t) juce::jlimit (0, 4, params.bodyType - 1)].fixedPitch;
             const auto bodyNote = fixedPitch ? driftedFrequency : noteHz;
-            materialBodyL.configure (params.bodyType - 1, params.bodyMaterial, params.bodySize,
+            materialBodyL.configure (params.bodyType - 1, knob (glideBodyMaterial), knob (glideBodySize),
                                      decay, bodyNote, params.quality, -1.0f, params.bodyLegacyLevel);
-            materialBodyR.configure (params.bodyType - 1, params.bodyMaterial, params.bodySize,
+            materialBodyR.configure (params.bodyType - 1, knob (glideBodyMaterial), knob (glideBodySize),
                                      decay, bodyNote, params.quality, 1.0f, params.bodyLegacyLevel);
         }
     }

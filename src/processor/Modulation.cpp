@@ -1214,19 +1214,63 @@ void IlanaSynthAudioProcessor::processAcousticKeys (juce::AudioBuffer<float>& bu
         pedalResonance.process (left, right, numSamples, pedalAmount);
 
     const auto soundboardOn = getParam ("sb_on") > 0.5f;
-    if (soundboardOn)
+    // (Switched, it fades over the block.)
+    soundboardRamp.begin (soundboardOn ? 1.0f : 0.0f, numSamples);
+    const auto soundboardRuns = soundboardOn || soundboardRamp.moving();
+    if (soundboardRuns)
     {
+        const auto fading = soundboardRamp.moving() && soundboardDry.getNumSamples() >= numSamples;
+        if (fading)
+            for (int channel = 0; channel < juce::jmin (2, buffer.getNumChannels()); ++channel)
+                soundboardDry.copyFrom (channel, 0, buffer, channel, 0, numSamples);
         if (! soundboardWasOn)
         {
             soundboard.reset();
             denseSoundboard.reset();
         }
-        if ((int) getParam ("sb_model") == 1)
-            denseSoundboard.process (left, right, numSamples, getParam ("sb_mix"), getParam ("sb_tone"), getParam ("sb_size"));
-        else
-            soundboard.process (left, right, numSamples, getParam ("sb_mix"), getParam ("sb_tone"), getParam ("sb_size"));
+        // (MIX and TONE that moved go there in steps of 16 samples, not one a block.)
+        const auto dense = (int) getParam ("sb_model") == 1;
+        const auto size = getParam ("sb_size");
+        soundboardMixRamp.begin (getParam ("sb_mix"), numSamples);
+        soundboardToneRamp.begin (getParam ("sb_tone"), numSamples);
+        const auto easing = soundboardMixRamp.moving() || soundboardToneRamp.moving();
+        for (int start = 0, length = 0; start < numSamples; start += length)
+        {
+            length = easing ? juce::jmin (16, numSamples - start) : numSamples;
+            const auto end = start + length;
+            const auto mix = end == numSamples ? soundboardMixRamp.last : soundboardMixRamp.at (end);
+            const auto tone = end == numSamples ? soundboardToneRamp.last : soundboardToneRamp.at (end);
+            auto* l = left + start;
+            auto* r = right != nullptr ? right + start : nullptr;
+            if (dense)
+                denseSoundboard.process (l, r, length, mix, tone, size);
+            else
+                soundboard.process (l, r, length, mix, tone, size);
+        }
+        for (int channel = 0; channel < juce::jmin (2, buffer.getNumChannels()) && numSamples > 0; ++channel)
+        {
+            // (Another MODEL picked under a sound: StepFade.)
+            auto* data = buffer.getWritePointer (channel);
+            auto& fade = soundboardSwap[(size_t) channel];
+            if (! soundboardWasOn)
+                fade.reset();
+            if (dense != soundboardWasDense)
+                fade.swapped();
+            for (int i = 0; i < numSamples && fade.running(); ++i)
+                data[i] = fade.process (data[i]);
+            fade.remember (data[juce::jmax (0, numSamples - 2)], data[numSamples - 1]);
+        }
+        soundboardWasDense = dense;
+        if (fading)
+            for (int channel = 0; channel < juce::jmin (2, buffer.getNumChannels()); ++channel)
+            {
+                auto* data = buffer.getWritePointer (channel);
+                const auto* dry = soundboardDry.getReadPointer (channel);
+                for (int i = 0; i < numSamples; ++i)
+                    data[i] = dry[i] + (data[i] - dry[i]) * soundboardRamp.at (i);
+            }
     }
-    soundboardWasOn = soundboardOn;
+    soundboardWasOn = soundboardRuns;
 
     mechanicalNoise.process (left, right, numSamples);
 }

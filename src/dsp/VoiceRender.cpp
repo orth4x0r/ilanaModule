@@ -7,7 +7,68 @@
 #include <cmath>
 #include "VoiceInternal.h"
 
+bool Voice::swapsSound (const VoiceParams& a, const VoiceParams& b)
+{
+    for (int osc = 0; osc < VoiceParams::numOscillators; ++osc)
+    {
+        const auto &x = a.oscillators[(size_t) osc], &y = b.oscillators[(size_t) osc];
+        if (x.baseTable != y.baseTable || x.spectralMode != y.spectralMode || x.frameBlend != y.frameBlend
+            || x.warpMode != y.warpMode || x.warpMode2 != y.warpMode2 || x.pdEnv != y.pdEnv
+            || x.route != y.route || x.ampEnv != y.ampEnv || x.tuneMode != y.tuneMode || x.feedbackType != y.feedbackType
+            || x.unison != y.unison || x.unisonMode != y.unisonMode
+            || x.stringMode != y.stringMode || x.stringExcite != y.stringExcite || x.stringSlap != y.stringSlap
+            || x.sampleMode != y.sampleMode || x.sample != y.sample || x.sampleReverse != y.sampleReverse
+            || x.granularMode != y.granularMode || x.liveMode != y.liveMode)
+            return true;
+    }
+    return a.filter1.type != b.filter1.type || a.filter1.slope24 != b.filter1.slope24
+           || a.filter2.type != b.filter2.type || a.filter2.slope24 != b.filter2.slope24
+           || a.fmMode != b.fmMode || a.hardSync != b.hardSync || a.bodyType != b.bodyType
+           || a.bodyCouplingMode != b.bodyCouplingMode || a.noiseType != b.noiseType || a.fmNoiseType != b.fmNoiseType
+           || a.subOscRoute != b.subOscRoute || a.subOscTable != b.subOscTable
+           || a.west.mode != b.west.mode || a.west.position != b.west.position || a.west.stages != b.west.stages
+           || a.west.source != b.west.source;
+}
+
+// A voice adds to what is in the buffer, so its own samples are what it added.
 void Voice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int startSample, int numSamples)
+{
+    if (numSamples <= 0 || ! isVoiceActive())
+    {
+        soundSwapped = false;
+        for (auto& fade : swapFade)
+            fade.reset();
+        return renderVoice (outputBuffer, startSample, numSamples);
+    }
+
+    const auto channels = juce::jmin (2, outputBuffer.getNumChannels());
+    const auto end = startSample + numSamples - 1, secondToLast = juce::jmax (startSample, end - 1);
+    const auto fading = soundSwapped || swapFade[0].running() ? juce::jmin (numSamples, StepFade::length) : 0;
+    float mixed[2][StepFade::length], mixedEnd[2][2] {};
+    for (int channel = 0; channel < channels; ++channel)
+    {
+        const auto* data = outputBuffer.getReadPointer (channel);
+        std::copy (data + startSample, data + startSample + fading, mixed[channel]);
+        mixedEnd[channel][0] = data[secondToLast];
+        mixedEnd[channel][1] = data[end];
+    }
+
+    renderVoice (outputBuffer, startSample, numSamples);
+
+    for (int channel = 0; channel < channels; ++channel)
+    {
+        auto* data = outputBuffer.getWritePointer (channel);
+        auto& fade = swapFade[channel];
+        if (soundSwapped)
+            fade.swapped();
+        for (int i = 0; i < fading && fade.running(); ++i)
+            data[startSample + i] = mixed[channel][i] + fade.process (data[startSample + i] - mixed[channel][i]);
+        fade.remember (data[secondToLast] - mixedEnd[channel][0], data[end] - mixedEnd[channel][1]);
+    }
+    soundSwapped = false;
+}
+
+void Voice::renderVoice (juce::AudioBuffer<float>& outputBuffer, int startSample, int numSamples)
 {
     renderStart = startSample;
     if (! hasActiveAmpEnvelope())
@@ -153,15 +214,16 @@ void Voice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int startSa
     // per octave below); negative tilts the other way. Modulating operators
     // use it to keep FM brightness even across the keyboard. Per block, so
     // turning or modulating it reaches held notes.
+    float keyLevelTarget[VoiceParams::numOscillators];
     for (int osc = 0; osc < VoiceParams::numOscillators; ++osc)
     {
         const auto keyLevel = params.oscillators[osc].keyLevel;
-        keyLevelGain[osc] = keyLevel != 0.0f
+        keyLevelTarget[osc] = keyLevel != 0.0f
                                 ? juce::jlimit (0.0f, 4.0f, juce::Decibels::decibelsToGain (keyLevel * 6.0f * keyTrackOctaves, -120.0f))
                                 : 1.0f;
     }
 
-    if (params.west.on)
+    if (params.west.on || westMix > 0.0f)
     {
         westFolder.setParams (params.west.fold, params.west.symmetry, params.west.stages);
     }
@@ -288,6 +350,10 @@ void Voice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int startSa
         {
             target (oscPanModGlide[(size_t) osc], blockMod (panDestinations[osc]) * Mod::Range::oscPan);
             target (spreadModGlide[(size_t) osc], blockMod (spreadDestinations[osc]));
+            target (warpGlide[(size_t) osc], params.oscillators[osc].warpAmount);
+            target (warp2Glide[(size_t) osc], params.oscillators[osc].warpAmount2);
+            target (keyLevelGlide[(size_t) osc], keyLevelTarget[osc]);
+            keyLevelGain[osc] = keyLevelGlide[(size_t) osc].value;
         }
         target (driveModGlide[0], blockMod (D::Filter1Drive));
         target (driveModGlide[1], blockMod (D::Filter2Drive));
@@ -299,6 +365,7 @@ void Voice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int startSa
         frameSmooth[osc].setTargetValue (params.oscillators[osc].frame);
         levelSmooth[osc].setTargetValue (params.oscillators[osc].level);
         oscEnableSmooth[osc].setTargetValue (params.oscillatorEnabled[osc] ? 1.0f : 0.0f);
+        oscOutSmooth[osc].setTargetValue (params.oscOut[osc] ? 1.0f : 0.0f);
     }
 
     noiseSmooth.setTargetValue (params.noiseLevel);
@@ -383,11 +450,21 @@ void Voice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int startSa
     resonatorL.setParams (params.resonatorOn ? resonatorAmount : 0.0f, resonatorDecay, 0.35f);
     resonatorR.setParams (params.resonatorOn ? resonatorAmount : 0.0f, resonatorDecay, 0.35f);
 
+    const auto ampVelScale = 1.0f - params.ampVelocity + params.ampVelocity * velocityLevel;
+    const auto bodyAmountTarget = params.resonatorOn && resonatorAmount > 0.001f ? resonatorAmount : 0.0f;
+    if (glidesSnap)
+    {
+        bodyAmountNow.snap (bodyAmountTarget);
+        ampVelNow.snap (ampVelScale);
+    }
+    // (Still heard while it fades out after its switch or its amount went to 0.)
+    const auto bodyHeard = bodyAmountTarget > 0.0f || bodyAmountNow.value > 0.0f || (params.bodyType == 0 && resonatorL.isHeard());
+
     applyDrives();
     const auto& drive1 = drive1Now; // (eased each sub-block while they move: advanceGlides)
     const auto& drive2 = drive2Now;
 
-    glidesSnap = false;
+    const auto glidesSnapped = std::exchange (glidesSnap, false);
     pansMoving = panModGlide.moving() || paramGlides[glideVoiceSpread].moving();
     for (int osc = 0; osc < VoiceParams::numOscillators; ++osc)
         pansMoving = pansMoving || oscPanModGlide[(size_t) osc].moving() || spreadModGlide[(size_t) osc].moving()
@@ -397,11 +474,12 @@ void Voice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int startSa
     glidesMoving = pansMoving || drivesMoving;
     for (int k = 0; k < numParamGlides && ! glidesMoving; ++k)
         glidesMoving = paramGlides[(size_t) k].moving();
+    for (size_t osc = 0; osc < warpGlide.size() && ! glidesMoving; ++osc)
+        glidesMoving = warpGlide[osc].moving() || warp2Glide[osc].moving() || keyLevelGlide[osc].moving();
 
     auto* left = outputBuffer.getWritePointer (0);
     auto* right = outputBuffer.getNumChannels() > 1 ? outputBuffer.getWritePointer (1) : nullptr;
 
-    const auto ampVelScale = 1.0f - params.ampVelocity + params.ampVelocity * velocityLevel;
     // The Operator EG supplies its operators' gains, so the amp envelope steps aside.
     bool alternateAmpRouting = dx7Playing;
     for (int osc = 0; osc < VoiceParams::numOscillators; ++osc)
@@ -659,8 +737,15 @@ void Voice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int startSa
 
     // M8.3: the west-coast voice's control (the LED's drive): a strike on
     // each note, or any mod source, on top of OPEN.
-    const auto westProcess = [&] (float& l, float& r, float westSource)
+    const auto westTarget = params.west.on ? 1.0f : 0.0f;
+    if (glidesSnapped)
+        westMix = westTarget;
+    // (Switched under a note, WEST fades in or out over filterSwitchLength samples.)
+    const auto westHeard = params.west.on || westMix > 0.0f;
+    float chunkWestMix[maxChunk];
+    const auto westProcess = [&] (float& l, float& r, float westSource, float mix = 1.0f)
     {
+        const auto dryL = l, dryR = r;
         const auto& w = params.west;
         auto control = w.open;
         if (w.source == 0)
@@ -680,8 +765,29 @@ void Voice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int startSa
         westGateR.setParams (gateMode, w.decay, w.resonance);
         westFolder.process (l, r);
         westGateL.processPair (l, r, control, westGateR);
+        if (mix < 1.0f)
+        {
+            l = dryL + (l - dryL) * mix;
+            r = dryR + (r - dryR) * mix;
+        }
     };
-    const auto westReplacesFilter2 = params.west.on && params.west.position == 1;
+    const auto westReplacesFilter2 = westHeard && params.west.position == 1;
+    // Filter 2, or WEST in its place (both while it is switched).
+    const auto filter2OrWest = [&] (const float* inL, const float* inR, float* outL, float* outR, int n)
+    {
+        if (! westReplacesFilter2)
+            return processFilter2Block (inL, inR, outL, outR, n);
+        const auto both = chunkWestMix[0] < 1.0f || chunkWestMix[n - 1] < 1.0f;
+        if (both)
+            processFilter2Block (inL, inR, outL, outR, n);
+        for (int s = 0; s < n; ++s)
+        {
+            auto l = inL[s], r = inR[s];
+            westProcess (l, r, chunkWest[s]);
+            outL[s] = both ? outL[s] + (l - outL[s]) * chunkWestMix[s] : l;
+            outR[s] = both ? outR[s] + (r - outR[s]) * chunkWestMix[s] : r;
+        }
+    };
 
     // Roadmap step 16: the ROUTING cables. Each used stage runs in the
     // compiled order (VoiceRouting.h); its input is the sum of the buses and
@@ -689,6 +795,13 @@ void Voice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int startSa
     // fixed chain), and its output goes to each stage or OUT it is cabled to.
     // WEST switched off passes its input on. Two filters into one place mix
     // as the fixed chain's PARALLEL does (BALANCE, 0.7071).
+    const auto nextBodyAmount = [&]
+    {
+        if (bodyAmountNow.moving (bodyAmountTarget))
+            bodyAmountNow.step (bodyAmountTarget, levelGlideCoefficient, 1.0e-4f);
+        return bodyAmountNow.value;
+    };
+
     const auto runCables = [&] (int n, float* outL, float* outR)
     {
         constexpr int numNodes = VoiceRouting::numStages + 1; // the stages, then OUT
@@ -753,8 +866,8 @@ void Voice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int startSa
                 {
                     stageL[s] = nodeL[stage][s];
                     stageR[s] = nodeR[stage][s];
-                    if (params.west.on)
-                        westProcess (stageL[s], stageR[s], chunkWest[s]);
+                    if (westHeard)
+                        westProcess (stageL[s], stageR[s], chunkWest[s], chunkWestMix[s]);
                 }
             }
             else
@@ -767,7 +880,7 @@ void Voice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int startSa
                 {
                     auto l = nodeL[stage][s];
                     auto r = nodeR[stage][s];
-                    if (params.resonatorOn && resonatorAmount > 0.001f)
+                    if (bodyHeard)
                     {
                         if (params.bodyType == 0)
                         {
@@ -785,8 +898,9 @@ void Voice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int startSa
                                     if (params.oscillatorEnabled[osc] && params.oscillators[osc].stringMode)
                                         for (int u = 0; u < stringsPlaying (osc); ++u)
                                             stringFor (osc, u).addBridgeInput (0.01f * params.bodyCoupling * (wetL + wetR));
-                            l = l * (1.0f - resonatorAmount) + wetL * resonatorAmount;
-                            r = r * (1.0f - resonatorAmount) + wetR * resonatorAmount;
+                            const auto amount = nextBodyAmount();
+                            l = l * (1.0f - amount) + wetL * amount;
+                            r = r * (1.0f - amount) + wetR * amount;
                         }
                     }
                     stageL[s] = l;
@@ -816,6 +930,8 @@ void Voice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int startSa
     const auto postChunk = [&] (int chunkStart, int n)
     {
         float defaultL[maxChunk], defaultR[maxChunk], inL[maxChunk], inR[maxChunk];
+        for (int s = 0; s < n; ++s)
+            chunkWestMix[s] = westMix = juce::jlimit (0.0f, 1.0f, westMix + (westTarget - 0.5f) * (2.0f / (float) filterSwitchLength));
         float f1L[maxChunk], f1R[maxChunk], in2L[maxChunk], in2R[maxChunk], outL[maxChunk], outR[maxChunk];
 
         if (routing.on)
@@ -858,7 +974,31 @@ void Voice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int startSa
                 }
             }
 
-            if (params.filtersParallel)
+            const auto parallelTarget = params.filtersParallel ? 1.0f : 0.0f;
+            if (parallelMix != parallelTarget)
+            {
+                // Between SERIAL and PARALLEL: Filter 2's input and the sum
+                // of the two both cross over (one Filter 2 serves both ways).
+                float f2L[maxChunk], f2R[maxChunk], mix[maxChunk];
+                const auto step = (parallelTarget - 0.5f) * (2.0f / (float) filterSwitchLength);
+                for (int s = 0; s < n; ++s)
+                {
+                    parallelMix = mix[s] = juce::jlimit (0.0f, 1.0f, parallelMix + step);
+                    drivePair (f1L[s] + (defaultL[s] - f1L[s]) * mix[s] + chunkBusL[s][FilterRoute::Filter2],
+                               f1R[s] + (defaultR[s] - f1R[s]) * mix[s] + chunkBusR[s][FilterRoute::Filter2],
+                               drive2, in2L[s], in2R[s]);
+                }
+                filter2OrWest (in2L, in2R, f2L, f2R, n);
+
+                const auto gain1 = juce::jmin (1.0f, 1.0f - params.filterBalance) * 0.7071f;
+                const auto gain2 = juce::jmin (1.0f, 1.0f + params.filterBalance) * 0.7071f;
+                for (int s = 0; s < n; ++s)
+                {
+                    outL[s] = f2L[s] + (f1L[s] * gain1 + f2L[s] * gain2 - f2L[s]) * mix[s];
+                    outR[s] = f2R[s] + (f1R[s] * gain1 + f2R[s] * gain2 - f2R[s]) * mix[s];
+                }
+            }
+            else if (params.filtersParallel)
             {
                 // Filter 2 hears the (Filter-1-driven) Default bus plus its own.
                 for (int s = 0; s < n; ++s)
@@ -866,19 +1006,7 @@ void Voice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int startSa
                                drive2, in2L[s], in2R[s]);
 
                 float f2L[maxChunk], f2R[maxChunk];
-                if (westReplacesFilter2)
-                {
-                    for (int s = 0; s < n; ++s)
-                    {
-                        f2L[s] = in2L[s];
-                        f2R[s] = in2R[s];
-                        westProcess (f2L[s], f2R[s], chunkWest[s]);
-                    }
-                }
-                else
-                {
-                    processFilter2Block (in2L, in2R, f2L, f2R, n);
-                }
+                filter2OrWest (in2L, in2R, f2L, f2R, n);
 
                 // Balance fades one filter out; at the centre both are at full.
                 const auto gain1 = juce::jmin (1.0f, 1.0f - params.filterBalance);
@@ -895,19 +1023,7 @@ void Voice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int startSa
                     drivePair (f1L[s] + chunkBusL[s][FilterRoute::Filter2], f1R[s] + chunkBusR[s][FilterRoute::Filter2],
                                drive2, in2L[s], in2R[s]);
 
-                if (westReplacesFilter2)
-                {
-                    for (int s = 0; s < n; ++s)
-                    {
-                        outL[s] = in2L[s];
-                        outR[s] = in2R[s];
-                        westProcess (outL[s], outR[s], chunkWest[s]);
-                    }
-                }
-                else
-                {
-                    processFilter2Block (in2L, in2R, outL, outR, n);
-                }
+                filter2OrWest (in2L, in2R, outL, outR, n);
             }
         }
 
@@ -924,8 +1040,8 @@ void Voice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int startSa
             {
                 sampleL += busL[FilterRoute::Direct];
                 sampleR += busR[FilterRoute::Direct];
-                if (params.west.on && params.west.position == 0)
-                    westProcess (sampleL, sampleR, chunkWest[s]);
+                if (westHeard && params.west.position == 0)
+                    westProcess (sampleL, sampleR, chunkWest[s], chunkWestMix[s]);
             }
 
             // A separate parallel pair keeps the existing serial/parallel paths
@@ -936,34 +1052,36 @@ void Voice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int startSa
                 const auto both1R = bothFilter1R.process (drive (busR[FilterRoute::Both], drive1.r));
                 auto both2L = bothFilter2L.process (drive (busL[FilterRoute::Both], drive2.l));
                 auto both2R = bothFilter2R.process (drive (busR[FilterRoute::Both], drive2.r));
-                if (params.filter2Off) // Filter 2 off: its half of Both passes the bus
-                {
-                    both2L = busL[FilterRoute::Both];
-                    both2R = busR[FilterRoute::Both];
-                }
+                // Filter 2 off: its half of Both passes the bus.
+                const auto passed = westReplacesFilter2 ? (params.filter2Off ? 1.0f : 0.0f) : filter2BypassMix;
+                both2L = passed >= 1.0f ? busL[FilterRoute::Both] : both2L + (busL[FilterRoute::Both] - both2L) * passed;
+                both2R = passed >= 1.0f ? busR[FilterRoute::Both] : both2R + (busR[FilterRoute::Both] - both2R) * passed;
                 sampleL += (both1L + both2L) * 0.7071f;
                 sampleR += (both1R + both2R) * 0.7071f;
             }
 
-            float bodyWetL = 0.0f, bodyWetR = 0.0f;
+            float bodyWetL = 0.0f, bodyWetR = 0.0f, bodyAmount = 0.0f;
+            if (ampVelNow.moving (ampVelScale))
+                ampVelNow.step (ampVelScale, levelGlideCoefficient, 1.0e-5f);
             if (bodyInChain)
             {
                 // (The BODY stage ran above, among the cables.)
             }
-            else if (params.resonatorOn && resonatorAmount > 0.001f && params.bodyType == 0)
+            else if (bodyHeard && params.bodyType == 0)
             {
                 // M7.5: the live input rings the Classic body too.
                 const auto excite = chunkLive[s] * params.inputToBody;
                 sampleL = resonatorL.process (sampleL, excite);
                 sampleR = resonatorR.process (sampleR, excite);
             }
-            else if (params.resonatorOn && resonatorAmount > 0.001f)
+            else if (bodyHeard)
             {
                 const auto exciteEnvelope = alternateAmpRouting ? 1.0f : chunkAmp[s];
                 bodyWetL = materialBodyL.process (chunkBodyL[s] * exciteEnvelope);
                 bodyWetR = materialBodyR.process (chunkBodyR[s] * exciteEnvelope);
-                sampleL *= 1.0f - resonatorAmount;
-                sampleR *= 1.0f - resonatorAmount;
+                bodyAmount = nextBodyAmount();
+                sampleL *= 1.0f - bodyAmount;
+                sampleR *= 1.0f - bodyAmount;
                 if (params.bodyCouplingMode == 2 && params.bodyCoupling > 0.0f)
                     for (int osc = 0; osc < VoiceParams::numOscillators; ++osc)
                         if (params.oscillatorEnabled[osc] && params.oscillators[osc].stringMode)
@@ -972,7 +1090,7 @@ void Voice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int startSa
             }
 
             const auto ampLevelMod = chunkAmpLevel[s];
-            auto ampGain = (alternateAmpRouting ? 1.0f : chunkAmp[s]) * ampVelScale
+            auto ampGain = (alternateAmpRouting ? 1.0f : chunkAmp[s]) * ampVelNow.value
                            * juce::jlimit (0.0f, 2.0f, 1.0f + ampLevelMod);
 
             // SUSTAIN VOICES: a voice over the cap fades out (startFadeOut).
@@ -982,9 +1100,9 @@ void Voice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int startSa
                 ampGain *= ampGainFade;
             }
 
-            if (params.resonatorOn && params.bodyType != 0 && resonatorAmount > 0.001f && ! bodyInChain)
+            if (bodyHeard && params.bodyType != 0 && ! bodyInChain)
             {
-                const auto wetGain = resonatorAmount * ampVelScale
+                const auto wetGain = bodyAmount * ampVelNow.value
                                      * juce::jlimit (0.0f, 2.0f, 1.0f + ampLevelMod) * ampGainFade;
                 left[startSample + i] += sampleL * ampGain + bodyWetL * wetGain;
                 if (right != nullptr)
@@ -1199,7 +1317,7 @@ void Voice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int startSa
             chunkLive[slot] = liveSample;
             chunkAmp[slot] = ampValue;
             chunkAmpLevel[slot] = mods[(int) D::AmpLevel];
-            chunkWest[slot] = params.west.on && params.west.source != 0
+            chunkWest[slot] = westHeard && params.west.source != 0
                                   ? juce::jlimit (0.0f, 1.0f, sourceValue ((Mod::Source) params.west.source, i, ampValue, filterValue,
                                                                            filter2Value, modValue, env4Value))
                                   : 0.0f;
@@ -1301,7 +1419,7 @@ void Voice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int startSa
                 const auto egRate = operatorEg && settings.tuneMode != OscTuning::Fixed;
                 const auto levelEnable = renderLevel * enable;
                 const auto oversample = params.quality == 2;
-                const auto out = params.oscOut[osc];
+                const auto out = params.oscOut[osc] || oscOutSmooth[osc].isSmoothing();
                 const auto keyGain = keyLevelGain[osc];
                 const auto feedbackType = settings.feedbackType;
                 auto& bank = oscBank[osc];
@@ -1612,7 +1730,7 @@ void Voice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int startSa
                         const auto sums = oscBank[osc].render (phase, frames, rate, params.quality == 2);
                         const auto gain = oscGain * 1.0f;
                         oscMono += sums.mono * gain;
-                        if (params.oscOut[osc])
+                        if (params.oscOut[osc] || oscOutSmooth[osc].isSmoothing())
                         {
                             const auto heard = operatorEg ? gain * dx7CarrierScale : gain;
                             heardL[osc][slot][0] = sums.left * heard;
@@ -1658,10 +1776,11 @@ void Voice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int startSa
 
             for (int osc = 0; osc < numOsc; ++osc)
             {
+                const auto outGain = oscOutSmooth[osc].getNextValue(); // OUT, switched under the note
                 for (int u = 0; u < heardCount[osc][slot]; ++u)
                 {
-                    busL[routes[osc]] += heardL[osc][slot][u];
-                    busR[routes[osc]] += heardR[osc][slot][u];
+                    busL[routes[osc]] += heardL[osc][slot][u] * outGain;
+                    busR[routes[osc]] += heardR[osc][slot][u] * outGain;
                 }
 
                 if (osc == 1)
@@ -1688,7 +1807,7 @@ void Voice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int startSa
             }
 
             float bodyExciteL = 0.0f, bodyExciteR = 0.0f;
-            if (params.resonatorOn && params.bodyType != 0 && resonatorAmount > 0.001f)
+            if (bodyHeard && params.bodyType != 0)
             {
                 if (bodyStrikePending && params.bodyCouplingMode == 1 && params.bodyCoupling > 0.0f)
                 {
@@ -1927,16 +2046,18 @@ void Voice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int startSa
             }
             const auto& settings = params.oscillators[osc];
             const auto warpAmount = settings.pdEnv > 0
-                                        ? juce::jlimit (0.0f, 1.0f, settings.warpAmount + mods[(int) warpDestinations[osc]]
+                                        ? juce::jlimit (0.0f, 1.0f, warpGlide[(size_t) osc].value + mods[(int) warpDestinations[osc]]
                                                                         + settings.pdEnvAmount * envelopeValues[juce::jlimit (0, 16, settings.pdEnv - 1)])
-                                        : juce::jlimit (0.0f, 1.0f, settings.warpAmount + mods[(int) warpDestinations[osc]]);
+                                        : juce::jlimit (0.0f, 1.0f, warpGlide[(size_t) osc].value + mods[(int) warpDestinations[osc]]);
             // WARP 2 as FM / Ring / FM Noise (appended choices; the oscillator itself skips them).
             const auto warp2Amount = settings.warpMode2 == Warp::Fm || settings.warpMode2 == Warp::Ring
                                              || settings.warpMode2 == Warp::NoiseFm
-                                         ? juce::jlimit (0.0f, 1.0f, settings.warpAmount2
+                                         ? juce::jlimit (0.0f, 1.0f, warp2Glide[(size_t) osc].value
                                                          + (settings.pdEnv > 0 ? settings.pdEnvAmount * envelopeValues[juce::jlimit (0, 16, settings.pdEnv - 1)] : 0.0f))
                                          : 0.0f;
             const auto enable = oscEnableSmooth[osc].getNextValue();
+            const auto heardOut = params.oscOut[osc] || oscOutSmooth[osc].isSmoothing();
+            const auto outGain = oscOutSmooth[osc].getNextValue(); // OUT, switched under the note
             const auto level = osc == 2 ? juce::jlimit (0.0f, 1.0f,
                                                         levelSmooth[osc].getNextValue() + mods[(int) levelDestinations[osc]])
                                         : 0.0f;
@@ -1981,11 +2102,11 @@ void Voice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int startSa
                     const auto gain = oscGain * ring;
                     oscMono[osc] += sums.mono * gain;
 
-                    if (params.oscOut[osc])
+                    if (heardOut)
                     {
                         // Operator EG carriers are heard as Dexed scales them;
                         // the FM path above keeps the gain in cycles.
-                        const auto heard = operatorEg ? gain * dx7CarrierScale : gain;
+                        const auto heard = (operatorEg ? gain * dx7CarrierScale : gain) * outGain;
                         busL[routes[osc]] += sums.left * heard;
                         busR[routes[osc]] += sums.right * heard;
                     }
@@ -2004,7 +2125,7 @@ void Voice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int startSa
                     const auto envFactor = alternateAmpRouting ? selectedEnv : 1.0f;
                     const auto keyGain = keyLevelGain[osc];
                     const auto fm = (float) fmInput[osc];
-                    const auto out = params.oscOut[osc];
+                    const auto out = heardOut;
                     const auto route = routes[osc];
                     auto mono = oscMono[osc];
                     auto bl = busL[route], br = busR[route];
@@ -2044,7 +2165,7 @@ void Voice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int startSa
                         mono += raw * gain;
                         if (out)
                         {
-                            const auto heard = operatorEg ? gain * dx7CarrierScale : gain;
+                            const auto heard = (operatorEg ? gain * dx7CarrierScale : gain) * outGain;
                             bl += (rawL + sideL) * heard * panGainL[osc][0];
                             br += (rawR - sideR) * heard * panGainR[osc][0];
                         }
@@ -2069,7 +2190,7 @@ void Voice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int startSa
                         mono += raw * gain;
                         if (out)
                         {
-                            const auto heard = operatorEg ? gain * dx7CarrierScale : gain;
+                            const auto heard = (operatorEg ? gain * dx7CarrierScale : gain) * outGain;
                             bl += (raw + side) * heard * panGainL[osc][u];
                             br += (raw - side) * heard * panGainR[osc][u];
                         }
@@ -2127,11 +2248,11 @@ void Voice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int startSa
                                       * (alternateAmpRouting ? selectedEnv : 1.0f) * keyLevelGain[osc];
                     oscMono[osc] += raw * gain;
 
-                    if (params.oscOut[osc])
+                    if (heardOut)
                     {
                         // Heard at the Operator Env's carrier scale too, so
                         // picking it changes every mode's level alike.
-                        const auto heard = operatorEg ? gain * dx7CarrierScale : gain;
+                        const auto heard = (operatorEg ? gain * dx7CarrierScale : gain) * outGain;
                         busL[routes[osc]] += (settings.sampleMode ? sampleL : raw + side) * heard * panGainL[osc][u];
                         busR[routes[osc]] += (settings.sampleMode ? sampleR : raw - side) * heard * panGainR[osc][u];
                     }
@@ -2243,7 +2364,7 @@ void Voice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int startSa
         }
 
         float bodyExciteL = 0.0f, bodyExciteR = 0.0f;
-        if (params.resonatorOn && params.bodyType != 0 && resonatorAmount > 0.001f)
+        if (bodyHeard && params.bodyType != 0)
         {
             if (bodyStrikePending && params.bodyCouplingMode == 1 && params.bodyCoupling > 0.0f)
             {
@@ -2312,7 +2433,7 @@ void Voice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int startSa
         chunkLive[slot] = liveSample;
         chunkAmp[slot] = ampValue;
         chunkAmpLevel[slot] = mods[(int) D::AmpLevel];
-        chunkWest[slot] = params.west.on && params.west.source != 0
+        chunkWest[slot] = westHeard && params.west.source != 0
                               ? juce::jlimit (0.0f, 1.0f, sourceValue ((Mod::Source) params.west.source, i, ampValue, filterValue,
                                                                        filter2Value, modValue, env4Value))
                               : 0.0f;

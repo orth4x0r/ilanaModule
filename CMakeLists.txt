@@ -514,6 +514,7 @@ ilana_engine_tool(ilanaKnobAudit   ilanaEngineFp tools/KnobAudit.cpp)
 # thread's edits; build with -DILANA_SANITIZE=thread (or address).
 ilana_engine_tool(ilanaTorture     ilanaEngineTest tools/TortureTest.cpp)
 ilana_engine_tool(ilanaFreezeTest  ilanaEngineTest tools/FreezeTest.cpp)
+ilana_engine_tool(ilanaAutomationTest ilanaEngineTest tools/AutomationTest.cpp)
 if (ILANA_SANITIZE)
     foreach (target IN ITEMS ilanaEngineTest ilanaTableTest ilanaTorture ilanaFreezeTest)
         target_compile_options(${target} PRIVATE -fsanitize=${ILANA_SANITIZE} -fno-omit-frame-pointer)

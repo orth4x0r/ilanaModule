@@ -3,6 +3,7 @@
 #include "WavetableOscillator.h"
 
 #include <cstdint>
+#include <utility>
 
 #if defined(_M_X64) || defined(__x86_64__) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2) || defined(__SSE2__)
  #define ILANA_UNISON_SSE 1
@@ -100,6 +101,7 @@ public:
     void switchTableHard() noexcept
     {
         hardSwitch = true;
+        warpRamp.fresh = warpRamp2.fresh = true;
         fadeTable = pendingTable = nullptr;
         // (The last note's own copy may be gone too.)
         if (tableFromCache)
@@ -168,16 +170,21 @@ public:
     // Warps raise the harmonics, so they move the table level too. Only the
     // stretch is updated here: set the lanes' frequencies after the warps
     // (the voice does, every sub-block) and they pick up the new level.
-    void setWarp (int newMode, float newAmount)
+    //
+    // rampSamples: the amount runs to the new one over that many samples
+    // (the voice's sub-block) instead of stepping there; a step moves the
+    // whole cycle at once, which Sync, Formant and the PD resonances turn
+    // into a click. A new mode or a new note takes its amount at once.
+    void setWarp (int newMode, float newAmount, int rampSamples = 0)
     {
-        if (updateWarp (warpMode, warpAmount, newMode, newAmount))
+        if (updateWarp (warpMode, warpAmount, warpRamp, newMode, newAmount, rampSamples))
             updateStretch();
     }
 
     // The PD chain's second stage, applied after the first.
-    void setWarp2 (int newMode, float newAmount)
+    void setWarp2 (int newMode, float newAmount, int rampSamples = 0)
     {
-        if (updateWarp (warpMode2, warpAmount2, newMode, newAmount))
+        if (updateWarp (warpMode2, warpAmount2, warpRamp2, newMode, newAmount, rampSamples))
             updateStretch();
     }
 
@@ -291,7 +298,7 @@ public:
 
     bool canRenderSingle (bool oversample) const
     {
-        return fadeTable == nullptr && table != nullptr && table->getNumFrames() > 0 && sampleRate > 0.0 && numGroups > 0 && numLanesInUse == 1
+        return fadeTable == nullptr && warpRamp.left == 0 && warpRamp2.left == 0 && table != nullptr && table->getNumFrames() > 0 && sampleRate > 0.0 && numGroups > 0 && numLanesInUse == 1
                && ! oversample && ! ((warpMode != Warp::Off && warpAmount > 0.0f) || (warpMode2 != Warp::Off && warpAmount2 > 0.0f));
     }
 
@@ -349,6 +356,9 @@ public:
     Sums render (double phaseModulation, const WavetableOscillator::FrameRead& frames, double rate, bool oversample)
     {
         ++samplesSinceSwitch;
+
+        if (warpRamp.left > 0 || warpRamp2.left > 0)
+            stepWarps();
 
         if (fadeTable == nullptr)
             return renderTable (phaseModulation, frames, rate, oversample);
@@ -718,17 +728,44 @@ private:
         return (std::uint32_t) (std::int64_t) (cycles * 4294967296.0 + 0.5);
     }
 
-    static bool updateWarp (int& mode, float& amount, int newMode, float newAmount)
+    // A warp amount on its way to a new one (setWarp).
+    struct WarpRamp
+    {
+        float target = 0.0f, step = 0.0f;
+        int left = 0;
+        bool fresh = true; // the next amount is taken as it is
+    };
+
+    static bool updateWarp (int& mode, float& amount, WarpRamp& ramp, int newMode, float newAmount, int rampSamples)
     {
         const auto m = Warp::isOscillatorWarp (newMode) ? newMode : Warp::Off;
         const auto a = juce::jlimit (0.0f, 1.0f, newAmount);
+        const auto jump = std::exchange (ramp.fresh, false) || rampSamples <= 1 || m != mode || m == Warp::Off;
 
-        if (m == mode && std::abs (a - amount) < 1.0e-4f)
+        if (m == mode && std::abs (a - ramp.target) < 1.0e-4f && (ramp.left == 0 || ! jump))
             return false;
 
         mode = m;
-        amount = a;
+        ramp.target = a;
+        ramp.left = jump ? 0 : rampSamples;
+        ramp.step = jump ? 0.0f : (a - amount) / (float) rampSamples;
+        if (jump)
+            amount = a;
         return true;
+    }
+
+    void stepWarps()
+    {
+        const auto step = [] (float& amount, WarpRamp& ramp)
+        {
+            if (ramp.left <= 0)
+                return false;
+            amount = --ramp.left > 0 ? juce::jlimit (0.0f, 1.0f, amount + ramp.step) : ramp.target;
+            return ramp.left == 0;
+        };
+        const auto first = step (warpAmount, warpRamp), second = step (warpAmount2, warpRamp2);
+        if (first || second)
+            updateStretch();
     }
 
     // The warp chain on one lane, exactly as WavetableOscillator runs it.
@@ -830,11 +867,12 @@ private:
     void updateStretch()
     {
         // A warp spread raises some voices' amounts: size the table level for the top one.
-        const auto topAmount = juce::jmin (1.0f, warpAmount + 0.5f * warpSpread + std::abs (stereoWarp));
+        // (And a ramp for the higher of its two ends.)
+        const auto topAmount = juce::jmin (1.0f, juce::jmax (warpAmount, warpRamp.target) + 0.5f * warpSpread + std::abs (stereoWarp));
         stretch = warpMode != Warp::Off ? Warp::harmonicStretch (warpMode, topAmount) : 1.0;
 
         if (warpMode2 != Warp::Off)
-            stretch *= Warp::harmonicStretch (warpMode2, warpAmount2);
+            stretch *= Warp::harmonicStretch (warpMode2, juce::jmax (warpAmount2, warpRamp2.target));
     }
 
     void copyLaneZeroToTwin()
@@ -920,6 +958,7 @@ private:
     float warpAmount = 0.0f;
     int warpMode2 = Warp::Off;
     float warpAmount2 = 0.0f;
+    WarpRamp warpRamp, warpRamp2;
     float frameSpread = 0.0f;
     float warpSpread = 0.0f;
     float lanePosition[maxLanes] {};
