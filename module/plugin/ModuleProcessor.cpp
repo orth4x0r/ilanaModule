@@ -42,7 +42,7 @@ ModuleProcessor::ModuleProcessor()
     }
     slotSent.fill (-1.0f);
     // Live's late echo of the editor's own edits stays off the macros and slots (ParameterEchoGuard.h).
-    echoGuard.attach (getParameters());
+    echoGuard.attach (*this);
     engine.prepare (48000.0, 512);
     inputCopy.setSize (2, 512); // (a block before prepareToPlay runs in whole pieces, not one sample at a time)
     // Split blocks' native code is cached here, so a patch opens on it (step 2).
