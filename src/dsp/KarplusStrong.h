@@ -538,7 +538,11 @@ public:
             snapToTargets();
         // A pitch moved by a bend, a glide or vibrato once a sub-block: the read
         // point glides there too (a step is a tick each time).
-        if (glidedPeriod.moving (cachedPeriod))
+        // (Not the FEEDBACK exciter: which note its howl settles on hangs on the
+        // first few periods, and its presets were levelled as they are.)
+        if (excite == Excite::Feedback)
+            glidedPeriod.snap (cachedPeriod);
+        else if (glidedPeriod.moving (cachedPeriod))
             glidedPeriod.step (cachedPeriod, (double) glideCoefficient, 1.0e-6);
         const auto period = glidedPeriod.value;
         // (The KS hammer, two loops in two halves, plays in processHammered.)

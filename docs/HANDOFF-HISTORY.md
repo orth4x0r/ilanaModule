@@ -951,4 +951,5 @@ The gate's full `--uitest` also failed one check on b06c11e (R6, "the browser's 
   - **Menus.** `StepFade`: 128 samples from where the old sound was heading; nothing is rendered twice. A sample's START moved past the playhead uses it too.
   - **Freeze.** `ParameterEchoGuard` takes a value the host sends within 250 ms of an edit for its echo. An offline render plays seconds in that time and lost automation; it is now off while rendering offline.
   - **Strings.** A plucked string's loop length glides (`glidedPeriod`): bends, GLIDE and vibrato ticked at every step.
+  - **Sound.** Factory presets render as before (fingerprints 0 of 818). One old state, `g07-import-2026-11-01.xml`, has a new expected render: an LFO moves its soundboard MIX, which glides now (-35 dB apart). The FEEDBACK exciter keeps its old stepping pitch: gliding, its howl settled elsewhere (Screaming Feedback Lead +2.2 dB).
   - **Left as they are.** Delay times bend the pitch when they move; the piano, bowed and hammered strings were not changed. Static warps are bit-identical at 64, 441 and 512 samples and live against offline.
