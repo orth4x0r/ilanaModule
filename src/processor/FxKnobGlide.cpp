@@ -111,6 +111,10 @@ void IlanaSynthAudioProcessor::FxEngine::processSlot (int type, juce::AudioBuffe
     {
         buffer.applyGainRamp (channel, 0, numSamples, from, to);
         buffer.addFromWithRamp (channel, 0, switchDry.getReadPointer (channel), numSamples, 1.0f - from, 1.0f - to);
+        // (The next block goes on from what was heard, not from the effect alone.)
+        if (channel < 2 && numSamples > 0)
+            swapFades[(size_t) type][(size_t) channel].remember (buffer.getSample (channel, juce::jmax (0, numSamples - 2)),
+                                                                buffer.getSample (channel, numSamples - 1));
     }
 }
 
