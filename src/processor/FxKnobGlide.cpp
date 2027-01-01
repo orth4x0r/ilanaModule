@@ -113,8 +113,7 @@ void IlanaSynthAudioProcessor::FxEngine::processSlot (int type, juce::AudioBuffe
         buffer.addFromWithRamp (channel, 0, switchDry.getReadPointer (channel), numSamples, 1.0f - from, 1.0f - to);
         if (channel < 2 && numSamples > 0)
         {
-            // This fade did the work: runWithKnobs' own ends here, or a block shorter than it
-            // would carry it on into the next, and that one goes on from what was heard.
+            // The next block goes on from what was heard, not from the effect alone.
             auto& fade = swapFades[(size_t) type][(size_t) channel];
             fade.reset();
             fade.remember (buffer.getSample (channel, juce::jmax (0, numSamples - 2)), buffer.getSample (channel, numSamples - 1));
@@ -141,7 +140,7 @@ void IlanaSynthAudioProcessor::FxEngine::runWithKnobs (int type, juce::AudioBuff
     const auto total = buffer.getNumSamples();
     glideList = &knobGlides[(size_t) type];
     const auto moved = findMovedKnobs (*glideList);
-    const auto swapped = glideList->listMoved;
+    const auto swapped = glideList->listMoved && heldOn == nullptr; // (ON / OFF has processSlot's fade)
     if (total > glideChunk && moved)
     {
         const auto blockStart = fxChunkStart;
