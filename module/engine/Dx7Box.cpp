@@ -226,7 +226,6 @@ public:
             baseInc[(size_t) k] = hz / sampleRate;
             scale[(size_t) k] = 2.0f * std::clamp (a.param (pOp1 + k), 0.0f, 1.0f);
         }
-        const float level = a.param (pLevel);
         // TABLE 1-6: an operator reading a wavetable (ilanaSynth's FM / DX7
         // oscillators play their table) at its FRAME; Sine is the DX7's sine.
         std::array<const Wavetable*, 6> tables {};
@@ -264,7 +263,8 @@ public:
                 for (int s = 0; s < 6; ++s)
                     if (routes.modulates[(size_t) s][(size_t) k]) mod += (double) y[(size_t) s];
                 if (k == routes.feedbackOp) mod += 0.5 * (double) (fb[0] + fb[1]) * fbScale;
-                const float gain = (previous[(size_t) k] + (current[(size_t) k] - previous[(size_t) k]) * t) * scale[(size_t) k];
+                const float gain = (previous[(size_t) k] + (current[(size_t) k] - previous[(size_t) k]) * t)
+                                   * (a.paramMoving (pOp1 + k) ? 2.0f * std::clamp (a.paramAt (pOp1 + k, i), 0.0f, 1.0f) : scale[(size_t) k]);
                 const float out = gain * (tables[(size_t) k] != nullptr ? readTable (*tables[(size_t) k], mip[(size_t) k], frame[(size_t) k], phase[(size_t) k] + mod)
                                                                         : (float) std::sin (juce::MathConstants<double>::twoPi * (phase[(size_t) k] + mod)));
                 y[(size_t) k] = out;
@@ -273,7 +273,7 @@ public:
                 phase[(size_t) k] += baseInc[(size_t) k] * pitchRate;
                 phase[(size_t) k] -= std::floor (phase[(size_t) k]);
             }
-            L[i] = R[i] = mix * outScale * level;
+            L[i] = R[i] = mix * outScale * a.paramAt (pLevel, i);
         }
     }
 
