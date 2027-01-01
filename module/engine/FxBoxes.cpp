@@ -130,6 +130,7 @@ public:
         dry.clear();
         engine = std::make_unique<Processor::FxEngine> (host);
         tracked.assign (spec.params.size(), 0);
+        trackedNow.assign (spec.params.size(), 0.0f);
         trackable = trackSpecFor (spec.id) != nullptr; // only those kinds have the TRACK knobs
         if (const auto* t = trackSpecFor (spec.id))
             for (size_t i = 0; i < spec.params.size(); ++i)
@@ -169,6 +170,7 @@ public:
                         values[i] = (float) std::clamp (v, (double) spec.params[i].min, (double) spec.params[i].max);
                     }
             }
+        glideTracked (a);
         // The patch's clock, as the synth's processor gives its effects the host's.
         bpm.store (a.bpm, std::memory_order_relaxed);
         ppq.store (a.beat, std::memory_order_relaxed);
@@ -239,6 +241,12 @@ private:
             }
             return box.read (*e);
         }
+        // (A knob that moved glides over the step: FxEngine::runWithKnobs.)
+        bool isContinuous (const char* id) const override
+        {
+            const auto* e = box.params.find (id);
+            return e != nullptr && ! e->discrete;
+        }
         float getFxMod (Mod::Destination, float) const override { return 0.0f; } // cables move the knobs themselves
         EqSettings getEqSettings() const override
         {
@@ -274,6 +282,28 @@ private:
     const KindParams& params;
     std::vector<float> values;        // audio thread
     float algorithm = 0.0f;           // message thread: the last one warmed
+    // TRACK turned under a sound: its knobs glide to the note, or back, over some 10 ms (a new
+    // note still tunes them at once). A delay that jumps plays its jump again on every repeat.
+    void glideTracked (const ProcessArgs& a)
+    {
+        if (! trackable)
+            return;
+        const int on = trackHz > 0.0 ? 1 : 0;
+        if (trackWas >= 0 && on != trackWas)
+            trackGlide = (int) (0.06 * sampleRate);
+        trackWas = on;
+        const float share = trackGlide > 0 ? 1.0f - std::exp (-(float) a.n / (float) (0.01 * sampleRate)) : 1.0f;
+        trackGlide = std::max (0, trackGlide - a.n);
+        for (size_t i = 0; i < values.size(); ++i)
+            if (tracked[i] != 0)
+            {
+                trackedNow[i] += (values[i] - trackedNow[i]) * (trackGlide > 0 ? share : 1.0f);
+                values[i] = trackedNow[i];
+            }
+    }
+
+    std::vector<float> trackedNow; // per knob: the value in use
+    int trackWas = -1, trackGlide = 0;
     std::vector<int> tracked; // per knob: 0 no, 1 Hz, 2 ms (TUNED FX)
     bool trackable = false;
     double trackHz = 0.0;

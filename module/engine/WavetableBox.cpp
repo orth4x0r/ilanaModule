@@ -171,8 +171,8 @@ public:
         const int warp2 = Warp::modeForStageTwoChoice ((int) a.param (pWarp2));
         const float warpAmt = std::clamp (a.param (pWarpAmt), 0.0f, 1.0f);
         const float warp2Amt = std::clamp (a.param (pWarp2Amt), 0.0f, 1.0f);
-        bank.setWarp (warp1, warpAmt);
-        bank.setWarp2 (warp2, warp2Amt);
+        bank.setWarp (warp1, warpAmt, a.n);
+        bank.setWarp2 (warp2, warp2Amt, a.n);
         bank.setSpreads (a.param (pUniFrame), a.param (pUniWarp));
         bank.setFrequencies (baseHz, ratios, lanes);
 

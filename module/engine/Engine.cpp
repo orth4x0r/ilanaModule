@@ -1,4 +1,5 @@
 #include "Engine.h"
+#include "BoxSwap.h"
 #include "Mutate.h"
 
 #include <limits>
@@ -93,6 +94,8 @@ struct Engine::Shared
     std::vector<float> outStore;
     int stride = 0;                // floats per instance
     std::vector<int> outOffset;    // per output port, inside an instance
+    BoxSwap swap;                  // audio thread: menus and switches turned under a held note
+    int lastN = 0;                 // audio thread: samples in outStore
     std::unique_ptr<std::atomic<float>[]> target; // knob values (message thread writes)
     std::vector<float> smooth;     // audio thread: where each knob is now, normalised
     // Audio thread: what the last normalise and denormalise of each knob gave, so a knob at rest costs neither.
@@ -347,6 +350,7 @@ std::shared_ptr<Engine::Shared> Engine::makeShared (const ModuleState& m, const 
     s->shownMod.reset (new std::atomic<float>[(size_t) s->instances]);
     for (int i = 0; i < s->instances; ++i) s->shownMod[i].store (0.0f);
     s->outStore.assign ((size_t) (s->stride * s->instances), 0.0f);
+    s->swap.prepare (*s->kind, s->instances);
     s->target.reset (new std::atomic<float>[kind.params.size() + 1]);
     s->smooth.resize (kind.params.size());
     constexpr float none = std::numeric_limits<float>::quiet_NaN();
@@ -1096,6 +1100,7 @@ void Engine::startNote (Plan& plan, int group, int note, float velocity)
         {
             auto& box = *plan.boxes[(size_t) b].shared;
             box.modules[(size_t) pick]->reset();
+            box.swap.forget (pick);
             std::fill_n (box.outStore.data() + pick * box.stride, box.stride, 0.0f);
         }
         for (auto& pc : plan.cables)
@@ -1688,6 +1693,7 @@ void Engine::runBox (Plan& plan, int bi, int n)
         args.keys = stepKeys;
         args.numKeys = numStepKeys;
         for (int c = 0; c < 2; ++c) args.hostIn[c] = hostInput[c] != nullptr ? hostInput[c] + stepOffset : nullptr;
+        s.swap.look (v, paramStart, args, s.lastN);
         s.modules[(size_t) v]->process (args);
         // A non-finite output would poison the boxes downstream for good: zero it here.
         for (int p = 0; p < numOut; ++p)
@@ -1700,9 +1706,11 @@ void Engine::runBox (Plan& plan, int bi, int n)
                     if (! std::isfinite (o[i])) o[i] = 0.0f;
             }
         }
+        s.swap.fade (v, args);
         if (s.firstModOut >= 0) s.shownMod[v].store (modOutPorts[s.firstModOut][n - 1], std::memory_order_relaxed);
         if (box.perNote && gs != nullptr && gs->newest == v) s.shownVoice.store (v, std::memory_order_relaxed);
     }
+    s.lastN = n;
 }
 
 // SCENES: this step's two scenes and the morph between them.
