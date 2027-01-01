@@ -6,7 +6,7 @@
 // It reads its knobs, mod and tempo through its FxHost only, so it builds and
 // runs without the rest of the processor (ilanaModule's FX boxes run it).
 
-void IlanaSynthAudioProcessor::FxEngine::processSlot (int type, juce::AudioBuffer<float>& buffer)
+void IlanaSynthAudioProcessor::FxEngine::runEffect (int type, juce::AudioBuffer<float>& buffer)
 {
     switch (type)
     {
@@ -54,13 +54,13 @@ void IlanaSynthAudioProcessor::FxEngine::processDrive (juce::AudioBuffer<float>&
     const auto numSamples = buffer.getNumSamples();
     const auto numChannels = buffer.getNumChannels();
 
-    if (getParam ("fx_drive_on") > 0.5f)
+    auto& mixRamp = fxRamps[(size_t) FxRamp::DriveMix];
+    mixRamp.begin (getParam ("fx_drive_on") > 0.5f ? getParam ("fx_drive_mix") : 0.0f, numSamples);
+    if (getParam ("fx_drive_on") > 0.5f || mixRamp.moving())
     {
         auto& amountRamp = fxRamps[(size_t) FxRamp::DriveAmount];
         amountRamp.begin (getParam ("fx_drive_amount"), numSamples);
         const auto amountMod = getFxMod (Mod::Destination::FxDriveAmount, 19.0f);
-        auto& mixRamp = fxRamps[(size_t) FxRamp::DriveMix];
-        mixRamp.begin (getParam ("fx_drive_mix"), numSamples);
         const auto hardClip = getParam ("fx_drive_type") > 0.5f;
 
         for (int channel = 0; channel < numChannels; ++channel)
@@ -276,10 +276,12 @@ void IlanaSynthAudioProcessor::FxEngine::processDelay (juce::AudioBuffer<float>&
 
         const auto tapsOn = getParam ("fx_taps_on") > 0.5f;
         const auto tapPattern = juce::jlimit (0, 6, (int) getParam ("fx_taps_pattern"));
-        const auto tapMix = getParam ("fx_taps_mix");
+        auto& tapRamp = fxRamps[(size_t) FxRamp::TapsMix];
+        tapRamp.begin (tapsOn ? getParam ("fx_taps_mix") : 0.0f, numSamples);
+        const auto tapsHeard = tapsOn || tapRamp.moving();
         float customTapGains[16] {};
 
-        if (tapsOn && tapPattern == 6)
+        if (tapsHeard && tapPattern == 6)
             for (int step = 0; step < 16; ++step)
                 customTapGains[step] = getParam (tapStepIds[(size_t) step]);
 
@@ -329,7 +331,7 @@ void IlanaSynthAudioProcessor::FxEngine::processDelay (juce::AudioBuffer<float>&
                 buffer.setSample (channel, i, input[channel] + (delayed[channel] * duckGain - input[channel]) * mix);
             }
 
-            if (tapsOn)
+            if (tapsHeard)
             {
                 for (int channel = 0; channel < channels; ++channel)
                 {
@@ -362,7 +364,7 @@ void IlanaSynthAudioProcessor::FxEngine::processDelay (juce::AudioBuffer<float>&
                         }
                     }
 
-                    buffer.addSample (channel, i, sum * tapMix);
+                    buffer.addSample (channel, i, sum * tapRamp.at (i));
                 }
             }
         }
@@ -502,6 +504,8 @@ void IlanaSynthAudioProcessor::FxEngine::processSmear (juce::AudioBuffer<float>&
     const auto smearOn = getParam ("fx_smear_on") > 0.5f;
     auto& smearRamp = fxRamps[(size_t) FxRamp::SmearMix];
     smearRamp.begin (getParam ("fx_smear_mix"), numSamples);
+    auto& smearSwitch = fxRamps[(size_t) FxRamp::SmearSwitch];
+    smearSwitch.begin (smearOn ? 1.0f : 0.0f, numSamples);
     const auto smearMod = getFxMod (Mod::Destination::FxSmearMix, 1.0f);
     const auto smearChannels = juce::jmin (2, numChannels);
 
@@ -514,9 +518,9 @@ void IlanaSynthAudioProcessor::FxEngine::processSmear (juce::AudioBuffer<float>&
         for (int i = 0; i < numSamples; ++i)
         {
             smear[channel].push (data[i]);
-            const auto smearMix = juce::jlimit (0.0f, 1.0f, smearRamp.at (i) + smearMod);
+            const auto smearMix = juce::jlimit (0.0f, 1.0f, smearRamp.at (i) + smearMod) * smearSwitch.at (i);
 
-            if (smearOn && smearMix > 0.001f)
+            if (smearMix > 0.001f)
             {
                 const auto wet = smear[channel].process();
                 data[i] = data[i] * (1.0f - smearMix) + wet * smearMix;
@@ -547,7 +551,13 @@ void IlanaSynthAudioProcessor::FxEngine::processReverb (juce::AudioBuffer<float>
     // KEEP DRY (review 7): the reverb runs on a copy with no dry of its own,
     // and that is added to the untouched signal only while there is some
     // wet, so MIX 0 is the dry signal bit for bit.
-    if (getParam ("fx_reverb_on") > 0.5f && getParam ("fx_reverb_keep_dry") > 0.5f && ! reverbWetOnly)
+    // Switched while it plays, the kept dry fades in or out over the block and
+    // the reverb's own dry the other way (keepDry, below).
+    auto& keepDry = fxRamps[(size_t) FxRamp::KeepDry];
+    const auto keeping = getParam ("fx_reverb_keep_dry") > 0.5f;
+    if (! reverbCopying)
+        keepDry.begin (keeping ? 1.0f : 0.0f, numSamples);
+    if (getParam ("fx_reverb_on") > 0.5f && (keeping || keepDry.moving()) && ! reverbCopying)
     {
         if (reverbDryScratch.getNumChannels() < numChannels || reverbDryScratch.getNumSamples() < numSamples)
             reverbDryScratch.setSize (numChannels, numSamples, false, false, true);
@@ -555,9 +565,20 @@ void IlanaSynthAudioProcessor::FxEngine::processReverb (juce::AudioBuffer<float>
         for (int channel = 0; channel < numChannels; ++channel)
             wet.copyFrom (channel, 0, buffer, channel, 0, numSamples);
 
-        reverbWetOnly = true;
+        reverbCopying = true;
+        reverbWetOnly = keeping;
         processReverb (wet);
-        reverbWetOnly = false;
+        reverbWetOnly = reverbCopying = false;
+        if (keepDry.moving())
+        {
+            for (int channel = 0; channel < numChannels; ++channel)
+            {
+                buffer.applyGainRamp (channel, 0, numSamples, keepDry.from, keepDry.last);
+                buffer.addFrom (channel, 0, wet, channel, 0, numSamples);
+            }
+            reverbKeepDryHold = juce::roundToInt (currentSampleRate * 0.05);
+            return;
+        }
 
         // (Held a moment after MIX reaches 0, while the reverb's own wet
         // gain glides down.)
@@ -592,7 +613,9 @@ void IlanaSynthAudioProcessor::FxEngine::processReverb (juce::AudioBuffer<float>
             const auto wet = juce::jlimit (0.0f, 1.0f, getParam ("fx_reverb_mix") + getFxMod (Mod::Destination::FxReverbMix, 1.0f));
             for (int channel = 0; channel < numChannels; ++channel)
             {
-                if (reverbWetOnly)
+                if (reverbCopying && keepDry.moving())
+                    buffer.applyGainRamp (channel, 0, numSamples, (1.0f - keepDry.from) * (1.0f - wet), (1.0f - keepDry.last) * (1.0f - wet));
+                else if (reverbWetOnly)
                     buffer.clear (channel, 0, numSamples);
                 else
                     buffer.applyGain (channel, 0, numSamples, 1.0f - wet);
@@ -617,7 +640,9 @@ void IlanaSynthAudioProcessor::FxEngine::processReverb (juce::AudioBuffer<float>
 
             const auto wet = juce::jlimit (0.0f, 1.0f, getParam ("fx_reverb_mix") + getFxMod (Mod::Destination::FxReverbMix, 1.0f));
 
-            if (reverbWetOnly)
+            if (reverbCopying && keepDry.moving())
+                buffer.applyGainRamp (0, numSamples, 1.0f - keepDry.from, 1.0f - keepDry.last);
+            else if (reverbWetOnly)
                 buffer.clear();
             for (int channel = 0; channel < numChannels; ++channel)
                 buffer.addFrom (channel, 0, reverbScratch, channel, 0, numSamples, wet);
@@ -629,7 +654,9 @@ void IlanaSynthAudioProcessor::FxEngine::processReverb (juce::AudioBuffer<float>
         // missing): no reverb, rather than a Room that sounds plausible.
         if (type == 6)
         {
-            if (reverbWetOnly)
+            if (reverbCopying && keepDry.moving())
+                buffer.applyGainRamp (0, numSamples, 1.0f - keepDry.from, 1.0f - keepDry.last);
+            else if (reverbWetOnly)
                 buffer.clear();
             return;
         }
@@ -717,7 +744,7 @@ void IlanaSynthAudioProcessor::FxEngine::processReverb (juce::AudioBuffer<float>
                     gatedReverbEnvelope *= gateCoefficient;
 
                 for (int channel = 0; channel < numChannels; ++channel)
-                    buffer.setSample (channel, i, (reverbWetOnly ? 0.0f : buffer.getSample (channel, i))
+                    buffer.setSample (channel, i, (reverbCopying ? buffer.getSample (channel, i) * (1.0f - keepDry.at (i)) : buffer.getSample (channel, i))
                                                       + reverbScratch.getSample (channel, i) * gatedReverbEnvelope * gateGain);
             }
         }
@@ -734,7 +761,7 @@ void IlanaSynthAudioProcessor::FxEngine::processReverb (juce::AudioBuffer<float>
             // Shimmer: add an octave-up granulated layer on top of the verb.
             // It follows MIX (the shifter hears the dry part too, so at
             // MIX 0 it was an octave-up copy of the dry signal).
-            const auto shimmerGain = 0.28f * (reverbWetOnly ? 1.0f : reverbParams.wetLevel);
+            const auto wetShare = reverbParams.wetLevel;
             for (int channel = 0; channel < juce::jmin (2, numChannels); ++channel)
             {
                 auto* data = buffer.getWritePointer (channel);
@@ -743,7 +770,7 @@ void IlanaSynthAudioProcessor::FxEngine::processReverb (juce::AudioBuffer<float>
                 for (int i = 0; i < numSamples; ++i)
                 {
                     shimmerShift[channel].push (data[i]);
-                    data[i] += shimmerShift[channel].process() * shimmerGain;
+                    data[i] += shimmerShift[channel].process() * (0.28f * (wetShare + (1.0f - wetShare) * (reverbCopying ? keepDry.at (i) : 0.0f)));
                 }
             }
         }
@@ -1831,6 +1858,7 @@ void IlanaSynthAudioProcessor::FxEngine::prepare (double sampleRate, int samples
     reverb.reset();
     naturalRoom.prepare (sampleRate);
     reverbDryScratch.setSize (2, samplesPerBlock, false, false, true);
+    switchDry.setSize (2, samplesPerBlock, false, false, true);
     // (Sized here so the audio thread need not; the grows in processReverb and
     // processAirwindows stay as a guard for a longer block.)
     reverbScratch.setSize (2, juce::jmax (samplesPerBlock, expectedBlockSize), false, false, true);

@@ -145,6 +145,7 @@ set(ILANA_PROCESSOR_SOURCES
     src/processor/Modulation.cpp
     src/processor/Effects.cpp
     src/processor/FxEngine.cpp
+    src/processor/FxKnobGlide.cpp
     src/processor/FxFiles.cpp
     src/processor/FxPatcher.cpp
     src/processor/OscRouting.cpp
@@ -185,6 +186,7 @@ set(ILANA_ENGINE_SOURCES
     src/dsp/Voice.cpp
     src/dsp/VoiceRender.cpp
     src/dsp/VoiceUpdate.cpp
+    src/dsp/VoiceSwap.cpp
     src/dsp/airwindows/Registry.cpp
 )
 # Absolute, so the engine libraries in cmake/engine can use the same list.
@@ -522,6 +524,7 @@ ilana_engine_tool(ilanaKnobAudit   ilanaEngineFp tools/KnobAudit.cpp)
 ilana_engine_tool(ilanaTorture     ilanaEngineTest tools/TortureTest.cpp)
 ilana_engine_tool(ilanaExportFactory ilanaEngineFp module/tools/ExportFactoryPresets.cpp)
 ilana_engine_tool(ilanaFreezeTest  ilanaEngineTest tools/FreezeTest.cpp)
+ilana_engine_tool(ilanaAutomationTest ilanaEngineTest tools/AutomationTest.cpp)
 if (ILANA_SANITIZE)
     foreach (target IN ITEMS ilanaEngineTest ilanaTableTest ilanaTorture ilanaFreezeTest)
         target_compile_options(${target} PRIVATE -fsanitize=${ILANA_SANITIZE} -fno-omit-frame-pointer)

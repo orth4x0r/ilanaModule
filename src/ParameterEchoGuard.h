@@ -53,8 +53,10 @@ public:
                 state->parameter->removeListener (this);
     }
 
-    void attach (const juce::Array<juce::AudioProcessorParameter*>& parameters)
+    void attach (const juce::AudioProcessor& plugin)
     {
+        const auto& parameters = plugin.getParameters();
+        processor = &plugin;
         states.clear();
         states.reserve ((size_t) parameters.size());
         for (auto* parameter : parameters)
@@ -157,7 +159,9 @@ private:
             return;
         }
 
-        if (! editing (*state, now))
+        // A Freeze or an Export plays automation, never echoes, and runs far
+        // ahead of the clock: seconds of a lane fell inside holdMs.
+        if (processor->isNonRealtime() || ! editing (*state, now))
             return;
 
         const auto latest = state->latest.load();
@@ -201,6 +205,7 @@ private:
         return false;
     }
 
+    const juce::AudioProcessor* processor = nullptr;
     std::vector<std::unique_ptr<State>> states;
     std::atomic<int> echoesBlocked { 0 };
     static inline thread_local bool reverting = false;
