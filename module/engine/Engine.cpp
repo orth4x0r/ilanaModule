@@ -1694,6 +1694,10 @@ void Engine::runBox (Plan& plan, int bi, int n)
         args.numKeys = numStepKeys;
         for (int c = 0; c < 2; ++c) args.hostIn[c] = hostInput[c] != nullptr ? hostInput[c] + stepOffset : nullptr;
         s.swap.look (v, paramStart, args, s.lastN);
+        for (int p = 0; p < numIn; ++p)
+            if (box.connected[p] && kind.inputs[(size_t) p].type == PortType::Audio)
+                for (int c = 0; c < 2; ++c)
+                    s.swap.fadeInput (v, plan.inAudio.data() + (p * 2 + c) * maxChunk, n);
         s.modules[(size_t) v]->process (args);
         // A non-finite output would poison the boxes downstream for good: zero it here.
         for (int p = 0; p < numOut; ++p)

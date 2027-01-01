@@ -13,7 +13,9 @@ namespace ilm
 // A menu or a switch turned while a box sounds (another filter type, effect
 // algorithm, body; ON / OFF) cuts from one sound to another. Every box's audio
 // outputs pass through here, so the cut is heard as a fade of 128 samples from
-// where the old sound was heading (src/dsp/StepFade.h). Free while nothing turns.
+// where the old sound was heading (src/dsp/StepFade.h). Its audio inputs start
+// from silence under that fade: an effect with empty delays would otherwise
+// repeat the input's sudden start. Free while nothing turns.
 class BoxSwap
 {
 public:
@@ -32,6 +34,8 @@ public:
         seen.assign ((size_t) instances, 0);
         fades.assign (switches.empty() ? 0 : (size_t) (instances * audioPorts), {});
         ports = audioPorts;
+        // (These two hold what they hear at the switch: it has to be whole.)
+        fadesInput = kind.id != "fx_stutter" && kind.id != "fx_freeze";
     }
 
     // The instance starts from nothing (a new note): its next settings are its first.
@@ -64,6 +68,19 @@ public:
         was = key;
     }
 
+    // Before the box runs: one channel of an audio input.
+    void fadeInput (int instance, float* in, int n) const
+    {
+        if (switches.empty() || ! fadesInput)
+            return;
+        const int left = fades[(size_t) (instance * ports)][0].left;
+        for (int i = 0; i < n && left - i > 0; ++i)
+        {
+            const float share = 1.0f - (float) (left - i) / (float) (StepFade::length + 1);
+            in[i] *= share * share * (3.0f - 2.0f * share);
+        }
+    }
+
     // After it ran.
     void fade (int instance, const ProcessArgs& args)
     {
@@ -93,5 +110,6 @@ private:
     std::vector<std::uint32_t> seen;       // per instance: their settings at its last step
     std::vector<std::array<StepFade, 2>> fades; // per instance and audio output
     int ports = 0;
+    bool fadesInput = true;
 };
 } // namespace ilm
