@@ -12,7 +12,7 @@ void runAutomationTests()
 
     // One note on a smooth sine-like table, one knob moved by move (block -> 0..1), on the
     // audio thread as a host does it, or on this one as a menu does.
-    const auto render = [] (const Settings& settings, const char* id, bool fromHost, const std::function<float (int)>& move)
+    const auto render = [] (const Settings& settings, const char* id, bool fromHost, const std::function<float (int)>& move, int size = block)
     {
         IlanaSynthAudioProcessor p;
         p.loadFactoryPreset (0);
@@ -35,7 +35,7 @@ void runAutomationTests()
             set (name, value);
         p.runAsyncUpdateForTest();
         p.setNonRealtime (true);
-        p.prepareToPlay (48000.0, block);
+        p.prepareToPlay (48000.0, size);
         auto* q = p.apvts.getParameter (id);
         std::vector<float> out;
         for (int b = 0; b < blocks; ++b)
@@ -46,14 +46,14 @@ void runAutomationTests()
             {
                 if (fromHost)
                     q->setValueNotifyingHost (move (b));
-                juce::AudioBuffer<float> buffer (2, block);
+                juce::AudioBuffer<float> buffer (2, size);
                 buffer.clear();
                 juce::MidiBuffer midi;
                 if (b == 1)
                     midi.addEvent (juce::MidiMessage::noteOn (1, 45, (juce::uint8) 100), 0);
                 p.processBlock (buffer, midi);
                 if (b >= warm)
-                    out.insert (out.end(), buffer.getReadPointer (0), buffer.getReadPointer (0) + block);
+                    out.insert (out.end(), buffer.getReadPointer (0), buffer.getReadPointer (0) + size);
             });
             audio.join();
         }
@@ -105,6 +105,12 @@ void runAutomationTests()
     {
         const auto worst = sharpest (render (lane.settings, lane.id, true, flips));
         check (worst < 0.02, juce::String ("automation: ") + lane.id + " flips without a click (" + juce::String (worst, 4) + ")");
+    }
+    // (A block shorter than the fades: the switch is over before they are.)
+    for (const auto& lane : { Lane { "fx_chorus_on", { { "fx_slot1", 7 } } }, Lane { "fx_phaser_on", { { "fx_slot1", 6 } } } })
+    {
+        const auto worst = sharpest (render (lane.settings, lane.id, true, flips, 64));
+        check (worst < 0.02, juce::String ("automation: ") + lane.id + " flips without a click at 64 samples (" + juce::String (worst, 4) + ")");
     }
     for (const auto& lane : { Lane { "osc1_warp", {} }, Lane { "osc1_warp2", {} }, Lane { "f1_type", { { "f1_cutoff", 1500 } } }, Lane { "osc1_route", { { "f1_cutoff", 1500 } } } })
     {
