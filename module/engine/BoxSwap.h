@@ -35,7 +35,14 @@ public:
         fades.assign (switches.empty() ? 0 : (size_t) (instances * audioPorts), {});
         ports = audioPorts;
         // (These two hold what they hear at the switch: it has to be whole.)
+        // (An effect's ON / OFF fades its input itself: FxEngine::processSlot.)
         fadesInput = kind.id != "fx_stutter" && kind.id != "fx_freeze";
+        onSwitch = -1;
+        for (const int p : switches)
+            if (const auto& id = kind.params[(size_t) p].id; id.rfind ("fx_", 0) == 0 && id.size() > 3 && id.compare (id.size() - 3, 3, "_on") == 0)
+                onSwitch = p;
+        onWas.assign ((size_t) instances, 0);
+        inputToo.assign ((size_t) instances, 0);
     }
 
     // The instance starts from nothing (a new note): its next settings are its first.
@@ -57,6 +64,10 @@ public:
             key = (key ^ (std::uint32_t) (int) std::lround (params[p])) * 16777619u;
         key |= 1u; // (0: none yet)
         auto& was = seen[(size_t) instance];
+        const char on = onSwitch >= 0 && params[onSwitch] > 0.5f ? 1 : 0;
+        if (was != key)
+            inputToo[(size_t) instance] = onWas[(size_t) instance] == on ? 1 : 0;
+        onWas[(size_t) instance] = on;
         if (was != 0 && was != key && lastN > 0)
             eachFade (instance, args, [lastN] (StepFade& fade, const float* out)
             {
@@ -71,7 +82,7 @@ public:
     // Before the box runs: one channel of an audio input.
     void fadeInput (int instance, float* in, int n) const
     {
-        if (switches.empty() || ! fadesInput)
+        if (switches.empty() || ! fadesInput || inputToo[(size_t) instance] == 0)
             return;
         const int left = fades[(size_t) (instance * ports)][0].left;
         for (int i = 0; i < n && left - i > 0; ++i)
@@ -111,5 +122,7 @@ private:
     std::vector<std::array<StepFade, 2>> fades; // per instance and audio output
     int ports = 0;
     bool fadesInput = true;
+    int onSwitch = -1;                     // an effect's ON
+    std::vector<char> onWas, inputToo;     // per instance: it was on; the swap under way fades the input
 };
 } // namespace ilm
