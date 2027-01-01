@@ -1162,6 +1162,7 @@ private:
     std::array<float, VoiceParams::maxVoiceKnobs> voiceKnobBase {};
     bool voiceKnobsApplied = false;
     void applyVoiceKnobs (bool noteStart);
+    void targetModGlides (const std::array<float, VoiceParams::numOscillators>& keyLevelTarget);
     std::array<bool, Mod::numStereoDestinations> stereoRouted {}; // a stereo route feeds Mod::stereoDestinations[i]
     // Whether Filter 1 (0) or 2 (1) has a stereo route (cutoff, resonance, morph or drive): its sides run apart.
     bool filterStereo (int filter) const

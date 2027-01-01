@@ -969,3 +969,34 @@ float Voice::sourceValue (Mod::Source source, int sampleIndex, float ampValue, f
         default:                      return 0.0f;
     }
 }
+
+// The pans, drives, WARP amounts and key levels, from this block's knobs and
+// the block-rate routes into them, eased in (BlockGlide).
+void Voice::targetModGlides (const std::array<float, VoiceParams::numOscillators>& keyLevelTarget)
+{
+    using D = Mod::Destination;
+    constexpr D panDestinations[] { D::Osc1Pan, D::Osc2Pan, D::SubPan,
+                                    D::Osc4Pan, D::Osc5Pan, D::Osc6Pan };
+    constexpr D spreadDestinations[] { D::Osc1Spread, D::Osc2Spread, D::SubSpread,
+                                       D::Osc4Spread, D::Osc5Spread, D::Osc6Spread };
+    const auto minGlide = (int) (0.0005 * sampleRate), maxGlide = (int) (0.025 * sampleRate);
+    const auto target = [&] (BlockGlide& glide, float value)
+    {
+        if (glidesSnap)
+            glide.snap (value);
+        else
+            glide.retarget (value, glideClock, minGlide, maxGlide);
+    };
+    target (panModGlide, juce::jlimit (-1.0f, 1.0f, blockMod (D::Pan)));
+    for (int osc = 0; osc < VoiceParams::numOscillators; ++osc)
+    {
+        target (oscPanModGlide[(size_t) osc], blockMod (panDestinations[osc]) * Mod::Range::oscPan);
+        target (spreadModGlide[(size_t) osc], blockMod (spreadDestinations[osc]));
+        target (warpGlide[(size_t) osc], params.oscillators[osc].warpAmount);
+        target (warp2Glide[(size_t) osc], params.oscillators[osc].warpAmount2);
+        target (keyLevelGlide[(size_t) osc], keyLevelTarget[osc]);
+        keyLevelGain[osc] = keyLevelGlide[(size_t) osc].value;
+    }
+    target (driveModGlide[0], blockMod (D::Filter1Drive));
+    target (driveModGlide[1], blockMod (D::Filter2Drive));
+}
