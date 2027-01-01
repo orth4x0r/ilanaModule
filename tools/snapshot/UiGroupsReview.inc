@@ -1972,6 +1972,7 @@ void uiGroup_REVIEW1 (UiCtx& ctx)
                             + firstCategory + ")");
                 if (panel != nullptr)
                 {
+                    panel->clickChip ("pack:dx7"); // (back to every preset: a later group counts them)
                     panel->close();
                     settle (400);
                 }
