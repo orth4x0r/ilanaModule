@@ -47,6 +47,13 @@ public:
 
     void setSampleRate (double newSampleRate)
     {
+        // A spectral copy (SpectralCache) may have been freed while this voice
+        // sat idle: let go of it, the next block hands over the live one.
+        if (tableFromCache)
+        {
+            table = fadeTable = pendingTable = nullptr;
+            tableFromCache = false;
+        }
         sampleRate = newSampleRate;
         refreshAllLanes();
     }
@@ -94,6 +101,15 @@ public:
     {
         hardSwitch = true;
         fadeTable = pendingTable = nullptr;
+        // (The last note's own copy may be gone too.)
+        if (tableFromCache)
+            table = nullptr;
+    }
+
+    // Whether this bank plays, fades from or is about to play a table.
+    bool holds (const Wavetable* other) const noexcept
+    {
+        return other == table || other == fadeTable || other == pendingTable;
     }
 
     const Wavetable* getWavetable() const noexcept { return table; }

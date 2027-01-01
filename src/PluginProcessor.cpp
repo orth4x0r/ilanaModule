@@ -1607,6 +1607,15 @@ void IlanaSynthAudioProcessor::processChunk (juce::AudioBuffer<float>& buffer, j
 
     juce::ScopedNoDenormals noDenormals;
     spectralCache->setSynchronous (isNonRealtime());
+    spectralCache->audioRendered ((double) buffer.getNumSamples() / juce::jmax (1.0, baseSampleRate));
+    if (isNonRealtime())
+        spectralCache->releaseUnheld ([this] (const Wavetable* table)
+        {
+            for (int i = 0; i < synth.getNumVoices(); ++i)
+                if (const auto* voice = dynamic_cast<const Voice*> (synth.getVoice (i)); voice != nullptr && voice->isVoiceActive() && voice->holdsTable (table))
+                    return true;
+            return false;
+        });
     stretchRenderer->setSynchronous (isNonRealtime());
     // (Modal Bowed's residual layers: an offline render waits for their
     // loops, so every render is the same; at once when they are built.)
