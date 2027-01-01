@@ -48,6 +48,35 @@ public:
     // Offline rendering builds warps in place so every render is exact.
     void setSynchronous (bool shouldBeSynchronous) { synchronous = shouldBeSynchronous; }
 
+    // Audio thread, once per block: how much audio has been rendered. Live, a
+    // replaced copy is freed 3 seconds later, but only if audio ran meanwhile:
+    // a host that pauses mid-fade carries on with that fade.
+    void audioRendered (double seconds) noexcept
+    {
+        renderedMs.store (renderedMs.load (std::memory_order_relaxed) + seconds * 1000.0, std::memory_order_release);
+    }
+
+    // Offline rendering (Freeze, Export), audio thread, between blocks: frees
+    // the replaced copies that no voice holds. The clock can't say when: a heavy
+    // render takes longer than 3 seconds over one 0.1 s fade (Live crashed on
+    // Freeze, 2026-12-31), and a sweep builds copies faster than 3 seconds
+    // of them fit in memory.
+    template <typename Held>
+    void releaseUnheld (Held&& isHeld)
+    {
+        const juce::ScopedLock retiredLock (retiredGuard);
+        retired.erase (std::remove_if (retired.begin(), retired.end(),
+                                       [&] (const Retired& entry)
+                                       {
+                                           const auto* table = entry.table.get();
+                                           for (const auto& slot : slots)
+                                               if (slot.lastServed == table)
+                                                   return false;
+                                           return ! isHeld (table);
+                                       }),
+                       retired.end());
+    }
+
     // Audio thread. Returns the table the oscillator should play; base is the
     // table behind the choice right now (a replaced patch table rebuilds).
     // blend (FRAME BLEND Spectral) asks for the copy with spectrally blended
@@ -262,7 +291,7 @@ private:
         if (victim->owner != nullptr)
         {
             const juce::ScopedLock retiredLock (retiredGuard);
-            retired.push_back ({ victim->owner, now });
+            retired.push_back ({ victim->owner, juce::Time::getMillisecondCounter(), renderedMs.load (std::memory_order_acquire) });
         }
 
         victim->owner = warped;
@@ -357,7 +386,7 @@ private:
             const auto now = juce::Time::getMillisecondCounter();
 
             if (slot.built != nullptr)
-                retired.push_back ({ slot.built, now });
+                retired.push_back ({ slot.built, now, renderedMs.load (std::memory_order_acquire) });
         }
 
         slot.built = played;
@@ -375,7 +404,8 @@ private:
         {
             auto busy = false;
 
-            for (int osc = 0; osc < numOscillators && ! threadShouldExit(); ++osc)
+            // (Offline, the audio thread builds what it needs.)
+            for (int osc = 0; osc < numOscillators && ! threadShouldExit() && ! synchronous; ++osc)
             {
                 auto& slot = slots[(size_t) osc];
                 const auto table = slot.wantedTable.load();
@@ -390,14 +420,19 @@ private:
                 busy = build (slot, table, mode, step, blend) || busy;
             }
 
-            busy = serviceVoiceRequests() || busy;
+            busy = (! synchronous && serviceVoiceRequests()) || busy;
 
-            // Free copies nothing can be playing any more.
+            // Free copies nothing can be playing any more. (Offline, the
+            // audio thread does it: releaseUnheld.)
+            if (! synchronous)
             {
-                const auto now = juce::Time::getMillisecondCounter();
                 const juce::ScopedLock retiredLock (retiredGuard);
+                // (Read under the lock: an entry is never newer than now.)
+                const auto now = juce::Time::getMillisecondCounter();
+                const auto rendered = renderedMs.load (std::memory_order_acquire);
                 retired.erase (std::remove_if (retired.begin(), retired.end(),
-                                               [now] (const auto& entry) { return now - entry.second > 3000; }),
+                                               [now, rendered] (const Retired& entry)
+                                               { return now - entry.time > 3000 && rendered - entry.renderedMs > 500.0; }),
                                retired.end());
             }
 
@@ -409,11 +444,18 @@ private:
 
     std::function<std::shared_ptr<const Wavetable> (int)> sourceFor;
     int numChoices = 0;
-    bool synchronous = false;
+    std::atomic<bool> synchronous { false };
+    std::atomic<double> renderedMs { 0.0 }; // written by the audio thread
     std::array<Slot, numOscillators> slots;
     std::array<VoiceEntry, voicePoolSize> voicePool;
     std::array<std::atomic<juce::uint32>, numVoiceRequests> voiceRequests {};
     juce::CriticalSection voiceBuildLock;
     juce::CriticalSection retiredGuard;
-    std::vector<std::pair<std::shared_ptr<Wavetable>, juce::uint32>> retired;
+    struct Retired
+    {
+        std::shared_ptr<Wavetable> table;
+        juce::uint32 time;
+        double renderedMs;
+    };
+    std::vector<Retired> retired;
 };

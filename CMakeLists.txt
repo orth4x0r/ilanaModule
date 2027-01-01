@@ -513,8 +513,9 @@ ilana_engine_tool(ilanaKnobAudit   ilanaEngineFp tools/KnobAudit.cpp)
 # Concurrency torture (tools/TortureTest.cpp): audio thread against the message
 # thread's edits; build with -DILANA_SANITIZE=thread (or address).
 ilana_engine_tool(ilanaTorture     ilanaEngineTest tools/TortureTest.cpp)
+ilana_engine_tool(ilanaFreezeTest  ilanaEngineTest tools/FreezeTest.cpp)
 if (ILANA_SANITIZE)
-    foreach (target IN ITEMS ilanaEngineTest ilanaTableTest ilanaTorture)
+    foreach (target IN ITEMS ilanaEngineTest ilanaTableTest ilanaTorture ilanaFreezeTest)
         target_compile_options(${target} PRIVATE -fsanitize=${ILANA_SANITIZE} -fno-omit-frame-pointer)
         target_link_options(${target} PRIVATE -fsanitize=${ILANA_SANITIZE})
     endforeach()
