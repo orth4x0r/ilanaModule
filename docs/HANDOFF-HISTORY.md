@@ -956,3 +956,5 @@ Live freezes and exports with `setNonRealtime (true)`, a new `prepareToPlay` and
 - **Idle voices** kept a pointer to a freed copy and `UnisonBank::setSampleRate` read it. A bank now lets go of a cached copy there and on a hard switch.
 
 `ilanaFreezeTest [first] [last] [instances] [offlineSeconds] [spectral]` freezes factory presets; `ILANA_FREEZE_SPECTRAL="oscs mode blend source"` puts a swept spectral warp on them. Build with `-DILANA_SANITIZE=address` to catch a read that does not crash.
+
+The gate's full `--uitest` also failed one check on b06c11e (R6, "the browser's Bank menu narrows the list"): REVIEW1 imports a DX7 bank and left the browser on the DX7 voices. It goes back to every preset now. `--only R6` alone hides this; `--chain --only REVIEW1,R6` shows it.
