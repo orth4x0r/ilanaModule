@@ -11,3 +11,11 @@ target_sources(ilmPackFactory PRIVATE "${PROJECT_SOURCE_DIR}/module/tools/PackFa
 target_link_libraries(ilmPackFactory PRIVATE ilanaModuleEngine)
 ilana_big_stack (ilmPackFactory)
 set_target_properties(ilmPackFactory PROPERTIES EXCLUDE_FROM_ALL TRUE)
+
+# Dev tool: every knob, switch and menu of every box moved under a held note,
+# looking for steps and clicks (AutomationTest.cpp).
+juce_add_console_app(ilanaModuleAutomationTest PRODUCT_NAME "ilanaModuleAutomationTest")
+target_sources(ilanaModuleAutomationTest PRIVATE AutomationTest.cpp)
+target_link_libraries(ilanaModuleAutomationTest PRIVATE ilanaModuleEngine)
+ilana_big_stack (ilanaModuleAutomationTest)
+set_target_properties(ilanaModuleAutomationTest PROPERTIES EXCLUDE_FROM_ALL TRUE)

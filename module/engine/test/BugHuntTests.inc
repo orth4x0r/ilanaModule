@@ -358,8 +358,62 @@ void testShaperCurvesFreed()
     check (live > 0 && live <= 80, "mod shaper: 600 curves in a row don't all stay in memory (" + std::to_string (live) + ")");
 }
 
+// A menu or a switch turned under a held note: no click, in any box (BoxSwap.h).
+// A pitch that moves on a plucked string: no tick at each step.
+void testTurnsUnderANote()
+{
+    const auto third = [] (const std::vector<float>& x, size_t i) { return std::abs (x[i] - 3.0f * x[i - 1] + 3.0f * x[i - 2] - x[i - 3]); };
+    // notes > a smooth table > the box > out; `turn` is called before each of 60 blocks.
+    const auto play = [] (const char* kind, const std::function<void (Engine&, int, int)>& turn)
+    {
+        Patch p;
+        const int n = p.add ("notes_in"), b = p.add (kind), out = p.add ("out");
+        if (std::string (kind) == "string") p.connect (n, "notes", b, "notes");
+        else
+        {
+            const int o = p.add ("wavetable");
+            p.set (o, "table", 8.0f);
+            p.connect (n, "notes", o, "notes"); p.connect (o, "out", b, "in");
+        }
+        p.connect (b, "out", out, "in");
+        HuntLab::Player t (p);
+        MidiEvent on; on.note = 45; on.value = 0.8f;
+        t.run (20, { on });
+        std::vector<float> x;
+        for (int k = 0; k < 60; ++k)
+        {
+            turn (t.e, b, k);
+            t.run (1);
+            x.insert (x.end(), t.L.begin(), t.L.end());
+        }
+        return x;
+    };
+    struct Turn { const char *kind, *knob; float other; };
+    for (const auto& turn : { Turn { "onepole", "mode", 1 }, Turn { "fx_phaser", "fx_phaser_on", 0 }, Turn { "fx_chorus", "fx_chorus_on", 0 },
+                              Turn { "fx_reverb", "fx_reverb_on", 0 }, Turn { "modal_body", "direct", 0 } })
+    {
+        const auto* def = &findKind (turn.kind)->params[(size_t) findKind (turn.kind)->paramIndex (turn.knob)];
+        const auto x = play (turn.kind, [&] (Engine& e, int box, int k) { if (k % 15 == 0) e.setParam (box, turn.knob, k % 30 == 0 ? turn.other : def->def); });
+        float worst = 0.0f;
+        for (size_t i = 3; i < x.size(); ++i) worst = std::max (worst, third (x, i));
+        check (worst < 0.05f, std::string ("turned under a note: ") + turn.kind + " " + turn.knob + " does not click (" + std::to_string (worst) + ")");
+    }
+    const auto x = play ("string", [] (Engine& e, int box, int k) { e.setParam (box, "semi", -12.0f + 24.0f * (float) k / 59.0f); });
+    std::vector<float> ratios;
+    for (size_t at = 64 * 32; at + 64 < x.size(); at += 64)
+    {
+        float here = 0.0f, around = 1.0e-9f;
+        for (size_t i = at; i < at + 4; ++i) here = std::max (here, third (x, i));
+        for (size_t i = at - 28; i < at + 32; ++i) if (i < at - 1 || i >= at + 5) around = std::max (around, third (x, i));
+        ratios.push_back (here / around);
+    }
+    std::sort (ratios.begin(), ratios.end());
+    check (ratios[ratios.size() * 3 / 4] < 2.0f, "a pitch moving on a plucked string does not tick (" + std::to_string (ratios[ratios.size() * 3 / 4]) + ")");
+}
+
 void runBugHuntTests()
 {
+    testTurnsUnderANote();
     testSceneDefaults();
     testCableToolMemory();
     testHeldKeyChanges();

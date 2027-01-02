@@ -536,7 +536,15 @@ public:
             prepareLoop();
         if (snapGlides)
             snapToTargets();
-        const auto period = cachedPeriod;
+        // A pitch moved by a bend, a glide or vibrato once a sub-block: the read
+        // point glides there too (a step is a tick each time).
+        // (Not the FEEDBACK exciter: which note its howl settles on hangs on the
+        // first few periods, and its presets were levelled as they are.)
+        if (excite == Excite::Feedback)
+            glidedPeriod.snap (cachedPeriod);
+        else if (glidedPeriod.moving (cachedPeriod))
+            glidedPeriod.step (cachedPeriod, (double) glideCoefficient, 1.0e-6);
+        const auto period = glidedPeriod.value;
         // (The KS hammer, two loops in two halves, plays in processHammered.)
         const auto loopSize = size;
         const auto useDispersion = loopUseDispersion;
@@ -674,7 +682,7 @@ public:
         // Dampers: once the key is up, felt lands on the string. The loss is
         // per trip round the loop, so low strings die away more slowly.
         if (damper > 0.0f && ! noteHeld)
-            loopValue *= damperLoss.get (damper, period, sampleRate); // see DamperTaper.h
+            loopValue *= damperLoss.get (damper, cachedPeriod, sampleRate); // see DamperTaper.h
 
         // Bridge buzz (jawari): the string grazes the bridge on loud swings,
         // flattening the peaks on every pass. The curve only ever reduces
@@ -694,7 +702,7 @@ public:
             const auto shareA = 1.0f / std::sqrt (1.0f + shareB * shareB);
             auto loopValueB = lowpassStateB * (1.0f - (1.0f - feedback) * 0.6f);
             if (damper > 0.0f && ! noteHeld)
-                loopValueB *= damperLoss.get (damper, period, sampleRate);
+                loopValueB *= damperLoss.get (damper, cachedPeriod, sampleRate);
             bufferB[(size_t) writePositionB] = loopValueB + excitation * shareA * shareB;
             writePositionB = writePositionB + 1 < loopSize ? writePositionB + 1 : (writePositionB + 1) % loopSize;
             excitation *= shareA;
@@ -817,7 +825,9 @@ private:
                 s.glidedDelay.step (s.loopDelay, (double) s.glideCoefficient, 1.0e-6);
                 s.glidedCoefficient.step (s.loopCoefficient, s.glideCoefficient, 1.0e-7f);
             }
-            auto readPosition = (double) position - period + s.glidedDelay.value;
+            if (s.glidedPeriod.moving (s.cachedPeriod))
+                s.glidedPeriod.step (s.cachedPeriod, (double) s.glideCoefficient, 1.0e-6);
+            auto readPosition = (double) position - s.glidedPeriod.value + s.glidedDelay.value;
             while (readPosition < 0.0)
                 readPosition += (double) size;
             while (readPosition >= (double) size)
@@ -862,7 +872,7 @@ private:
             const auto pickup = s.pickupGlide.value;
             if (pickup > 0.0f)
             {
-                auto tap = (double) position - period + s.glidedDelay.value - period * (double) pickup;
+                auto tap = (double) position - s.glidedPeriod.value + s.glidedDelay.value - s.glidedPeriod.value * (double) pickup;
                 while (tap < 0.0)
                     tap += (double) size;
                 while (tap >= (double) size)
@@ -986,6 +996,7 @@ private:
     {
         snapGlides = false;
         glidedDelay.snap (loopDelay);
+        glidedPeriod.snap (cachedPeriod);
         glidedCoefficient.snap (loopCoefficient);
         pickupGlide.snap (pickupPosition);
         bowPositionGlide.snap (juce::jlimit (0.06, 0.5, excitationPosition > 0.0f ? (double) excitationPosition : 0.127));
@@ -1780,7 +1791,7 @@ private:
     static constexpr double glideSeconds = 0.0025; // per stage
     float glideCoefficient = 0.008f;
     bool snapGlides = true;
-    KnobGlide<double> glidedDelay, bowPositionGlide;
+    KnobGlide<double> glidedDelay, glidedPeriod, bowPositionGlide;
     KnobGlide<float> glidedCoefficient, pickupGlide;
     double cachedFrequency = -1.0, cachedSampleRate = -1.0, cachedPeriod = 1.0, cachedPhaseStep = 0.0;
     double cachedShortDelay = -1.0, cachedShortStages = -1.0;

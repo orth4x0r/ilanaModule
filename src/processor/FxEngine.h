@@ -1,5 +1,8 @@
 #pragma once
 
+#include "../dsp/StepFade.h"
+#include <cstring>
+
 // One effects engine: every effect type's memory (delay lines, filters,
 // envelopes, phases, ramps) and the code that runs it (roadmap step 17,
 // "every node owns its state", docs/ROUTING-CPU.md A4).
@@ -35,6 +38,9 @@ struct IlanaSynthAudioProcessor::FxHost
     virtual float getParam (const ParamRef& ref) const = 0;
     virtual float getFxMod (Mod::Destination destination, float depth) const = 0;
     virtual EqSettings getEqSettings() const = 0;
+    // Whether a knob runs through values (not a switch or a list): one that
+    // moved is then eased across the block (FxEngine::processSlot).
+    virtual bool isContinuous (const char* id) const = 0;
 
     double& currentSampleRate;
     std::atomic<double>& currentBpm;
@@ -76,9 +82,35 @@ public:
     {
         for (auto& ramp : fxRamps)
             ramp.reset();
+        for (auto& list : knobGlides)
+            list.count = 0;
+        switchWas.fill (-1);
+        for (auto& fades : swapFades)
+            for (auto& fade : fades)
+                fade.reset();
     }
 
     void processSlot (int type, juce::AudioBuffer<float>& buffer);
+
+    // The effect starts after a pause: its last output is no longer what was heard.
+    void forgetOutput (int type)
+    {
+        if (juce::isPositiveAndBelow (type, numGlideTypes))
+            for (auto& fade : swapFades[(size_t) type])
+                fade.reset();
+    }
+
+    // What an effect that fades in or out hears: its input fades with it, in
+    // the half where its own sound is faint. A delay line that starts or
+    // stops on a full-level sound keeps that edge, and plays it as a click.
+    // (Not Stutter or Freeze: they would loop the fade.)
+    static void fadeInput (int type, juce::AudioBuffer<float>& buffer, bool entering)
+    {
+        if (type == 10 || type == 12)
+            return;
+        const auto half = buffer.getNumSamples() / 2;
+        buffer.applyGainRamp (entering ? 0 : buffer.getNumSamples() - half, half, entering ? 0.0f : 1.0f, entering ? 1.0f : 0.0f);
+    }
 
     // Makes an Airwindows algorithm ahead of its use (off the audio thread).
     void preloadAirwindows (int algorithm) { airwindowsModule.preload (algorithm); }
@@ -116,10 +148,86 @@ private:
     std::array<ParamRef, 16>& gateStepIds;
     std::atomic<int>& euclidDisplayStep;
 
-    float getParam (const char* id) const { return host.getParam (id); }
-    float getParam (const ParamRef& ref) const { return host.getParam (ref); }
-    float getFxMod (Mod::Destination destination, float depth) const { return host.getFxMod (destination, depth); }
-    EqSettings getEqSettings() const { return host.getEqSettings(); }
+    // The effects read their knobs here. Each effect's list remembers what it
+    // read: when a knob moved since the last block (automation, a route, a
+    // hand), processSlot runs the block in short pieces and these give the
+    // knob's value along the way, so it glides instead of stepping once a
+    // block. While nothing moves they are the host's values, untouched.
+    struct KnobGlide
+    {
+        const void* key = nullptr;      // the ID literal, the ParamRef or the EQ / route it stands for
+        const char* id = nullptr;       // a knob by its ID
+        const ParamRef* ref = nullptr;  // a knob by its reference
+        int destination = -1;           // a route into the effect (getFxMod)
+        float depth = 0.0f;
+        bool continuous = false;
+        float from = 0.0f, to = 0.0f;
+    };
+    struct KnobGlideList
+    {
+        std::array<KnobGlide, 28> knobs;
+        int count = 0;
+        EqSettings eqFrom, eqTo;
+        bool eqRead = false;
+        bool listMoved = false; // a switch or a list read by the effect changed since the last block
+    };
+    static constexpr int glideChunk = 32;
+    static constexpr int numGlideTypes = 64;
+    mutable std::array<KnobGlideList, (size_t) numGlideTypes> knobGlides;
+    mutable KnobGlideList* glideList = nullptr; // the running effect's
+    bool knobsMoving = false;
+    float glidePosition = 1.0f;
+
+    float readKnob (const KnobGlide& knob) const
+    {
+        return knob.ref != nullptr ? host.getParam (*knob.ref)
+               : knob.id != nullptr ? host.getParam (knob.id)
+                                    : host.getFxMod ((Mod::Destination) knob.destination, knob.depth);
+    }
+    float glided (const KnobGlide& wanted) const;
+    bool findMovedKnobs (KnobGlideList& list) const;
+    void runEffect (int type, juce::AudioBuffer<float>& buffer);
+    void runWithKnobs (int type, juce::AudioBuffer<float>& buffer);
+    std::array<std::array<StepFade, 2>, (size_t) numGlideTypes> swapFades; // another algorithm or type picked under a sound
+
+    // An effect's own ON switch (the types whose whole sound hangs on it):
+    // flipped while it plays, the effect runs on through that block as if on
+    // and fades in or out, instead of cutting.
+    static const char* onSwitchOf (int type);
+    const char* heldOn = nullptr; // the switch read as on while it fades
+    std::array<signed char, (size_t) numGlideTypes> switchWas = unknownSwitches();
+    juce::AudioBuffer<float> switchDry;
+    static std::array<signed char, (size_t) numGlideTypes> unknownSwitches()
+    {
+        std::array<signed char, (size_t) numGlideTypes> all;
+        all.fill (-1);
+        return all;
+    }
+
+    float getParam (const char* id) const
+    {
+        if (heldOn != nullptr && std::strcmp (heldOn, id) == 0)
+            return 1.0f;
+        KnobGlide knob;
+        knob.key = id;
+        knob.id = id;
+        return glided (knob);
+    }
+    float getParam (const ParamRef& ref) const
+    {
+        KnobGlide knob;
+        knob.key = &ref;
+        knob.ref = &ref;
+        return glided (knob);
+    }
+    float getFxMod (Mod::Destination destination, float depth) const
+    {
+        KnobGlide knob;
+        knob.destination = (int) destination;
+        knob.depth = depth;
+        return glided (knob);
+    }
+    EqSettings getEqSettings() const;
 
     void processAmp (juce::AudioBuffer<float>& buffer);
     void processDrive (juce::AudioBuffer<float>& buffer);
@@ -275,6 +383,7 @@ private:
     juce::AudioBuffer<float> reverbDryScratch;
     int reverbKeepDryHold = 0;
     bool reverbWetOnly = false;
+    bool reverbCopying = false; // (running on that copy)
     std::atomic<float> compGainReduction { 1.0f };
     std::atomic<float> limiterGainReduction { 1.0f };
     std::array<std::atomic<float>, 3> ottBandGain { 1.0f, 1.0f, 1.0f };

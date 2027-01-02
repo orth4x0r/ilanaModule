@@ -2,6 +2,7 @@
 
 #include <juce_core/juce_core.h>
 
+#include "KnobGlide.h"
 #include "RatePole.h"
 
 #include <cmath>
@@ -33,6 +34,7 @@ public:
             state = 0.0f;
 
         writePosition = 0;
+        fresh = true;
     }
 
     void setTuning (double baseFrequency, float offsetSemitones, float keytrack)
@@ -57,10 +59,12 @@ public:
     {
         const auto clampedAmount = juce::jlimit (0.0f, 1.0f, newAmount);
 
-        if (clampedAmount < 0.001f && amount >= 0.001f)
-            reset();
-
-        amount = clampedAmount;
+        // (Eased in while it plays: AMOUNT, and its switch, stepped once a block.)
+        amount = clampedAmount < 0.001f ? 0.0f : clampedAmount;
+        if (fresh)
+            amountNow.snap (amount);
+        fresh = false;
+        glideCoefficient = KnobGlide<float>::coefficientFor (0.004, sampleRate);
         feedback = 0.5f + juce::jlimit (0.0f, 1.0f, newDecay) * 0.48f;
         // Once a sample: kept at its 48 kHz sound at any rate (the feedback
         // is once a trip round the loop, so it already is).
@@ -68,11 +72,22 @@ public:
         updateDelays();
     }
 
+    bool isHeard() const { return amount >= 0.001f || amountNow.value > 0.0f; }
+
     // excite rings the delay lines without joining the dry mix (the live
     // input in ilanaSynth FX); at 0 the output is exactly as before.
     float process (float input, float excite = 0.0f)
     {
-        if (buffers[0].empty() || amount < 0.001f)
+        if (amountNow.moving (amount))
+        {
+            amountNow.step (amount, glideCoefficient, 1.0e-4f);
+            if (amount == 0.0f && amountNow.value == 0.0f)
+            {
+                reset(); // faded out: it starts empty the next time
+                fresh = false;
+            }
+        }
+        if (buffers[0].empty() || amountNow.value < 1.0e-6f)
             return input;
 
         const auto size = (int) buffers[0].size();
@@ -98,7 +113,7 @@ public:
 
         writePosition = (writePosition + 1) % size;
 
-        return input * (1.0f - amount) + (sum / 3.0f) * amount;
+        return input * (1.0f - amountNow.value) + (sum / 3.0f) * amountNow.value;
     }
 
 private:
@@ -131,6 +146,9 @@ private:
     float delayCoefficients[3] {};
     double sampleRate = 44100.0;
     float amount = 0.0f;
+    KnobGlide<float> amountNow; // (amount, eased)
+    float glideCoefficient = 1.0f;
+    bool fresh = true;
     float feedback = 0.9f;
     float lowpassCoefficient = 0.5f;
     int writePosition = 0;

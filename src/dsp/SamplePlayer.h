@@ -6,6 +6,7 @@
 #include "SampleOnsets.h"
 #include "SampleRange.h"
 #include "SampleTempo.h"
+#include "StepFade.h"
 
 #include <array>
 #include <atomic>
@@ -337,6 +338,7 @@ public:
         released = false;
         bounced = false;
         tail.remaining = 0;
+        startFades = {};
 
         if (params.stretch)
             startGrains();
@@ -452,6 +454,20 @@ public:
 
     void process (float& left, float& right)
     {
+        startMoved = false;
+        read (left, right);
+        if (startMoved)
+            for (auto& fade : startFades)
+                fade.swapped();
+        left = startFades[0].process (left);
+        right = startFades[1].process (right);
+        startFades[0].remember (startFades[0].last, left);
+        startFades[1].remember (startFades[1].last, right);
+    }
+
+private:
+    void read (float& left, float& right)
+    {
         left = 0.0f;
         right = 0.0f;
 
@@ -494,9 +510,16 @@ public:
             if (! looping)
             {
                 // START modulated above the playhead moves it up; only the
-                // end (or a reverse note's start) finishes a one-shot.
+                // end (or a reverse note's start) finishes a one-shot. The
+                // jump is faded over (StepFade), one at a time.
                 if (! params.reverse && position < regionStart)
-                    position = regionStart;
+                {
+                    if (! startFades[0].running())
+                    {
+                        position = regionStart;
+                        startMoved = true;
+                    }
+                }
                 else
                 {
                     active = false;
@@ -595,7 +618,6 @@ public:
         position += direction() * ratio;
     }
 
-private:
     // Step 33: whether the note can loop at all (LOOP, or a Sustain Loop),
     // and whether it loops now (a Sustain Loop only until the release).
     bool loopCapable() const noexcept
@@ -880,6 +902,8 @@ private:
     int grainLength = 0, nextGrain = 0, hopCountdown = 0;
     double pitch = 1.0;
     double position = 0.0;
+    std::array<StepFade, 2> startFades; // START moved past the playhead
+    bool startMoved = false;
     double regionStart = 0.0;
     double regionEnd = 0.0;
     double regionLength = 0.0;

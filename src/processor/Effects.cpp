@@ -21,6 +21,11 @@ struct IlanaSynthAudioProcessor::ProcessorFxHost final : FxHost
     float getParam (const char* id) const override { return owner.getParam (id); }
     float getParam (const ParamRef& ref) const override { return owner.getParam (ref); }
     float getFxMod (Mod::Destination destination, float depth) const override { return owner.getFxMod (destination, depth); }
+    bool isContinuous (const char* id) const override
+    {
+        const auto* entry = owner.findParam (id);
+        return entry != nullptr && ! entry->discrete;
+    }
     EqSettings getEqSettings() const override { return owner.getEqSettings(); }
 
     IlanaSynthAudioProcessor& owner;
@@ -191,6 +196,18 @@ void IlanaSynthAudioProcessor::processEffectsNow (juce::AudioBuffer<float>& buff
     if (getParam (fxPatcherRef) > 0.5f)
         return processEffectsPatched (buffer);
 
+    // A slot on its way out (bypassed since the last block) or back in fades
+    // over this block (so does one soloed or un-soloed), in the fixed loop: the compiled plan leaves a bypassed
+    // slot out at once. (Live a new plan is a block late, so the fade was
+    // heard; Freeze and Export compile at once and cut with a click.)
+    for (int index = 0; index < numFxSlots; ++index)
+        if (isFxSlotActive (index) != fxSlotLive[(size_t) index]
+            || (fxSlotLive[(size_t) index] && (getParam (fxSlotIds[(size_t) index].solo) > 0.5f) != (slotSoloRamps[(size_t) index].last > 0.5f)))
+        {
+            processEffectsFixed (buffer);
+            return;
+        }
+
     const auto signature = fxRackSignature();
     const auto* plan = fxRackRunner->activePlan();
 
@@ -337,21 +354,39 @@ void IlanaSynthAudioProcessor::processEffectsParallel (juce::AudioBuffer<float>&
             fxParallelIn.copyFrom (channel, 0, buffer, channel, 0, numSamples);
         buffer.clear();
 
-        const auto gain = 1.0f / (float) (soloed > 0 ? soloed : active + fading);
+        // Each branch's share of the output, taken over the block: one on its
+        // way in or out (a bypass, a solo) doesn't step the others' level.
+        // (From or to an empty rack each branch fades from or to the dry itself.)
+        const auto wasEmpty = std::none_of (fxSlotLive.begin(), fxSlotLive.end(), [] (bool live) { return live; });
 
         for (int slot = 1; slot <= numFxSlots; ++slot)
         {
             if (! fxSlotRuns (slot - 1))
+            {
+                fxParallelShares[(size_t) (slot - 1)].last = 0.0f;
                 continue;
+            }
+            const auto isLive = isFxSlotActive (slot - 1);
+            const auto isSoloed = isLive && getParam (fxSlotIds[(size_t) (slot - 1)].solo) > 0.5f;
+            auto& share = fxParallelShares[(size_t) (slot - 1)];
+            if (wasEmpty)
+                share.reset();
+            share.begin (active == 0 ? 1.0f / (float) fading
+                         : soloed > 0 ? (isSoloed ? 1.0f / (float) soloed : 0.0f)
+                                      : (isLive ? 1.0f / (float) active : 0.0f), numSamples);
 
             for (int channel = 0; channel < numChannels; ++channel)
                 fxBranch.copyFrom (channel, 0, fxParallelIn, channel, 0, numSamples);
 
             runFxSlot (slot, fxBranch);
 
-            if (soloed == 0 || getParam (fxSlotIds[(size_t) (slot - 1)].solo) > 0.5f)
-                for (int channel = 0; channel < numChannels; ++channel)
-                    buffer.addFrom (channel, 0, fxBranch, channel, 0, numSamples, gain);
+            for (int channel = 0; channel < numChannels; ++channel)
+            {
+                if (share.moving())
+                    buffer.addFromWithRamp (channel, 0, fxBranch.getReadPointer (channel), numSamples, share.from, share.last);
+                else if (share.last > 0.0f)
+                    buffer.addFrom (channel, 0, fxBranch, channel, 0, numSamples, share.last);
+            }
         }
     }
 
@@ -387,10 +422,14 @@ void IlanaSynthAudioProcessor::runFxSlot (int slot, juce::AudioBuffer<float>& bu
         const auto startTicks = juce::Time::getHighResolutionTicks();
         const auto numChannels = buffer.getNumChannels();
         const auto numSamples = buffer.getNumSamples();
+        auto& soloRamp = slotSoloRamps[(size_t) (slot - 1)];
+        soloRamp.begin (solo ? 1.0f : 0.0f, numSamples);
         // The slot's blend eases across the block from the last one.
         auto& blendRamp = slotBlendRamps[(size_t) (slot - 1)];
-        if (working && fxSlotFaded[(size_t) (slot - 1)])
+        const auto entering = working && fxSlotFaded[(size_t) (slot - 1)];
+        if (entering)
         {
+            engineForSlot (slot - 1).forgetOutput (type);
             // Back from a bypass: the wet part ramps in from the dry.
             fxSlotFaded[(size_t) (slot - 1)] = false;
             blendRamp.last = 0.0f;
@@ -418,7 +457,7 @@ void IlanaSynthAudioProcessor::runFxSlot (int slot, juce::AudioBuffer<float>& bu
         // MIX is 0 and has been since the last block: the slot passes the
         // signal untouched, so the effect is not run (a bypassed slot is
         // skipped the same way; its memory stays as it was).
-        if (blend <= 0.0f && blendFrom <= 0.0f && ! solo && band == 0)
+        if (blend <= 0.0f && blendFrom <= 0.0f && ! solo && ! soloRamp.moving() && band == 0)
         {
             fxSlotIn[(size_t) (slot - 1)].store (fxSlotIn[(size_t) (slot - 1)].load() * 0.8f + levelIn * 0.2f);
             fxSlotOut[(size_t) (slot - 1)].store (fxSlotOut[(size_t) (slot - 1)].load() * 0.8f + levelIn * 0.2f);
@@ -459,9 +498,9 @@ void IlanaSynthAudioProcessor::runFxSlot (int slot, juce::AudioBuffer<float>& bu
 
         if (band > 0 && numChannels == 2)
         {
-            processSlotBand (slot - 1, type, band, buffer, solo, blend, blendFrom);
+            processSlotBand (slot - 1, type, band, buffer, soloRamp, blend, blendFrom);
         }
-        else if (solo || typeChanged || blend < 0.999f || blendFrom < 0.999f)
+        else if (solo || soloRamp.moving() || typeChanged || blend < 0.999f || blendFrom < 0.999f)
         {
             // (Sized in prepareToPlay; the grow is for a longer block than announced.)
             if (fxScratch.getNumChannels() < numChannels || fxScratch.getNumSamples() < numSamples)
@@ -474,6 +513,8 @@ void IlanaSynthAudioProcessor::runFxSlot (int slot, juce::AudioBuffer<float>& bu
             for (int channel = 0; channel < numChannels; ++channel)
                 scratch.copyFrom (channel, 0, buffer, channel, 0, numSamples);
 
+            if (! solo && (entering || typeChanged || ! working))
+                FxEngine::fadeInput (type, scratch, working);
             engineForSlot (slot - 1).processSlot (type, scratch);
 
             if (typeChanged)
@@ -481,6 +522,7 @@ void IlanaSynthAudioProcessor::runFxSlot (int slot, juce::AudioBuffer<float>& bu
                 juce::AudioBuffer<float> old (fxScratchOld.getArrayOfWritePointers(), numChannels, numSamples);
                 for (int channel = 0; channel < numChannels; ++channel)
                     old.copyFrom (channel, 0, buffer, channel, 0, numSamples);
+                FxEngine::fadeInput (previousType, old, false);
                 engineForSlot (slot - 1).processSlot (previousType, old);
                 for (int channel = 0; channel < numChannels; ++channel)
                 {
@@ -492,7 +534,15 @@ void IlanaSynthAudioProcessor::runFxSlot (int slot, juce::AudioBuffer<float>& bu
 
             for (int channel = 0; channel < numChannels; ++channel)
             {
-                if (solo)
+                if (soloRamp.moving())
+                {
+                    // SOLO takes the dry part away (or gives it back) over the block.
+                    auto* out = buffer.getWritePointer (channel);
+                    const auto* wet = scratch.getReadPointer (channel);
+                    for (int i = 0; i < numSamples; ++i)
+                        out[i] = wet[i] + (out[i] - wet[i]) * (1.0f - blendRamp.at (i)) * (1.0f - soloRamp.at (i));
+                }
+                else if (solo)
                 {
                     buffer.copyFrom (channel, 0, scratch, channel, 0, numSamples);
                 }
@@ -538,7 +588,7 @@ void IlanaSynthAudioProcessor::runFxSlot (int slot, juce::AudioBuffer<float>& bu
     }
 }
 
-void IlanaSynthAudioProcessor::processSlotBand (int slot, int type, int band, juce::AudioBuffer<float>& buffer, bool solo, float blend, float blendFrom)
+void IlanaSynthAudioProcessor::processSlotBand (int slot, int type, int band, juce::AudioBuffer<float>& buffer, const BlockRamp& solo, float blend, float blendFrom)
 {
     const auto numSamples = buffer.getNumSamples();
     if (fxBand.getNumChannels() < 2 || fxBand.getNumSamples() < numSamples)
@@ -547,50 +597,58 @@ void IlanaSynthAudioProcessor::processSlotBand (int slot, int type, int band, ju
         fxScratch.setSize (2, numSamples, false, false, true);
 
     auto& split = fxSplit[(size_t) slot];
-    const auto lowHz = getParam ("fx_split_low");
-    const auto highHz = juce::jmax (lowHz * 1.5f, getParam ("fx_split_high"));
+    const auto lowTo = getParam ("fx_split_low");
+    const auto highTo = juce::jmax (lowTo * 1.5f, getParam ("fx_split_high"));
     const auto rate = juce::jmax (1.0, currentSampleRate);
-    if (split.lastBand != band || split.lastLow != lowHz || split.lastHigh != highHz || split.lastRate != rate)
+    const auto lowFrom = split.lastLow, highFrom = split.lastHigh;
+    // The crossovers at these frequencies (their coefficients only when they moved).
+    const auto setSplit = [&] (float lowHz, float highHz)
     {
-        const auto fresh = split.lastBand != band || split.lastRate != rate;
-        const auto low = juce::IIRCoefficients::makeLowPass (rate, juce::jlimit (20.0, rate * 0.45, (double) lowHz), 0.70710678);
-        const auto lowCut = juce::IIRCoefficients::makeHighPass (rate, juce::jlimit (20.0, rate * 0.45, (double) lowHz), 0.70710678);
-        const auto high = juce::IIRCoefficients::makeLowPass (rate, juce::jlimit (20.0, rate * 0.45, (double) highHz), 0.70710678);
-        const auto highCut = juce::IIRCoefficients::makeHighPass (rate, juce::jlimit (20.0, rate * 0.45, (double) highHz), 0.70710678);
-        const auto allpass = [rate] (float hz)
+        if (split.lastBand != band || split.lastLow != lowHz || split.lastHigh != highHz || split.lastRate != rate)
         {
-            return juce::IIRCoefficients::makeAllPass (rate, juce::jlimit (20.0, rate * 0.45, (double) hz), 0.70710678);
-        };
-        for (int channel = 0; channel < 2; ++channel)
-        {
-            split.allLow[(size_t) channel].setCoefficients (allpass (lowHz));
-            split.allHigh[(size_t) channel].setCoefficients (allpass (highHz));
-            if (fresh)
+            const auto fresh = split.lastBand != band || split.lastRate != rate;
+            const auto low = juce::IIRCoefficients::makeLowPass (rate, juce::jlimit (20.0, rate * 0.45, (double) lowHz), 0.70710678);
+            const auto lowCut = juce::IIRCoefficients::makeHighPass (rate, juce::jlimit (20.0, rate * 0.45, (double) lowHz), 0.70710678);
+            const auto high = juce::IIRCoefficients::makeLowPass (rate, juce::jlimit (20.0, rate * 0.45, (double) highHz), 0.70710678);
+            const auto highCut = juce::IIRCoefficients::makeHighPass (rate, juce::jlimit (20.0, rate * 0.45, (double) highHz), 0.70710678);
+            const auto allpass = [rate] (float hz)
             {
-                split.allLow[(size_t) channel].reset();
-                split.allHigh[(size_t) channel].reset();
-            }
-        }
-        for (int stage = 0; stage < 2; ++stage)
+                return juce::IIRCoefficients::makeAllPass (rate, juce::jlimit (20.0, rate * 0.45, (double) hz), 0.70710678);
+            };
             for (int channel = 0; channel < 2; ++channel)
             {
-                // Low: below the low split. Mid: above it and below the
-                // high one. High: above the high split.
-                auto& a = split.lowA[(size_t) stage][(size_t) channel];
-                auto& b = split.lowB[(size_t) stage][(size_t) channel];
-                a.setCoefficients (band == 1 ? low : (band == 2 ? lowCut : highCut));
-                b.setCoefficients (high);
+                split.allLow[(size_t) channel].setCoefficients (allpass (lowHz));
+                split.allHigh[(size_t) channel].setCoefficients (allpass (highHz));
                 if (fresh)
                 {
-                    a.reset();
-                    b.reset();
+                    split.allLow[(size_t) channel].reset();
+                    split.allHigh[(size_t) channel].reset();
                 }
             }
-        split.lastBand = band;
-        split.lastLow = lowHz;
-        split.lastHigh = highHz;
-        split.lastRate = rate;
-    }
+            for (int stage = 0; stage < 2; ++stage)
+                for (int channel = 0; channel < 2; ++channel)
+                {
+                    // Low: below the low split. Mid: above it and below the
+                    // high one. High: above the high split.
+                    auto& a = split.lowA[(size_t) stage][(size_t) channel];
+                    auto& b = split.lowB[(size_t) stage][(size_t) channel];
+                    a.setCoefficients (band == 1 ? low : (band == 2 ? lowCut : highCut));
+                    b.setCoefficients (high);
+                    if (fresh)
+                    {
+                        a.reset();
+                        b.reset();
+                    }
+                }
+            split.lastBand = band;
+            split.lastLow = lowHz;
+            split.lastHigh = highHz;
+            split.lastRate = rate;
+        }
+    };
+    // (A split that moves does so in steps of 32 samples, not once a block.)
+    const auto splitMoves = split.lastBand == band && split.lastRate == rate && (lowFrom != lowTo || highFrom != highTo);
+    const auto stepLength = splitMoves ? 32 : juce::jmax (1, numSamples);
 
     auto* left = buffer.getWritePointer (0);
     auto* right = buffer.getWritePointer (1);
@@ -610,30 +668,35 @@ void IlanaSynthAudioProcessor::processSlotBand (int slot, int type, int band, ju
     {
         fxBand.copyFrom (0, 0, buffer, 0, 0, numSamples);
         fxBand.copyFrom (1, 0, buffer, 1, 0, numSamples);
-        for (int channel = 0; channel < 2; ++channel)
+        for (int start = 0; start < numSamples; start += stepLength)
         {
-            auto* data = fxBand.getWritePointer (channel);
-            for (int stage = 0; stage < 2; ++stage)
+            const auto length = juce::jmin (stepLength, numSamples - start);
+            const auto position = (float) (start + length) / (float) numSamples;
+            if (splitMoves)
+                setSplit (lowFrom + (lowTo - lowFrom) * position, highFrom + (highTo - highFrom) * position);
+            else
+                setSplit (lowTo, highTo);
+            for (int channel = 0; channel < 2; ++channel)
             {
-                split.lowA[(size_t) stage][(size_t) channel].processSamples (data, numSamples);
-                if (band == 2)
-                    split.lowB[(size_t) stage][(size_t) channel].processSamples (data, numSamples);
+                auto* data = fxBand.getWritePointer (channel, start);
+                for (int stage = 0; stage < 2; ++stage)
+                {
+                    split.lowA[(size_t) stage][(size_t) channel].processSamples (data, length);
+                    if (band == 2)
+                        split.lowB[(size_t) stage][(size_t) channel].processSamples (data, length);
+                }
+                // Everything else, which passes around the slot: the signal
+                // through the crossovers' allpasses less the band, so the two sum
+                // to a flat response.
+                auto* rest = buffer.getWritePointer (channel, start);
+                if (band != 3)
+                    split.allLow[(size_t) channel].processSamples (rest, length);
+                if (band != 1)
+                    split.allHigh[(size_t) channel].processSamples (rest, length);
             }
         }
     }
 
-    // Everything else, which passes around the slot: for a frequency band,
-    // the signal through the crossovers' allpasses less the band, so the
-    // two sum to a flat response.
-    if (band <= 3)
-        for (int channel = 0; channel < 2; ++channel)
-        {
-            auto* data = buffer.getWritePointer (channel);
-            if (band != 3)
-                split.allLow[(size_t) channel].processSamples (data, numSamples);
-            if (band != 1)
-                split.allHigh[(size_t) channel].processSamples (data, numSamples);
-        }
     for (int i = 0; i < numSamples; ++i)
     {
         if (band == 4)
@@ -649,8 +712,8 @@ void IlanaSynthAudioProcessor::processSlotBand (int slot, int type, int band, ju
     scratch.copyFrom (0, 0, fxBand, 0, 0, numSamples);
     scratch.copyFrom (1, 0, fxBand, 1, 0, numSamples);
     engineForSlot (slot).processSlot (type, scratch);
-    const auto wet = solo ? 1.0f : blend, dry = solo ? 0.0f : 1.0f - blend;
-    const auto wetFrom = solo ? 1.0f : blendFrom, dryFrom = solo ? 0.0f : 1.0f - blendFrom;
+    const auto dry = (1.0f - solo.last) * (1.0f - blend), dryFrom = (1.0f - solo.from) * (1.0f - blendFrom);
+    const auto wet = solo.last > 0.5f ? 1.0f : blend, wetFrom = solo.from > 0.5f ? 1.0f : blendFrom;
     const auto wetStep = numSamples > 0 ? (wet - wetFrom) / (float) numSamples : 0.0f;
     const auto dryStep = numSamples > 0 ? (dry - dryFrom) / (float) numSamples : 0.0f;
     for (int channel = 0; channel < 2; ++channel)
@@ -662,7 +725,9 @@ void IlanaSynthAudioProcessor::processSlotBand (int slot, int type, int band, ju
     }
 
     // Soloed, the slot's band is all that is heard.
-    if (solo)
+    if (solo.moving())
+        buffer.applyGainRamp (0, numSamples, 1.0f - solo.from, 1.0f - solo.last);
+    else if (solo.last > 0.5f)
         buffer.clear();
 
     const auto* wetL = scratch.getReadPointer (0);

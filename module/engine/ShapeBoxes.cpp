@@ -140,6 +140,11 @@ public:
         const float decay = std::clamp (a.param (pDecay), 0.0f, 1.0f);
         const float offset = std::clamp (a.param (pOffset), -24.0f, 24.0f);
         const float keytrack = std::clamp (a.param (pKeytrack), 0.0f, 1.0f);
+        // Classic and the bodies are two sets of filters: the one that was off starts
+        // empty, not on what it held when it was left.
+        if (type == 0 && lastType > 0) { resL.reset(); resR.reset(); }
+        if (type > 0 && lastType == 0) { bodyL.reset(); bodyR.reset(); }
+        lastType = type;
         if (type == 0)
         {
             resL.setParams (amount, decay, 0.35f);
@@ -177,6 +182,7 @@ public:
 private:
     ResonatorBank resL, resR;
     MaterialBody bodyL, bodyR;
+    int lastType = -1;
 };
 
 // ------------------------------------------------------------ Acoustic keys
