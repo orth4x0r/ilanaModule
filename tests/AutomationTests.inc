@@ -12,7 +12,7 @@ void runAutomationTests()
 
     // One note on a smooth sine-like table, one knob moved by move (block -> 0..1), on the
     // audio thread as a host does it, or on this one as a menu does.
-    const auto render = [] (const Settings& settings, const char* id, bool fromHost, const std::function<float (int)>& move, int size = block)
+    const auto render = [] (const Settings& settings, const char* id, bool fromHost, const std::function<float (int)>& move, int size = 512)
     {
         IlanaSynthAudioProcessor p;
         p.loadFactoryPreset (0);
